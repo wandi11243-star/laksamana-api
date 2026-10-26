@@ -17,6 +17,7 @@ use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
 use App\Modules\Hris\Http\V1\HrisProfilController as V;
 use App\Modules\Hris\Http\V1\HrisQueueController as Q;
+use App\Modules\Hris\Http\V1\HrisRekapAbsensiController as RA;
 use App\Modules\Hris\Http\V1\HrisRequestController as R;
 use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
@@ -154,6 +155,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     $uid = '[A-Za-z0-9._-]+';
     $ulid = '[A-Za-z0-9]+';
     Route::get('kelola/karyawan', [W::class, 'index']);
+    Route::get('kelola/rekap', [RA::class, 'index']);
+    Route::post('kelola/periode/{bulan}/kunci', [RA::class, 'lock'])->where('bulan', '\\d{4}-(0[1-9]|1[0-2])');
     Route::post('kelola/karyawan', [W::class, 'store']);
     Route::get('kelola/karyawan-calon', [W::class, 'calon']);
     Route::get('kelola/karyawan/{userId}', [W::class, 'show'])->where('userId', $uid);

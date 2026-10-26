@@ -200,6 +200,20 @@ results cite it.
 | R6 | Inter-division requests | HRIS screens for every Divisi, with data stored in **BD Permintaan Koordinasi** (Diminta → Diproses → Review → Selesai) through the BD service. Anyone may create one, and the Kepala Divisi of the target Divisi assigns it. Marketing → Konten design requests are shown read-only |
 | O1 | Onboarding | Akademi program(s) per Divisi (company knowledge + technical skills), auto-assigned, plus an HRIS checklist for non-learning steps (contract, uniform, accounts, buddy, 30/60/90-day review) |
 
+### Rekap absensi bulanan
+
+`GET /hris/kelola/rekap?bulan=YYYY-MM[&divisi_id=<id>]` returns every date and
+one attendance status per Karyawan per date, with day totals including ALFA.
+HR sees all Divisi; a Kepala Divisi is limited to divisions they lead; other
+users receive 403. Statuses are `HADIR`, `TELAT`, `TIDAK_LENGKAP`, `ALFA`,
+`CUTI`, `PH`, `IZIN`, `LIBUR`, `BELUM_DIJADWALKAN`, and `AKAN_DATANG`.
+`hadir` counts all present days (`HADIR` + `TELAT` + `TIDAK_LENGKAP`).
+
+The monthly lock is shared with Uang Makan (`HrisPeriode`):
+`POST /hris/kelola/periode/{bulan}/kunci` is an HR-only alias of
+`POST /hris/meal/lock`. Once locked, attendance queue decisions, request
+approvals, and shift changes for dates in that month are refused.
+
 ### Perhatian (computed on request, no push, no scheduler)
 
 `GET /hris/me/today` returns `perhatian[]`: `{kode, judul, pesan, layar,

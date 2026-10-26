@@ -42,6 +42,7 @@ final class HrisUbahShiftService
         private readonly HrisDivisiService $divisi,
         private readonly HrisRosterEventService $event,
         private readonly HrisAuditService $audit,
+        private readonly HrisPeriodeKunci $periode,
     ) {}
 
     private static function s(mixed $v): string
@@ -68,6 +69,7 @@ final class HrisUbahShiftService
         if ($tgl === '') {
             throw new HrisError('validation_failed', 'Tanggal kerja butuh format YYYY-MM-DD.', 422);
         }
+        $this->periode->pastikanTerbuka($tgl);
         $kodeBaru = self::s($in['shift_baru'] ?? '');
         $alasan = mb_substr(self::s($in['alasan'] ?? ''), 0, 500);
         if ($alasan === '') {
@@ -353,6 +355,9 @@ final class HrisUbahShiftService
             $r = HrisUbahShift::query()->lockForUpdate()->find(self::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
+            if ($status === HrisUbahShift::DISETUJUI) {
+                $this->periode->pastikanTerbuka((string) $r->tanggal_kerja->format('Y-m-d'));
+            }
             if ($r->status === HrisUbahShift::APPLYING && $r->diputus_oleh_id === $uid
                 && $status === HrisUbahShift::DISETUJUI) {
                 $resume = true;

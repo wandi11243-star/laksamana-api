@@ -40,6 +40,7 @@ final class HrisRequestService
         private readonly AccountRepository $users,
         private readonly HrisRosterEventService $event,
         private readonly HrisShiftService $shift,
+        private readonly HrisPeriodeKunci $periode,
     ) {}
 
     /** @var array<string,string> user_id → display name (best-effort, per request) */
@@ -330,6 +331,10 @@ final class HrisRequestService
 
     private function approve(HrisPengajuan $row, string $hrdName): void
     {
+        $mulai = Carbon::parse($row->tgl_mulai, 'Asia/Jakarta');
+        for ($i = 0; $i < (int) $row->hari; $i++) {
+            $this->periode->pastikanTerbuka($mulai->copy()->addDays($i)->format('Y-m-d'));
+        }
         // Deduct first (saldo_kurang leaves the state untouched), then write
         // the cells; a cell failure refunds the deduction.
         $pakai = [];

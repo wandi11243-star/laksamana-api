@@ -10,6 +10,7 @@ use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisHarianService;
 use App\Modules\Hris\Services\HrisLingkup;
+use App\Modules\Hris\Services\HrisPeriodeKunci;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -25,6 +26,7 @@ final class HrisQueueController extends HrisBaseController
         private readonly HrisAttendanceService $hadir,
         private readonly HrisLingkup $lingkup,
         private readonly HrisHarianService $harian,
+        private readonly HrisPeriodeKunci $periode,
     ) {
         parent::__construct($access);
     }
@@ -55,6 +57,7 @@ final class HrisQueueController extends HrisBaseController
                 throw new HrisError('not_found', 'Ketukan tidak ada.', 404);
             }
             $this->lingkup->assertMayDecide($me, $row->user_id);
+            $this->periode->pastikanTerbuka(substr((string) $row->tanggal_kerja, 0, 10));
             // The prompt names the field `berubah`; `version` is accepted too.
             // Either way it is the ADR-0007 version column (see migration note).
             $berubah = (int) ($d['berubah'] ?? $d['version'] ?? 0);
