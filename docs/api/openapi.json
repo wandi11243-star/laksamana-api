@@ -6809,6 +6809,83 @@
         }
       }
     },
+    "/api/v1/hris/kelola/periode/{bulan}/kunci": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Lock a pay period (HR): one lock for Rekap absensi and Uang makan; same payload as meal/lock",
+        "operationId": "postApiV1HrisKelolaPeriodeBulanKunci",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (locked twice)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "bulan",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\\\d{4}-(0[1-9]|1[0-2])$"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/hris/meal": {
       "get": {
         "tags": [
@@ -6863,6 +6940,81 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/hris/kelola/rekap": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Monthly attendance recap per person per date (HADIR, TELAT, TIDAK_LENGKAP, ALFA, CUTI, PH, IZIN, LIBUR, BELUM_DIJADWALKAN, AKAN_DATANG); HR all Divisi, Kepala Divisi own scope",
+        "operationId": "getApiV1HrisKelolaRekap",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "bulan",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\\\d{4}-\\\\d{2}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "divisi_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/v1/hris/meal/export": {
