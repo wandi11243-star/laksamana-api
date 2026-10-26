@@ -170,6 +170,7 @@ final class HrisTimController extends HrisBaseController
         $d = $r->validate([
             'tanggal_kerja' => ['required', 'date_format:Y-m-d'],
             'arah' => ['required', 'string', 'max:8'],
+            'blok' => ['sometimes', 'integer', 'min:1'],
             'jam' => ['required', 'string', 'max:5'],
             'alasan' => ['required', 'string', 'max:500'],
             'idempotency_key' => ['required', 'string', 'max:64'],

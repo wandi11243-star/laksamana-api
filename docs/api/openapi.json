@@ -14019,6 +14019,12 @@
                   "arah": {
                     "type": "string"
                   },
+                  "blok": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1,
+                    "description": "1-based shift block for this correction; validated against the work date's effective shift."
+                  },
                   "jam": {
                     "type": "string"
                   },

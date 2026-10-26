@@ -5,6 +5,8 @@ use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKoreksiAbsenService;
+use App\Modules\Hris\Services\HrisShiftService;
+use App\Modules\Jadwal\Services\JadwalService;
 
 require_once __DIR__.'/helpers.php';
 
@@ -79,6 +81,47 @@ it('files a correction without touching punches', function () {
     expect(HrisKetukan::query()->where('user_id', 'u-yuzaalfarel')->where('tanggal_kerja', $tgl)->count())->toBe(0);
 });
 
+it('files and approves a correction for block 2 of a split shift', function () {
+    koreksiSiap();
+    $tgl = koreksiKemarin();
+    app(HrisShiftService::class)->update('SPLIT', ['blok' => [
+        ['mulai' => '11:00', 'selesai' => '15:00'], ['mulai' => '18:00', 'selesai' => '23:00']]], 'test');
+    app(JadwalService::class)->saveCells([['u' => 'u-adit', 'd' => $tgl,
+        't' => 'SPLIT', 'm' => '11:00', 's' => '23:00']], [], 'test',
+        ['id' => 'u-admin', 'name' => 'Admin', 'adminModules' => ['*']]);
+
+    $r = app(HrisKoreksiAbsenService::class)->ajukan(hrisMe('u-adit'),
+        ['tanggal_kerja' => $tgl, 'arah' => 'MASUK', 'blok' => 2, 'jam' => '18:10',
+            'alasan' => 'Lupa masuk blok kedua', 'idempotency_key' => 'k-blok-2']);
+    expect($r['blok'])->toBe(2);
+    $headers = koreksiHr();
+    $hasil = test()->postJson("/api/v1/hris/kelola/koreksi-absen/{$r['id']}/putuskan",
+        ['status' => 'DISETUJUI', 'berubah' => $r['berubah']], $headers)->assertOk()->json('data');
+    $ketuk = HrisKetukan::query()->where('user_id', 'u-adit')->where('tanggal_kerja', $tgl)
+        ->where('arah', 'MASUK')->where('blok', 2)->firstOrFail();
+
+    expect($hasil['blok'])->toBe(2)->and($ketuk->shift_mulai)->toBe('18:00')
+        ->and($ketuk->shift_selesai)->toBe('23:00')->and($ketuk->dalam_shift)->toBeTrue();
+});
+
+it('rejects a block beyond the effective shift and keeps default block one on a plain shift', function () {
+    koreksiSiap();
+    $tgl = koreksiKemarin();
+    app(HrisShiftService::class)->update('SPLIT', ['blok' => [
+        ['mulai' => '11:00', 'selesai' => '15:00'], ['mulai' => '18:00', 'selesai' => '23:00']]], 'test');
+    app(JadwalService::class)->saveCells([['u' => 'u-yuzaalfarel', 'd' => $tgl,
+        't' => 'SPLIT', 'm' => '11:00', 's' => '23:00']], [], 'test',
+        ['id' => 'u-admin', 'name' => 'Admin', 'adminModules' => ['*']]);
+    test()->postJson('/api/v1/hris/tim/koreksi-absen',
+        ['tanggal_kerja' => $tgl, 'arah' => 'PULANG', 'blok' => 3, 'jam' => '22:00',
+            'alasan' => 'x', 'idempotency_key' => 'k-blok-3'], koreksiCrew())
+        ->assertStatus(422);
+
+    hrisClearShift('u-yuzaalfarel', $tgl);
+    $r = koreksiSvcAjukan('u-yuzaalfarel', $tgl, 'PULANG', '18:05', 'k-blok-default');
+    expect($r['blok'])->toBe(1);
+});
+
 it('refuses unfilable correction submits with clear messages', function () {
     koreksiSiap();
     $h = koreksiCrew();
@@ -131,6 +174,17 @@ it('replays idempotency keys and blocks a second pending request', function () {
         ['tanggal_kerja' => $tgl, 'arah' => 'PULANG', 'jam' => '19:00',
             'alasan' => 'Lain', 'idempotency_key' => 'k-lain'], $h)
         ->assertStatus(409)->assertJsonPath('error.code', 'sudah_menunggu');
+
+    // A different block has its own pending-correction slot.
+    app(HrisShiftService::class)->update('SPLIT', ['blok' => [
+        ['mulai' => '11:00', 'selesai' => '15:00'], ['mulai' => '18:00', 'selesai' => '23:00']]], 'test');
+    app(JadwalService::class)->saveCells([['u' => 'u-yuzaalfarel', 'd' => $tgl,
+        't' => 'SPLIT', 'm' => '11:00', 's' => '23:00']], [], 'test',
+        ['id' => 'u-admin', 'name' => 'Admin', 'adminModules' => ['*']]);
+    $blockTwo = test()->postJson('/api/v1/hris/tim/koreksi-absen',
+        ['tanggal_kerja' => $tgl, 'arah' => 'PULANG', 'blok' => 2, 'jam' => '22:05',
+            'alasan' => 'Blok dua', 'idempotency_key' => 'k-blok-two'], $h)->assertCreated()->json('data');
+    expect($blockTwo['blok'])->toBe(2);
 });
 
 it('lets the head approve, writing the punch row, and rejects without a note', function () {
