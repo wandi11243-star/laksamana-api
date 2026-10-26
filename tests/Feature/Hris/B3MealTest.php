@@ -43,6 +43,17 @@ it('keeps crew out of rates and locks', function () {
     test()->getJson('/api/v1/hris/meal/tarifs', $h)->assertStatus(403);
     test()->postJson('/api/v1/hris/meal/tarifs', ['nominal' => 1, 'berlaku_dari' => '2026-01-01'], $h)->assertStatus(403);
     test()->postJson('/api/v1/hris/meal/lock', ['bulan' => '2026-09'], $h)->assertStatus(403);
+    test()->postJson('/api/v1/hris/kelola/periode/2026-09/kunci', [], $h)->assertStatus(403);
+});
+
+it('exposes the HR-only kelola period lock alias', function () {
+    hrisSettings(['tanpaShiftBoleh' => true]);
+    hrisMakeHr('u-admin');
+    app(HrisMealService::class)->saveTarif(['divisi' => '*', 'grade' => '', 'nominal' => 25000,
+        'berlaku_dari' => '2026-01-01'], 'test');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+    test()->postJson('/api/v1/hris/kelola/periode/2026-09/kunci', [], $h)
+        ->assertOk()->assertJsonPath('data.bulan', '2026-09')->assertJsonPath('data.terkunci', true);
 });
 
 it('previews the recap with the default rate', function () {
