@@ -437,21 +437,9 @@ final class HrisKoreksiAbsenService
     /** True when no head can decide this row, so HR steps in via Kelola. */
     private function butuhHr(HrisKoreksiAbsen $row): bool
     {
-        $peta = $this->divisi->petaKepala();
-        if (isset($peta[$row->user_id])) {
-            return true;
-        }
         $k = HrisKaryawan::query()->with('divisi')->where('user_id', $row->user_id)->first();
-        if (! $k || ! $k->divisi) {
-            return true;
-        }
-        foreach ($peta as $divs) {
-            if (in_array((string) $k->divisi_id, $divs, true)) {
-                return false;
-            }
-        }
 
-        return true;
+        return $this->divisi->butuhHr((string) $row->user_id, $k?->divisi_id === null ? null : (string) $k->divisi_id);
     }
 
     private function assertApprover(array $me): string

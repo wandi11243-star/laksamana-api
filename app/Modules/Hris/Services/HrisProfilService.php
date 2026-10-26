@@ -50,6 +50,7 @@ final class HrisProfilService
         private readonly OfficeAccess $access,
         private readonly AccountRepository $users,
         private readonly HrisAuditService $audit,
+        private readonly HrisDivisiService $divisi,
     ) {}
 
     private static function s(mixed $v): string
@@ -77,6 +78,7 @@ final class HrisProfilService
             'aktif' => true,
             'tim' => (string) ($u['keterangan'] ?? ''),
             'divisi' => $k->divisi ? ['id' => $k->divisi->id, 'kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null,
+            'pemutus' => $this->divisi->pemutus($uid, $k->divisi),
             'jabatan' => $k->jabatan ? ['id' => $k->jabatan->id, 'nama' => $k->jabatan->nama] : null,
             'status_kerja' => $k->status_kerja,
             'kontak' => $kontak,

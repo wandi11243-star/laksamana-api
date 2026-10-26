@@ -12659,7 +12659,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Own current profile with the five editable contact fields, the profile revision token, and the active request summary",
+        "summary": "Own current profile with editable contact fields, the profile revision token, active request summary, and request decision contacts",
         "operationId": "getApiV1HrisMeProfile",
         "security": [
           {
@@ -12672,7 +12672,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Success"
+                  "allOf": [
+                    {"$ref": "#/components/schemas/Success"},
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "pemutus": {
+                              "type": "object",
+                              "required": ["divisi", "kepala", "hr_pengganti"],
+                              "properties": {
+                                "divisi": {
+                                  "oneOf": [
+                                    {"type": "object", "required": ["id", "nama"], "properties": {"id": {"type": "string"}, "nama": {"type": "string"}}},
+                                    {"type": "null"}
+                                  ]
+                                },
+                                "kepala": {"type": "array", "items": {"type": "object", "required": ["user_id", "nama"], "properties": {"user_id": {"type": "string"}, "nama": {"type": "string"}}}},
+                                "hr_pengganti": {"type": "boolean"}
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
