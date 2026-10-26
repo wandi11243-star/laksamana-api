@@ -57,6 +57,7 @@ final class HrisSettingsService
         // How many days back crew may file an attendance correction; older
         // dates go through HR. Never past a locked period either way.
         'koreksiMaksHari' => 7,
+        'rosterHariMulai' => 20,
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -137,6 +138,7 @@ final class HrisSettingsService
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
             'perhatianPulangMenit' => $int($v, 5, 720, $k),
             'koreksiMaksHari' => $int($v, 1, 31, $k),
+            'rosterHariMulai' => $int($v, 1, 28, $k),
         };
     }
 

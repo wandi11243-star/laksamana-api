@@ -29,6 +29,7 @@ final class HrisPerhatianService
         private readonly HrisLingkup $lingkup,
         private readonly JadwalService $jadwal,
         private readonly AkademiRecords $akademi,
+        private readonly HrisRosterKelengkapanService $rosterKelengkapan,
     ) {}
 
     private static function s(mixed $v): string
@@ -60,8 +61,39 @@ final class HrisPerhatianService
                 $out[] = $item;
             }
         }
+        $heads = $this->lingkup->headDivisi($me);
+        if ($heads !== []) {
+            $day = (int) substr($tgl, 8, 2);
+            $startDay = (int) $this->settings->get('rosterHariMulai', 20);
+            $target = $day >= $startDay
+                ? date('Y-m', strtotime(substr($tgl, 0, 7).'-01 +1 month'))
+                : substr($tgl, 0, 7);
+            $summary = $this->rosterKelengkapan->ringkasan($target, $heads);
+            if ($tgl >= $summary['mulai']) {
+                foreach ($summary['divisi'] as $d) {
+                    if ($d['selesai'] !== null) {
+                        continue;
+                    }
+                    $late = $tgl > $summary['tenggat'];
+                    $pesan = $late
+                        ? "Lewat tenggat {$summary['tenggat']} {$d['persen']}% terisi."
+                        : "{$d['persen']}% terisi, {$d['sel_kosong']} sel kosong. Tenggat {$summary['tenggat']}.";
+                    $out[] = ['kode' => 'roster_bulan_depan', 'judul' => 'Isi roster '.self::namaBulan($target).' · '.$d['divisi'],
+                        'pesan' => $pesan, 'layar' => '/kelola/roster?bulan='.$target.'&divisi='.$d['kode'],
+                        'tingkat' => $late ? 'penting' : 'info'];
+                }
+            }
+        }
 
         return $out;
+    }
+
+    private static function namaBulan(string $bulan): string
+    {
+        $nama = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+        $ts = strtotime($bulan.'-01');
+
+        return $nama[(int) date('n', $ts)] ?? $bulan;
     }
 
     /** 1. No MASUK X minutes after the shift starts (skips days off). */
