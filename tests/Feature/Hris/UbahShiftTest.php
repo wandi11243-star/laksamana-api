@@ -345,6 +345,19 @@ it('lets HR decide when the requester is a head themself', function () {
     expect(HrisUbahShift::query()->find($id)->status)->toBe('DISETUJUI');
 });
 
+it('lets HR decide through the Kelola route', function () {
+    ubahSiap();
+    $hr = ubahHr();
+    $d = ubahTanggal();
+    hrisPlantShift('u-adit', $d, 'PAGI', '08:00', '17:00');
+    $id = ubahSvcAjukan('u-adit', $d, 'MALAM', 'k-hr-kelola')['id'];
+
+    test()->postJson("/api/v1/hris/kelola/ubah-shift/{$id}/putuskan",
+        ['status' => 'DISETUJUI', 'berubah' => ubahVersi($id)], $hr)
+        ->assertOk()->assertJsonPath('data.status', 'DISETUJUI');
+    expect(HrisUbahShift::query()->find($id)->status)->toBe('DISETUJUI');
+});
+
 it('rejects with a note and keeps the roster on reject or cancel', function () {
     ubahSiap();
     $h = ubahHead();
