@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisRosterEvent;
+use App\Modules\Hris\Models\HrisRosterStatus;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 use App\Support\JsonDoc;
@@ -86,6 +88,26 @@ final class HrisRosterService
             'sel' => $sel, 'shift' => $shift, 'aturan' => $this->aturan()];
     }
 
+    /** Existing J7 warning rules, summarized across every crew member in a month. */
+    public function peringatanBulan(string $bulan, string $divisi): array
+    {
+        [$dari, $sampai] = self::rentang($bulan);
+        $hari = [];
+        for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
+            $hari[] = $tgl;
+        }
+        $orang = [];
+        foreach ($this->kru($divisi) as $k) {
+            $orang[(string) $k['user_id']] = $hari;
+        }
+        $defs = [];
+        foreach ($this->shift->list() as $shift) {
+            $defs[$shift['kode']] = $shift;
+        }
+
+        return $this->peringatan($orang, $defs);
+    }
+
     /**
      * Write cells. $bolehDivisi = the shift Divisi the caller may edit, null
      * for HR (every Divisi and Nonshift crew).
@@ -146,6 +168,32 @@ final class HrisRosterService
         $this->audit->record($by, 'roster_disimpan', 'jadwal_sel', '', ['isi' => count($rows), 'hapus' => count($hapusRows)]);
         $simpanId = (string) Str::ulid();
         $berubah = $this->catatEvent($kunci, $r['before'] ?? [], $by, $defs, $simpanId);
+        if ($berubah > 0) {
+            $uidSet = array_values(array_unique(array_map(fn ($c) => (string) ($c['u'] ?? ''), $kunci)));
+            $divByUser = HrisKaryawan::query()->whereIn('user_id', $uidSet)->pluck('divisi_id', 'user_id')->all();
+            $divById = HrisDivisi::query()->pluck('kode', 'id')->all();
+            foreach ($kunci as $key => $cell) {
+                $old = ($r['before'] ?? [])[$key] ?? null;
+                $new = ! empty($cell['hapus']) ? null : ['kode' => (string) ($cell['t'] ?? ''),
+                    'm' => self::s($cell['m'] ?? ''), 's' => self::s($cell['s'] ?? ''), 'n' => self::s($cell['n'] ?? '')];
+                if ($this->selSama($old, $new)) {
+                    continue;
+                }
+                [$uid, $date] = explode('|', $key, 2);
+                $divisiId = (string) ($divByUser[$uid] ?? '');
+                $code = (string) ($divById[$divisiId] ?? '');
+                if ($divisiId === '' || $code === '') {
+                    continue;
+                }
+                $status = HrisRosterStatus::query()->where('bulan', substr($date, 0, 7))->where('divisi_id', $divisiId)
+                    ->whereNotNull('selesai_at')->first();
+                if ($status) {
+                    $status->fill(['selesai_at' => null, 'selesai_oleh_id' => null, 'selesai_oleh' => null])->save();
+                    $this->audit->record($by, 'roster_selesai_dihapus_perubahan', 'hris_roster_status', $status->id,
+                        ['bulan' => substr($date, 0, 7), 'tanggal' => $date, 'alasan' => 'sel_roster_berubah']);
+                }
+            }
+        }
         $divisi = [];
         foreach (array_keys($orang) as $uid) {
             $divisi[] = $this->jadwal->divisiUser((string) $uid);

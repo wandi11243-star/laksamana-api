@@ -43,6 +43,8 @@ final class HrisHarianCommand extends Command
         $this->line('Pelamar kedaluwarsa dihapus: '.$hapus);
         $keluar = $karyawan->prosesKeluar(PunchRules::tglWib(PunchRules::ms()), 'hris:harian');
         $this->line('Karyawan keluar dinonaktifkan: '.$keluar);
+        $roster = $harian->umumkanRoster();
+        $this->line('Pengumuman roster: '.(! empty($roster['dibuat']) ? 'dibuat untuk '.$roster['bulan'] : 'tidak ada'));
         $this->info('Selesai.');
 
         return self::SUCCESS;

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisRosterEventService;
+use App\Modules\Hris\Services\HrisRosterKelengkapanService;
 use App\Modules\Hris\Services\HrisRosterService;
 use App\Modules\Hris\Services\HrisUbahShiftService;
 use App\Support\Api\ApiResponse;
@@ -25,10 +27,46 @@ final class HrisRosterController extends HrisBaseController
         OfficeAccess $access,
         private readonly HrisLingkup $lingkup,
         private readonly HrisRosterService $roster,
+        private readonly HrisRosterKelengkapanService $kelengkapan,
         private readonly HrisRosterEventService $riwayat,
         private readonly HrisUbahShiftService $ubah,
     ) {
         parent::__construct($access);
+    }
+
+    public function ringkasan(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['bulan' => ['required', 'string', 'size:7']]);
+
+        return $this->run(function () use ($me, $d) {
+            $allowed = $this->lingkup->isHr($me) ? null : $this->lingkup->headDivisi($me);
+            if ($allowed === []) {
+                throw new HrisError('forbidden', 'Ringkasan roster hanya untuk HR dan Kepala Divisi.', 403);
+            }
+
+            return $this->kelengkapan->ringkasan($d['bulan'], $allowed);
+        });
+    }
+
+    public function selesai(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi_id' => ['required', 'string', 'max:26'],
+            'selesai' => ['required', 'boolean'], 'berubah' => ['sometimes', 'integer', 'min:1']]);
+
+        return $this->run(function () use ($me, $d) {
+            if (! $this->lingkup->isHr($me)) {
+                $allowed = $this->lingkup->headDivisi($me);
+                $division = HrisDivisi::query()->find($d['divisi_id']);
+                if (! $division || ! in_array((string) $division->kode, $allowed, true)) {
+                    throw new HrisError('forbidden', 'Hanya Kepala Divisi yang bersangkutan atau HR dapat menandai roster.', 403);
+                }
+            }
+
+            return $this->kelengkapan->tandai($d['bulan'], $d['divisi_id'], (bool) $d['selesai'],
+                isset($d['berubah']) ? (int) $d['berubah'] : null, self::s($me['id']), self::s($me['name']));
+        });
     }
 
     /** @return array<int,string>|null shift Divisi the caller plans; null = HR (all) */

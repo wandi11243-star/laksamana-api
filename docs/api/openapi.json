@@ -14657,6 +14657,99 @@
         }
       }
     },
+    "/api/v1/hris/kelola/roster/ringkasan": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Monthly roster completeness by shift division; HR all, head own divisions",
+        "operationId": "getApiV1HrisKelolaRosterRingkasan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "bulan",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Completeness summary"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "422": {
+            "description": "Invalid month"
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster/selesai": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Mark or clear a division-month roster as complete",
+        "operationId": "postApiV1HrisKelolaRosterSelesai",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "bulan",
+                  "divisi_id",
+                  "selesai"
+                ],
+                "properties": {
+                  "bulan": {
+                    "type": "string"
+                  },
+                  "divisi_id": {
+                    "type": "string"
+                  },
+                  "selesai": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Completion status and empty-cell count"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Locked period or stale version"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
     "/api/v1/hris/kelola/ubah-shift/{id}": {
       "get": {
         "tags": [

@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Services;
 
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Models\HrisPengumuman;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
 use Carbon\Carbon;
@@ -27,6 +28,7 @@ final class HrisHarianService
         private readonly HrisRequestService $pengajuan,
         private readonly HrisAuditService $audit,
         private readonly JadwalService $jadwal,
+        private readonly HrisSettingsService $settings,
     ) {}
 
     /** @return array{diberi:int} */
@@ -57,6 +59,33 @@ final class HrisHarianService
         $this->audit->record('scheduler', 'ph_harian', 'hris_saldo_mutasi', $today, ['diberi' => $diberi]);
 
         return ['diberi' => $diberi];
+    }
+
+    public function umumkanRoster(?string $today = null): array
+    {
+        $today = PunchRules::tglValid($today ?? PunchRules::tglWib(PunchRules::ms()));
+        $startDay = (int) $this->settings->get('rosterHariMulai', 20);
+        $day = (int) substr($today, 8, 2);
+        if ($day < $startDay) {
+            return ['dibuat' => false];
+        }
+        $bulan = substr($today, 0, 7);
+        $deadline = date('Y-m-t', strtotime($bulan.'-01'));
+        if ($today > $deadline) {
+            return ['dibuat' => false];
+        }
+        $target = date('Y-m', strtotime($bulan.'-01 +1 month'));
+        $namaBulan = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+        $judul = 'Roster '.$namaBulan[(int) date('n', strtotime($target.'-01'))].' '.date('Y', strtotime($target.'-01')).' dibuka';
+        if (HrisPengumuman::query()->where('judul', $judul)->whereNull('deleted_at')->exists()) {
+            return ['dibuat' => false];
+        }
+        $p = HrisPengumuman::query()->create(['author_id' => 'scheduler', 'author_name' => 'HRIS', 'judul' => $judul,
+            'isi' => "Isi roster tim di Kelola → Roster, lalu Tandai selesai. Tenggat {$deadline}. HR akan menindaklanjuti setelah tenggat.",
+            'audience_all' => true, 'status' => 'published', 'published_at' => now(), 'created_by' => null, 'updated_by' => null]);
+        $this->audit->record('scheduler', 'roster_bulan_diumumkan', 'hris_pengumuman', $p->id, ['bulan' => $target, 'tenggat' => $deadline]);
+
+        return ['dibuat' => true, 'bulan' => $target, 'id' => (string) $p->id];
     }
 
     /** @return array{hangus:int,baris:int} */

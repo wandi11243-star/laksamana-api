@@ -285,9 +285,12 @@ Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`):
     "sface-2021dec-int8": {"metric": "cosine", "ambang": 0.637}
   },
   "hr": ["u-admin"],
-  "koreksiMaksHari": 7
+  "koreksiMaksHari": 7,
+  "rosterHariMulai": 20
 }
 ```
+
+`rosterHariMulai` (1–28) opens next month's roster on that day; the deadline is the last day of the current month.
 
 `koreksiMaksHari` (1–31): how many days back crew may file an attendance
 correction; older dates go to HR. A locked period (Uang Makan → Kunci) is
@@ -619,12 +622,16 @@ The shift definitions stay in the Jadwal setting (`shifts`), so the old panels k
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
 | GET | `/hris/roster` | `bulan=YYYY-MM`, `divisi` (shift kode) | HR: any Divisi. Kepala Divisi: their own. Returns `{bulan, divisi, hari[], kru[{user_id,nama,jabatan}], sel[{u,d,t,m,s,n}], shift[], aturan, bolehDivisi}`. `shift` = active shifts for this Divisi plus any code already used in the month |
+| GET | `/hris/kelola/roster/ringkasan` | `bulan=YYYY-MM` | HR: all active shift Divisi; Kepala Divisi: only their shift Divisi; crew: 403. Returns `{bulan, mulai, tenggat, terkunci, divisi[]}`. Each Divisi includes heads, month-active crew, employed-day cell denominator, filled cells (including OFF/libur), percent, empty cells, last save, completion status, and warning count. |
+| POST | `/hris/kelola/roster/selesai` | `{bulan, divisi_id, selesai, berubah?}` | HR or the Divisi's Kepala. Marks or clears completion; may be marked with empty cells and returns `sel_kosong`. Locked month: `409 periode_terkunci`. `berubah` is the status version for optimistic concurrency. A later changed roster save clears completion and audits the reason; no-op saves preserve it. |
 | PUT | `/hris/roster` | `isi[{u,d,t,m?,s?,n?}]`, `hapus[{u,d}]`, `catatan?` (≤ 255, shown to HR) | Every row is checked: Divisi (`403`), a Kepala Divisi only from today on (`403 tanggal_lewat`; past dates are HR's), no date in a locked period (`409 periode_terkunci`), shift known/active/for this Divisi (`422`); block shifts drop `m`/`s`. Answer `{isi, hapus, berubah, peringatan[]}`. Warnings never block. A save that changed a cell is logged in `hris_roster_simpan` (published directly, no HR approval) |
 | GET | `/hris/roster/rekap` | `bulan`, `divisi` | Per crew member: `per_shift{kode:n}`, `hari_kerja`, `hari_libur`, `kosong` |
 | GET/PUT | `/hris/roster/aturan` | `maksBeruntun` (1–31), `jedaMin` (hours, 0–24) | PUT is HR only; stored in the Jadwal setting |
 | GET | `/hris/me/jadwal` | `dari`, `sampai` (≤ 62 days) | Own cells `{tanggal, kode, nama, warna, mulai, selesai, blok[], libur}` |
 
 **Default shift (J8):** `hris_karyawan.shift_bawaan` (set through `PATCH /hris/kelola/karyawan/{userId}`; it must be an active working shift). Attendance reads it before the old `shiftKru` map. `hris:impor-karyawan` fills empty values from `shiftKru`. `GET /hris/kelola/karyawan/{userId}` also returns `shift_lama` (the legacy `shiftKru` value, if any) as a transition hint; it is read-only and never written by HRIS.
+
+`rosterHariMulai` is an HR setting (1–28, default 20). `hris:harian` creates one published monthly roster announcement from that day through month-end; a late run catches up only before the deadline. Kepala Divisi see an attention item from opening day until completion, escalating after the deadline. Rest-gap and consecutive-day warnings remain advisory.
 
 ## T — crew team roster, shift changes and head approval (issue #346)
 
