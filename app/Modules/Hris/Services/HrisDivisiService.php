@@ -78,6 +78,40 @@ final class HrisDivisiService
         return $out;
     }
 
+    /** Whether a request for this employee must be decided by HR. */
+    public function butuhHr(string $userId, ?string $divisiId): bool
+    {
+        $peta = $this->petaKepala();
+        if (isset($peta[$userId]) || $divisiId === null) {
+            return true;
+        }
+        foreach ($peta as $divs) {
+            if (in_array($divisiId, $divs, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Decision contacts shown on the employee's own profile. */
+    public function pemutus(string $userId, ?HrisDivisi $d): array
+    {
+        $kepala = [];
+        if ($d) {
+            foreach ($this->kepala($d) as $id) {
+                if ($id === $userId) {
+                    continue;
+                }
+                $u = $this->users->userById($id);
+                $kepala[] = ['user_id' => $id, 'nama' => $u ? (string) ($u['name'] ?? $id) : $id];
+            }
+        }
+
+        return ['divisi' => $d ? ['id' => $d->id, 'nama' => $d->nama] : null,
+            'kepala' => $kepala, 'hr_pengganti' => $this->butuhHr($userId, $d ? (string) $d->id : null)];
+    }
+
     public function create(array $in, string $by): HrisDivisi
     {
         $nama = mb_substr(self::s($in['nama'] ?? ''), 0, 60);

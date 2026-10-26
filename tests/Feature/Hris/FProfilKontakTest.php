@@ -2,8 +2,10 @@
 
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPerubahanProfil;
+use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisProfilService;
@@ -101,6 +103,43 @@ it('shows the current profile from the server with the five editable fields', fu
         ->and($d['kontak']['no_hp'])->toBe(akunKontak('u-yuzaalfarel')['no_hp'])
         ->and($d['kontak']['email'])->toBe(akunKontak('u-yuzaalfarel')['email'])
         ->and($d['pengajuan_aktif'])->toBeNull();
+});
+
+it('shows the other head of the crew Divisi as a request decision contact', function () {
+    profilSiap();
+    $k = HrisKaryawan::query()->where('user_id', 'u-yuzaalfarel')->firstOrFail();
+    $head = HrisKaryawan::query()->where('user_id', '<>', 'u-yuzaalfarel')->whereNull('tanggal_keluar')->firstOrFail();
+    app(HrisDivisiService::class)->setKepala($k->divisi_id,
+        [$head->user_id], 'test');
+
+    $pemutus = profilGet(profilCrew())['pemutus'];
+    expect($pemutus['divisi']['id'])->toBe($k->divisi_id)
+        ->and($pemutus['kepala'])->toContain(['user_id' => $head->user_id,
+            'nama' => app(AccountRepository::class)->userById($head->user_id)['name']])
+        ->and($pemutus['hr_pengganti'])->toBeFalse();
+});
+
+it('uses HR when the requester is a head and excludes their own name', function () {
+    profilSiap();
+    $uid = 'u-yuzaalfarel';
+    $k = HrisKaryawan::query()->where('user_id', $uid)->firstOrFail();
+    app(HrisDivisiService::class)->setKepala($k->divisi_id, [$uid], 'test');
+
+    $pemutus = profilGet(profilCrew())['pemutus'];
+    expect($pemutus['kepala'])->toBe([])->and($pemutus['hr_pengganti'])->toBeTrue();
+});
+
+it('uses HR for a Divisi without a head', function () {
+    profilSiap();
+    $k = HrisKaryawan::query()->where('user_id', 'u-yuzaalfarel')->firstOrFail();
+    $d = HrisDivisi::query()->create(['kode' => 'uji-tanpa-kepala', 'nama' => 'Uji Tanpa Kepala',
+        'jenis' => 'kantor', 'urutan' => 9999, 'aktif' => true]);
+    $k->divisi_id = $d->id;
+    $k->save();
+
+    $pemutus = profilGet(profilCrew())['pemutus'];
+    expect($pemutus['divisi'])->toMatchArray(['id' => $d->id, 'nama' => $d->nama])
+        ->and($pemutus['kepala'])->toBe([])->and($pemutus['hr_pengganti'])->toBeTrue();
 });
 
 it('creates a MENUNGGU request without touching the official contact', function () {
