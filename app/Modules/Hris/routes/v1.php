@@ -195,6 +195,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // One row per roster save (Kepala Divisi publish directly; HR follows).
     Route::get('kelola/roster/aktivitas', [Y::class, 'aktivitas']);
     Route::get('kelola/ubah-shift/{id}', [C::class, 'showUbahKelola'])->where('id', '[A-Za-z0-9]+');
+    // HR fallback decider (division without a head, or a head's own request).
+    // Same service rule as the head route; Kotak keputusan posts here.
+    Route::post('kelola/ubah-shift/{id}/putuskan', [C::class, 'putuskanUbah'])->where('id', '[A-Za-z0-9]+');
 
     // Attendance corrections for HR: full list plus the rows waiting for
     // the HR fallback decider. Approval writes the punch row.
