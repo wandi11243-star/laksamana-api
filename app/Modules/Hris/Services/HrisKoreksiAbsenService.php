@@ -33,6 +33,7 @@ final class HrisKoreksiAbsenService
         private readonly HrisAuditService $audit,
         private readonly HrisSettingsService $settings,
         private readonly HrisPeriodeKunci $periode,
+        private readonly HrisAttendanceService $attendance,
     ) {}
 
     /** Corrections only look back this many days (setting koreksiMaksHari). */
@@ -54,7 +55,7 @@ final class HrisKoreksiAbsenService
     // ---------------------------------------------------------------- submit
 
     /**
-     * @param  array{tanggal_kerja?:mixed,arah?:mixed,jam?:mixed,alasan?:mixed,idempotency_key?:mixed}  $in
+     * @param  array{tanggal_kerja?:mixed,arah?:mixed,blok?:mixed,jam?:mixed,alasan?:mixed,idempotency_key?:mixed}  $in
      */
     public function ajukan(array $me, array $in): array
     {
@@ -69,6 +70,10 @@ final class HrisKoreksiAbsenService
         if ($arah !== 'MASUK' && $arah !== 'PULANG') {
             throw new HrisError('validation_failed', 'Arah harus MASUK (clock-in) atau PULANG (clock-out).', 422);
         }
+        $blok = filter_var($in['blok'] ?? 1, FILTER_VALIDATE_INT);
+        if ($blok === false || $blok < 1) {
+            throw new HrisError('validation_failed', 'Blok harus bilangan bulat minimal 1.', 422);
+        }
         $jam = self::s($in['jam'] ?? '');
         if (PunchRules::jamKeMenit($jam) < 0) {
             throw new HrisError('validation_failed', 'Jam butuh format HH:MM, contoh 08:05.', 422);
@@ -82,10 +87,16 @@ final class HrisKoreksiAbsenService
             throw new HrisError('validation_failed', 'idempotency_key wajib (maks 64 karakter).', 422);
         }
         $this->assertTanggalBisaDiajukan($tgl);
+        $shift = $this->attendance->shiftFor($uid, $tgl);
+        $jumlahBlok = max(1, count(is_array($shift) ? ($shift['blok'] ?? []) : []));
+        if ($blok > $jumlahBlok) {
+            throw new HrisError('validation_failed', 'Blok melebihi jumlah blok shift pada tanggal kerja.', 422,
+                ['jumlah_blok' => $jumlahBlok]);
+        }
         // A decided punch for that date+direction already settles it: only
         // HR can touch recorded punches, through the queue decision.
         $ada = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)
-            ->where('arah', $arah)->where('status', '!=', 'DITOLAK')->first();
+            ->where('arah', $arah)->where('blok', $blok)->where('status', '!=', 'DITOLAK')->first();
         if ($ada) {
             throw new HrisError('sudah_ada_ketukan',
                 'Tanggal itu sudah ada ketukan '.$arah.'. Hubungi HR untuk perubahan setelah absen tercatat.', 422);
@@ -93,13 +104,13 @@ final class HrisKoreksiAbsenService
 
         $dibuat = true;
         $row = HrisKoreksiAbsen::query()->getConnection()->transaction(function () use (
-            $uid, $nama, $tgl, $arah, $jam, $alasan, $kunci, &$dibuat) {
+            $uid, $nama, $tgl, $arah, $blok, $jam, $alasan, $kunci, &$dibuat) {
             $sama = HrisKoreksiAbsen::query()->where('user_id', $uid)
                 ->where('idempotency_key', $kunci)->lockForUpdate()->first();
             if ($sama) {
                 if ($sama->status !== HrisKoreksiAbsen::MENUNGGU
                     || (string) $sama->tanggal_kerja->format('Y-m-d') !== $tgl
-                    || (string) $sama->arah !== $arah) {
+                    || (string) $sama->arah !== $arah || (int) $sama->blok !== $blok) {
                     throw new HrisError('idempotency_bentrok',
                         'Kunci ini sudah dipakai pengajuan lain. Pakai kunci baru.', 409);
                 }
@@ -108,7 +119,7 @@ final class HrisKoreksiAbsenService
                 return $sama;
             }
             $aktif = HrisKoreksiAbsen::query()->where('user_id', $uid)
-                ->where('tanggal_kerja', $tgl)->where('arah', $arah)
+                ->where('tanggal_kerja', $tgl)->where('arah', $arah)->where('blok', $blok)
                 ->where('status', HrisKoreksiAbsen::MENUNGGU)
                 ->lockForUpdate()->first();
             if ($aktif) {
@@ -119,7 +130,7 @@ final class HrisKoreksiAbsenService
 
             return HrisKoreksiAbsen::query()->create([
                 'user_id' => $uid, 'user_ulid' => $this->users->userUlid($uid),
-                'tanggal_kerja' => $tgl, 'arah' => $arah, 'jam' => $jam,
+                'tanggal_kerja' => $tgl, 'arah' => $arah, 'blok' => $blok, 'jam' => $jam,
                 'alasan' => $alasan, 'status' => HrisKoreksiAbsen::MENUNGGU,
                 'diajukan_oleh' => mb_substr($nama, 0, 120), 'diajukan_at' => PunchRules::ms(),
                 'idempotency_key' => $kunci,
@@ -362,8 +373,9 @@ final class HrisKoreksiAbsenService
         $arah = (string) $r->arah;
         // A decided punch for that date+direction settles it first: the
         // requester cannot approve over recorded attendance.
+        $blok = max(1, (int) $r->blok);
         $ada = HrisKetukan::query()->where('user_id', $r->user_id)->where('tanggal_kerja', $tgl)
-            ->where('arah', $arah)->where('status', '!=', 'DITOLAK')->lockForUpdate()->first();
+            ->where('arah', $arah)->where('blok', $blok)->where('status', '!=', 'DITOLAK')->lockForUpdate()->first();
         if ($ada) {
             throw new HrisError('sudah_ada_ketukan',
                 'Tanggal itu sudah ada ketukan '.$arah.'. Tolak pengajuan ini bila ketukan tercatat sudah benar.', 409);
@@ -375,7 +387,8 @@ final class HrisKoreksiAbsenService
             throw new HrisError('validation_failed', 'Jam koreksi tidak valid.', 422);
         }
         $sel = $this->jadwal->readCell($r->user_id, $tgl);
-        $def = $sel === null ? null : ($this->defs()[(string) ($sel['t'] ?? '')] ?? null);
+        $shift = $this->attendance->shiftFor($r->user_id, $tgl);
+        $def = is_array($shift) ? $shift : null;
         $mulai = self::s($sel['m'] ?? '');
         if ($mulai === '') {
             $mulai = $def === null ? '' : (string) ($def['mulai'] ?? '');
@@ -384,21 +397,50 @@ final class HrisKoreksiAbsenService
         if ($selesai === '') {
             $selesai = $def === null ? '' : (string) ($def['selesai'] ?? '');
         }
-        $blokTerakhir = [];
-        if (is_array($def['blok'] ?? null) && $def['blok'] !== []) {
-            $blokTerakhir = $def['blok'][count($def['blok']) - 1];
+        $blocks = $def['blok'] ?? [];
+        $jendela = $blocks[$blok - 1] ?? null;
+        $shiftMulai = $jendela['mulai'] ?? ($def['mulai'] ?? $mulai);
+        $shiftSelesai = $jendela['selesai'] ?? ($def['selesai'] ?? $selesai);
+        $menit = PunchRules::menitWib($waktu);
+        $dalamShift = $arah === 'MASUK' && $def !== null && empty($def['libur'])
+            ? PunchRules::masukDalamJendela($menit, $shiftMulai, $shiftSelesai,
+                (int) $this->settings->get('awalMenit', 180)) : false;
+        $telat = $arah === 'MASUK' && $def !== null && empty($def['libur'])
+            ? PunchRules::telatMenit($menit, $shiftMulai, (int) $this->settings->get('toleransiTelat', 5)) : null;
+        $pulangAwal = false;
+        $kurangMenit = 0;
+        $targetMenit = null;
+        if ($arah === 'PULANG') {
+            $masuk = HrisKetukan::query()->where('user_id', $r->user_id)->where('tanggal_kerja', $tgl)
+                ->where('arah', 'MASUK')->where('blok', $blok)->where('status', '!=', 'DITOLAK')->first();
+            if ($masuk !== null) {
+                $tujuan = PunchRules::tujuanPulang([
+                    'waktu' => (int) $masuk->waktu, 'tanggal_kerja' => $tgl,
+                    'shift_sumber' => (string) $masuk->shift_sumber,
+                    'shift_mulai' => (string) $masuk->shift_mulai,
+                    'shift_selesai' => (string) $masuk->shift_selesai,
+                ], $this->settings->get('durasiKerja', ['default' => 540, 'orang' => []]), $r->user_id);
+                $nilai = PunchRules::nilaiPulangPada($waktu, $tujuan['boleh_pulang_ms'],
+                    (int) $this->settings->get('pulangLewatMenit', 180));
+                $dalamShift = ! $nilai['terlambat'];
+                $pulangAwal = $nilai['pulang_awal'];
+                $kurangMenit = $nilai['kurang_menit'];
+                $targetMenit = $tujuan['target_menit'];
+            }
         }
         HrisKetukan::query()->create([
             'user_id' => $r->user_id, 'user_ulid' => $this->users->userUlid($r->user_id),
-            'tanggal_kerja' => $tgl, 'arah' => $arah, 'blok' => 1, 'waktu' => $waktu,
+            'tanggal_kerja' => $tgl, 'arah' => $arah, 'blok' => $blok, 'waktu' => $waktu,
             'lat' => 0, 'lng' => 0, 'akurasi_m' => 0,
-            'shift_kode' => $sel === null ? '' : mb_substr((string) ($sel['t'] ?? ''), 0, 32),
-            'shift_mulai' => $mulai, 'shift_selesai' => $selesai,
-            'lintas_hari' => $blokTerakhir !== []
-                ? (string) ($blokTerakhir['selesai'] ?? '') <= (string) ($blokTerakhir['mulai'] ?? '')
+            'shift_kode' => $def === null ? '' : mb_substr((string) ($def['kode'] ?? ''), 0, 32),
+            'shift_mulai' => $shiftMulai, 'shift_selesai' => $shiftSelesai,
+            'lintas_hari' => $jendela !== null
+                ? $shiftSelesai <= $shiftMulai
                 : (bool) ($def['lintas_hari'] ?? false),
-            'shift_sumber' => $sel === null ? 'NONE' : 'JADWAL',
-            'dalam_shift' => false,
+            'shift_sumber' => $def === null ? 'NONE' : (string) ($def['sumber'] ?? 'JADWAL'),
+            'dalam_shift' => $dalamShift,
+            'info' => ['telat_menit' => $telat, 'pulang_awal' => $pulangAwal,
+                'kurang_menit' => $kurangMenit, 'target_menit' => $targetMenit],
             // VALID like a queued punch HR approved: every recap (meal
             // allowance, Kehadiran, PH) counts VALID punches only.
             'status' => 'VALID',
@@ -505,7 +547,7 @@ final class HrisKoreksiAbsenService
     {
         return [
             'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $nama, 'divisi' => $divisi,
-            'tanggal_kerja' => $r->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $r->arah,
+            'tanggal_kerja' => $r->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $r->arah, 'blok' => (int) $r->blok,
             'jam' => (string) $r->jam,
             'status' => $r->status, 'diajukan_oleh' => $r->diajukan_oleh, 'diajukan_at' => (int) $r->diajukan_at,
             'diputus_oleh' => $r->diputus_oleh,
@@ -522,7 +564,7 @@ final class HrisKoreksiAbsenService
             'id' => $r->id, 'user_id' => $r->user_id,
             'nama' => (string) ($this->users->namesByIds([$r->user_id])[$r->user_id] ?? $r->user_id),
             'divisi' => $k?->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null,
-            'tanggal_kerja' => $r->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $r->arah,
+            'tanggal_kerja' => $r->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $r->arah, 'blok' => (int) $r->blok,
             'jam' => (string) $r->jam,
             'status' => $r->status, 'alasan' => $r->alasan,
             'diajukan_oleh' => $r->diajukan_oleh, 'diajukan_at' => (int) $r->diajukan_at,
