@@ -10,6 +10,8 @@ use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisPeriode;
 use App\Modules\Jadwal\Services\JadwalService;
+use App\Support\Divisi;
+use App\Support\JsonDoc;
 use Illuminate\Support\Carbon;
 
 /**
@@ -72,6 +74,46 @@ final class HrisRekapAbsensiService
         }
     }
 
+    /**
+     * The default-shift chain of HrisAttendanceService::defaultShift over
+     * prefetched data (no query per miss): kantor staff fall back to their
+     * Karyawan shift_bawaan then the roster shiftKru map, shift-Divisi crew
+     * have no default. A throwing divisiUser stays a false, like the
+     * original.
+     *
+     * @param  array<string,array<string,mixed>>  $defs  shift code → master definition
+     * @param  array<string,mixed>  $shiftKru  user_id → default shift code
+     * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array}|null|false
+     */
+    private function bawaanBulan(string $userId, mixed $karyawan, array $defs, array $shiftKru): array|null|false
+    {
+        try {
+            $divisi = $this->jadwal->divisiUser($userId);
+        } catch (\Throwable) {
+            return false;
+        }
+        if ($divisi !== Divisi::NONSHIFT) {
+            return null;
+        }
+        $kode = (string) ($karyawan->shift_bawaan ?? '');
+        if ($kode === '') {
+            $kode = (string) ($shiftKru[$userId] ?? '');
+        }
+        if ($kode === '') {
+            return null;
+        }
+        $d = (isset($defs[$kode]) && is_array($defs[$kode])) ? $defs[$kode] : [];
+        $m = (string) ($d['m'] ?? '');
+        $s = (string) ($d['s'] ?? '');
+        if ($m === '' || $s === '') {
+            return null;
+        }
+
+        return ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
+            'lintas_hari' => $s <= $m, 'sumber' => 'BAWAAN',
+            'libur' => ! empty($d['libur']) ? 1 : 0, 'blok' => PunchRules::blokDari($d)];
+    }
+
     public function rekap(string $bulan, ?array $bolehDivisi = null, ?string $filterDivisi = null): array
     {
         if (HrisMealService::bulanValid($bulan) === '') {
@@ -112,6 +154,35 @@ final class HrisRekapAbsensiService
         foreach ($this->shift->list() as $candidate) {
             $namaShiftPeta[(string) $candidate['kode']] = (string) $candidate['nama'];
         }
+        // The roster month in ONE shiftRange (was: one shiftRange per person
+        // per day via shiftFor) and the shift master once more for blocks
+        // and the shiftKru fallback (was: blokKode() re-read the setting per
+        // cell). Misses use the same default-shift chain as shiftFor. An
+        // unreadable roster stays a false per cell, like shiftFor's catch.
+        $selBulan = [];
+        $defsBulan = [];
+        $kruBulan = [];
+        try {
+            foreach (($this->jadwal->shiftRange('', $bulan.'-01', $akhir)['rows'] ?? []) as $r) {
+                $r = is_array($r) ? $r : (array) $r;
+                $kunci = (string) ($r['u'] ?? '').'|'.(string) ($r['d'] ?? '');
+                $selBulan[$kunci] ??= $r;
+            }
+        } catch (\Throwable) {
+            $selBulan = null;
+        }
+        try {
+            $setBulan = JsonDoc::toArray($this->jadwal->setting());
+            $defs = is_array($setBulan['shifts'] ?? null) ? $setBulan['shifts'] : [];
+            foreach ($defs as $kode => $d) {
+                $defsBulan[(string) $kode] = is_array($d) ? $d : [];
+            }
+            $kru = $setBulan['shiftKru'] ?? [];
+            $kruBulan = is_array($kru) ? $kru : [];
+        } catch (\Throwable) {
+            $defsBulan = [];
+            $kruBulan = [];
+        }
         foreach ($karyawan as $k) {
             $uid = (string) $k->user_id;
             $legacy = $jadwalMap[$uid] ?? [];
@@ -130,8 +201,30 @@ final class HrisRekapAbsensiService
             $hari = [];
             $total = array_fill_keys(['hadir', 'telat', 'tidak_lengkap', 'alfa', 'cuti', 'ph', 'izin', 'libur', 'belum_dijadwalkan', 'akan_datang', 'telat_menit'], 0);
             $nonshift = (string) ($k->divisi?->jenis ?? '') === 'kantor';
+            $uidKunci = trim($uid);
+            $defBawaan = null;
+            $defBawaanSiap = false;
             foreach ($tanggal as $day) {
-                $def = $this->attendance->shiftFor($uid, $day);
+                if ($selBulan === null) {
+                    $def = false;
+                } else {
+                    $sel = $selBulan[$uidKunci.'|'.$day] ?? null;
+                    if ($sel !== null) {
+                        $m = (string) ($sel['m'] ?? '');
+                        $s = (string) ($sel['s'] ?? '');
+                        $kodeSel = (string) ($sel['t'] ?? '');
+                        $def = ['kode' => $kodeSel, 'mulai' => $m, 'selesai' => $s,
+                            'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
+                            'sumber' => 'JADWAL', 'libur' => ! empty($sel['libur']) ? 1 : 0,
+                            'blok' => PunchRules::blokDari($defsBulan[$kodeSel] ?? null)];
+                    } else {
+                        if (! $defBawaanSiap) {
+                            $defBawaan = $this->bawaanBulan($uidKunci, $k, $defsBulan, $kruBulan);
+                            $defBawaanSiap = true;
+                        }
+                        $def = $defBawaan;
+                    }
+                }
                 $code = strtoupper((string) ($def['kode'] ?? ''));
                 $shift = $code;
                 $dayPunch = $punches->get($uid.'|'.$day, collect());
