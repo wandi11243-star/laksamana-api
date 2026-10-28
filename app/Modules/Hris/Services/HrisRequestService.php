@@ -44,53 +44,7 @@ final class HrisRequestService
         private readonly HrisPeriodeKunci $periode,
     ) {}
 
-    /** @var array<string,string> user_id → display name (best-effort, per request) */
-    private array $namaCache = [];
-
-    private function namaUser(string $userId): string
-    {
-        if (! isset($this->namaCache[$userId])) {
-            try {
-                $u = $this->users->userById($userId);
-                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
-            } catch (\Throwable) {
-                $this->namaCache[$userId] = $userId;
-            }
-        }
-
-        return $this->namaCache[$userId];
-    }
-
-    /**
-     * Pre-warm the per-request name cache in ONE query (twin of
-     * HrisAttendanceService::hangatkanNama for the request list).
-     *
-     * @param  array<int,string>  $userIds
-     */
-    private function hangatkanNama(array $userIds): void
-    {
-        $kurang = [];
-        foreach ($userIds as $u) {
-            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
-            if ($u !== '' && ! isset($this->namaCache[$u])) {
-                $kurang[] = $u;
-            }
-        }
-        if ($kurang === []) {
-            return;
-        }
-        try {
-            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
-                $id = (string) $id;
-                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
-            }
-        } catch (\Throwable) {
-            // Best-effort: unknown names fall back per row in namaUser().
-        }
-        foreach ($kurang as $u) {
-            $this->namaCache[$u] ??= $u;
-        }
-    }
+    use HrisRequestGuard;
 
     public static function assertJenis(string $jenis): string
     {
