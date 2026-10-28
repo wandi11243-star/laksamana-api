@@ -119,6 +119,31 @@ it('earns +1 PH for a VALID holiday punch', function () {
     expect($r['PH']['saldo'])->toBe(1);
 });
 
+it('does not confuse source ids that share a prefix', function () {
+    hrisSettings();
+    hrisSaldo()->earn('u-dwipa', 'CUTI', 12, 'JATAH', 'uji-jatah-collision', '2026-10-01', null, 'uji');
+
+    // One source consumes 2 days under the longer id.
+    hrisSaldo()->gunakan('u-dwipa', 'CUTI', 2, 'JADWAL_LAMA', 'X123', 'uji');
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(10);
+
+    // The shorter prefix must NOT see the longer id's usage rows: no refund.
+    expect(hrisSaldo()->kembalikan('JADWAL_LAMA', 'X12', 'uji'))->toBe([]);
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(10);
+
+    // ... and no false idempotent-hit: the deduction proceeds.
+    $pakai = hrisSaldo()->gunakan('u-dwipa', 'CUTI', 1, 'JADWAL_LAMA', 'X12', 'uji');
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(9);
+    foreach ($pakai as $row) {
+        expect($row->sumber_id)->toMatch('/^X12(#[0-9]+)?$/');
+    }
+
+    // True idempotency still holds: repeating the same source reuses its rows.
+    $ulang = hrisSaldo()->gunakan('u-dwipa', 'CUTI', 1, 'JADWAL_LAMA', 'X12', 'uji');
+    expect(array_map(fn ($r) => $r->id, $ulang))->toBe(array_map(fn ($r) => $r->id, $pakai));
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(9);
+});
+
 it('earns PH when a holiday punch is decided VALID late', function () {
     Http::fake();
     hrisSettings(['tanpaShiftBoleh' => false]);

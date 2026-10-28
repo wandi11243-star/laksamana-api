@@ -621,7 +621,9 @@ final class HrisRequestService
                 continue;
             }
             $sudah = HrisSaldoMutasi::query()->where('sumber_tipe', 'JADWAL_LAMA')
-                ->where('sumber_id', 'like', $jid.'%')->exists();
+                ->where(function ($q) use ($jid) {
+                    $q->where('sumber_id', $jid)->orWhere('sumber_id', 'like', $jid.'#%');
+                })->exists();
             if ($sudah) {
                 continue;
             }
