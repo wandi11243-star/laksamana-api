@@ -7,8 +7,8 @@ use App\Modules\Hris\Services\HrisKpiService;
 use App\Modules\Hris\Services\HrisScoreService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 require_once __DIR__.'/helpers.php';
@@ -173,6 +173,9 @@ it('mengalibrasi distribusi skor miring dengan query tetap', function () {
     expect($kal['model-lain'])->toMatchArray(['n' => 3, 'p50' => 0.2, 'p90' => 0.2, 'p95' => 0.2, 'p99' => 0.2]);
 
     volResetLog();
+    // First measured call must also recompute (line 171 warmed the WIB
+    // day-cache): forget so the pin compares uncached-vs-uncached.
+    Cache::forget('hris:kalibrasi:v1:'.PunchRules::tglWib(PunchRules::ms()));
     $svc->kalibrasi();
     $kecil = volHitungQuery();
 

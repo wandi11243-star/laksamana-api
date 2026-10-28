@@ -33,7 +33,7 @@ function matriksIzin(string $uid, string $dari = '2026-11-02'): HrisPengajuan
 {
     return app(HrisRequestService::class)->create(hrisMe($uid),
         ['jenis' => 'IZIN', 'dari' => $dari, 'alasan' => 'Uji matriks',
-            'lampiran' => base64_encode('SURATDOKTER'), 'lampiran_nama' => 'surat.txt']);
+            'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
 }
 
 /** u-arif menjadi kepala dua divisi (bar bawaan dump + kitchen). */
