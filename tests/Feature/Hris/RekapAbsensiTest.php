@@ -3,11 +3,13 @@
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Services\HrisDivisiService;
+use App\Modules\Hris\Services\HrisHarianService;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisRekapAbsensiService;
 use App\Modules\Hris\Services\HrisShiftService;
+use App\Modules\Jadwal\Services\JadwalService;
 
 require_once __DIR__.'/helpers.php';
 
@@ -96,4 +98,20 @@ it('allows a head to read a recap in their scope', function () {
 it('refuses recap access for crew without scope', function () {
     app(HrisImporKaryawanService::class)->impor('test');
     test()->getJson('/api/v1/hris/kelola/rekap?bulan=2026-09', ['Authorization' => 'Bearer '.hrisToken('u-yuzaalfarel')])->assertForbidden();
+});
+
+it('reports approved requests whose roster cells are missing', function () {
+    $uid = hrisBarCrew();
+    expect($uid)->not->toBeNull();
+    $req = HrisPengajuan::query()->create(['user_id' => $uid, 'jenis' => 'CUTI',
+        'tgl_mulai' => '2026-11-02', 'tgl_selesai' => '2026-11-03', 'hari' => 2,
+        'alasan' => 'Uji', 'status' => 'DISETUJUI']);
+    $this->mock(JadwalService::class, function ($m): void {
+        $m->shouldReceive('shiftRange')->andReturn(['rows' => []]);
+    });
+
+    $out = app(HrisHarianService::class)->rekonsiliasiJadwal('2026-11-03');
+
+    expect($out['diperiksa'])->toBe(1);
+    expect($out['hilang'])->toBe([$uid.'|2026-11-02|'.$req->id, $uid.'|2026-11-03|'.$req->id]);
 });
