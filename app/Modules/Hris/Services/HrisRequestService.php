@@ -139,7 +139,7 @@ final class HrisRequestService
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan pengajuan wajib diisi.', 422);
         }
-        $lampiran = self::storeLampiran($in['lampiran'] ?? null, self::s($in['lampiran_nama'] ?? ''));
+        $lampiran = self::storeLampiran($in['lampiran'] ?? null, self::s($in['lampiran_nama'] ?? ''), $uid);
         if ($jenis === 'IZIN' && $lampiran === null) {
             throw new HrisError('validation_failed', 'Pengajuan IZIN wajib melampirkan bukti.', 422);
         }
@@ -570,21 +570,41 @@ final class HrisRequestService
 
     // ---------------------------------------------------------------- files
 
+    /**
+     * Bukti IZIN yang boleh disimpan: PDF, JPEG, atau PNG — diverifikasi dari
+     * isi berkas (magic bytes via finfo), BUKAN dari header data-URL yang
+     * bisa dipalsukan pengirim. Batas 10 pengajuan menunggu berlampiran per
+     * pengguna: 10 berkas x 10 MB = maks ~100 MB blob menggantung per pengguna,
+     * cukup untuk kru normal (1-2 pengajuan menunggu) tapi menutup
+     * penimbunan penyimpanan massal; pembatalan menghapus blob (lihat
+     * cancel()) sehingga kuota bebas lagi.
+     */
+    public const LAMPIRAN_MIME = [
+        'application/pdf' => 'pdf',
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+    ];
+
+    public const MAKS_LAMPIRAN_MENUNGGU = 10;
+
     /** @return array{path:string,nama:string,mime:string}|null */
-    private static function storeLampiran(mixed $lampiran, string $nama): ?array
+    private static function storeLampiran(mixed $lampiran, string $nama, string $uid): ?array
     {
         $lampiran = is_string($lampiran) ? trim($lampiran) : '';
         if ($lampiran === '') {
             return null;
         }
-        $mime = 'application/octet-stream';
+        $menunggu = HrisPengajuan::query()->where('user_id', $uid)
+            ->whereIn('status', ['MENUNGGU', 'MENUNGGU_HRD'])
+            ->whereNotNull('lampiran_path')->count();
+        if ($menunggu >= self::MAKS_LAMPIRAN_MENUNGGU) {
+            throw new HrisError('validation_failed',
+                'Terlalu banyak lampiran menunggu (maks 10). Selesaikan atau batalkan pengajuan lama dulu.', 422);
+        }
         if (str_starts_with($lampiran, 'data:')) {
             $pos = strpos($lampiran, ',');
             if ($pos === false) {
                 throw new HrisError('validation_failed', 'Lampiran tidak valid.', 422);
-            }
-            if (preg_match('#^data:([a-z0-9/+.-]+);base64$#i', substr($lampiran, 0, $pos), $m)) {
-                $mime = strtolower($m[1]);
             }
             $lampiran = substr($lampiran, $pos + 1);
         }
@@ -592,11 +612,16 @@ final class HrisRequestService
         if ($bytes === false || $bytes === '' || strlen($bytes) > 10 * 1024 * 1024) {
             throw new HrisError('validation_failed', 'Lampiran tidak valid (base64, maks 10 MB).', 422);
         }
-        $key = 'lampiran_'.strtolower((string) Str::ulid()).'.bin';
+        $disadap = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: 'application/octet-stream';
+        $ekstensi = self::LAMPIRAN_MIME[$disadap] ?? null;
+        if ($ekstensi === null) {
+            throw new HrisError('validation_failed', 'Lampiran harus PDF, JPG, atau PNG.', 422);
+        }
+        $key = 'lampiran_'.strtolower((string) Str::ulid()).'.'.$ekstensi;
         Storage::disk('local')->put('hris-lampiran/'.$key, $bytes);
         $nama = trim($nama) !== '' ? mb_substr(trim($nama), 0, 180) : 'lampiran';
 
-        return ['path' => $key, 'nama' => $nama, 'mime' => mb_substr($mime, 0, 120)];
+        return ['path' => $key, 'nama' => $nama, 'mime' => mb_substr($disadap, 0, 120)];
     }
 
     public static function deleteLampiran(?string $key): void

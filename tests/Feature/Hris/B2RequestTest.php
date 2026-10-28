@@ -53,9 +53,68 @@ it('refuses requests without balance or without IZIN proof', function () {
 
     $r = test()->postJson('/api/v1/hris/requests',
         ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
-            'lampiran' => base64_encode('SURATDOKTER'), 'lampiran_nama' => 'surat.txt'], $h)
+            'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg'], $h)
         ->assertCreated()->json('data');
     expect($r)->toMatchArray(['jenis' => 'IZIN', 'status' => 'MENUNGGU', 'ada_lampiran' => true]);
+});
+
+it('rejects hostile proof bytes despite a lying data-URL header', function () {
+    hrisSettings();
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+
+    // HTML mengaku JPEG: isi yang disimpan yang menentukan, bukan header.
+    test()->postJson('/api/v1/hris/requests',
+        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
+            'lampiran' => 'data:image/jpeg;base64,'.base64_encode('<html><script>alert(1)</script>'),
+            'lampiran_nama' => 'bukti.jpg'], $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
+        ->assertJsonPath('error.message', 'Lampiran harus PDF, JPG, atau PNG.');
+
+    // Byte EXE mengaku PDF: tetap ditolak dari magic bytes-nya.
+    test()->postJson('/api/v1/hris/requests',
+        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
+            'lampiran' => 'data:application/pdf;base64,'.base64_encode('MZ'.str_repeat("\0", 64)),
+            'lampiran_nama' => 'bukti.pdf'], $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
+        ->assertJsonPath('error.message', 'Lampiran harus PDF, JPG, atau PNG.');
+});
+
+it('accepts jpeg, png, and pdf proof bytes', function () {
+    hrisSettings();
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+    $png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    foreach ([
+        ['lampiran' => hrisFoto(), 'lampiran_nama' => 'bukti.jpg'],
+        ['lampiran' => $png1x1, 'lampiran_nama' => 'bukti.png'],
+        ['lampiran' => base64_encode("%PDF-1.4\n%uji\n"), 'lampiran_nama' => 'bukti.pdf'],
+    ] as $i => $bukti) {
+        $r = test()->postJson('/api/v1/hris/requests',
+            ['jenis' => 'IZIN', 'dari' => '2026-11-0'.($i + 2), 'alasan' => 'Sakit'] + $bukti, $h)
+            ->assertCreated()->json('data');
+        expect($r)->toMatchArray(['status' => 'MENUNGGU', 'ada_lampiran' => true]);
+    }
+});
+
+it('rejects an 11th pending attachment with the server quota message', function () {
+    hrisSettings();
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+
+    for ($i = 0; $i < 10; $i++) {
+        test()->postJson('/api/v1/hris/requests',
+            ['jenis' => 'IZIN', 'dari' => '2026-11-'.sprintf('%02d', $i + 1), 'alasan' => "Sakit {$i}",
+                'lampiran' => hrisFoto(), 'lampiran_nama' => 'bukti.jpg'], $h)
+            ->assertCreated();
+    }
+    test()->postJson('/api/v1/hris/requests',
+        ['jenis' => 'IZIN', 'dari' => '2026-11-20', 'alasan' => 'Sakit lagi',
+            'lampiran' => hrisFoto(), 'lampiran_nama' => 'bukti.jpg'], $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
+        ->assertJsonPath('error.message',
+            'Terlalu banyak lampiran menunggu (maks 10). Selesaikan atau batalkan pengajuan lama dulu.');
 });
 
 it('walks CUTI from filing to Jadwal cells', function () {
