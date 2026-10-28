@@ -128,4 +128,58 @@ trait HrisRequestGuard
         }
         throw new HrisError('forbidden', $pesanAkhir, 403);
     }
+
+    /**
+     * Head queue core for the single-step flows (ubah shift, koreksi
+     * absen): MENUNGGU rows in the caller's head scope, never self,
+     * shaped with the host's ringkas(). Parameterized by model class +
+     * status consts: ubah shift additionally passes its APPLYING state so
+     * a frozen approval stays resumable by its frozen approver even when
+     * the division mapping changed; koreksi absen passes null (it has no
+     * durable applying state).
+     *
+     * The request (CUTI/PH/IZIN) flow keeps its own antreanKepala: its
+     * two-step head-then-HR authority (HrisLingkup, HR no-head cases stay
+     * in Kelola) is a different rule, not a parameter.
+     *
+     * @param  class-string  $model
+     * @param  array<int,string>  $statuses
+     * @return array<int,array<string,mixed>>
+     */
+    protected function antreanKepalaInti(string $uid, string $model, array $statuses, ?string $statusLanjutan): array
+    {
+        if ($uid === '') {
+            return [];
+        }
+        $milik = $this->divisi->petaKepala()[$uid] ?? [];
+        $rows = $model::query()->whereIn('status', $statuses)->orderBy('tanggal_kerja')->orderBy('created_at')->get();
+        $nama = $this->users->namesByIds($rows->pluck('user_id')->unique()->all());
+        $out = [];
+        foreach ($rows as $r) {
+            if ($statusLanjutan !== null && $r->status === $statusLanjutan) {
+                if ($r->diputus_oleh_id !== $uid) {
+                    continue;
+                }
+                $k = HrisKaryawan::query()->with('divisi')->where('user_id', $r->user_id)->first();
+                $out[] = $this->ringkas($r, (string) ($nama[$r->user_id] ?? $r->user_id),
+                    $k?->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null);
+
+                continue;
+            }
+            if ($milik === []) {
+                continue;
+            }
+            if ($r->user_id === $uid) {
+                continue;
+            }
+            $k = HrisKaryawan::query()->with('divisi')->where('user_id', $r->user_id)->first();
+            if (! $k || ! in_array((string) $k->divisi_id, $milik, true)) {
+                continue;
+            }
+            $out[] = $this->ringkas($r, (string) ($nama[$r->user_id] ?? $r->user_id),
+                $k->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null);
+        }
+
+        return $out;
+    }
 }

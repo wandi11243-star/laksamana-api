@@ -223,31 +223,8 @@ final class HrisKoreksiAbsenService
     /** Head queue: MENUNGGU rows this caller may decide (head scope, never self). */
     public function antreanKepala(array $me): array
     {
-        $uid = Teks::s($me['id'] ?? '');
-        if ($uid === '') {
-            return [];
-        }
-        $milik = $this->divisi->petaKepala()[$uid] ?? [];
-        if ($milik === []) {
-            return [];
-        }
-        $rows = HrisKoreksiAbsen::query()->where('status', HrisKoreksiAbsen::MENUNGGU)
-            ->orderBy('tanggal_kerja')->orderBy('created_at')->get();
-        $nama = $this->users->namesByIds($rows->pluck('user_id')->unique()->all());
-        $out = [];
-        foreach ($rows as $r) {
-            if ($r->user_id === $uid) {
-                continue;
-            }
-            $k = HrisKaryawan::query()->with('divisi')->where('user_id', $r->user_id)->first();
-            if (! $k || ! in_array((string) $k->divisi_id, $milik, true)) {
-                continue;
-            }
-            $out[] = $this->ringkas($r, (string) ($nama[$r->user_id] ?? $r->user_id),
-                $k->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null);
-        }
-
-        return $out;
+        return $this->antreanKepalaInti(Teks::s($me['id'] ?? ''), HrisKoreksiAbsen::class,
+            [HrisKoreksiAbsen::MENUNGGU], null);
     }
 
     /**
