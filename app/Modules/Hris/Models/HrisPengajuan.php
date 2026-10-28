@@ -46,6 +46,7 @@ final class HrisPengajuan extends CoreRecord
         'hrd_oleh',
         'hrd_at',
         'hrd_nota',
+        'idempotency_key',
     ];
 
     protected function casts(): array
