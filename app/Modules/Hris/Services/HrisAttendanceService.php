@@ -15,6 +15,7 @@ use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 use App\Support\JsonDoc;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -230,6 +231,51 @@ final class HrisAttendanceService
         return $this->defaultShift($userId);
     }
 
+    /**
+     * Month-range shift map for riwayat(): ONE `shiftRange` for the whole
+     * month plus ONE default-shift resolution, instead of one `shiftFor`
+     * per day (one roster query plus setting/karyawan lookups each). Every
+     * value is built exactly like `shiftFor()` returns it for that day; the
+     * block lookup is memoized per distinct shift code.
+     *
+     * @return array<string,array|null|false>|false tgl → shift, or false when the roster did not answer
+     */
+    private function petaShiftSebulan(string $userId, string $dari, string $sampai): array|false
+    {
+        try {
+            $rentang = $this->jadwal->shiftRange($userId, $dari, $sampai);
+        } catch (\Throwable) {
+            return false;
+        }
+        $sel = [];
+        foreach ($rentang['rows'] ?? [] as $r) {
+            if ((string) ($r['u'] ?? '') === $userId && isset($r['d'])) {
+                $sel[(string) $r['d']] = $r;
+            }
+        }
+        $bawaan = $this->defaultShift($userId);
+        $blok = [];
+        $peta = [];
+        for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
+            if (! isset($sel[$tgl])) {
+                $peta[$tgl] = $bawaan;
+
+                continue;
+            }
+            $r = $sel[$tgl];
+            $kode = (string) ($r['t'] ?? '');
+            $m = (string) ($r['m'] ?? '');
+            $s = (string) ($r['s'] ?? '');
+            $blok[$kode] ??= $this->blokKode($kode);
+            $peta[$tgl] = ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
+                'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
+                'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
+                'blok' => $blok[$kode]];
+        }
+
+        return $peta;
+    }
+
     /** @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int}|null|false */
     private function defaultShift(string $userId): array|null|false
     {
@@ -358,7 +404,8 @@ final class HrisAttendanceService
             $q->where('aktif', true);
         }
         $out = [];
-        foreach ($q->get() as $r) {
+        // Only the shaped columns cross the wire (was: full rows).
+        foreach ($q->get(['id', 'nama', 'lat', 'lng', 'radius_m', 'aktif']) as $r) {
             $out[] = ['id' => $r->id, 'nama' => $r->nama,
                 'lat' => (float) $r->lat, 'lng' => (float) $r->lng,
                 'radius' => (int) $r->radius_m, 'aktif' => (bool) $r->aktif];
@@ -653,17 +700,25 @@ final class HrisAttendanceService
     /** Enrolled faces WITHOUT descriptors — HR screen only (W5, W6). */
     public function listFaces(): array
     {
-        $sejak = PunchRules::ms() - 7 * 24 * 3600 * 1000;
+        $wajah = HrisWajah::query()->where('status', 'AKTIF')->orderBy('user_id')->get();
+        $this->hangatkanNama($wajah->pluck('user_id')->all());
+        // Fail counts first need the enrolled ids: the audit scan is narrowed
+        // to those ref_ids (same 7-day window) instead of loading every
+        // `wajah_dicek` row's data. Counts for other ref_ids never reach the
+        // output, so the payload is unchanged.
         $gagal = [];
-        foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)->get(['ref_id', 'data']) as $a) {
-            $data = is_array($a->data) ? $a->data : [];
-            if (array_key_exists('cocok', $data) && $data['cocok'] === false) {
-                $gagal[(string) $a->ref_id] = ($gagal[(string) $a->ref_id] ?? 0) + 1;
+        $terdaftar = $wajah->pluck('user_id')->map(fn ($u) => (string) $u)->all();
+        if ($terdaftar !== []) {
+            $sejak = PunchRules::ms() - 7 * 24 * 3600 * 1000;
+            foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)
+                ->whereIn('ref_id', $terdaftar)->get(['ref_id', 'data']) as $a) {
+                $data = is_array($a->data) ? $a->data : [];
+                if (array_key_exists('cocok', $data) && $data['cocok'] === false) {
+                    $gagal[(string) $a->ref_id] = ($gagal[(string) $a->ref_id] ?? 0) + 1;
+                }
             }
         }
         $out = [];
-        $wajah = HrisWajah::query()->where('status', 'AKTIF')->orderBy('user_id')->get();
-        $this->hangatkanNama($wajah->pluck('user_id')->all());
         foreach ($wajah as $r) {
             $set = is_array($r->descriptor) ? FaceMatcher::storedSet(array_values($r->descriptor)) : null;
             $out[] = ['user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
@@ -703,34 +758,45 @@ final class HrisAttendanceService
      * Score percentiles per model over the last 90 days of `wajah_dicek`
      * (W6) — HR only. Nearest-rank percentiles over numeric scores.
      *
+     * Cached per WIB day: percentiles move slowly and feed only the HR
+     * reference screen (no queue/status/score decision reads them), so one
+     * 90-day scan a day replaces one per page view. Exact percentiles in SQL
+     * would need JSON extraction + window functions in driver-locked raw SQL
+     * while still scanning the same rows — the cache bounds the cost without
+     * that fragility.
+     *
      * @return array<string,array{n:int,p50:float,p90:float,p95:float,p99:float}>
      */
     public function kalibrasi(): array
     {
-        $sejak = PunchRules::ms() - 90 * 24 * 3600 * 1000;
-        $perModel = [];
-        foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)->get(['data']) as $a) {
-            $data = is_array($a->data) ? $a->data : [];
-            if (! isset($data['skor']) || ! is_numeric($data['skor'])) {
-                continue;
-            }
-            $model = (string) ($data['model'] ?? '');
-            if ($model === '') {
-                continue;
-            }
-            $perModel[$model][] = (float) $data['skor'];
-        }
-        $out = [];
-        foreach ($perModel as $model => $skor) {
-            sort($skor);
-            $n = count($skor);
-            $persentil = fn (int $p): float => round($skor[max(0, (int) ceil($p / 100 * $n) - 1)], 4);
-            $out[$model] = ['n' => $n, 'p50' => $persentil(50), 'p90' => $persentil(90),
-                'p95' => $persentil(95), 'p99' => $persentil(99)];
-        }
-        ksort($out);
+        $hari = PunchRules::tglWib(PunchRules::ms());
 
-        return $out;
+        return Cache::remember('hris:kalibrasi:v1:'.$hari, 26 * 3600, function (): array {
+            $sejak = PunchRules::ms() - 90 * 24 * 3600 * 1000;
+            $perModel = [];
+            foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)->get(['data']) as $a) {
+                $data = is_array($a->data) ? $a->data : [];
+                if (! isset($data['skor']) || ! is_numeric($data['skor'])) {
+                    continue;
+                }
+                $model = (string) ($data['model'] ?? '');
+                if ($model === '') {
+                    continue;
+                }
+                $perModel[$model][] = (float) $data['skor'];
+            }
+            $out = [];
+            foreach ($perModel as $model => $skor) {
+                sort($skor);
+                $n = count($skor);
+                $persentil = fn (int $p): float => round($skor[max(0, (int) ceil($p / 100 * $n) - 1)], 4);
+                $out[$model] = ['n' => $n, 'p50' => $persentil(50), 'p90' => $persentil(90),
+                    'p95' => $persentil(95), 'p99' => $persentil(99)];
+            }
+            ksort($out);
+
+            return $out;
+        });
     }
 
     public function facePhotoPath(string $userId): ?string
@@ -1254,6 +1320,8 @@ final class HrisAttendanceService
 
         $hari = [];
         $rosterTakTerbaca = false;
+        // ONE roster range for the whole month (was one shiftFor per day).
+        $petaShift = $this->petaShiftSebulan($userId, $dari, $sampai);
         $ringkas = ['terlambat' => 0, 'pulang_awal' => 0, 'absen' => 0,
             'tidak_clock_in' => 0, 'hadir' => 0, 'menunggu' => 0, 'terjadwal' => 0];
 
@@ -1262,7 +1330,7 @@ final class HrisAttendanceService
             $masuk = $this->bentukRiwayat($daftar, 'MASUK', $denganCuriga);
             $pulang = $this->bentukRiwayat($daftar, 'PULANG', $denganCuriga);
             $libur = $kal[$tgl] ?? null;
-            $shift = $this->shiftFor($userId, $tgl);
+            $shift = $petaShift === false ? false : ($petaShift[$tgl] ?? null);
             if ($shift === false) {
                 $rosterTakTerbaca = true;
                 $shift = null;
@@ -1430,18 +1498,26 @@ final class HrisAttendanceService
         // Unclosed MASUK from a past work date (forgot clock-out): the next
         // PULANG tap auto-pairs to it while within 18h, silently. Surface it
         // so the crew screen can warn and offer a correction request.
+        // ONE query for the 7-day window (was: latest MASUK, then a PULANG
+        // exists check): the newest non-rejected MASUK whose date has no
+        // PULANG of any status — the same row the two queries found.
         $sisaKemarin = null;
         $batasSisa = date('Y-m-d', strtotime($tgl.' -7 days'));
-        $masukTerbuka = HrisKetukan::query()->where('user_id', $uid)->where('arah', 'MASUK')
-            ->where('status', '!=', 'DITOLAK')->where('tanggal_kerja', '<', $tgl)
-            ->where('tanggal_kerja', '>=', $batasSisa)
-            ->orderByDesc('waktu')->first();
-        if ($masukTerbuka) {
-            $tglTerbuka = (string) $masukTerbuka->tanggal_kerja;
-            $sudahTutup = HrisKetukan::query()->where('user_id', $uid)
-                ->where('tanggal_kerja', $tglTerbuka)
-                ->where('arah', 'PULANG')->exists();
-            if (! $sudahTutup) {
+        $masukTerbuka = null;
+        $sudahTutup = [];
+        foreach (HrisKetukan::query()->where('user_id', $uid)
+            ->where('tanggal_kerja', '<', $tgl)->where('tanggal_kerja', '>=', $batasSisa)
+            ->orderByDesc('waktu')->get(['arah', 'status', 'tanggal_kerja', 'waktu']) as $r) {
+            $d = self::tglDari($r->tanggal_kerja);
+            if ($r->arah === 'PULANG') {
+                $sudahTutup[$d] = true;
+            } elseif ($masukTerbuka === null && $r->arah === 'MASUK' && $r->status !== 'DITOLAK') {
+                $masukTerbuka = $r;
+            }
+        }
+        if ($masukTerbuka !== null) {
+            $tglTerbuka = self::tglDari($masukTerbuka->tanggal_kerja);
+            if (empty($sudahTutup[$tglTerbuka])) {
                 $sisaKemarin = [
                     'tanggal_kerja' => $tglTerbuka,
                     'arah' => 'PULANG',
@@ -1450,6 +1526,9 @@ final class HrisAttendanceService
                 ];
             }
         }
+
+        // ONE face row for both flags below (was: exists + first).
+        $wajahAktif = HrisWajah::query()->where('user_id', $uid)->where('status', 'AKTIF')->first();
 
         return [
             'siapa' => ['id' => $uid, 'nama' => self::s($me['name'] ?? '')],
@@ -1462,8 +1541,9 @@ final class HrisAttendanceService
             'pulang' => $pulang,
             'ketukanHariIni' => $semua,
             'sisaKemarin' => $sisaKemarin,
-            'wajahTerdaftar' => $this->faceEnrolled($uid),
-            'wajahJumlah' => $this->faceCount($uid),
+            'wajahTerdaftar' => $wajahAktif !== null,
+            'wajahJumlah' => $wajahAktif !== null && is_array($wajahAktif->descriptor)
+                ? count(FaceMatcher::storedSet(array_values($wajahAktif->descriptor)) ?? []) : 0,
             'lokasi' => $this->locations(true),
             'aturan' => [
                 'akurasiMaks' => (int) $set['akurasiMaks'],
