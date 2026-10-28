@@ -78,6 +78,7 @@ final class HrisBalanceService
 
     /**
      * Earn batches with remainder, oldest-expiry first (NULL expiry last).
+     * One GROUP BY remainder query for all batches (was one SUM per batch).
      *
      * @return array<int,array{id:string,sisa:int,kedaluwarsa:string|null,tanggal:string}>
      */
@@ -88,11 +89,17 @@ final class HrisBalanceService
             ->whereColumn('batch_id', 'id')
             ->orderByRaw('kedaluwarsa IS NULL, kedaluwarsa ASC')->orderBy('tanggal')->orderBy('id')
             ->get();
+        if ($earns->isEmpty()) {
+            return [];
+        }
+        $sisa = HrisSaldoMutasi::query()->whereIn('batch_id', $earns->pluck('id')->all())
+            ->groupBy('batch_id')->selectRaw('batch_id, SUM(delta) AS sisa')
+            ->pluck('sisa', 'batch_id');
         $out = [];
         foreach ($earns as $e) {
-            $sisa = $this->sisaBatch($e->id);
-            if ($sisa > 0) {
-                $out[] = ['id' => $e->id, 'sisa' => $sisa,
+            $s = (int) ($sisa[$e->id] ?? 0);
+            if ($s > 0) {
+                $out[] = ['id' => $e->id, 'sisa' => $s,
                     'kedaluwarsa' => $e->kedaluwarsa?->format('Y-m-d'),
                     'tanggal' => $e->tanggal->format('Y-m-d')];
             }
@@ -254,10 +261,16 @@ final class HrisBalanceService
                 return $ada->all();
             }
             $today = PunchRules::tglWib(PunchRules::ms());
+            // One query for every consumed batch's expiry (was one find per usage row).
+            $batchIds = array_values(array_unique(array_filter(
+                $pakai->pluck('batch_id')->all(), fn ($v) => is_string($v) || is_int($v))));
+            $batchRows = $batchIds === []
+                ? collect()
+                : HrisSaldoMutasi::query()->whereIn('id', $batchIds)->get()->keyBy('id');
             $out = [];
             $n = 0;
             foreach ($pakai as $u) {
-                $batch = $u->batch_id ? HrisSaldoMutasi::query()->find($u->batch_id) : null;
+                $batch = $u->batch_id ? ($batchRows[$u->batch_id] ?? null) : null;
                 $hangus = ($batch && $batch->kedaluwarsa) ? $batch->kedaluwarsa->format('Y-m-d') : null;
                 if ($u->jenis === 'PH' && ($hangus === null || $hangus < $today)) {
                     // The original batch is gone or past: return usable balance.
@@ -291,8 +304,15 @@ final class HrisBalanceService
         $jatuh = HrisSaldoMutasi::query()->where('jenis', 'PH')
             ->whereColumn('batch_id', 'id')
             ->whereNotNull('kedaluwarsa')->where('kedaluwarsa', '<', $today)->get();
+        if ($jatuh->isEmpty()) {
+            return ['hangus' => 0, 'baris' => 0];
+        }
+        // One GROUP BY remainder query for all expired batches (was one SUM per batch).
+        $sisaMap = HrisSaldoMutasi::query()->whereIn('batch_id', $jatuh->pluck('id')->all())
+            ->groupBy('batch_id')->selectRaw('batch_id, SUM(delta) AS sisa')
+            ->pluck('sisa', 'batch_id');
         foreach ($jatuh as $e) {
-            $sisa = $this->sisaBatch($e->id);
+            $sisa = (int) ($sisaMap[$e->id] ?? 0);
             if ($sisa <= 0) {
                 continue;
             }

@@ -24,6 +24,54 @@ final class HrisRekapAbsensiService
         private readonly HrisAttendanceService $attendance, private readonly HrisSettingsService $settings,
         private readonly HrisCalendarService $calendar) {}
 
+    /** @var array<string,string> user_id → display name (best-effort, per request) */
+    private array $namaCache = [];
+
+    private function namaUser(string $userId): string
+    {
+        if (! isset($this->namaCache[$userId])) {
+            try {
+                $u = $this->users->userById($userId);
+                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
+            } catch (\Throwable) {
+                $this->namaCache[$userId] = $userId;
+            }
+        }
+
+        return $this->namaCache[$userId];
+    }
+
+    /**
+     * Pre-warm the per-request name cache in ONE query (twin of
+     * HrisRequestService::hangatkanNama for the rekap rows).
+     *
+     * @param  array<int,string>  $userIds
+     */
+    private function hangatkanNama(array $userIds): void
+    {
+        $kurang = [];
+        foreach ($userIds as $u) {
+            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
+            if ($u !== '' && ! isset($this->namaCache[$u])) {
+                $kurang[] = $u;
+            }
+        }
+        if ($kurang === []) {
+            return;
+        }
+        try {
+            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
+                $id = (string) $id;
+                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
+            }
+        } catch (\Throwable) {
+            // Best-effort: unknown names fall back per row in namaUser().
+        }
+        foreach ($kurang as $u) {
+            $this->namaCache[$u] ??= $u;
+        }
+    }
+
     public function rekap(string $bulan, ?array $bolehDivisi = null, ?string $filterDivisi = null): array
     {
         if (HrisMealService::bulanValid($bulan) === '') {
@@ -36,6 +84,7 @@ final class HrisRekapAbsensiService
             $tanggal[] = $d->format('Y-m-d');
         }
         $karyawan = HrisKaryawan::query()->with(['divisi', 'jabatan'])->whereNull('tanggal_keluar')->get();
+        $this->hangatkanNama($karyawan->pluck('user_id')->all());
         $jadwalCrew = $this->jadwal->rosterWithDivisi();
         $jadwalMap = [];
         foreach ($jadwalCrew as $u) {
@@ -74,11 +123,7 @@ final class HrisRekapAbsensiService
             if ($filterDivisi !== null && $filterDivisi !== '' && $divisiId !== $filterDivisi) {
                 continue;
             }
-            try {
-                $u = $this->users->userById($uid);
-            } catch (\Throwable) {
-                $u = [];
-            }
+            $nama = $this->namaUser($uid);
             if (isset($legacy['active']) && (int) $legacy['active'] !== 1) {
                 continue;
             }
@@ -146,7 +191,7 @@ final class HrisRekapAbsensiService
                 $total['telat_menit'] += $late;
             }
             $total['hadir'] += $total['telat'] + $total['tidak_lengkap'];
-            $rows[] = ['user_id' => $uid, 'nama' => (string) ($u['name'] ?? $uid), 'divisi_id' => $divisiId, 'divisi' => $divisi, 'jabatan' => $k->jabatan?->nama, 'hari' => $hari, 'total' => $total];
+            $rows[] = ['user_id' => $uid, 'nama' => $nama, 'divisi_id' => $divisiId, 'divisi' => $divisi, 'jabatan' => $k->jabatan?->nama, 'hari' => $hari, 'total' => $total];
         }
         usort($rows, fn ($a, $b) => strcmp($a['nama'], $b['nama']));
 

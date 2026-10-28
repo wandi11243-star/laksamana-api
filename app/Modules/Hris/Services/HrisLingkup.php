@@ -183,10 +183,16 @@ final class HrisLingkup
         }
     }
 
+    /** @var array<string,array<int,string>> me id → division members + self (per request) */
+    private array $anggotaCache = [];
+
     /** @return array<int,string> division members + self (self always included) */
     private function divisionMemberIds(array $me): array
     {
         $id = self::id($me);
+        if (isset($this->anggotaCache[$id])) {
+            return $this->anggotaCache[$id];
+        }
         $divs = $this->headDivisi($me);
         $out = [$id];
         try {
@@ -204,6 +210,6 @@ final class HrisLingkup
             // Roster unreadable: the head still sees their own rows.
         }
 
-        return array_values($out);
+        return $this->anggotaCache[$id] = array_values($out);
     }
 }

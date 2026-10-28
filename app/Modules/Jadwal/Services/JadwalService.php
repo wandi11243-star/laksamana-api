@@ -48,6 +48,12 @@ class JadwalService
     /** Memoised core user maps: [legacy => ULID, ULID => legacy]. */
     private ?array $userMaps = null;
 
+    /** Request-scoped memo of Divisi::resolve per user (roster() underneath is already cached). */
+    private array $divisiCache = [];
+
+    /** Request-scoped memo of rosterWithDivisi() (re-scanned per division check otherwise). */
+    private ?array $rosterDivisiCache = null;
+
     public function __construct(
         private readonly Sesi $sesi,
         private readonly Divisi $divisi,
@@ -288,15 +294,21 @@ class JadwalService
     /** A crew member's Divisi, resolved by the shared Divisi service. */
     public function divisiUser(string $uid): string
     {
+        if (isset($this->divisiCache[$uid])) {
+            return $this->divisiCache[$uid];
+        }
         [$ov, $syn, $office] = $this->divisiInputs ??= $this->divisiInputs();
         $roster = $this->sesi->roster();
 
-        return Divisi::resolve($uid, $ov, isset($roster[$uid]) ? (array) $roster[$uid] : null, $syn, $office);
+        return $this->divisiCache[$uid] = Divisi::resolve($uid, $ov, isset($roster[$uid]) ? (array) $roster[$uid] : null, $syn, $office);
     }
 
     /** Office roster with each User's Divisi attached (read model for new apps). */
     public function rosterWithDivisi(): array
     {
+        if ($this->rosterDivisiCache !== null) {
+            return $this->rosterDivisiCache;
+        }
         $out = [];
         foreach ($this->sesi->roster() as $uid => $m) {
             $m = (array) $m;
@@ -305,7 +317,7 @@ class JadwalService
             $out[] = $m;
         }
 
-        return $out;
+        return $this->rosterDivisiCache = $out;
     }
 
     public function isHead(?array $u, string $div): bool
