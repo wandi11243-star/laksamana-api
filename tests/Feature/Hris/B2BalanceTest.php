@@ -1,10 +1,12 @@
 <?php
 
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisHarianService;
+use App\Modules\Hris\Services\PunchRules;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
@@ -204,4 +206,40 @@ it('earns PH when a holiday punch is decided VALID late', function () {
 
     expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(1);
     expect(HrisKetukan::query()->find($id)->status)->toBe('VALID');
+});
+
+it('refunds an expired PH batch into a fresh three-month batch', function () {
+    $svc = hrisSaldo();
+    $lama = date('Y-m-d', strtotime('-100 days'));
+    $hangus = date('Y-m-d', strtotime('-10 days'));
+    $asal = $svc->earn('u-dwipa', 'PH', 2, 'JATAH', 'uji-hangus-refund', $lama, $hangus, 'uji');
+    $svc->gunakan('u-dwipa', 'PH', 2, 'PENGAJUAN', 'uji-refund-hangus', 'uji');
+    expect($svc->saldo('u-dwipa', 'PH'))->toBe(0);
+
+    $refund = $svc->kembalikan('PENGAJUAN', 'uji-refund-hangus', 'uji');
+
+    $today = PunchRules::tglWib(PunchRules::ms());
+    expect($refund)->toHaveCount(1)
+        ->and((int) $refund[0]->delta)->toBe(2)
+        ->and($refund[0]->sumber_tipe)->toBe('PENGEMBALIAN')
+        ->and((string) $refund[0]->batch_id)->toBe((string) $refund[0]->id)
+        ->and((string) $refund[0]->batch_id)->not->toBe((string) $asal[0]->id)
+        ->and($refund[0]->kedaluwarsa->format('Y-m-d'))->toBe(HrisBalanceService::tambahBulan($today, 3));
+    expect($svc->saldo('u-dwipa', 'PH'))->toBe(2);
+});
+
+it('replays a refund idempotently instead of paying twice', function () {
+    $svc = hrisSaldo();
+    $svc->earn('u-dwipa', 'CUTI', 12, 'JATAH', 'uji-jatah-replay', '2026-10-01', null, 'uji');
+    $svc->gunakan('u-dwipa', 'CUTI', 2, 'PENGAJUAN', 'uji-replay', 'uji');
+
+    $pertama = $svc->kembalikan('PENGAJUAN', 'uji-replay', 'uji');
+    $kedua = $svc->kembalikan('PENGAJUAN', 'uji-replay', 'uji');
+
+    expect(array_map(fn ($r) => $r->id, $kedua))->toBe(array_map(fn ($r) => $r->id, $pertama))
+        ->and($svc->saldo('u-dwipa', 'CUTI'))->toBe(12);
+    $ganda = HrisSaldoMutasi::query()->where('sumber_tipe', 'PENGEMBALIAN')
+        ->where(fn ($q) => $q->where('sumber_id', 'uji-replay')->orWhere('sumber_id', 'like', 'uji-replay#%'))
+        ->count();
+    expect($ganda)->toBe(count($pertama));
 });
