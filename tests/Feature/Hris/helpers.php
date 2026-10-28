@@ -8,6 +8,7 @@ use App\Modules\Hris\Services\HrisCalendarService;
 use App\Modules\Hris\Services\HrisSettingsService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
+use App\Support\JsonDoc;
 use Carbon\CarbonImmutable;
 
 /*
@@ -94,6 +95,11 @@ function hrisWajahPunch(string $uid, string $arah = 'MASUK', array $extra = []):
     return ['arah' => $arah, 'descriptor' => hrisWajahSeed($uid), 'model' => 'sface-2021dec-int8'] + $extra;
 }
 
+function hrisPunch(array $me, array $in, ?int $nowMs = null): array
+{
+    return app(HrisAttendanceService::class)->recordPunch($me, $in, $nowMs);
+}
+
 /** A constant face descriptor (same person) or its negation (another person). */
 function hrisDescriptor(float $v = 0.5, int $n = 128): array
 {
@@ -138,6 +144,31 @@ function hrisClearShift(string $uid, string $date): void
         'test',
         ['id' => 'u-admin', 'name' => 'Admin', 'adminModules' => ['*']],
     );
+}
+
+/** Remove the person's default shift (shiftKru) so "no shift" is guaranteed. */
+function hrisClearDefaultShift(string $uid): void
+{
+    $jadwal = app(JadwalService::class);
+    $data = JsonDoc::toArray($jadwal->setting());
+    if (isset($data['shiftKru']) && is_array($data['shiftKru'])) {
+        unset($data['shiftKru'][$uid]);
+        $jadwal->saveSetting($data, 'test');
+    }
+}
+
+/** Give the person a default shift (shiftKru) for the fallback path. */
+function hrisSetDefaultShift(string $uid, string $kode, string $m, string $s): void
+{
+    $jadwal = app(JadwalService::class);
+    $data = JsonDoc::toArray($jadwal->setting());
+    $shifts = is_array($data['shifts'] ?? null) ? $data['shifts'] : [];
+    $shifts[$kode] = ['m' => $m, 's' => $s];
+    $data['shifts'] = $shifts;
+    $kru = is_array($data['shiftKru'] ?? null) ? $data['shiftKru'] : [];
+    $kru[$uid] = $kode;
+    $data['shiftKru'] = $kru;
+    $jadwal->saveSetting($data, 'test');
 }
 
 /** A crew member in u-arif's bar division (or null when the dump has none). */

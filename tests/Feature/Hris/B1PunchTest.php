@@ -3,8 +3,6 @@
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisCalendar;
-use App\Modules\Jadwal\Services\JadwalService;
-use App\Support\JsonDoc;
 use Illuminate\Support\Facades\Storage;
 
 require_once __DIR__.'/helpers.php';
@@ -18,36 +16,6 @@ beforeEach(fn () => Storage::fake('local'));
  * shift paths are deterministic; HTTP covers wiring and validation.
  * One HTTP identity per test; the rest goes through the service directly.
  */
-
-function hrisPunch(array $me, array $in, ?int $nowMs = null): array
-{
-    return app(HrisAttendanceService::class)->recordPunch($me, $in, $nowMs);
-}
-
-/** Remove the person's default shift (shiftKru) so "no shift" is guaranteed. */
-function hrisClearDefaultShift(string $uid): void
-{
-    $jadwal = app(JadwalService::class);
-    $data = JsonDoc::toArray($jadwal->setting());
-    if (isset($data['shiftKru']) && is_array($data['shiftKru'])) {
-        unset($data['shiftKru'][$uid]);
-        $jadwal->saveSetting($data, 'test');
-    }
-}
-
-/** Give the person a default shift (shiftKru) for the fallback path. */
-function hrisSetDefaultShift(string $uid, string $kode, string $m, string $s): void
-{
-    $jadwal = app(JadwalService::class);
-    $data = JsonDoc::toArray($jadwal->setting());
-    $shifts = is_array($data['shifts'] ?? null) ? $data['shifts'] : [];
-    $shifts[$kode] = ['m' => $m, 's' => $s];
-    $data['shifts'] = $shifts;
-    $kru = is_array($data['shiftKru'] ?? null) ? $data['shiftKru'] : [];
-    $kru[$uid] = $kode;
-    $data['shiftKru'] = $kru;
-    $jadwal->saveSetting($data, 'test');
-}
 
 it('serves the punch-screen bootstrap', function () {
     hrisSettings(['tanpaShiftBoleh' => true]);
