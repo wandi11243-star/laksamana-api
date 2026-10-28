@@ -34,15 +34,24 @@ final class HrisRequestController extends HrisBaseController
             'user' => ['nullable', 'string', 'max:64'],
             'status' => ['nullable', 'string', 'max:16'],
             'jenis' => ['nullable', 'string', 'max:8'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
         $me = $this->me($r);
 
-        return $this->run(function () use ($me, $d) {
+        try {
             $req = self::s($d['user'] ?? '');
             $scope = $this->lingkup->scopeUsers($me, $req === '' ? null : $req);
+            if (! isset($d['page']) && ! isset($d['per_page'])) {
+                return ApiResponse::ok($this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null));
+            }
+            $hasil = $this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null,
+                (int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 500));
 
-            return $this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null);
-        });
+            return ApiResponse::ok($hasil['data'], $hasil['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function store(Request $r): JsonResponse
