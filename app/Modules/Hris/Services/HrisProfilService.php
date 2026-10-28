@@ -54,6 +54,8 @@ final class HrisProfilService
         private readonly HrisDivisiService $divisi,
     ) {}
 
+    use HrisRequestGuard;
+
     private static function hariIni(): string
     {
         return PunchRules::tglWib(PunchRules::ms());
@@ -485,24 +487,15 @@ final class HrisProfilService
 
     /**
      * The employee must exist on both sides and still be employed. Returns
-     * the [User row, Karyawan] pair for the caller to shape.
+     * the [User row, Karyawan] pair for the caller to shape. Per-flow
+     * wrapper: this flow says "Profil hanya untuk karyawan aktif." — the
+     * gate itself lives in HrisRequestGuard::karyawanAktifInti.
      *
      * @return array{0:array<string,mixed>,1:HrisKaryawan}
      */
     private function karyawanAktif(string $uid, bool $utamakanPesan = false): array
     {
-        $u = $this->users->userById($uid);
-        if (! $u || (int) ($u['active'] ?? 0) !== 1) {
-            throw new HrisError('karyawan_nonaktif',
-                $utamakanPesan ? 'User sudah nonaktif; penerapan dibatalkan.' : 'Profil hanya untuk karyawan aktif.', 422);
-        }
-        $k = HrisKaryawan::query()->with(['divisi', 'jabatan'])->where('user_id', $uid)->first();
-        if (! $k || ($k->tanggal_keluar !== null && $k->tanggal_keluar->format('Y-m-d') < self::hariIni())) {
-            throw new HrisError('karyawan_nonaktif',
-                $utamakanPesan ? 'Karyawan sudah keluar; penerapan dibatalkan.' : 'Profil hanya untuk karyawan aktif.', 422);
-        }
-
-        return [$u, $k];
+        return $this->karyawanAktifInti($uid, 'Profil hanya untuk karyawan aktif.', $utamakanPesan);
     }
 
     /**

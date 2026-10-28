@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisKaryawan;
+
 /**
  * HrisRequestGuard — the ONE copy of the crew request-flow mechanics.
  *
@@ -71,5 +73,31 @@ trait HrisRequestGuard
         foreach ($kurang as $u) {
             $this->namaCache[$u] ??= $u;
         }
+    }
+
+    /**
+     * The employee must exist on both sides and still be employed. Returns
+     * the [User row, Karyawan] pair for the caller to shape.
+     *
+     * The default message differs per flow, so each flow keeps a thin
+     * karyawanAktif() wrapper passing its exact wording; the priority
+     * (utamakanPesan) messages are identical everywhere and live here.
+     *
+     * @return array{0:array<string,mixed>,1:HrisKaryawan}
+     */
+    protected function karyawanAktifInti(string $uid, string $pesanUmum, bool $utamakanPesan = false): array
+    {
+        $u = $this->users->userById($uid);
+        if (! $u || (int) ($u['active'] ?? 0) !== 1) {
+            throw new HrisError('karyawan_nonaktif',
+                $utamakanPesan ? 'User sudah nonaktif; penerapan dibatalkan.' : $pesanUmum, 422);
+        }
+        $k = HrisKaryawan::query()->with(['divisi', 'jabatan'])->where('user_id', $uid)->first();
+        if (! $k || ($k->tanggal_keluar !== null && $k->tanggal_keluar->format('Y-m-d') < PunchRules::tglWib(PunchRules::ms()))) {
+            throw new HrisError('karyawan_nonaktif',
+                $utamakanPesan ? 'Karyawan sudah keluar; penerapan dibatalkan.' : $pesanUmum, 422);
+        }
+
+        return [$u, $k];
     }
 }

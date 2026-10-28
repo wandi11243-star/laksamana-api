@@ -37,6 +37,8 @@ final class HrisKoreksiAbsenService
         private readonly HrisAttendanceService $attendance,
     ) {}
 
+    use HrisRequestGuard;
+
     /** Corrections only look back this many days (setting koreksiMaksHari). */
     private function maksMundurHari(): int
     {
@@ -492,20 +494,15 @@ final class HrisKoreksiAbsenService
 
     // ---------------------------------------------------------------- helpers
 
+    /**
+     * Per-flow wrapper: this flow says "Fitur ini hanya untuk karyawan
+     * aktif." — the gate itself lives in HrisRequestGuard::karyawanAktifInti.
+     *
+     * @return array{0:array<string,mixed>,1:HrisKaryawan}
+     */
     private function karyawanAktif(string $uid, bool $utamakanPesan = false): array
     {
-        $u = $this->users->userById($uid);
-        if (! $u || (int) ($u['active'] ?? 0) !== 1) {
-            throw new HrisError('karyawan_nonaktif',
-                $utamakanPesan ? 'User sudah nonaktif; penerapan dibatalkan.' : 'Fitur ini hanya untuk karyawan aktif.', 422);
-        }
-        $k = HrisKaryawan::query()->with(['divisi', 'jabatan'])->where('user_id', $uid)->first();
-        if (! $k || ($k->tanggal_keluar !== null && $k->tanggal_keluar->format('Y-m-d') < self::hariIni())) {
-            throw new HrisError('karyawan_nonaktif',
-                $utamakanPesan ? 'Karyawan sudah keluar; penerapan dibatalkan.' : 'Fitur ini hanya untuk karyawan aktif.', 422);
-        }
-
-        return [$u, $k];
+        return $this->karyawanAktifInti($uid, 'Fitur ini hanya untuk karyawan aktif.', $utamakanPesan);
     }
 
     /** @return array<string,array<string,mixed>> shift code => def shape */
