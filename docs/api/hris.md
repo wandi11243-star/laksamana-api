@@ -355,8 +355,8 @@ drives it (docs/deploy.md).
 | POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?}` — IZIN needs proof; CUTI/PH need balance. `201` |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
-| DELETE | `/hris/requests/{id}` | scoped | Cancel: requester while waiting; HR also after approval (refund + cell cleanup) |
-| POST | `/hris/requests/{id}/decision` | head/HRD | `{status: DISETUJUI\|DITOLAK, nota?}` — head step (`MENUNGGU` → `MENUNGGU_HRD`), then HRD step |
+| DELETE | `/hris/requests/{id}` | scoped | Cancel with `?berubah=` (the seen version; absent = old behavior): requester while waiting; HR also after approval (refund + cell cleanup). Stale → `409 version_conflict` |
+| POST | `/hris/requests/{id}/decision` | head/HRD | `{status: DISETUJUI\|DITOLAK, nota?, berubah?}` — head step (`MENUNGGU` → `MENUNGGU_HRD`), then HRD step. `berubah` is the seen version (absent = old behavior); stale → `409 version_conflict`, decided → `409 already_decided`. DITOLAK needs `nota` (`422 validation_failed`) |
 
 ### Request item
 
