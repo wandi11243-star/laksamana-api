@@ -351,7 +351,8 @@ final class HrisBalanceService
     public function ringkas(string $userId, int $jatahCuti): array
     {
         $today = PunchRules::tglWib(PunchRules::ms());
-        $ambang = self::tambahBulan($today, 1); // placeholder; B4 reminds at 14 days
+        // Same 14-day window as the perhatian box (HrisPerhatianService::phSegeraHangus).
+        $ambang = date('Y-m-d', strtotime($today.' +14 days'));
         $dekat = [];
         foreach ($this->batchFIFO($userId, 'PH') as $b) {
             if ($b['kedaluwarsa'] !== null && $b['kedaluwarsa'] <= $ambang) {

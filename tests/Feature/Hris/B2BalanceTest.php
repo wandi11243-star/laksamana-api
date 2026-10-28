@@ -114,9 +114,26 @@ it('earns +1 PH for a VALID holiday punch', function () {
     // Idempotent: the same run earns nothing twice.
     expect(app(HrisHarianService::class)->beriPhHarian($tgl))->toMatchArray(['diberi' => 0]);
 
-    // The summary flags the batch as expiring within a month.
+    // A fresh 3-month batch sits outside the 14-day hangus_dekat window.
     $r = test()->getJson('/api/v1/hris/balances/me', ['Authorization' => 'Bearer '.$t])->assertOk()->json('data');
-    expect($r['PH']['saldo'])->toBe(1);
+    expect($r['PH']['saldo'])->toBe(1)
+        ->and($r['PH']['hangus_dekat'])->toBe([]);
+});
+
+it('flags only PH expiring within 14 days as hangus_dekat', function () {
+    hrisSettings();
+    $today = hrisToday();
+    $dekat = date('Y-m-d', strtotime($today.' +10 days'));
+    $batas = date('Y-m-d', strtotime($today.' +14 days'));
+    $jauh = date('Y-m-d', strtotime($today.' +20 days'));
+    hrisSaldo()->earn('u-dwipa', 'PH', 1, 'JATAH', 'uji-dekat', '2026-10-01', $dekat, 'uji');
+    hrisSaldo()->earn('u-dwipa', 'PH', 1, 'JATAH', 'uji-batas', '2026-10-01', $batas, 'uji');
+    hrisSaldo()->earn('u-dwipa', 'PH', 1, 'JATAH', 'uji-jauh', '2026-10-01', $jauh, 'uji');
+
+    $r = hrisSaldo()->ringkas('u-dwipa', 12);
+    $kedaluwarsa = array_column($r['PH']['hangus_dekat'], 'kedaluwarsa');
+    sort($kedaluwarsa);
+    expect($kedaluwarsa)->toBe([$dekat, $batas]);
 });
 
 it('does not confuse source ids that share a prefix', function () {
