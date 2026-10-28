@@ -1,10 +1,12 @@
 # Every push and every PR: PHP lint, Pint style check, the DB-free Unit
 # suite, and route:list (catches broken route files). No MySQL service on
-# purpose: the Unit suite and route:list make zero DB connections (verified
-# locally against a closed port). The Feature suite needs the restored
-# databases (CLAUDE.md section 0) and stays local until the anonymised data
-# set from issue #9 can be restored in CI — that exclusion is deliberate,
-# not an oversight.
+# purpose in `ci`: the Unit suite and route:list make zero DB connections
+# (verified locally against a closed port). The Feature suite needs the
+# restored databases (CLAUDE.md section 0) and stays local until the
+# anonymised data set from issue #9 can be restored in CI — that exclusion is
+# deliberate, not an oversight. The `migrate` job below is the one exception:
+# it runs the core migration track + rollback smoke on ephemeral MariaDB
+# 10.11 (schema only, no data).
 name: ci
 
 on:
@@ -49,3 +51,65 @@ jobs:
 
       - name: OpenAPI drift check
         run: php tools/openapi-check.php
+
+  migrate:
+    name: Schema migration smoke (MariaDB 10.11)
+    runs-on: ubuntu-latest
+
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USERNAME: root
+      DB_PASSWORD: root
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: bcmath, curl, fileinfo, mbstring, openssl, pdo, pdo_mysql, tokenizer, xml, zip
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      # Migrations are core-pinned by design (config/database.php: "migrations
+      # run ONLY here"; every migration body uses Schema/DB::connection('core')),
+      # so there is exactly one track to smoke: migrate it up on a prod-like
+      # server version, roll back, migrate again. Looping --database over the
+      # legacy_* connections would re-run the same core DDL and fail on tables
+      # that already exist, so the loop is deliberately core-only.
+      - name: Create empty core database
+        run: |
+          DB_NAME="$(php artisan tinker --execute="echo config('database.connections.core.database');" | tail -n 1 | tr -d '[:space:]')"
+          test -n "$DB_NAME"
+          mysql -h127.0.0.1 -uroot -proot -e "CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+
+      - name: Migrate (core, fresh schema)
+        run: php artisan migrate --database=core --force
+
+      - name: Rollback smoke (one step)
+        run: php artisan migrate:rollback --step=1 --database=core --force
+
+      - name: Re-migrate (up after down)
+        run: php artisan migrate --database=core --force
