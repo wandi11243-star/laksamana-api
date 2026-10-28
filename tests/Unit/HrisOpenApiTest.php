@@ -84,8 +84,8 @@ it('matches shape() keys to the HrisRequest component properties in order', func
             'status' => 'MENUNGGU',
             'head_oleh' => '', 'head_at' => 0, 'head_nota' => '',
             'hrd_oleh' => '', 'hrd_at' => 0, 'hrd_nota' => '',
-            'version' => 1,
         ]);
+        $row->version = 1;
         $row->created_at = Carbon::parse('2026-10-20 10:00:00+07:00');
 
         $shape = hrisShapeService()->shape($row);
