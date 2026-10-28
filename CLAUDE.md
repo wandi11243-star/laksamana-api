@@ -26,6 +26,13 @@ tools/restore-dumps.sh prod stock # just one module
 
 Local MySQL: Laragon 8.4 (`C:/laragon/bin/mysql/mysql-8.4.3-winx64/bin/mysqld --datadir=C:/laragon/data/mysql-8.4`),
 root without password. PHP: `C:\Users\dwip\.config\herd-lite\bin\php.exe` (8.4) — prepend it to PATH.
+Linux (this machine only — container names are local, not general): no system `php`/`mysql`
+on PATH (`which php mysql` → both "not found", exit 2), so there is no PATH to prepend.
+Use the machine-local Docker PHP instead; prefix every `php ...` command in §4 with:
+`docker exec -e DB_HOST=127.0.0.1 -e DB_PORT=3307 -e DB_PASSWORD=root -e DB_LEGACY_PASSWORD=root lm-php`
+(verified: `... lm-php php --version` → PHP 8.4.26; `... lm-php php artisan --version` →
+Laravel Framework 12.69.2) against host-network MariaDB `lm-local-maria` on 127.0.0.1:3307.
+On another Linux machine, use system `php`/`mysql` from PATH when present.
 
 Writing CODE that deletes is fine; executing deletes happens only on local copies.
 Laravel migrations run ONLY on the `core` connection. Never create a migration for a legacy table.
@@ -124,7 +131,9 @@ env and `Modules::dataDir('<key>')`. Keep key formats (`rc_<hex>.<ext>`, `ev_…
 ## 4. Commands
 
 ```bash
+# Windows (Git Bash) only — prepend Herd PHP:
 export PATH="/c/Users/dwip/.config/herd-lite/bin:$PATH"
+# Linux: no prepend — system php from PATH when present, else the §0 docker prefix.
 php artisan test                         # Pest
 php artisan test --filter=Stock
 node tools/parity/parity.mjs account     # old vs new, local DB clones (never live)

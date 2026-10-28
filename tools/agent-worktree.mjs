@@ -286,6 +286,13 @@ Bootstrap, once per shell (Windows PowerShell):
   $env:PARITY_TAG       = '<your-tag>'
   $env:PARITY_PORT_BASE = '<your-port-base>'
 
+Bootstrap, once per shell (Linux bash):
+  cd ${dir}
+  export DB_DATABASE='lakk5493_laksamana_core_test_<your-suffix>'
+  export PARITY_TAG='<your-tag>'
+  export PARITY_PORT_BASE='<your-port-base>'
+  # PHP: system php from PATH when present, else the docker pattern in CLAUDE.md §0.
+
 Ship: commit -> git fetch origin && git rebase origin/main -> push ->
 gh pr create -B main ... -> gh pr checks <pr> -> gh pr merge <pr> --merge --delete-branch
 
