@@ -1,8 +1,10 @@
 <?php
 
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisBalanceService;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisHarianService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -183,4 +185,61 @@ it('earns PH when a holiday punch is decided VALID late', function () {
 
     expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(1);
     expect(HrisKetukan::query()->find($id)->status)->toBe('VALID');
+});
+
+it('lets only one spender win when two approvals chase the same days', function () {
+    hrisSettings();
+    hrisSaldo()->earn('u-dwipa', 'CUTI', 2, 'JATAH', 'uji-rebut-jatah', '2026-10-01', null, 'uji');
+
+    // The ledger serializes spenders with a row lock (lockLedger inside
+    // gunakan()), so a concurrent loser wakes up, sees the smaller saldo,
+    // and is refused with saldo_kurang. True cross-connection interleaving
+    // is not expressible in this harness — every test runs inside a
+    // transaction on every connection (Tests\TestCase), so an outside
+    // handle never sees the uncommitted fixture rows — so this pins the
+    // guaranteed outcome class (single winner + saldo_kurang) instead.
+    hrisSaldo()->gunakan('u-dwipa', 'CUTI', 2, 'JADWAL_LAMA', 'uji-rebut-menang', 'uji');
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(0);
+
+    try {
+        hrisSaldo()->gunakan('u-dwipa', 'CUTI', 1, 'JADWAL_LAMA', 'uji-rebut-kalah', 'uji');
+        expect(false)->toBeTrue('the second spender must be refused');
+    } catch (HrisError $e) {
+        expect($e->errorCode)->toBe('saldo_kurang')->and($e->status)->toBe(422);
+    }
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(0);
+    expect(HrisSaldoMutasi::query()->where('sumber_tipe', 'JADWAL_LAMA')
+        ->where('sumber_id', 'uji-rebut-kalah')->count())->toBe(0);
+});
+
+it('refunds a spend exactly once when the cancel is retried', function () {
+    hrisSettings();
+    hrisSaldo()->earn('u-dwipa', 'CUTI', 2, 'JATAH', 'uji-batal-jatah', '2026-10-01', null, 'uji');
+    hrisSaldo()->gunakan('u-dwipa', 'CUTI', 2, 'JADWAL_LAMA', 'uji-batal-pakai', 'uji');
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(0);
+
+    $pertama = hrisSaldo()->kembalikan('JADWAL_LAMA', 'uji-batal-pakai', 'uji');
+    expect($pertama)->not->toBe([]);
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(2);
+
+    // Same key again: the existing refund rows come back, no new ones.
+    $kedua = hrisSaldo()->kembalikan('JADWAL_LAMA', 'uji-batal-pakai', 'uji');
+    expect(array_map(fn ($r) => $r->id, $kedua))->toBe(array_map(fn ($r) => $r->id, $pertama));
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(2);
+    expect(HrisSaldoMutasi::query()->where('sumber_tipe', 'PENGEMBALIAN')
+        ->where(function ($q) {
+            $q->where('sumber_id', 'uji-batal-pakai')->orWhere('sumber_id', 'like', 'uji-batal-pakai#%');
+        })->count())->toBe(count($pertama));
+});
+
+it('earns only once when the same grant is recorded twice', function () {
+    hrisSettings();
+
+    $pertama = hrisSaldo()->earn('u-dwipa', 'CUTI', 3, 'JATAH', 'uji-rangkap', '2026-10-01', null, 'uji');
+    $kedua = hrisSaldo()->earn('u-dwipa', 'CUTI', 3, 'JATAH', 'uji-rangkap', '2026-10-01', null, 'uji');
+
+    expect(array_map(fn ($r) => $r->id, $kedua))->toBe(array_map(fn ($r) => $r->id, $pertama));
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(3);
+    expect(HrisSaldoMutasi::query()->where('sumber_tipe', 'JATAH')
+        ->where('sumber_id', 'uji-rangkap')->count())->toBe(1);
 });
