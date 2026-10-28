@@ -249,6 +249,13 @@ and each entry of `varian` gains `id` and `urutan`
 | 422 | `invalid_file` | Photo upload not an image, or > 8 MB |
 | 428 | `version_required` | PATCH/DELETE without `If-Match`/`version` |
 
+## Machine contract (openapi.json, plan 024)
+
+Every row above is also in `docs/api/openapi.json` under the `menu` tag (the
+`packages/api` generator in the sibling repo reads that file). When you add
+a route here, add the path there too — `tools/openapi-check.php` fails the
+build on any undocumented `/api/v1/menu` route.
+
 ## For the homepage
 
 `HomeView.vue` (today the hard-coded `menuDishes`, in
