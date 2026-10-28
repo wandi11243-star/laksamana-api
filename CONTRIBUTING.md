@@ -32,3 +32,20 @@ Rules:
   regenerate — and keep that module's tests green on the new set.
 - Free-text notes (`catatan`, `alasan`, brief text) are left as staff wrote
   them; treat the set as test data, not as publishable content.
+
+## Validation ownership: shape in controllers, semantics in services
+
+- Controllers validate transport shape only: presence (`required` /
+  `nullable` / `sometimes`), type (`string` / `integer`), format
+  (`date_format`), and length (`max`, sized to the column). No value rules
+  (`min`, `in`, allowed-value lists) in controllers.
+- Services own ALL semantic rules (allowed values, calendar-valid dates,
+  required-when conditions, version/staleness checks) and are the sole
+  emitters of domain errors (`HrisError`, Indonesian messages). Service
+  truncation (`mb_substr`) is defensive, not validation: overlong input is
+  rejected at the controller boundary, never silently shortened as a
+  business decision.
+- Rationale: the same field must not be validated twice with different
+  messages (framework-English 422 at the controller vs Indonesian
+  `HrisError` in the service, depending on which trips first), and every
+  rule change should need exactly one edit.

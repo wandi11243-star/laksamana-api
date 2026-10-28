@@ -98,8 +98,8 @@ final class HrisRequestController extends HrisBaseController
     public function destroy(Request $r, string $id): JsonResponse
     {
         $d = $r->validate([
-            'berubah' => ['nullable', 'integer', 'min:1'],
-            'version' => ['nullable', 'integer', 'min:1'],
+            'berubah' => ['nullable', 'integer'],
+            'version' => ['nullable', 'integer'],
         ]);
         $me = $this->me($r);
         $berubah = isset($d['berubah']) ? (int) $d['berubah']
@@ -119,8 +119,8 @@ final class HrisRequestController extends HrisBaseController
         $d = $r->validate([
             'status' => ['required', 'string', 'max:16'],
             'nota' => ['nullable', 'string', 'max:255'],
-            'berubah' => ['nullable', 'integer', 'min:1'],
-            'version' => ['nullable', 'integer', 'min:1'],
+            'berubah' => ['nullable', 'integer'],
+            'version' => ['nullable', 'integer'],
         ]);
         $me = $this->me($r);
         $berubah = isset($d['berubah']) ? (int) $d['berubah']
