@@ -457,21 +457,9 @@ final class HrisKoreksiAbsenService
      */
     private function assertBolehPutus(string $uid, HrisKoreksiAbsen $row): void
     {
-        if ($uid === '') {
-            throw new HrisError('forbidden', 'Putusan koreksi absen hanya oleh kepala divisi atau HR.', 403);
-        }
-        if (Teks::s($row->user_id) === $uid) {
-            throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
-        }
-        $k = HrisKaryawan::query()->where('user_id', $row->user_id)->first();
-        $peta = $this->divisi->petaKepala();
-        if ($k && in_array((string) $k->divisi_id, $peta[$uid] ?? [], true)) {
-            return;
-        }
-        if ($this->access->isModuleAdmin($uid, 'hris') && $this->butuhHr($row)) {
-            return;
-        }
-        throw new HrisError('forbidden', 'Putusan koreksi absen hanya oleh kepala divisi kru tersebut atau HR pengganti.', 403);
+        $this->assertBolehPutusInti($uid, (string) $row->user_id, $this->butuhHr($row),
+            'Putusan koreksi absen hanya oleh kepala divisi atau HR.',
+            'Putusan koreksi absen hanya oleh kepala divisi kru tersebut atau HR pengganti.');
     }
 
     /** True when no head can decide this row, so HR steps in via Kelola. */

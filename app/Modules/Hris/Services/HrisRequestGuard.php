@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Modules\Hris\Models\HrisKaryawan;
+use App\Support\Teks;
 
 /**
  * HrisRequestGuard — the ONE copy of the crew request-flow mechanics.
@@ -99,5 +100,32 @@ trait HrisRequestGuard
         }
 
         return [$u, $k];
+    }
+
+    /**
+     * Head in current scope (never self) or HR fallback (division without
+     * a head, or the requester is a head themself). The two single-step
+     * flows differ only in the flow label inside the two user-facing
+     * messages, so each keeps a thin assertBolehPutus() wrapper passing
+     * its exact wording; the self-decision message is shared.
+     */
+    protected function assertBolehPutusInti(string $uid, string $requesterUserId, bool $hrPengganti,
+        string $pesanKosong, string $pesanAkhir): void
+    {
+        if ($uid === '') {
+            throw new HrisError('forbidden', $pesanKosong, 403);
+        }
+        if (Teks::s($requesterUserId) === $uid) {
+            throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
+        }
+        $k = HrisKaryawan::query()->where('user_id', $requesterUserId)->first();
+        $peta = $this->divisi->petaKepala();
+        if ($k && in_array((string) $k->divisi_id, $peta[$uid] ?? [], true)) {
+            return;
+        }
+        if ($this->access->isModuleAdmin($uid, 'hris') && $hrPengganti) {
+            return;
+        }
+        throw new HrisError('forbidden', $pesanAkhir, 403);
     }
 }
