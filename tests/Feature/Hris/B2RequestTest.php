@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Models\HrisPeriode;
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisRequestService;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -219,6 +220,32 @@ it('lets HR cancel an approved request with refund and cell cleanup', function (
     expect(app(HrisBalanceService::class)->saldo($crew, 'CUTI'))->toBe(12);
     $cells = app(JadwalService::class)->shiftRange($crew, '2026-11-02', '2026-11-03')['rows'] ?? [];
     expect($cells)->toBe([]);
+});
+
+it('refuses HR cancel of an approved request inside a locked period', function () {
+    $crew = hrisBarCrew();
+    if ($crew === null) {
+        $this->markTestSkipped('no bar crew in the restored roster');
+    }
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    app(HrisBalanceService::class)->adjust('test', $crew, 'CUTI', 12, 'Saldo awal Talenta');
+    $req = hrisRequest(hrisMe($crew),
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-03', 'alasan' => 'Keluarga']);
+    app(HrisRequestService::class)->decide(hrisMe('u-arif'), $req->fresh(), 'DISETUJUI', 'ok');
+    app(HrisRequestService::class)->decide(hrisMe('u-admin'), $req->fresh(), 'DISETUJUI', 'acc');
+    expect(app(HrisBalanceService::class)->saldo($crew, 'CUTI'))->toBe(10);
+
+    HrisPeriode::query()->updateOrCreate(['bulan' => '2026-11'], ['status' => 'TERKUNCI']);
+
+    $t = hrisToken('u-admin');
+    test()->deleteJson("/api/v1/hris/requests/{$req->id}", [],
+        ['Authorization' => 'Bearer '.$t])
+        ->assertStatus(409)->assertJsonPath('error.code', 'periode_terkunci');
+    expect(HrisPengajuan::query()->find($req->id)->status)->toBe('DISETUJUI');
+    expect(app(HrisBalanceService::class)->saldo($crew, 'CUTI'))->toBe(10);
+    $cells = app(JadwalService::class)->shiftRange($crew, '2026-11-02', '2026-11-03')['rows'] ?? [];
+    expect(array_column($cells, 't'))->toBe(['CUTI', 'CUTI']);
 });
 
 it('rejects a stale berubah on decide with 409 version_conflict', function () {
