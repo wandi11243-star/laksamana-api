@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Hris\Models\HrisAudit;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisRequestService;
@@ -160,6 +161,37 @@ it('refuses the HRD cell write without Jadwal rights', function () {
         ->assertStatus(422)->assertJsonPath('error.code', 'jadwal_tulis_ditolak');
     expect(HrisPengajuan::query()->find($req->id)->status)->toBe('MENUNGGU_HRD');
     expect(app(HrisBalanceService::class)->saldo('u-andry', 'CUTI'))->toBe(12);
+});
+
+it('reports and audits an unexpected Jadwal write failure', function () {
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    app(HrisBalanceService::class)->adjust('test', 'u-andry', 'CUTI', 12, 'Saldo awal Talenta');
+    $req = hrisRequest(hrisMe('u-andry'),
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-02', 'alasan' => 'Urusan']);
+
+    // u-andry has an empty Tim (nonshift): HR takes the head step too.
+    $t = hrisToken('u-admin');
+    $h = ['Authorization' => 'Bearer '.$t];
+    test()->postJson("/api/v1/hris/requests/{$req->id}/decision",
+        ['status' => 'DISETUJUI'], $h)->assertOk()->assertJsonPath('data.status', 'MENUNGGU_HRD');
+
+    // A programming error or storage failure (not tidak_berhak, not
+    // HrisError) still answers jadwal_tulis_ditolak, but leaves a trail.
+    HrisRequestService::$ujiGagalTulis = static function (): void {
+        throw new RuntimeException('tulis rusak uji');
+    };
+    try {
+        test()->postJson("/api/v1/hris/requests/{$req->id}/decision",
+            ['status' => 'DISETUJUI'], $h)
+            ->assertStatus(422)->assertJsonPath('error.code', 'jadwal_tulis_ditolak');
+    } finally {
+        HrisRequestService::$ujiGagalTulis = null;
+    }
+
+    expect(HrisPengajuan::query()->find($req->id)->status)->toBe('MENUNGGU_HRD');
+    expect(app(HrisBalanceService::class)->saldo('u-andry', 'CUTI'))->toBe(12);
+    expect(HrisAudit::query()->where('aksi', 'pengajuan_gagal_tulis')->where('ref_id', $req->id)->count())->toBe(1);
 });
 
 it('forbids self-approval, ends on rejection, and refuses twice', function () {

@@ -215,6 +215,9 @@ final class HrisBalanceService
         if ($catatan === '') {
             throw new HrisError('validation_failed', 'Penyesuaian saldo wajib disertai alasan.', 422);
         }
+        if (abs($delta) > 365) {
+            throw new HrisError('validation_failed', 'Penyesuaian maksimal 365 per transaksi.', 422);
+        }
         $today = PunchRules::tglWib(PunchRules::ms());
         $key = 'ADJ-'.strtolower((string) Str::ulid());
         if ($delta > 0) {

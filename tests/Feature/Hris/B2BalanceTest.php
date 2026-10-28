@@ -3,6 +3,7 @@
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisBalanceService;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisHarianService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -94,6 +95,26 @@ it('expires leftover PH after three months', function () {
 
     // Re-running expires nothing twice.
     expect(app(HrisHarianService::class)->hanguskanPh('2026-10-02'))->toMatchArray(['hangus' => 0, 'baris' => 0]);
+});
+
+it('refuses service-level adjustments beyond ±365', function () {
+    hrisSettings();
+
+    // The controller caps delta at ±365; the service must too, so no present
+    // or future caller can move the ledger unboundedly in one row batch.
+    foreach ([366, -366] as $delta) {
+        try {
+            hrisSaldo()->adjust('test', 'u-dwipa', 'CUTI', $delta, 'Uji batas');
+            expect(false)->toBeTrue("adjust({$delta}) must fail");
+        } catch (HrisError $e) {
+            expect($e->errorCode)->toBe('validation_failed')->and($e->status)->toBe(422);
+        }
+    }
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(0);
+
+    // The boundary itself still works.
+    hrisSaldo()->adjust('test', 'u-dwipa', 'CUTI', 365, 'Batas atas');
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(365);
 });
 
 it('earns +1 PH for a VALID holiday punch', function () {
