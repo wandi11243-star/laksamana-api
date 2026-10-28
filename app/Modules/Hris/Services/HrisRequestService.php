@@ -204,6 +204,7 @@ final class HrisRequestService
             'status' => $r->status,
             'head_oleh' => $r->head_oleh, 'head_at' => (int) $r->head_at, 'head_nota' => $r->head_nota,
             'hrd_oleh' => $r->hrd_oleh, 'hrd_at' => (int) $r->hrd_at, 'hrd_nota' => $r->hrd_nota,
+            'diajukan_at' => $r->created_at === null ? null : (int) $r->created_at->timestamp * 1000,
             'berubah' => (int) $r->version,
         ];
     }

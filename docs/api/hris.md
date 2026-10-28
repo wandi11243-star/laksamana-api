@@ -366,12 +366,14 @@ drives it (docs/deploy.md).
   "tgl_mulai": "2026-11-02", "tgl_selesai": "2026-11-04", "hari": 3,
   "alasan": "Keluarga", "ada_lampiran": false,
   "status": "MENUNGGU_HRD",
+  "diajukan_at": 1760918400000,
   "head_oleh": "Arif", "head_at": 1760918400000, "head_nota": "ok",
   "hrd_oleh": "", "hrd_at": 0, "hrd_nota": "",
   "berubah": 1
 }
 ```
 
+- `diajukan_at` is the filing time (`created_at`) in ms since epoch.
 - Filing deducts nothing; approval deducts FIFO (oldest PH expiry first)
   and writes Jadwal cells (`CUTI`→`CUTI`, `IZIN`→`IZIN`, `PH`→`OFF` with a
   note such as `PH 25 Des`). The old Jadwal screens keep working unchanged.
