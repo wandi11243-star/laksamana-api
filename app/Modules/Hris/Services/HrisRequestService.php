@@ -114,9 +114,18 @@ final class HrisRequestService
 
     // ---------------------------------------------------------------- create
 
+    /**
+     * True when the last create() call inserted a row; false when it
+     * replayed an earlier row through an idempotency key. Reset on every
+     * call, so the controller can answer 201 vs 200 like the other
+     * idempotent submit endpoints (ubah shift, koreksi absen, profil).
+     */
+    public bool $dibuat = true;
+
     /** @param  array{id:string,name:string}  $me */
     public function create(array $me, array $in): HrisPengajuan
     {
+        $this->dibuat = true;
         $uid = self::s($me['id'] ?? '');
         $nama = self::s($me['name'] ?? '');
         if ($uid === '') {
@@ -139,8 +148,8 @@ final class HrisRequestService
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan pengajuan wajib diisi.', 422);
         }
-        $lampiran = self::storeLampiran($in['lampiran'] ?? null, self::s($in['lampiran_nama'] ?? ''));
-        if ($jenis === 'IZIN' && $lampiran === null) {
+        $adaLampiran = is_string($in['lampiran'] ?? null) && trim((string) $in['lampiran']) !== '';
+        if ($jenis === 'IZIN' && ! $adaLampiran) {
             throw new HrisError('validation_failed', 'Pengajuan IZIN wajib melampirkan bukti.', 422);
         }
         if ($jenis !== 'IZIN') {
@@ -150,14 +159,53 @@ final class HrisRequestService
                     ['saldo' => $sisa, 'butuh' => $hari]);
             }
         }
-        $row = HrisPengajuan::query()->create([
-            'user_id' => $uid, 'user_ulid' => null, 'jenis' => $jenis,
-            'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'alasan' => $alasan,
-            'lampiran_path' => $lampiran['path'] ?? null,
-            'lampiran_nama' => $lampiran['nama'] ?? null,
-            'lampiran_mime' => $lampiran['mime'] ?? null,
-            'status' => 'MENUNGGU',
-        ]);
+        $kunci = self::s($in['idempotency_key'] ?? '');
+        if (strlen($kunci) > 64) {
+            throw new HrisError('validation_failed', 'idempotency_key maksimal 64 karakter.', 422);
+        }
+        $namaLampiran = $adaLampiran
+            ? (trim(self::s($in['lampiran_nama'] ?? '')) !== '' ? mb_substr(trim(self::s($in['lampiran_nama'] ?? '')), 0, 180) : 'lampiran')
+            : '';
+        $row = HrisPengajuan::query()->getConnection()->transaction(function () use (
+            $uid, $jenis, $dari, $sampai, $hari, $alasan, $in, $kunci, $adaLampiran, $namaLampiran) {
+            if ($kunci !== '') {
+                $sama = HrisPengajuan::query()->where('user_id', $uid)
+                    ->where('idempotency_key', $kunci)->lockForUpdate()->first();
+                if ($sama) {
+                    // Same key + same payload replays the old row (twin of the
+                    // ubah-shift/koreksi-absen/profil replay); anything else
+                    // is a key clash. Only a still-waiting row replays.
+                    $cocok = $sama->status === 'MENUNGGU'
+                        && (string) $sama->jenis === $jenis
+                        && (string) $sama->tgl_mulai->format('Y-m-d') === $dari
+                        && (string) $sama->tgl_selesai->format('Y-m-d') === $sampai
+                        && (string) $sama->alasan === $alasan
+                        && ((bool) $sama->lampiran_path) === $adaLampiran
+                        && (string) ($sama->lampiran_nama ?? '') === $namaLampiran;
+                    if (! $cocok) {
+                        throw new HrisError('idempotency_bentrok',
+                            'Kunci ini sudah dipakai pengajuan lain. Pakai kunci baru.', 409);
+                    }
+                    $this->dibuat = false;
+
+                    return $sama;
+                }
+            }
+            // Stored only on the create branch, so a replay never orphans a file.
+            $lampiran = $adaLampiran
+                ? self::storeLampiran($in['lampiran'] ?? null, self::s($in['lampiran_nama'] ?? ''))
+                : null;
+
+            return HrisPengajuan::query()->create([
+                'user_id' => $uid, 'user_ulid' => null, 'jenis' => $jenis,
+                'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'alasan' => $alasan,
+                'lampiran_path' => $lampiran['path'] ?? null,
+                'lampiran_nama' => $lampiran['nama'] ?? null,
+                'lampiran_mime' => $lampiran['mime'] ?? null,
+                'status' => 'MENUNGGU',
+                'idempotency_key' => $kunci === '' ? null : $kunci,
+            ]);
+        });
         $this->audit->record($nama, 'pengajuan_dibuat', 'hris_pengajuan', $row->id,
             ['jenis' => $jenis, 'hari' => $hari]);
 

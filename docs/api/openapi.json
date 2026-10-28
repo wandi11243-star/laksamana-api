@@ -6125,7 +6125,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "File a CUTI/PH/IZIN request",
+        "summary": "File a CUTI/PH/IZIN request (MENUNGGU, 201; idempotent replay returns 200)",
         "operationId": "postApiV1HrisRequests",
         "security": [
           {
@@ -6135,6 +6135,16 @@
         "responses": {
           "201": {
             "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Idempotent replay of the same key and payload",
             "content": {
               "application/json": {
                 "schema": {
@@ -6163,6 +6173,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict (key reuse with a different payload)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation failed",
             "content": {
@@ -6180,6 +6200,11 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string"
+                  }
+                },
                 "required": [
                   "jenis",
                   "dari",

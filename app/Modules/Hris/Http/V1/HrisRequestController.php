@@ -54,10 +54,18 @@ final class HrisRequestController extends HrisBaseController
             'alasan' => ['required', 'string', 'max:500'],
             'lampiran' => ['nullable', 'string', 'max:14000000'],
             'lampiran_nama' => ['nullable', 'string', 'max:180'],
+            'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
         $me = $this->me($r);
 
-        return $this->run(fn () => $this->pengajuan->shape($this->pengajuan->create($me, $d)), 201);
+        try {
+            $row = $this->pengajuan->create($me, $d);
+            $dibuat = $this->pengajuan->dibuat;
+
+            return ApiResponse::ok($this->pengajuan->shape($row), [], $dibuat ? 201 : 200);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function show(Request $r, string $id): JsonResponse

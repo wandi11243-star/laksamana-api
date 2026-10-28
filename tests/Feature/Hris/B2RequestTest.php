@@ -220,3 +220,47 @@ it('lets HR cancel an approved request with refund and cell cleanup', function (
     $cells = app(JadwalService::class)->shiftRange($crew, '2026-11-02', '2026-11-03')['rows'] ?? [];
     expect($cells)->toBe([]);
 });
+
+it('replays a retried filing with the same idempotency key', function () {
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', 'u-dwipa', 'CUTI', 12, 'Saldo awal Talenta');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+    $body = ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-04',
+        'alasan' => 'Keluarga', 'idempotency_key' => 'k-030-ajukan-ulang'];
+
+    $satu = test()->postJson('/api/v1/hris/requests', $body, $h)->assertCreated()->json('data');
+    $dua = test()->postJson('/api/v1/hris/requests', $body, $h)->assertOk()->json('data');
+
+    expect($dua['id'])->toBe($satu['id']);
+    expect(HrisPengajuan::query()->where('user_id', 'u-dwipa')
+        ->where('idempotency_key', 'k-030-ajukan-ulang')->count())->toBe(1);
+    // A replay files nothing new: the balance is still deducted at approval.
+    expect(app(HrisBalanceService::class)->saldo('u-dwipa', 'CUTI'))->toBe(12);
+});
+
+it('rejects key reuse with a different payload', function () {
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', 'u-dwipa', 'CUTI', 12, 'Saldo awal Talenta');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+    $body = ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-04',
+        'alasan' => 'Keluarga', 'idempotency_key' => 'k-030-bentrok'];
+
+    test()->postJson('/api/v1/hris/requests', $body, $h)->assertCreated();
+    test()->postJson('/api/v1/hris/requests', array_merge($body, ['alasan' => 'Liburan']), $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'idempotency_bentrok');
+});
+
+it('files twice without a key, like old clients', function () {
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', 'u-dwipa', 'CUTI', 12, 'Saldo awal Talenta');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+    $body = ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-04', 'alasan' => 'Keluarga'];
+
+    $satu = test()->postJson('/api/v1/hris/requests', $body, $h)->assertCreated()->json('data');
+    $dua = test()->postJson('/api/v1/hris/requests', $body, $h)->assertCreated()->json('data');
+
+    expect($dua['id'])->not->toBe($satu['id']);
+});
