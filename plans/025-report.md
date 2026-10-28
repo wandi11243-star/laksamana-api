@@ -1,0 +1,10 @@
+STATUS: COMPLETE
+STEPS:
+- Step 0 (composer state): done — `composer validate` in composer:2 container => "./composer.json is valid", exit 0; lock confirmed at framework v12.69.2 pre-change.
+- Step 1 (sail grep): done — only hits were `composer.json:19` (the dev dep itself, in scope) and `database/seeders/data/menu.json:9` ("Sail Satay", a food menu name — false positive, not sail usage). No STOP.
+- Step 2 (patch + prune): done — `composer update laravel/framework --with-dependencies` => v12.69.2 -> v12.70.2 (stayed on v12 line, no v13 proposed); `composer remove laravel/sail --dev` => removed v1.68.0. Verifications: Unit suite 46 passed (277 assertions); `route:list` exit 0 (730 routes). No source changes, so no Pint run (per plan).
+- Commit: done — c8042af on advisor/025-supply-patch, working tree clean. Not pushed (per plan).
+FILES CHANGED: composer.json (1 line removed: laravel/sail dev dep; `laravel/framework: ^12.0` untouched), composer.lock (regenerated)
+NOTES:
+- Lockfile transitive changes beyond the two intended (from HEAD-vs-worktree diff of package versions): doctrine/inflector 2.1.0->2.1.1, doctrine/lexer 3.0.2->3.0.3, dragonmantank/cron-expression v3.6.0->v3.6.1, guzzlehttp/guzzle 7.15.5->7.16.1, guzzlehttp/promises 2.5.3->2.6.0, guzzlehttp/psr7 2.13.1->2.13.2, laravel/prompts v0.3.24->v0.3.26, league/commonmark 2.10.3->2.10.4, league/uri + league/uri-interfaces 7.8.1->7.9.0, monolog/monolog 3.12.0->3.12.1, nesbot/carbon 3.14.0->3.15.1, nette/schema v1.3.6->v1.4.0, nette/utils v4.1.5->v4.1.6, symfony/* patch/minor bumps (console/clock/error-handler/event-dispatcher/finder/foundation/http-kernel/process/routing/string/translation/uid/var-dumper/css-selector), symfony polyfills -> v1.43.0 (+ new symfony/polyfill-time v1.42.0), vlucas/phpdotenv v5.7.0->v5.8.0, webmozart/assert 2.4.1->2.5.0; REMOVED: laravel/sail v1.68.0, symfony/yaml v7.4.18 (sail-only transitive; grepped app/config/routes/tests for Yaml:: usage — none; no docker-compose.yml exists in repo).
+- plans/README.md index update skipped per reviewer override.
