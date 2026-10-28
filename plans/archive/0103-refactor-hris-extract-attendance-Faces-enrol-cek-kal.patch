@@ -1,0 +1,958 @@
+From 79f8a2b7e7017b831ac434ef1d0d18c7a9cb18dc Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:15:40 +0700
+Subject: [PATCH 103/107] refactor(hris): extract attendance Faces (enrol, cek,
+ kalibrasi)
+
+---
+ .../Hris/Services/HrisAttendanceFaces.php     | 419 +++++++++++++++++
+ .../Hris/Services/HrisAttendanceService.php   | 435 +-----------------
+ 2 files changed, 444 insertions(+), 410 deletions(-)
+ create mode 100644 app/Modules/Hris/Services/HrisAttendanceFaces.php
+
+diff --git a/app/Modules/Hris/Services/HrisAttendanceFaces.php b/app/Modules/Hris/Services/HrisAttendanceFaces.php
+new file mode 100644
+index 0000000..23e6a27
+--- /dev/null
++++ b/app/Modules/Hris/Services/HrisAttendanceFaces.php
+@@ -0,0 +1,419 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Modules\Hris\Services;
++
++use App\Modules\Hris\Models\HrisAudit;
++use App\Modules\Hris\Models\HrisWajah;
++use Illuminate\Support\Facades\Cache;
++use Illuminate\Support\Facades\Storage;
++
++/**
++ * Face enrolment, pre-send checks, the HR face list, check logs and the
++ * calibration percentiles. Reads names through the shared support cache.
++ */
++final class HrisAttendanceFaces
++{
++    public function __construct(
++        private readonly HrisSettingsService $settings,
++        private readonly HrisAuditService $audit,
++        private readonly HrisAttendanceSupport $support,
++    ) {}
++
++    private static function s(mixed $v): string
++    {
++        return HrisAttendanceSupport::s($v);
++    }
++
++    /** @return array{descriptor:array,model:string}|null */
++    public function storedFace(string $userId): ?array
++    {
++        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
++        if (! $row || ! is_array($row->descriptor)) {
++            return null;
++        }
++
++        return ['descriptor' => array_values($row->descriptor), 'model' => (string) $row->model];
++    }
++
++    public function faceEnrolled(string $userId): bool
++    {
++        return HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->exists();
++    }
++
++    /** Stored descriptor count for one user (W2): 0 when not enrolled. */
++    public function faceCount(string $userId): int
++    {
++        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
++        if (! $row || ! is_array($row->descriptor)) {
++            return 0;
++        }
++
++        return count(FaceMatcher::storedSet(array_values($row->descriptor)) ?? []);
++    }
++
++    /**
++     * Self-service enrolment (A3, W2): only for yourself, only when not
++     * already AKTIF, and the new face must not match anyone else's AKTIF
++     * face. Accepts `descriptors` (1–3, guided poses) or the old single
++     * `descriptor` (old PWA). `foto` stays the one straight photo. Within
++     * the set, two descriptors farther apart than the threshold mean a
++     * different person in one enrolment → 422.
++     */
++    public function enrol(array $me, array $in): HrisWajah
++    {
++        $uid = self::s($me['id'] ?? '');
++        $nama = self::s($me['name'] ?? '');
++        if ($uid === '') {
++            throw new HrisError('unauthenticated', 'Login required.', 401);
++        }
++        if (empty($in['consent'])) {
++            throw new HrisError('validation_failed', 'Persetujuan biometrik wajib dicentang sekali sebelum daftar wajah.', 422);
++        }
++        $model = mb_substr(self::s($in['model'] ?? ''), 0, 64);
++        if ($model === '') {
++            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
++        }
++        if ($this->faceEnrolled($uid)) {
++            throw new HrisError('already_enrolled', 'Wajah sudah terdaftar dan langsung aktif. Minta HR mereset untuk daftar ulang.', 409);
++        }
++        // Signed proof (S3): an optional `buktiWajah` array parallel to the
++        // descriptors. While the flag is on, enrolment without a proof is
++        // refused outright.
++        $bukti = $in['buktiWajah'] ?? null;
++        $adaBukti = is_array($bukti) && $bukti !== [];
++        if (! $adaBukti && BuktiWajah::wajib()) {
++            throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah wajib disertakan saat daftar. Ambil ulang foto wajah.', 422);
++        }
++        $set = $this->settings->all();
++        $ambang = FaceMatcher::ambangUntuk($model, is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
++        $baru = HrisAttendanceSupport::cleanDescriptorSet($in['descriptors'] ?? null, $in['descriptor'] ?? null);
++        $sumberWajah = 'klien';
++        if ($adaBukti) {
++            // One proof per descriptor; the straight enrolment photo binds
++            // the first proof.
++            if (count($bukti) !== count($baru)) {
++                throw new HrisError('bukti_wajah_tidak_valid', 'Jumlah bukti wajah harus sama dengan jumlah sidik yang didaftarkan.', 422);
++            }
++            $dariBukti = [];
++            foreach (array_values($bukti) as $i => $satu) {
++                if (! is_string($satu) || trim($satu) === '') {
++                    throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah tidak valid. Ambil ulang foto wajah.', 422);
++                }
++                $dariBukti[] = BuktiWajah::verifikasi($satu, $model, $i === 0 && is_string($in['foto'] ?? null) ? $in['foto'] : null);
++            }
++            $baru = $dariBukti;
++            $sumberWajah = 'server';
++        }
++        foreach ($baru as $i => $satu) {
++            foreach (array_slice($baru, $i + 1) as $lain) {
++                $jarak = ($ambang['metric'] === 'euclidean'
++                    ? FaceMatcher::euclidean($satu, $lain)
++                    : FaceMatcher::cosineDistance($satu, $lain));
++                if ($jarak > (float) $ambang['ambang']) {
++                    throw new HrisError('validation_failed',
++                        'Sidik wajah dalam satu pendaftaran tidak saling cocok. Ulangi dengan wajah yang sama.', 422);
++                }
++            }
++        }
++
++        // Duplicate check: EVERY new descriptor against EVERY other
++        // enrolled person's set of the same model.
++        foreach (HrisWajah::query()->where('status', 'AKTIF')->where('user_id', '!=', $uid)->get() as $other) {
++            if ((string) $other->model !== $model || ! is_array($other->descriptor)) {
++                continue;
++            }
++            foreach ($baru as $satu) {
++                $m = FaceMatcher::match(array_values($other->descriptor), $satu, $ambang);
++                if ($m['ok']) {
++                    $this->audit->record($nama, 'wajah_duplikat_ditolak', 'hris_wajah', $uid,
++                        ['model' => $model, 'skor' => $m['skor'], 'cocok_dengan' => (string) $other->user_id,
++                            'sumber_wajah' => $sumberWajah]);
++                    throw new HrisError('wajah_milik_orang_lain',
++                        'Wajah ini cocok dengan data orang lain. Pendaftaran ditolak dan HR akan menindaklanjuti.', 409);
++                }
++            }
++        }
++
++        // The enrolment photo is HR's audit trail (A3): no photo, no face.
++        if (! is_string($in['foto'] ?? null) || trim($in['foto']) === '') {
++            throw new HrisError('validation_failed', 'Foto wajah wajib diambil dari kamera saat daftar.', 422);
++        }
++
++        // Re-enrolment after a reset: prune the old DIRESET rows first (the
++        // UNIQUE user_id+status allows one AKTIF and one DIRESET row).
++        HrisWajah::query()->where('user_id', $uid)->where('status', 'DIRESET')->delete();
++        $fotoPath = HrisAttendanceSupport::storePhoto($in['foto']);
++        // A multi-descriptor enrolment stores the set; a legacy single
++        // enrolment keeps the flat shape (readers accept both, no migration).
++        $tersimpan = count($baru) === 1 && ! array_key_exists('descriptors', $in) ? $baru[0] : $baru;
++        $row = HrisWajah::query()->create([
++            'user_id' => $uid, 'user_ulid' => null, 'model' => $model,
++            'descriptor' => $tersimpan, 'foto_path' => $fotoPath,
++            'consent_at' => now(), 'status' => 'AKTIF', 'dibuat_oleh' => mb_substr($nama, 0, 120),
++        ]);
++        $this->audit->record($nama, 'wajah_didaftarkan', 'hris_wajah', $uid,
++            ['model' => $model, 'sumber_wajah' => $sumberWajah]);
++
++        return $row;
++    }
++
++    /**
++     * Complete your own face (W3): append one descriptor to your AKTIF set,
++     * up to 3 total. Accepted only when its smallest distance to the stored
++     * set is within the threshold (same model only) and it matches nobody
++     * else's. Replacing a face still goes through the HR reset (A3).
++     *
++     * @return array{user_id:string,jumlah_descriptor:int}
++     */
++    public function tambahWajah(array $me, array $in): array
++    {
++        $uid = self::s($me['id'] ?? '');
++        $nama = self::s($me['name'] ?? '');
++        if ($uid === '') {
++            throw new HrisError('unauthenticated', 'Login required.', 401);
++        }
++        $model = mb_substr(self::s($in['model'] ?? ''), 0, 64);
++        if ($model === '') {
++            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
++        }
++        // Signed proof (S3): a valid `buktiWajah` replaces the client
++        // descriptor. While the flag is on, a top-up without a proof is
++        // refused before any other check.
++        $bukti = is_string($in['buktiWajah'] ?? null) ? trim($in['buktiWajah']) : '';
++        $sumberWajah = 'klien';
++        if ($bukti !== '') {
++            $descriptor = BuktiWajah::verifikasi($bukti, $model);
++            $sumberWajah = 'server';
++        } else {
++            if (BuktiWajah::wajib()) {
++                throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah wajib disertakan. Ambil ulang foto wajah.', 422);
++            }
++            $descriptor = HrisAttendanceSupport::bersihkanSatu($in['descriptor'] ?? null);
++        }
++        $row = HrisWajah::query()->where('user_id', $uid)->where('status', 'AKTIF')->first();
++        if (! $row || ! is_array($row->descriptor)) {
++            throw new HrisError('not_found', 'Wajah belum terdaftar. Daftar dulu sebelum melengkapi.', 404);
++        }
++        if ((string) $row->model !== $model) {
++            throw new HrisError('validation_failed', 'Model sidik baru harus sama dengan yang tersimpan.', 422);
++        }
++        $set = FaceMatcher::storedSet(array_values($row->descriptor)) ?? [];
++        if (count($set) >= 3) {
++            throw new HrisError('wajah_lengkap', 'Wajah sudah lengkap (3 sidik). Minta HR mereset untuk ganti wajah.', 409);
++        }
++        $peta = $this->settings->all()['wajahAmbang'] ?? null;
++        $ambang = FaceMatcher::ambangUntuk($model, is_array($peta) ? $peta : []);
++        $sendiri = FaceMatcher::match(array_values($row->descriptor), $descriptor, $ambang);
++        if (! $sendiri['ok']) {
++            throw new HrisError('wajah_tidak_cocok', 'Sidik baru tidak cocok dengan wajah yang tersimpan. Coba foto ulang.', 422);
++        }
++        foreach (HrisWajah::query()->where('status', 'AKTIF')->where('user_id', '!=', $uid)->get() as $other) {
++            if ((string) $other->model !== $model || ! is_array($other->descriptor)) {
++                continue;
++            }
++            $m = FaceMatcher::match(array_values($other->descriptor), $descriptor, $ambang);
++            if ($m['ok']) {
++                $this->audit->record($nama, 'wajah_duplikat_ditolak', 'hris_wajah', $uid,
++                    ['model' => $model, 'skor' => $m['skor'], 'cocok_dengan' => (string) $other->user_id,
++                        'sumber_wajah' => $sumberWajah]);
++                throw new HrisError('wajah_milik_orang_lain',
++                    'Wajah ini cocok dengan data orang lain. Penambahan ditolak dan HR akan menindaklanjuti.', 409);
++            }
++        }
++        $set[] = $descriptor;
++        $row->fill(['descriptor' => $set])->save();
++        $this->audit->record($nama, 'wajah_dilengkapi', 'hris_wajah', $uid,
++            ['model' => $model, 'jumlah_descriptor' => count($set), 'sumber_wajah' => $sumberWajah]);
++
++        return ['user_id' => $uid, 'jumlah_descriptor' => count($set)];
++    }
++
++    /** HR reset: flip AKTIF to DIRESET so the person may enrol again. */
++    public function resetFace(string $by, string $userId): bool
++    {
++        $userId = self::s($userId);
++        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
++        if (! $row) {
++            return false;
++        }
++        // Keep a single DIRESET row: the UNIQUE user_id+status allows one.
++        HrisWajah::query()->where('user_id', $userId)->where('status', 'DIRESET')->delete();
++        HrisAttendanceSupport::deletePhoto($row->foto_path);
++        $row->fill(['status' => 'DIRESET', 'descriptor' => null, 'foto_path' => null])->save();
++        $this->audit->record($by, 'wajah_direset', 'hris_wajah', $userId, []);
++
++        return true;
++    }
++
++    /** Enrolled faces WITHOUT descriptors — HR screen only (W5, W6). */
++    public function listFaces(): array
++    {
++        $wajah = HrisWajah::query()->where('status', 'AKTIF')->orderBy('user_id')->get();
++        $this->support->hangatkanNama($wajah->pluck('user_id')->all());
++        // Fail counts first need the enrolled ids: the audit scan is narrowed
++        // to those ref_ids (same 7-day window) instead of loading every
++        // `wajah_dicek` row's data. Counts for other ref_ids never reach the
++        // output, so the payload is unchanged.
++        $gagal = [];
++        $terdaftar = $wajah->pluck('user_id')->map(fn ($u) => (string) $u)->all();
++        if ($terdaftar !== []) {
++            $sejak = PunchRules::ms() - 7 * 24 * 3600 * 1000;
++            foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)
++                ->whereIn('ref_id', $terdaftar)->get(['ref_id', 'data']) as $a) {
++                $data = is_array($a->data) ? $a->data : [];
++                if (array_key_exists('cocok', $data) && $data['cocok'] === false) {
++                    $gagal[(string) $a->ref_id] = ($gagal[(string) $a->ref_id] ?? 0) + 1;
++                }
++            }
++        }
++        $out = [];
++        foreach ($wajah as $r) {
++            $set = is_array($r->descriptor) ? FaceMatcher::storedSet(array_values($r->descriptor)) : null;
++            $out[] = ['user_id' => $r->user_id, 'nama' => $this->support->namaUser($r->user_id),
++                'model' => $r->model,
++                'consent_at' => $r->consent_at?->toIso8601String(),
++                'dibuat_oleh' => $r->dibuat_oleh, 'ada_foto' => $r->foto_path ? true : false,
++                'jumlah_descriptor' => $set === null ? 0 : count($set),
++                'gagal_cek_7h' => $gagal[(string) $r->user_id] ?? 0,
++                'version' => (int) $r->version];
++        }
++
++        return $out;
++    }
++
++    /**
++     * Recent `wajah_dicek` rows for one person (W5) — HR only, newest first.
++     *
++     * @return array<int,array{waktu:int,skor:float|null,cocok:bool,model:string}>
++     */
++    public function cekLog(string $userId, int $limit = 10): array
++    {
++        $limit = max(1, min(50, $limit));
++        $out = [];
++        foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('ref_id', self::s($userId))
++            ->orderByDesc('waktu')->orderByDesc('id')->limit($limit)->get() as $a) {
++            $data = is_array($a->data) ? $a->data : [];
++            $out[] = ['waktu' => (int) $a->waktu,
++                'skor' => isset($data['skor']) && is_numeric($data['skor']) ? (float) $data['skor'] : null,
++                'cocok' => ! empty($data['cocok']),
++                'model' => (string) ($data['model'] ?? '')];
++        }
++
++        return $out;
++    }
++
++    /**
++     * Score percentiles per model over the last 90 days of `wajah_dicek`
++     * (W6) — HR only. Nearest-rank percentiles over numeric scores.
++     *
++     * Cached per WIB day: percentiles move slowly and feed only the HR
++     * reference screen (no queue/status/score decision reads them), so one
++     * 90-day scan a day replaces one per page view. Exact percentiles in SQL
++     * would need JSON extraction + window functions in driver-locked raw SQL
++     * while still scanning the same rows — the cache bounds the cost without
++     * that fragility.
++     *
++     * @return array<string,array{n:int,p50:float,p90:float,p95:float,p99:float}>
++     */
++    public function kalibrasi(): array
++    {
++        $hari = PunchRules::tglWib(PunchRules::ms());
++
++        return Cache::remember('hris:kalibrasi:v1:'.$hari, 26 * 3600, function (): array {
++            $sejak = PunchRules::ms() - 90 * 24 * 3600 * 1000;
++            $perModel = [];
++            foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)->get(['data']) as $a) {
++                $data = is_array($a->data) ? $a->data : [];
++                if (! isset($data['skor']) || ! is_numeric($data['skor'])) {
++                    continue;
++                }
++                $model = (string) ($data['model'] ?? '');
++                if ($model === '') {
++                    continue;
++                }
++                $perModel[$model][] = (float) $data['skor'];
++            }
++            $out = [];
++            foreach ($perModel as $model => $skor) {
++                sort($skor);
++                $n = count($skor);
++                $persentil = fn (int $p): float => round($skor[max(0, (int) ceil($p / 100 * $n) - 1)], 4);
++                $out[$model] = ['n' => $n, 'p50' => $persentil(50), 'p90' => $persentil(90),
++                    'p95' => $persentil(95), 'p99' => $persentil(99)];
++            }
++            ksort($out);
++
++            return $out;
++        });
++    }
++
++    public function facePhotoPath(string $userId): ?string
++    {
++        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
++        if (! $row || ! $row->foto_path) {
++            return null;
++        }
++        $disk = Storage::disk('local');
++        $key = 'hris-faces/'.$row->foto_path;
++
++        return $disk->exists($key) ? $disk->path($key) : null;
++    }
++
++    /**
++     * Pre-send face check (A19, W5): {terdaftar, cocok}, no score served.
++     * Every check writes a `wajah_dicek` audit row {skor, cocok, model} —
++     * no photo, no descriptor. Rate-limited per user by the caller, and the
++     * 429 answer never reaches (never audits) here.
++     *
++     * @return array{terdaftar:bool,cocok:bool}
++     */
++    public function cekWajah(array $me, array $in): array
++    {
++        $uid = self::s($me['id'] ?? '');
++        if ($uid === '') {
++            throw new HrisError('unauthenticated', 'Login required.', 401);
++        }
++        $model = mb_substr(self::s($in['model'] ?? ''), 0, 64);
++        if ($model === '') {
++            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
++        }
++        // Signed proof (S3): a valid `buktiWajah` replaces the client
++        // descriptor. While the flag is on, a check without a proof is
++        // refused before any other check.
++        $bukti = is_string($in['buktiWajah'] ?? null) ? trim($in['buktiWajah']) : '';
++        $sumberWajah = 'klien';
++        if ($bukti !== '') {
++            $descriptor = BuktiWajah::verifikasi($bukti, $model);
++            $sumberWajah = 'server';
++        } else {
++            if (BuktiWajah::wajib()) {
++                throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah wajib disertakan. Ambil ulang foto wajah.', 422);
++            }
++            $descriptor = HrisAttendanceSupport::cleanDescriptor($in['descriptor'] ?? null);
++        }
++        $stored = $this->storedFace($uid);
++        if ($stored === null) {
++            $this->audit->record(self::s($me['name'] ?? ''), 'wajah_dicek', 'hris_wajah', $uid,
++                ['skor' => null, 'cocok' => false, 'model' => $model, 'sumber_wajah' => 'tanpa']);
++
++            return ['terdaftar' => false, 'cocok' => false];
++        }
++        if ($stored['model'] !== '' && $stored['model'] !== $model) {
++            // A descriptor of another model proves nothing either way.
++            $this->audit->record(self::s($me['name'] ?? ''), 'wajah_dicek', 'hris_wajah', $uid,
++                ['skor' => null, 'cocok' => false, 'model' => $model, 'sumber_wajah' => 'tanpa']);
++
++            return ['terdaftar' => true, 'cocok' => false];
++        }
++        $set = $this->settings->all();
++        $ambang = FaceMatcher::ambangUntuk($stored['model'] !== '' ? $stored['model'] : $model,
++            is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
++        $m = FaceMatcher::match($stored['descriptor'], $descriptor, $ambang);
++        $this->audit->record(self::s($me['name'] ?? ''), 'wajah_dicek', 'hris_wajah', $uid,
++            ['skor' => $m['skor'], 'cocok' => $m['ok'], 'model' => $model, 'sumber_wajah' => $sumberWajah]);
++
++        return ['terdaftar' => true, 'cocok' => $m['ok']];
++    }
++}
+diff --git a/app/Modules/Hris/Services/HrisAttendanceService.php b/app/Modules/Hris/Services/HrisAttendanceService.php
+index da93f25..6d2391b 100644
+--- a/app/Modules/Hris/Services/HrisAttendanceService.php
++++ b/app/Modules/Hris/Services/HrisAttendanceService.php
+@@ -44,6 +44,8 @@ final class HrisAttendanceService
+ 
+     private readonly HrisAttendanceShifts $shifts;
+ 
++    private readonly HrisAttendanceFaces $faces;
++
+     public function __construct(
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+@@ -54,6 +56,7 @@ public function __construct(
+     ) {
+         $this->support = new HrisAttendanceSupport($users, $jadwal, $settings);
+         $this->shifts = new HrisAttendanceShifts($jadwal);
++        $this->faces = new HrisAttendanceFaces($settings, $audit, $this->support);
+     }
+ 
+ 
+@@ -186,339 +189,53 @@ public function importLocations(string $by): array
+ 
+     // ---------------------------------------------------------------- faces
+ 
+-    /** @return array{descriptor:array,model:string}|null */
+-    private function storedFace(string $userId): ?array
+-    {
+-        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
+-        if (! $row || ! is_array($row->descriptor)) {
+-            return null;
+-        }
+-
+-        return ['descriptor' => array_values($row->descriptor), 'model' => (string) $row->model];
+-    }
+-
++    
+     public function faceEnrolled(string $userId): bool
+     {
+-        return HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->exists();
++        return $this->faces->faceEnrolled($userId);
+     }
+ 
+-    /** Stored descriptor count for one user (W2): 0 when not enrolled. */
+-    public function faceCount(string $userId): int
++        public function faceCount(string $userId): int
+     {
+-        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
+-        if (! $row || ! is_array($row->descriptor)) {
+-            return 0;
+-        }
+-
+-        return count(FaceMatcher::storedSet(array_values($row->descriptor)) ?? []);
++        return $this->faces->faceCount($userId);
+     }
+ 
+-    /**
+-     * Self-service enrolment (A3, W2): only for yourself, only when not
+-     * already AKTIF, and the new face must not match anyone else's AKTIF
+-     * face. Accepts `descriptors` (1–3, guided poses) or the old single
+-     * `descriptor` (old PWA). `foto` stays the one straight photo. Within
+-     * the set, two descriptors farther apart than the threshold mean a
+-     * different person in one enrolment → 422.
+-     */
+-    public function enrol(array $me, array $in): HrisWajah
++        public function enrol(array $me, array $in): HrisWajah
+     {
+-        $uid = self::s($me['id'] ?? '');
+-        $nama = self::s($me['name'] ?? '');
+-        if ($uid === '') {
+-            throw new HrisError('unauthenticated', 'Login required.', 401);
+-        }
+-        if (empty($in['consent'])) {
+-            throw new HrisError('validation_failed', 'Persetujuan biometrik wajib dicentang sekali sebelum daftar wajah.', 422);
+-        }
+-        $model = mb_substr(self::s($in['model'] ?? ''), 0, 64);
+-        if ($model === '') {
+-            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
+-        }
+-        if ($this->faceEnrolled($uid)) {
+-            throw new HrisError('already_enrolled', 'Wajah sudah terdaftar dan langsung aktif. Minta HR mereset untuk daftar ulang.', 409);
+-        }
+-        // Signed proof (S3): an optional `buktiWajah` array parallel to the
+-        // descriptors. While the flag is on, enrolment without a proof is
+-        // refused outright.
+-        $bukti = $in['buktiWajah'] ?? null;
+-        $adaBukti = is_array($bukti) && $bukti !== [];
+-        if (! $adaBukti && BuktiWajah::wajib()) {
+-            throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah wajib disertakan saat daftar. Ambil ulang foto wajah.', 422);
+-        }
+-        $set = $this->settings->all();
+-        $ambang = FaceMatcher::ambangUntuk($model, is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
+-        $baru = self::cleanDescriptorSet($in['descriptors'] ?? null, $in['descriptor'] ?? null);
+-        $sumberWajah = 'klien';
+-        if ($adaBukti) {
+-            // One proof per descriptor; the straight enrolment photo binds
+-            // the first proof.
+-            if (count($bukti) !== count($baru)) {
+-                throw new HrisError('bukti_wajah_tidak_valid', 'Jumlah bukti wajah harus sama dengan jumlah sidik yang didaftarkan.', 422);
+-            }
+-            $dariBukti = [];
+-            foreach (array_values($bukti) as $i => $satu) {
+-                if (! is_string($satu) || trim($satu) === '') {
+-                    throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah tidak valid. Ambil ulang foto wajah.', 422);
+-                }
+-                $dariBukti[] = BuktiWajah::verifikasi($satu, $model, $i === 0 && is_string($in['foto'] ?? null) ? $in['foto'] : null);
+-            }
+-            $baru = $dariBukti;
+-            $sumberWajah = 'server';
+-        }
+-        foreach ($baru as $i => $satu) {
+-            foreach (array_slice($baru, $i + 1) as $lain) {
+-                $jarak = ($ambang['metric'] === 'euclidean'
+-                    ? FaceMatcher::euclidean($satu, $lain)
+-                    : FaceMatcher::cosineDistance($satu, $lain));
+-                if ($jarak > (float) $ambang['ambang']) {
+-                    throw new HrisError('validation_failed',
+-                        'Sidik wajah dalam satu pendaftaran tidak saling cocok. Ulangi dengan wajah yang sama.', 422);
+-                }
+-            }
+-        }
+-
+-        // Duplicate check: EVERY new descriptor against EVERY other
+-        // enrolled person's set of the same model.
+-        foreach (HrisWajah::query()->where('status', 'AKTIF')->where('user_id', '!=', $uid)->get() as $other) {
+-            if ((string) $other->model !== $model || ! is_array($other->descriptor)) {
+-                continue;
+-            }
+-            foreach ($baru as $satu) {
+-                $m = FaceMatcher::match(array_values($other->descriptor), $satu, $ambang);
+-                if ($m['ok']) {
+-                    $this->audit->record($nama, 'wajah_duplikat_ditolak', 'hris_wajah', $uid,
+-                        ['model' => $model, 'skor' => $m['skor'], 'cocok_dengan' => (string) $other->user_id,
+-                            'sumber_wajah' => $sumberWajah]);
+-                    throw new HrisError('wajah_milik_orang_lain',
+-                        'Wajah ini cocok dengan data orang lain. Pendaftaran ditolak dan HR akan menindaklanjuti.', 409);
+-                }
+-            }
+-        }
+-
+-        // The enrolment photo is HR's audit trail (A3): no photo, no face.
+-        if (! is_string($in['foto'] ?? null) || trim($in['foto']) === '') {
+-            throw new HrisError('validation_failed', 'Foto wajah wajib diambil dari kamera saat daftar.', 422);
+-        }
+-
+-        // Re-enrolment after a reset: prune the old DIRESET rows first (the
+-        // UNIQUE user_id+status allows one AKTIF and one DIRESET row).
+-        HrisWajah::query()->where('user_id', $uid)->where('status', 'DIRESET')->delete();
+-        $fotoPath = self::storePhoto($in['foto']);
+-        // A multi-descriptor enrolment stores the set; a legacy single
+-        // enrolment keeps the flat shape (readers accept both, no migration).
+-        $tersimpan = count($baru) === 1 && ! array_key_exists('descriptors', $in) ? $baru[0] : $baru;
+-        $row = HrisWajah::query()->create([
+-            'user_id' => $uid, 'user_ulid' => null, 'model' => $model,
+-            'descriptor' => $tersimpan, 'foto_path' => $fotoPath,
+-            'consent_at' => now(), 'status' => 'AKTIF', 'dibuat_oleh' => mb_substr($nama, 0, 120),
+-        ]);
+-        $this->audit->record($nama, 'wajah_didaftarkan', 'hris_wajah', $uid,
+-            ['model' => $model, 'sumber_wajah' => $sumberWajah]);
+-
+-        return $row;
++        return $this->faces->enrol($me, $in);
+     }
+ 
+-    /**
+-     * Complete your own face (W3): append one descriptor to your AKTIF set,
+-     * up to 3 total. Accepted only when its smallest distance to the stored
+-     * set is within the threshold (same model only) and it matches nobody
+-     * else's. Replacing a face still goes through the HR reset (A3).
+-     *
+-     * @return array{user_id:string,jumlah_descriptor:int}
+-     */
++    /** @return array{user_id:string,jumlah_descriptor:int} */
+     public function tambahWajah(array $me, array $in): array
+     {
+-        $uid = self::s($me['id'] ?? '');
+-        $nama = self::s($me['name'] ?? '');
+-        if ($uid === '') {
+-            throw new HrisError('unauthenticated', 'Login required.', 401);
+-        }
+-        $model = mb_substr(self::s($in['model'] ?? ''), 0, 64);
+-        if ($model === '') {
+-            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
+-        }
+-        // Signed proof (S3): a valid `buktiWajah` replaces the client
+-        // descriptor. While the flag is on, a top-up without a proof is
+-        // refused before any other check.
+-        $bukti = is_string($in['buktiWajah'] ?? null) ? trim($in['buktiWajah']) : '';
+-        $sumberWajah = 'klien';
+-        if ($bukti !== '') {
+-            $descriptor = BuktiWajah::verifikasi($bukti, $model);
+-            $sumberWajah = 'server';
+-        } else {
+-            if (BuktiWajah::wajib()) {
+-                throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah wajib disertakan. Ambil ulang foto wajah.', 422);
+-            }
+-            $descriptor = self::bersihkanSatu($in['descriptor'] ?? null);
+-        }
+-        $row = HrisWajah::query()->where('user_id', $uid)->where('status', 'AKTIF')->first();
+-        if (! $row || ! is_array($row->descriptor)) {
+-            throw new HrisError('not_found', 'Wajah belum terdaftar. Daftar dulu sebelum melengkapi.', 404);
+-        }
+-        if ((string) $row->model !== $model) {
+-            throw new HrisError('validation_failed', 'Model sidik baru harus sama dengan yang tersimpan.', 422);
+-        }
+-        $set = FaceMatcher::storedSet(array_values($row->descriptor)) ?? [];
+-        if (count($set) >= 3) {
+-            throw new HrisError('wajah_lengkap', 'Wajah sudah lengkap (3 sidik). Minta HR mereset untuk ganti wajah.', 409);
+-        }
+-        $peta = $this->settings->all()['wajahAmbang'] ?? null;
+-        $ambang = FaceMatcher::ambangUntuk($model, is_array($peta) ? $peta : []);
+-        $sendiri = FaceMatcher::match(array_values($row->descriptor), $descriptor, $ambang);
+-        if (! $sendiri['ok']) {
+-            throw new HrisError('wajah_tidak_cocok', 'Sidik baru tidak cocok dengan wajah yang tersimpan. Coba foto ulang.', 422);
+-        }
+-        foreach (HrisWajah::query()->where('status', 'AKTIF')->where('user_id', '!=', $uid)->get() as $other) {
+-            if ((string) $other->model !== $model || ! is_array($other->descriptor)) {
+-                continue;
+-            }
+-            $m = FaceMatcher::match(array_values($other->descriptor), $descriptor, $ambang);
+-            if ($m['ok']) {
+-                $this->audit->record($nama, 'wajah_duplikat_ditolak', 'hris_wajah', $uid,
+-                    ['model' => $model, 'skor' => $m['skor'], 'cocok_dengan' => (string) $other->user_id,
+-                        'sumber_wajah' => $sumberWajah]);
+-                throw new HrisError('wajah_milik_orang_lain',
+-                    'Wajah ini cocok dengan data orang lain. Penambahan ditolak dan HR akan menindaklanjuti.', 409);
+-            }
+-        }
+-        $set[] = $descriptor;
+-        $row->fill(['descriptor' => $set])->save();
+-        $this->audit->record($nama, 'wajah_dilengkapi', 'hris_wajah', $uid,
+-            ['model' => $model, 'jumlah_descriptor' => count($set), 'sumber_wajah' => $sumberWajah]);
+-
+-        return ['user_id' => $uid, 'jumlah_descriptor' => count($set)];
++        return $this->faces->tambahWajah($me, $in);
+     }
+ 
+-    /** HR reset: flip AKTIF to DIRESET so the person may enrol again. */
+-    public function resetFace(string $by, string $userId): bool
++        public function resetFace(string $by, string $userId): bool
+     {
+-        $userId = self::s($userId);
+-        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
+-        if (! $row) {
+-            return false;
+-        }
+-        // Keep a single DIRESET row: the UNIQUE user_id+status allows one.
+-        HrisWajah::query()->where('user_id', $userId)->where('status', 'DIRESET')->delete();
+-        self::deletePhoto($row->foto_path);
+-        $row->fill(['status' => 'DIRESET', 'descriptor' => null, 'foto_path' => null])->save();
+-        $this->audit->record($by, 'wajah_direset', 'hris_wajah', $userId, []);
+-
+-        return true;
++        return $this->faces->resetFace($by, $userId);
+     }
+ 
+-    /** Enrolled faces WITHOUT descriptors — HR screen only (W5, W6). */
+-    public function listFaces(): array
++        public function listFaces(): array
+     {
+-        $wajah = HrisWajah::query()->where('status', 'AKTIF')->orderBy('user_id')->get();
+-        $this->support->hangatkanNama($wajah->pluck('user_id')->all());
+-        // Fail counts first need the enrolled ids: the audit scan is narrowed
+-        // to those ref_ids (same 7-day window) instead of loading every
+-        // `wajah_dicek` row's data. Counts for other ref_ids never reach the
+-        // output, so the payload is unchanged.
+-        $gagal = [];
+-        $terdaftar = $wajah->pluck('user_id')->map(fn ($u) => (string) $u)->all();
+-        if ($terdaftar !== []) {
+-            $sejak = PunchRules::ms() - 7 * 24 * 3600 * 1000;
+-            foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)
+-                ->whereIn('ref_id', $terdaftar)->get(['ref_id', 'data']) as $a) {
+-                $data = is_array($a->data) ? $a->data : [];
+-                if (array_key_exists('cocok', $data) && $data['cocok'] === false) {
+-                    $gagal[(string) $a->ref_id] = ($gagal[(string) $a->ref_id] ?? 0) + 1;
+-                }
+-            }
+-        }
+-        $out = [];
+-        foreach ($wajah as $r) {
+-            $set = is_array($r->descriptor) ? FaceMatcher::storedSet(array_values($r->descriptor)) : null;
+-            $out[] = ['user_id' => $r->user_id, 'nama' => $this->support->namaUser($r->user_id),
+-                'model' => $r->model,
+-                'consent_at' => $r->consent_at?->toIso8601String(),
+-                'dibuat_oleh' => $r->dibuat_oleh, 'ada_foto' => $r->foto_path ? true : false,
+-                'jumlah_descriptor' => $set === null ? 0 : count($set),
+-                'gagal_cek_7h' => $gagal[(string) $r->user_id] ?? 0,
+-                'version' => (int) $r->version];
+-        }
+-
+-        return $out;
++        return $this->faces->listFaces();
+     }
+ 
+-    /**
+-     * Recent `wajah_dicek` rows for one person (W5) — HR only, newest first.
+-     *
+-     * @return array<int,array{waktu:int,skor:float|null,cocok:bool,model:string}>
+-     */
++    /** @return array<int,array{waktu:int,skor:float|null,cocok:bool,model:string}> */
+     public function cekLog(string $userId, int $limit = 10): array
+     {
+-        $limit = max(1, min(50, $limit));
+-        $out = [];
+-        foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('ref_id', self::s($userId))
+-            ->orderByDesc('waktu')->orderByDesc('id')->limit($limit)->get() as $a) {
+-            $data = is_array($a->data) ? $a->data : [];
+-            $out[] = ['waktu' => (int) $a->waktu,
+-                'skor' => isset($data['skor']) && is_numeric($data['skor']) ? (float) $data['skor'] : null,
+-                'cocok' => ! empty($data['cocok']),
+-                'model' => (string) ($data['model'] ?? '')];
+-        }
+-
+-        return $out;
++        return $this->faces->cekLog($userId, $limit);
+     }
+ 
+-    /**
+-     * Score percentiles per model over the last 90 days of `wajah_dicek`
+-     * (W6) — HR only. Nearest-rank percentiles over numeric scores.
+-     *
+-     * Cached per WIB day: percentiles move slowly and feed only the HR
+-     * reference screen (no queue/status/score decision reads them), so one
+-     * 90-day scan a day replaces one per page view. Exact percentiles in SQL
+-     * would need JSON extraction + window functions in driver-locked raw SQL
+-     * while still scanning the same rows — the cache bounds the cost without
+-     * that fragility.
+-     *
+-     * @return array<string,array{n:int,p50:float,p90:float,p95:float,p99:float}>
+-     */
++    /** @return array<string,array{n:int,p50:float,p90:float,p95:float,p99:float}> */
+     public function kalibrasi(): array
+     {
+-        $hari = PunchRules::tglWib(PunchRules::ms());
+-
+-        return Cache::remember('hris:kalibrasi:v1:'.$hari, 26 * 3600, function (): array {
+-            $sejak = PunchRules::ms() - 90 * 24 * 3600 * 1000;
+-            $perModel = [];
+-            foreach (HrisAudit::query()->where('aksi', 'wajah_dicek')->where('waktu', '>=', $sejak)->get(['data']) as $a) {
+-                $data = is_array($a->data) ? $a->data : [];
+-                if (! isset($data['skor']) || ! is_numeric($data['skor'])) {
+-                    continue;
+-                }
+-                $model = (string) ($data['model'] ?? '');
+-                if ($model === '') {
+-                    continue;
+-                }
+-                $perModel[$model][] = (float) $data['skor'];
+-            }
+-            $out = [];
+-            foreach ($perModel as $model => $skor) {
+-                sort($skor);
+-                $n = count($skor);
+-                $persentil = fn (int $p): float => round($skor[max(0, (int) ceil($p / 100 * $n) - 1)], 4);
+-                $out[$model] = ['n' => $n, 'p50' => $persentil(50), 'p90' => $persentil(90),
+-                    'p95' => $persentil(95), 'p99' => $persentil(99)];
+-            }
+-            ksort($out);
+-
+-            return $out;
+-        });
++        return $this->faces->kalibrasi();
+     }
+ 
+     public function facePhotoPath(string $userId): ?string
+     {
+-        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
+-        if (! $row || ! $row->foto_path) {
+-            return null;
+-        }
+-        $disk = Storage::disk('local');
+-        $key = 'hris-faces/'.$row->foto_path;
+-
+-        return $disk->exists($key) ? $disk->path($key) : null;
++        return $this->faces->facePhotoPath($userId);
+     }
+ 
+     // ---------------------------------------------------------------- punches
+@@ -631,7 +348,7 @@ public function recordPunch(array $me, array $in, ?int $nowMs = null): array
+ 
+         // ALWAYS matched, even when no descriptor was sent: skipping the check
+         // for a missing descriptor lets anyone through as "unenrolled".
+-        $stored = $this->storedFace($uid);
++        $stored = $this->faces->storedFace($uid);
+         $probeModel = mb_substr(self::s($in['model'] ?? ''), 0, 64);
+         // Signed proof (S3): a valid `buktiWajah` replaces the client
+         // descriptor (bound to the request model and photo). While the flag
+@@ -788,60 +505,10 @@ private function tandaiPulangTerlewat(string $uid, string $tgl, int $blok): void
+         }
+     }
+ 
+-    /**
+-     * Pre-send face check (A19, W5): {terdaftar, cocok}, no score served.
+-     * Every check writes a `wajah_dicek` audit row {skor, cocok, model} —
+-     * no photo, no descriptor. Rate-limited per user by the caller, and the
+-     * 429 answer never reaches (never audits) here.
+-     *
+-     * @return array{terdaftar:bool,cocok:bool}
+-     */
++    /** @return array{terdaftar:bool,cocok:bool} */
+     public function cekWajah(array $me, array $in): array
+     {
+-        $uid = self::s($me['id'] ?? '');
+-        if ($uid === '') {
+-            throw new HrisError('unauthenticated', 'Login required.', 401);
+-        }
+-        $model = mb_substr(self::s($in['model'] ?? ''), 0, 64);
+-        if ($model === '') {
+-            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
+-        }
+-        // Signed proof (S3): a valid `buktiWajah` replaces the client
+-        // descriptor. While the flag is on, a check without a proof is
+-        // refused before any other check.
+-        $bukti = is_string($in['buktiWajah'] ?? null) ? trim($in['buktiWajah']) : '';
+-        $sumberWajah = 'klien';
+-        if ($bukti !== '') {
+-            $descriptor = BuktiWajah::verifikasi($bukti, $model);
+-            $sumberWajah = 'server';
+-        } else {
+-            if (BuktiWajah::wajib()) {
+-                throw new HrisError('bukti_wajah_tidak_valid', 'Bukti wajah wajib disertakan. Ambil ulang foto wajah.', 422);
+-            }
+-            $descriptor = self::cleanDescriptor($in['descriptor'] ?? null);
+-        }
+-        $stored = $this->storedFace($uid);
+-        if ($stored === null) {
+-            $this->audit->record(self::s($me['name'] ?? ''), 'wajah_dicek', 'hris_wajah', $uid,
+-                ['skor' => null, 'cocok' => false, 'model' => $model, 'sumber_wajah' => 'tanpa']);
+-
+-            return ['terdaftar' => false, 'cocok' => false];
+-        }
+-        if ($stored['model'] !== '' && $stored['model'] !== $model) {
+-            // A descriptor of another model proves nothing either way.
+-            $this->audit->record(self::s($me['name'] ?? ''), 'wajah_dicek', 'hris_wajah', $uid,
+-                ['skor' => null, 'cocok' => false, 'model' => $model, 'sumber_wajah' => 'tanpa']);
+-
+-            return ['terdaftar' => true, 'cocok' => false];
+-        }
+-        $set = $this->settings->all();
+-        $ambang = FaceMatcher::ambangUntuk($stored['model'] !== '' ? $stored['model'] : $model,
+-            is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
+-        $m = FaceMatcher::match($stored['descriptor'], $descriptor, $ambang);
+-        $this->audit->record(self::s($me['name'] ?? ''), 'wajah_dicek', 'hris_wajah', $uid,
+-            ['skor' => $m['skor'], 'cocok' => $m['ok'], 'model' => $model, 'sumber_wajah' => $sumberWajah]);
+-
+-        return ['terdaftar' => true, 'cocok' => $m['ok']];
++        return $this->faces->cekWajah($me, $in);
+     }
+ 
+     
+@@ -1254,12 +921,7 @@ private static function timpaPulang(HrisKetukan $row, array $data): HrisKetukan
+         return $row;
+     }
+ 
+-    /** @return array<int,float> */
+-    private static function cleanDescriptor(mixed $d): array
+-    {
+-        return self::bersihkanSatu($d);
+-    }
+-
++    
+     /**
+      * Public alias of the descriptor cleaner for the signed proof
+      * (BuktiWajah verifies through the same rules; its failures surface as
+@@ -1272,52 +934,5 @@ public static function bersihkanDeskriptor(mixed $d): array
+         return HrisAttendanceSupport::bersihkanDeskriptor($d);
+     }
+ 
+-    /**
+-     * Normalize enrolment input to a descriptor set (W2): `descriptors`
+-     * (1–3, each validated like a single descriptor) wins; otherwise the
+-     * old single `descriptor`. The PWA sends both for old-API compat.
+-     *
+-     * @return array<int,array<int,float>>
+-     */
+-    private static function cleanDescriptorSet(mixed $banyak, mixed $satu): array
+-    {
+-        if ($banyak !== null) {
+-            if (! is_array($banyak) || $banyak === []) {
+-                throw new HrisError('validation_failed', 'Sidik wajah tidak lengkap. Coba daftarkan ulang.', 422);
+-            }
+-            $banyak = array_values($banyak);
+-            if (count($banyak) > 3) {
+-                throw new HrisError('validation_failed', 'Pendaftaran wajah maksimal 3 sidik.', 422);
+-            }
+-            $out = [];
+-            foreach ($banyak as $d) {
+-                $out[] = self::bersihkanSatu($d);
+-            }
+-
+-            return $out;
+-        }
+-
+-        return [self::bersihkanSatu($satu)];
+-    }
+-
+-    /** @return array<int,float> */
+-    private static function bersihkanSatu(mixed $d): array
+-    {
+-        if (! is_array($d)) {
+-            throw new HrisError('validation_failed', 'Sidik wajah tidak lengkap. Coba daftarkan ulang.', 422);
+-        }
+-        $d = array_values($d);
+-        if (count($d) < 32 || count($d) > 1024) {
+-            throw new HrisError('validation_failed', 'Sidik wajah tidak lengkap. Coba daftarkan ulang.', 422);
+-        }
+-        $out = [];
+-        foreach ($d as $v) {
+-            if (! is_numeric($v)) {
+-                throw new HrisError('validation_failed', 'Sidik wajah berisi nilai bukan angka.', 422);
+-            }
+-            $out[] = (float) $v;
+-        }
+-
+-        return $out;
++    
+     }
+-}
+-- 
+2.56.0
+

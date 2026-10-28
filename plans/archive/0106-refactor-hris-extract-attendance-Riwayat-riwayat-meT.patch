@@ -1,0 +1,757 @@
+From 62e884adc88e4926b5cce18506ce5ac3749b93c1 Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:16:43 +0700
+Subject: [PATCH 106/107] refactor(hris): extract attendance Riwayat (riwayat,
+ meToday)
+
+---
+ .../Hris/Services/HrisAttendanceRiwayat.php   | 278 +++++++++++++++
+ .../Hris/Services/HrisAttendanceService.php   | 329 +-----------------
+ 2 files changed, 291 insertions(+), 316 deletions(-)
+ create mode 100644 app/Modules/Hris/Services/HrisAttendanceRiwayat.php
+
+diff --git a/app/Modules/Hris/Services/HrisAttendanceRiwayat.php b/app/Modules/Hris/Services/HrisAttendanceRiwayat.php
+new file mode 100644
+index 0000000..1c411c8
+--- /dev/null
++++ b/app/Modules/Hris/Services/HrisAttendanceRiwayat.php
+@@ -0,0 +1,278 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Modules\Hris\Services;
++
++use App\Modules\Hris\Models\HrisKetukan;
++use App\Modules\Hris\Models\HrisWajah;
++
++/**
++ * Monthly history (the Riwayat screen) and the one-call punch-screen
++ * bootstrap. Shift answers come from HrisAttendanceShifts, locations from
++ * HrisAttendancePunches, projection from HrisAttendanceSupport.
++ */
++final class HrisAttendanceRiwayat
++{
++    public function __construct(
++        private readonly HrisCalendarService $kalender,
++        private readonly HrisSettingsService $settings,
++        private readonly HrisAttendanceShifts $shifts,
++        private readonly HrisAttendancePunches $punches,
++        private readonly HrisAttendanceSupport $support,
++    ) {}
++
++    private static function s(mixed $v): string
++    {
++        return HrisAttendanceSupport::s($v);
++    }
++
++    /**
++     * Monthly attendance log for one user (the Riwayat screen): one row per
++     * calendar day with that day's punches, roster shift and public holiday,
++     * plus the Talenta-style summary. Only VALID punches count; MENUNGGU rows
++     * are reported but never counted; DITOLAK rows are ignored entirely.
++     *
++     * @return array{bulan:string,dari:string,sampai:string,hari:array<int,array<string,mixed>>,ringkasan:array<string,int>,rosterTakTerbaca:bool,lokasi:array<int,array<string,mixed>>}
++     */
++    public function riwayat(string $userId, string $bulan, bool $denganCuriga = false): array
++    {
++        $userId = self::s($userId);
++        if ($userId === '') {
++            throw new HrisError('validation_failed', 'User tidak dikenal.', 422);
++        }
++        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $bulan) !== 1) {
++            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
++        }
++        $dari = $bulan.'-01';
++        $sampai = date('Y-m-t', strtotime($dari));
++        $kini = PunchRules::tglWib(PunchRules::ms());
++
++        $perTgl = [];
++        foreach (HrisKetukan::query()->where('user_id', $userId)
++            ->whereBetween('tanggal_kerja', [$dari, $sampai])
++            ->orderBy('waktu')->get() as $r) {
++            $perTgl[$r->tanggal_kerja][] = $r;
++        }
++        try {
++            $kal = [];
++            foreach ($this->kalender->list($dari, $sampai) as $h) {
++                $kal[(string) ($h['tanggal'] ?? '')] = $h;
++            }
++        } catch (\Throwable) {
++            $kal = [];
++        }
++
++        $hari = [];
++        $rosterTakTerbaca = false;
++        // ONE roster range for the whole month (was one shiftFor per day).
++        $petaShift = $this->shifts->petaShiftSebulan($userId, $dari, $sampai);
++        $ringkas = ['terlambat' => 0, 'pulang_awal' => 0, 'absen' => 0,
++            'tidak_clock_in' => 0, 'hadir' => 0, 'menunggu' => 0, 'terjadwal' => 0];
++
++        for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
++            $daftar = $perTgl[$tgl] ?? [];
++            $masuk = $this->bentukRiwayat($daftar, 'MASUK', $denganCuriga);
++            $pulang = $this->bentukRiwayat($daftar, 'PULANG', $denganCuriga);
++            $libur = $kal[$tgl] ?? null;
++            $shift = $petaShift === false ? false : ($petaShift[$tgl] ?? null);
++            if ($shift === false) {
++                $rosterTakTerbaca = true;
++                $shift = null;
++            }
++            $jenis = 'tanpa-jadwal';
++            if ($tgl > $kini) {
++                $jenis = 'masa-depan';
++            } elseif ($masuk !== null || $pulang !== null) {
++                $jenis = 'kerja';
++            } elseif ($libur !== null) {
++                $jenis = 'libur-umum';
++            } elseif (is_array($shift)) {
++                $kode = strtoupper((string) ($shift['kode'] ?? ''));
++                if ($kode === 'CUTI') {
++                    $jenis = 'cuti';
++                } elseif ($kode === 'IZIN') {
++                    $jenis = 'izin';
++                } elseif ($kode === 'OFF' || $kode === '') {
++                    $jenis = 'off';
++                } elseif (! empty($shift['libur'])) {
++                    $jenis = 'libur-jadwal';
++                } elseif ($tgl === $kini) {
++                    $jenis = 'tak-diketahui';
++                } else {
++                    $jenis = 'absen';
++                }
++            } elseif ($rosterTakTerbaca) {
++                $jenis = 'tak-diketahui';
++            }
++            if ($jenis !== 'masa-depan') {
++                if ($masuk !== null && ($masuk['status'] ?? '') === 'VALID') {
++                    $ringkas['hadir']++;
++                    if ((int) ($masuk['telat_menit'] ?? 0) > 0) {
++                        $ringkas['terlambat']++;
++                    }
++                }
++                if ($pulang !== null && ($pulang['status'] ?? '') === 'VALID' && ! empty($pulang['pulang_awal'])) {
++                    $ringkas['pulang_awal']++;
++                }
++                if ((($masuk['status'] ?? '') === 'MENUNGGU') || (($pulang['status'] ?? '') === 'MENUNGGU')) {
++                    $ringkas['menunggu']++;
++                }
++                if ($jenis === 'absen') {
++                    $ringkas['absen']++;
++                }
++                if (is_array($shift)) {
++                    $kode = strtoupper((string) ($shift['kode'] ?? ''));
++                    if ($kode !== '' && ! in_array($kode, ['OFF', 'CUTI', 'IZIN'], true) && empty($shift['libur'])) {
++                        $ringkas['terjadwal']++;
++                    }
++                }
++                if ($tgl !== $kini && (($masuk !== null) !== ($pulang !== null))) {
++                    $ringkas['tidak_clock_in']++;
++                }
++            }
++            $hari[] = ['tanggal' => $tgl, 'jenis' => $jenis, 'masuk' => $masuk,
++                'pulang' => $pulang, 'tanpaMasuk' => $masuk === null && $pulang !== null,
++                'kalender' => $libur, 'shift' => $shift];
++        }
++
++        return ['bulan' => $bulan, 'dari' => $dari, 'sampai' => $sampai,
++            'hari' => $hari, 'ringkasan' => $ringkas,
++            'rosterTakTerbaca' => $rosterTakTerbaca, 'lokasi' => $this->punches->locations(true)];
++    }
++
++    /** Latest non-DITOLAK punch of one direction, shaped for the client. */
++    private function bentukRiwayat(array $daftar, string $arah, bool $denganCuriga): ?array
++    {
++        $best = null;
++        foreach ($daftar as $r) {
++            if ($r->arah !== $arah || $r->status === 'DITOLAK') {
++                continue;
++            }
++            if ($best === null || (int) $r->waktu > (int) $best->waktu) {
++                $best = $r;
++            }
++        }
++
++        return $best === null ? null : $this->support->shape($best, $denganCuriga);
++    }
++
++    /** The one-call punch-screen bootstrap: shift, today's punches, locations, server time. */
++    public function meToday(array $me): array
++    {
++        $uid = self::s($me['id'] ?? '');
++        $now = PunchRules::ms();
++        [$tgl, $shift] = $this->shifts->jadwalLayar($uid, $now);
++        $semua = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)
++            ->orderBy('waktu')->get()->map(fn ($r) => $this->support->shape($r))->values()->all();
++        $blokList = is_array($shift) ? ($shift['blok'] ?? []) : [];
++        // The block on screen (J4): one still open (MASUK without PULANG)
++        // stays current; otherwise the block the clock is in (the last one
++        // after midnight of yesterday's shift).
++        $blokAktif = $blokList === [] ? 1
++            : ($tgl !== PunchRules::tglWib($now) ? count($blokList) : PunchRules::blokUntuk($blokList, PunchRules::menitWib($now)));
++        foreach ($semua as $p) {
++            if ($p['arah'] === 'MASUK' && $p['status'] !== 'DITOLAK'
++                && ! array_filter($semua, fn ($q) => $q['arah'] === 'PULANG' && $q['blok'] === $p['blok'])) {
++                $blokAktif = $p['blok'];
++            }
++        }
++        $punches = array_values(array_filter($semua, fn ($p) => $p['blok'] === $blokAktif));
++        $masuk = null;
++        $pulang = null;
++        foreach ($punches as $p) {
++            if ($p['arah'] === 'MASUK') {
++                $masuk = $p;
++            } else {
++                $pulang = $p;
++            }
++        }
++        $set = $this->settings->all();
++        // Clock-out goal (A23, A26): the scheduled end of the latest
++        // non-rejected MASUK's shift snapshot, or MASUK + duration without
++        // a schedule; null without a MASUK.
++        $targetMenit = null;
++        $bolehPulang = null;
++        $targetAsal = null;
++        foreach (array_reverse($punches) as $p) {
++            if ($p['arah'] === 'MASUK' && $p['status'] !== 'DITOLAK') {
++                $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
++                // Block count is recorded with new MASUK snapshots. Older
++                // rows with block > 1 are unambiguous; never infer a historic
++                // block 1 from a master shift that may have changed since.
++                $blokGanda = max((int) ($p['jumlah_blok'] ?? 1), (int) ($p['blok'] ?? 1)) >= 2;
++                if ($blokGanda) {
++                    $durasiKerja = ['default' => (int) ($durasiKerja['default'] ?? 540), 'orang' => []];
++                }
++                $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $p['waktu'], 'tanggal_kerja' => $tgl,
++                    'shift_sumber' => (string) $p['shift_sumber'], 'shift_mulai' => (string) $p['shift_mulai'],
++                    'shift_selesai' => (string) $p['shift_selesai']], $durasiKerja, $uid);
++                $targetMenit = $tujuan['target_menit'];
++                $targetAsal = $tujuan['asal'];
++                $bolehPulang = PunchRules::jamWib($tujuan['boleh_pulang_ms']);
++                break;
++            }
++        }
++        // Unclosed MASUK from a past work date (forgot clock-out): the next
++        // PULANG tap auto-pairs to it while within 18h, silently. Surface it
++        // so the crew screen can warn and offer a correction request.
++        // ONE query for the 7-day window (was: latest MASUK, then a PULANG
++        // exists check): the newest non-rejected MASUK whose date has no
++        // PULANG of any status — the same row the two queries found.
++        $sisaKemarin = null;
++        $batasSisa = date('Y-m-d', strtotime($tgl.' -7 days'));
++        $masukTerbuka = null;
++        $sudahTutup = [];
++        foreach (HrisKetukan::query()->where('user_id', $uid)
++            ->where('tanggal_kerja', '<', $tgl)->where('tanggal_kerja', '>=', $batasSisa)
++            ->orderByDesc('waktu')->get(['arah', 'status', 'tanggal_kerja', 'waktu']) as $r) {
++            $d = HrisAttendanceSupport::tglDari($r->tanggal_kerja);
++            if ($r->arah === 'PULANG') {
++                $sudahTutup[$d] = true;
++            } elseif ($masukTerbuka === null && $r->arah === 'MASUK' && $r->status !== 'DITOLAK') {
++                $masukTerbuka = $r;
++            }
++        }
++        if ($masukTerbuka !== null) {
++            $tglTerbuka = HrisAttendanceSupport::tglDari($masukTerbuka->tanggal_kerja);
++            if (empty($sudahTutup[$tglTerbuka])) {
++                $sisaKemarin = [
++                    'tanggal_kerja' => $tglTerbuka,
++                    'arah' => 'PULANG',
++                    'masuk_jam' => PunchRules::jamWib((int) $masukTerbuka->waktu),
++                    'masuk_waktu' => (int) $masukTerbuka->waktu,
++                ];
++            }
++        }
++
++        // ONE face row for both flags below (was: exists + first).
++        $wajahAktif = HrisWajah::query()->where('user_id', $uid)->where('status', 'AKTIF')->first();
++
++        return [
++            'siapa' => ['id' => $uid, 'nama' => self::s($me['name'] ?? '')],
++            'tgl' => $tgl,
++            'waktuServer' => $now,
++            'jam' => PunchRules::jamWib($now),
++            'shift' => $shift,
++            'blokAktif' => $blokAktif,
++            'masuk' => $masuk,
++            'pulang' => $pulang,
++            'ketukanHariIni' => $semua,
++            'sisaKemarin' => $sisaKemarin,
++            'wajahTerdaftar' => $wajahAktif !== null,
++            'wajahJumlah' => $wajahAktif !== null && is_array($wajahAktif->descriptor)
++                ? count(FaceMatcher::storedSet(array_values($wajahAktif->descriptor)) ?? []) : 0,
++            'lokasi' => $this->punches->locations(true),
++            'aturan' => [
++                'akurasiMaks' => (int) $set['akurasiMaks'],
++                'awalMenit' => (int) $set['awalMenit'],
++                'pulangLewatMenit' => (int) $set['pulangLewatMenit'],
++                'toleransiTelat' => (int) $set['toleransiTelat'],
++                'koreksiMaksHari' => (int) $set['koreksiMaksHari'],
++            ],
++            'targetMenit' => $targetMenit,
++            'targetAsal' => $targetAsal,
++            'bolehPulang' => $bolehPulang,
++        ];
++    }
++}
+diff --git a/app/Modules/Hris/Services/HrisAttendanceService.php b/app/Modules/Hris/Services/HrisAttendanceService.php
+index 014c56b..152a0a8 100644
+--- a/app/Modules/Hris/Services/HrisAttendanceService.php
++++ b/app/Modules/Hris/Services/HrisAttendanceService.php
+@@ -6,18 +6,10 @@
+ 
+ use App\Auth\AccountRepository;
+ use App\Modules\Absensi\Services\AbsensiService;
+-use App\Modules\Hris\Models\HrisAudit;
+-use App\Modules\Hris\Models\HrisKaryawan;
+ use App\Modules\Hris\Models\HrisKetukan;
+ use App\Modules\Hris\Models\HrisLokasi;
+ use App\Modules\Hris\Models\HrisWajah;
+ use App\Modules\Jadwal\Services\JadwalService;
+-use App\Support\Divisi;
+-use App\Support\JsonDoc;
+-use Illuminate\Database\QueryException;
+-use Illuminate\Support\Facades\Cache;
+-use Illuminate\Support\Facades\Storage;
+-use Illuminate\Support\Str;
+ 
+ /**
+  * HRIS attendance: faces, punches, the decision queue, locations and the
+@@ -50,6 +42,8 @@ final class HrisAttendanceService
+ 
+     private readonly HrisAttendanceQueues $queues;
+ 
++    private readonly HrisAttendanceRiwayat $riwayat;
++
+     public function __construct(
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+@@ -63,42 +57,15 @@ public function __construct(
+         $this->faces = new HrisAttendanceFaces($settings, $audit, $this->support);
+         $this->punches = new HrisAttendancePunches($settings, $audit, $absensi, $this->shifts, $this->faces, $this->support);
+         $this->queues = new HrisAttendanceQueues($audit, $this->support);
++        $this->riwayat = new HrisAttendanceRiwayat($kalender, $settings, $this->shifts, $this->punches, $this->support);
+     }
+ 
+-
+-    
+-    
+-
+-
+     /** @param  array<int,string>  $userIds */
+     public function hangatkanNama(array $userIds): void
+     {
+         $this->support->hangatkanNama($userIds);
+     }
+ 
+-    
+-    
+-    
+-    /** A DATE column value (string or Carbon) as YYYY-MM-DD. */
+-    private static function tglDari(mixed $v): string
+-    {
+-        return $v instanceof \DateTimeInterface ? $v->format('Y-m-d') : substr(self::s($v), 0, 10);
+-    }
+-
+-    private static function s(mixed $v): string
+-    {
+-        return is_array($v) || is_object($v) ? '' : trim((string) $v);
+-    }
+-
+-    // ---------------------------------------------------------------- shifts
+-    //
+-    // THREE answers, like Absensi: array = shift found, null = genuinely
+-    // unscheduled, false = the roster did not answer (record, do not queue).
+-    // For shift-Divisi crew the roster cell is the ONLY schedule (owner
+-    // decision 2026-10-24): an empty cell is unscheduled, exactly what the
+-    // team roster shows as "Belum diatur". Nonshift (kantor) staff have no
+-    // roster, so their default shift (sumber BAWAAN) is their fixed schedule.
+-
+     /**
+      * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array}|null|false
+      */
+@@ -107,14 +74,6 @@ public function shiftFor(string $userId, string $ymd, ?int $menit = null): array
+         return $this->shifts->shiftFor($userId, $ymd, $menit);
+     }
+ 
+-    
+-    
+-    
+-    
+-    
+-    
+-    // ---------------------------------------------------------------- locations
+-
+     /** @return array<int,array{id:string,nama:string,lat:float,lng:float,radius:int,aktif:bool}> */
+     public function locations(bool $onlyActive = true): array
+     {
+@@ -131,25 +90,22 @@ public function deleteLocation(string $id): bool
+         return $this->punches->deleteLocation($id);
+     }
+ 
+-        public function importLocations(string $by): array
++    public function importLocations(string $by): array
+     {
+         return $this->punches->importLocations($by);
+     }
+ 
+-    // ---------------------------------------------------------------- faces
+-
+-    
+     public function faceEnrolled(string $userId): bool
+     {
+         return $this->faces->faceEnrolled($userId);
+     }
+ 
+-        public function faceCount(string $userId): int
++    public function faceCount(string $userId): int
+     {
+         return $this->faces->faceCount($userId);
+     }
+ 
+-        public function enrol(array $me, array $in): HrisWajah
++    public function enrol(array $me, array $in): HrisWajah
+     {
+         return $this->faces->enrol($me, $in);
+     }
+@@ -160,12 +116,12 @@ public function tambahWajah(array $me, array $in): array
+         return $this->faces->tambahWajah($me, $in);
+     }
+ 
+-        public function resetFace(string $by, string $userId): bool
++    public function resetFace(string $by, string $userId): bool
+     {
+         return $this->faces->resetFace($by, $userId);
+     }
+ 
+-        public function listFaces(): array
++    public function listFaces(): array
+     {
+         return $this->faces->listFaces();
+     }
+@@ -187,29 +143,18 @@ public function facePhotoPath(string $userId): ?string
+         return $this->faces->facePhotoPath($userId);
+     }
+ 
+-    // ---------------------------------------------------------------- punches
+-    //
+-    // The SUBJECT always comes from the token and the TIME from the server —
+-    // never from the request body or the phone clock.
+-
+     /** @param  array{id:string,name:string}  $me */
+     public function recordPunch(array $me, array $in, ?int $nowMs = null): array
+     {
+         return $this->punches->recordPunch($me, $in, $nowMs);
+     }
+ 
+-    
+     /** @return array{terdaftar:bool,cocok:bool} */
+     public function cekWajah(array $me, array $in): array
+     {
+         return $this->faces->cekWajah($me, $in);
+     }
+ 
+-    
+-
+-    
+-    
+-
+     /** @return array{ok:bool,error?:string,current?:int} */
+     public function decide(string $id, string $status, string $nota, string $by, int $berubah): array
+     {
+@@ -222,134 +167,10 @@ public function punches(?array $userIds, string $dari, string $sampai, bool $den
+         return $this->queues->punches($userIds, $dari, $sampai, $denganCuriga);
+     }
+ 
+-    /**
+-     * Monthly attendance log for one user (the Riwayat screen): one row per
+-     * calendar day with that day's punches, roster shift and public holiday,
+-     * plus the Talenta-style summary. Only VALID punches count; MENUNGGU rows
+-     * are reported but never counted; DITOLAK rows are ignored entirely.
+-     *
+-     * @return array{bulan:string,dari:string,sampai:string,hari:array<int,array<string,mixed>>,ringkasan:array<string,int>,rosterTakTerbaca:bool,lokasi:array<int,array<string,mixed>>}
+-     */
++    /** @return array{bulan:string,dari:string,sampai:string,hari:array<int,array<string,mixed>>,ringkasan:array<string,int>,rosterTakTerbaca:bool,lokasi:array<int,array<string,mixed>>} */
+     public function riwayat(string $userId, string $bulan, bool $denganCuriga = false): array
+     {
+-        $userId = self::s($userId);
+-        if ($userId === '') {
+-            throw new HrisError('validation_failed', 'User tidak dikenal.', 422);
+-        }
+-        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $bulan) !== 1) {
+-            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+-        }
+-        $dari = $bulan.'-01';
+-        $sampai = date('Y-m-t', strtotime($dari));
+-        $kini = PunchRules::tglWib(PunchRules::ms());
+-
+-        $perTgl = [];
+-        foreach (HrisKetukan::query()->where('user_id', $userId)
+-            ->whereBetween('tanggal_kerja', [$dari, $sampai])
+-            ->orderBy('waktu')->get() as $r) {
+-            $perTgl[$r->tanggal_kerja][] = $r;
+-        }
+-        try {
+-            $kal = [];
+-            foreach ($this->kalender->list($dari, $sampai) as $h) {
+-                $kal[(string) ($h['tanggal'] ?? '')] = $h;
+-            }
+-        } catch (\Throwable) {
+-            $kal = [];
+-        }
+-
+-        $hari = [];
+-        $rosterTakTerbaca = false;
+-        // ONE roster range for the whole month (was one shiftFor per day).
+-        $petaShift = $this->shifts->petaShiftSebulan($userId, $dari, $sampai);
+-        $ringkas = ['terlambat' => 0, 'pulang_awal' => 0, 'absen' => 0,
+-            'tidak_clock_in' => 0, 'hadir' => 0, 'menunggu' => 0, 'terjadwal' => 0];
+-
+-        for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
+-            $daftar = $perTgl[$tgl] ?? [];
+-            $masuk = $this->bentukRiwayat($daftar, 'MASUK', $denganCuriga);
+-            $pulang = $this->bentukRiwayat($daftar, 'PULANG', $denganCuriga);
+-            $libur = $kal[$tgl] ?? null;
+-            $shift = $petaShift === false ? false : ($petaShift[$tgl] ?? null);
+-            if ($shift === false) {
+-                $rosterTakTerbaca = true;
+-                $shift = null;
+-            }
+-            $jenis = 'tanpa-jadwal';
+-            if ($tgl > $kini) {
+-                $jenis = 'masa-depan';
+-            } elseif ($masuk !== null || $pulang !== null) {
+-                $jenis = 'kerja';
+-            } elseif ($libur !== null) {
+-                $jenis = 'libur-umum';
+-            } elseif (is_array($shift)) {
+-                $kode = strtoupper((string) ($shift['kode'] ?? ''));
+-                if ($kode === 'CUTI') {
+-                    $jenis = 'cuti';
+-                } elseif ($kode === 'IZIN') {
+-                    $jenis = 'izin';
+-                } elseif ($kode === 'OFF' || $kode === '') {
+-                    $jenis = 'off';
+-                } elseif (! empty($shift['libur'])) {
+-                    $jenis = 'libur-jadwal';
+-                } elseif ($tgl === $kini) {
+-                    $jenis = 'tak-diketahui';
+-                } else {
+-                    $jenis = 'absen';
+-                }
+-            } elseif ($rosterTakTerbaca) {
+-                $jenis = 'tak-diketahui';
+-            }
+-            if ($jenis !== 'masa-depan') {
+-                if ($masuk !== null && ($masuk['status'] ?? '') === 'VALID') {
+-                    $ringkas['hadir']++;
+-                    if ((int) ($masuk['telat_menit'] ?? 0) > 0) {
+-                        $ringkas['terlambat']++;
+-                    }
+-                }
+-                if ($pulang !== null && ($pulang['status'] ?? '') === 'VALID' && ! empty($pulang['pulang_awal'])) {
+-                    $ringkas['pulang_awal']++;
+-                }
+-                if ((($masuk['status'] ?? '') === 'MENUNGGU') || (($pulang['status'] ?? '') === 'MENUNGGU')) {
+-                    $ringkas['menunggu']++;
+-                }
+-                if ($jenis === 'absen') {
+-                    $ringkas['absen']++;
+-                }
+-                if (is_array($shift)) {
+-                    $kode = strtoupper((string) ($shift['kode'] ?? ''));
+-                    if ($kode !== '' && ! in_array($kode, ['OFF', 'CUTI', 'IZIN'], true) && empty($shift['libur'])) {
+-                        $ringkas['terjadwal']++;
+-                    }
+-                }
+-                if ($tgl !== $kini && (($masuk !== null) !== ($pulang !== null))) {
+-                    $ringkas['tidak_clock_in']++;
+-                }
+-            }
+-            $hari[] = ['tanggal' => $tgl, 'jenis' => $jenis, 'masuk' => $masuk,
+-                'pulang' => $pulang, 'tanpaMasuk' => $masuk === null && $pulang !== null,
+-                'kalender' => $libur, 'shift' => $shift];
+-        }
+-
+-        return ['bulan' => $bulan, 'dari' => $dari, 'sampai' => $sampai,
+-            'hari' => $hari, 'ringkasan' => $ringkas,
+-            'rosterTakTerbaca' => $rosterTakTerbaca, 'lokasi' => $this->locations(true)];
+-    }
+-
+-    /** Latest non-DITOLAK punch of one direction, shaped for the client. */
+-    private function bentukRiwayat(array $daftar, string $arah, bool $denganCuriga): ?array
+-    {
+-        $best = null;
+-        foreach ($daftar as $r) {
+-            if ($r->arah !== $arah || $r->status === 'DITOLAK') {
+-                continue;
+-            }
+-            if ($best === null || (int) $r->waktu > (int) $best->waktu) {
+-                $best = $r;
+-            }
+-        }
+-
+-        return $best === null ? null : $this->shape($best, $denganCuriga);
++        return $this->riwayat->riwayat($userId, $bulan, $denganCuriga);
+     }
+ 
+     /** @param  array<int,string>|null  $userIds */
+@@ -363,136 +184,16 @@ public function punchPhotoPath(string $id): ?string
+         return $this->queues->punchPhotoPath($id);
+     }
+ 
+-    /** The one-call punch-screen bootstrap: shift, today's punches, locations, server time. */
+     public function meToday(array $me): array
+     {
+-        $uid = self::s($me['id'] ?? '');
+-        $now = PunchRules::ms();
+-        [$tgl, $shift] = $this->shifts->jadwalLayar($uid, $now);
+-        $semua = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)
+-            ->orderBy('waktu')->get()->map(fn ($r) => $this->shape($r))->values()->all();
+-        $blokList = is_array($shift) ? ($shift['blok'] ?? []) : [];
+-        // The block on screen (J4): one still open (MASUK without PULANG)
+-        // stays current; otherwise the block the clock is in (the last one
+-        // after midnight of yesterday's shift).
+-        $blokAktif = $blokList === [] ? 1
+-            : ($tgl !== PunchRules::tglWib($now) ? count($blokList) : PunchRules::blokUntuk($blokList, PunchRules::menitWib($now)));
+-        foreach ($semua as $p) {
+-            if ($p['arah'] === 'MASUK' && $p['status'] !== 'DITOLAK'
+-                && ! array_filter($semua, fn ($q) => $q['arah'] === 'PULANG' && $q['blok'] === $p['blok'])) {
+-                $blokAktif = $p['blok'];
+-            }
+-        }
+-        $punches = array_values(array_filter($semua, fn ($p) => $p['blok'] === $blokAktif));
+-        $masuk = null;
+-        $pulang = null;
+-        foreach ($punches as $p) {
+-            if ($p['arah'] === 'MASUK') {
+-                $masuk = $p;
+-            } else {
+-                $pulang = $p;
+-            }
+-        }
+-        $set = $this->settings->all();
+-        // Clock-out goal (A23, A26): the scheduled end of the latest
+-        // non-rejected MASUK's shift snapshot, or MASUK + duration without
+-        // a schedule; null without a MASUK.
+-        $targetMenit = null;
+-        $bolehPulang = null;
+-        $targetAsal = null;
+-        foreach (array_reverse($punches) as $p) {
+-            if ($p['arah'] === 'MASUK' && $p['status'] !== 'DITOLAK') {
+-                $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
+-                // Block count is recorded with new MASUK snapshots. Older
+-                // rows with block > 1 are unambiguous; never infer a historic
+-                // block 1 from a master shift that may have changed since.
+-                $blokGanda = max((int) ($p['jumlah_blok'] ?? 1), (int) ($p['blok'] ?? 1)) >= 2;
+-                if ($blokGanda) {
+-                    $durasiKerja = ['default' => (int) ($durasiKerja['default'] ?? 540), 'orang' => []];
+-                }
+-                $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $p['waktu'], 'tanggal_kerja' => $tgl,
+-                    'shift_sumber' => (string) $p['shift_sumber'], 'shift_mulai' => (string) $p['shift_mulai'],
+-                    'shift_selesai' => (string) $p['shift_selesai']], $durasiKerja, $uid);
+-                $targetMenit = $tujuan['target_menit'];
+-                $targetAsal = $tujuan['asal'];
+-                $bolehPulang = PunchRules::jamWib($tujuan['boleh_pulang_ms']);
+-                break;
+-            }
+-        }
+-        // Unclosed MASUK from a past work date (forgot clock-out): the next
+-        // PULANG tap auto-pairs to it while within 18h, silently. Surface it
+-        // so the crew screen can warn and offer a correction request.
+-        // ONE query for the 7-day window (was: latest MASUK, then a PULANG
+-        // exists check): the newest non-rejected MASUK whose date has no
+-        // PULANG of any status — the same row the two queries found.
+-        $sisaKemarin = null;
+-        $batasSisa = date('Y-m-d', strtotime($tgl.' -7 days'));
+-        $masukTerbuka = null;
+-        $sudahTutup = [];
+-        foreach (HrisKetukan::query()->where('user_id', $uid)
+-            ->where('tanggal_kerja', '<', $tgl)->where('tanggal_kerja', '>=', $batasSisa)
+-            ->orderByDesc('waktu')->get(['arah', 'status', 'tanggal_kerja', 'waktu']) as $r) {
+-            $d = self::tglDari($r->tanggal_kerja);
+-            if ($r->arah === 'PULANG') {
+-                $sudahTutup[$d] = true;
+-            } elseif ($masukTerbuka === null && $r->arah === 'MASUK' && $r->status !== 'DITOLAK') {
+-                $masukTerbuka = $r;
+-            }
+-        }
+-        if ($masukTerbuka !== null) {
+-            $tglTerbuka = self::tglDari($masukTerbuka->tanggal_kerja);
+-            if (empty($sudahTutup[$tglTerbuka])) {
+-                $sisaKemarin = [
+-                    'tanggal_kerja' => $tglTerbuka,
+-                    'arah' => 'PULANG',
+-                    'masuk_jam' => PunchRules::jamWib((int) $masukTerbuka->waktu),
+-                    'masuk_waktu' => (int) $masukTerbuka->waktu,
+-                ];
+-            }
+-        }
+-
+-        // ONE face row for both flags below (was: exists + first).
+-        $wajahAktif = HrisWajah::query()->where('user_id', $uid)->where('status', 'AKTIF')->first();
+-
+-        return [
+-            'siapa' => ['id' => $uid, 'nama' => self::s($me['name'] ?? '')],
+-            'tgl' => $tgl,
+-            'waktuServer' => $now,
+-            'jam' => PunchRules::jamWib($now),
+-            'shift' => $shift,
+-            'blokAktif' => $blokAktif,
+-            'masuk' => $masuk,
+-            'pulang' => $pulang,
+-            'ketukanHariIni' => $semua,
+-            'sisaKemarin' => $sisaKemarin,
+-            'wajahTerdaftar' => $wajahAktif !== null,
+-            'wajahJumlah' => $wajahAktif !== null && is_array($wajahAktif->descriptor)
+-                ? count(FaceMatcher::storedSet(array_values($wajahAktif->descriptor)) ?? []) : 0,
+-            'lokasi' => $this->locations(true),
+-            'aturan' => [
+-                'akurasiMaks' => (int) $set['akurasiMaks'],
+-                'awalMenit' => (int) $set['awalMenit'],
+-                'pulangLewatMenit' => (int) $set['pulangLewatMenit'],
+-                'toleransiTelat' => (int) $set['toleransiTelat'],
+-                'koreksiMaksHari' => (int) $set['koreksiMaksHari'],
+-            ],
+-            'targetMenit' => $targetMenit,
+-            'targetAsal' => $targetAsal,
+-            'bolehPulang' => $bolehPulang,
+-        ];
++        return $this->riwayat->meToday($me);
+     }
+ 
+-        public function shape(HrisKetukan $r, bool $denganCuriga = false): array
++    public function shape(HrisKetukan $r, bool $denganCuriga = false): array
+     {
+         return $this->support->shape($r, $denganCuriga);
+     }
+ 
+-    // ---------------------------------------------------------------- photos
+-    //
+-    // Face and audit photos live private under storage/app/hris-faces (never
+-    // public, never logged). The client sends base64 (EXIF GPS already
+-    // stripped on device); the server stores bytes under a made-up key.
+-
+     public static function storePhoto(mixed $foto): ?string
+     {
+         return HrisAttendanceSupport::storePhoto($foto);
+@@ -503,8 +204,6 @@ public static function deletePhoto(?string $key): void
+         HrisAttendanceSupport::deletePhoto($key);
+     }
+ 
+-    
+-    
+     /**
+      * Public alias of the descriptor cleaner for the signed proof
+      * (BuktiWajah verifies through the same rules; its failures surface as
+@@ -516,6 +215,4 @@ public static function bersihkanDeskriptor(mixed $d): array
+     {
+         return HrisAttendanceSupport::bersihkanDeskriptor($d);
+     }
+-
+-    
+-    }
++}
+-- 
+2.56.0
+

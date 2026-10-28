@@ -1,0 +1,253 @@
+From 742ecef2e9035570ffdb3ddff0b33e69ddc9ffef Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:16:01 +0700
+Subject: [PATCH 105/107] refactor(hris): extract attendance Queues (decide,
+ punches, queue)
+
+---
+ .../Hris/Services/HrisAttendanceQueues.php    | 110 ++++++++++++++++++
+ .../Hris/Services/HrisAttendanceService.php   |  77 ++----------
+ 2 files changed, 119 insertions(+), 68 deletions(-)
+ create mode 100644 app/Modules/Hris/Services/HrisAttendanceQueues.php
+
+diff --git a/app/Modules/Hris/Services/HrisAttendanceQueues.php b/app/Modules/Hris/Services/HrisAttendanceQueues.php
+new file mode 100644
+index 0000000..4ebd242
+--- /dev/null
++++ b/app/Modules/Hris/Services/HrisAttendanceQueues.php
+@@ -0,0 +1,110 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Modules\Hris\Services;
++
++use App\Modules\Hris\Models\HrisKetukan;
++use Illuminate\Support\Facades\Storage;
++
++/**
++ * The decision queue: listing queued punches and HR decisions with
++ * optimistic versioning. Projection comes from HrisAttendanceSupport.
++ */
++final class HrisAttendanceQueues
++{
++    public function __construct(
++        private readonly HrisAuditService $audit,
++        private readonly HrisAttendanceSupport $support,
++    ) {}
++
++    private static function s(mixed $v): string
++    {
++        return HrisAttendanceSupport::s($v);
++    }
++
++    /**
++     * HR decides a queued punch. Only while still MENUNGGU with the version
++     * the decider saw: two HR staff opening the queue together must be TOLD
++     * the second decision landed on an already-decided row.
++     *
++     * @return array{ok:bool,error?:string,current?:int}
++     */
++    public function decide(string $id, string $status, string $nota, string $by, int $berubah): array
++    {
++        $status = strtoupper(self::s($status));
++        if ($status !== 'VALID' && $status !== 'DITOLAK') {
++            throw new HrisError('validation_failed', 'Keputusan hanya boleh VALID atau DITOLAK.', 422);
++        }
++        $row = HrisKetukan::query()->find(self::s($id));
++        if (! $row || $row->status !== 'MENUNGGU') {
++            return ['ok' => false, 'error' => 'already_decided'];
++        }
++        if ((int) $row->version !== $berubah) {
++            return ['ok' => false, 'error' => 'konflik', 'current' => (int) $row->version];
++        }
++        $row->fill(['status' => $status, 'diputus_oleh' => mb_substr($by, 0, 120),
++            'diputus_at' => PunchRules::ms(), 'nota' => mb_substr(self::s($nota), 0, 255)])->save();
++        $this->audit->record($by, 'ketukan_diputus', 'hris_ketukan', $row->id,
++            ['status' => $status, 'user_id' => $row->user_id]);
++
++        return ['ok' => true];
++    }
++
++    /** @param  array<int,string>|null  $userIds  null = everyone */
++    public function punches(?array $userIds, string $dari, string $sampai, bool $denganCuriga = false): array
++    {
++        $dari = PunchRules::tglValid($dari);
++        $sampai = PunchRules::tglValid($sampai);
++        if ($dari === '' || $sampai === '') {
++            throw new HrisError('validation_failed', 'Perlu from & to (YYYY-MM-DD).', 422);
++        }
++        if ($sampai < $dari) {
++            [$dari, $sampai] = [$sampai, $dari];
++        }
++        $q = HrisKetukan::query()->whereBetween('tanggal_kerja', [$dari, $sampai])->orderBy('tanggal_kerja')->orderBy('waktu');
++        if ($userIds !== null) {
++            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
++        }
++        $rows = $q->get();
++        $this->support->hangatkanNama($rows->pluck('user_id')->all());
++        $this->support->siapkanMasuk($userIds, $dari, $sampai);
++        $out = [];
++        try {
++            foreach ($rows as $r) {
++                $out[] = $this->support->shape($r, $denganCuriga);
++            }
++        } finally {
++            $this->support->resetMasukSiap();
++        }
++
++        return ['dari' => $dari, 'sampai' => $sampai, 'ketukan' => $out];
++    }
++
++    /** Queued punches, longest-waiting first. @param  array<int,string>|null  $userIds */
++    public function queue(?array $userIds, bool $denganCuriga = false): array
++    {
++        $q = HrisKetukan::query()->where('status', 'MENUNGGU')->orderBy('waktu')->limit(500);
++        if ($userIds !== null) {
++            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
++        }
++        $out = [];
++        foreach ($q->get() as $r) {
++            $out[] = $this->support->shape($r, $denganCuriga);
++        }
++
++        return $out;
++    }
++
++    public function punchPhotoPath(string $id): ?string
++    {
++        $row = HrisKetukan::query()->find(self::s($id));
++        if (! $row || ! $row->foto_path) {
++            return null;
++        }
++        $disk = Storage::disk('local');
++        $key = 'hris-faces/'.$row->foto_path;
++
++        return $disk->exists($key) ? $disk->path($key) : null;
++    }
++}
+diff --git a/app/Modules/Hris/Services/HrisAttendanceService.php b/app/Modules/Hris/Services/HrisAttendanceService.php
+index 7545e33..014c56b 100644
+--- a/app/Modules/Hris/Services/HrisAttendanceService.php
++++ b/app/Modules/Hris/Services/HrisAttendanceService.php
+@@ -48,6 +48,8 @@ final class HrisAttendanceService
+ 
+     private readonly HrisAttendancePunches $punches;
+ 
++    private readonly HrisAttendanceQueues $queues;
++
+     public function __construct(
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+@@ -60,6 +62,7 @@ public function __construct(
+         $this->shifts = new HrisAttendanceShifts($jadwal);
+         $this->faces = new HrisAttendanceFaces($settings, $audit, $this->support);
+         $this->punches = new HrisAttendancePunches($settings, $audit, $absensi, $this->shifts, $this->faces, $this->support);
++        $this->queues = new HrisAttendanceQueues($audit, $this->support);
+     }
+ 
+ 
+@@ -207,62 +210,16 @@ public function cekWajah(array $me, array $in): array
+     
+     
+ 
+-    /**
+-     * HR decides a queued punch. Only while still MENUNGGU with the version
+-     * the decider saw: two HR staff opening the queue together must be TOLD
+-     * the second decision landed on an already-decided row.
+-     *
+-     * @return array{ok:bool,error?:string,current?:int}
+-     */
++    /** @return array{ok:bool,error?:string,current?:int} */
+     public function decide(string $id, string $status, string $nota, string $by, int $berubah): array
+     {
+-        $status = strtoupper(self::s($status));
+-        if ($status !== 'VALID' && $status !== 'DITOLAK') {
+-            throw new HrisError('validation_failed', 'Keputusan hanya boleh VALID atau DITOLAK.', 422);
+-        }
+-        $row = HrisKetukan::query()->find(self::s($id));
+-        if (! $row || $row->status !== 'MENUNGGU') {
+-            return ['ok' => false, 'error' => 'already_decided'];
+-        }
+-        if ((int) $row->version !== $berubah) {
+-            return ['ok' => false, 'error' => 'konflik', 'current' => (int) $row->version];
+-        }
+-        $row->fill(['status' => $status, 'diputus_oleh' => mb_substr($by, 0, 120),
+-            'diputus_at' => PunchRules::ms(), 'nota' => mb_substr(self::s($nota), 0, 255)])->save();
+-        $this->audit->record($by, 'ketukan_diputus', 'hris_ketukan', $row->id,
+-            ['status' => $status, 'user_id' => $row->user_id]);
+-
+-        return ['ok' => true];
++        return $this->queues->decide($id, $status, $nota, $by, $berubah);
+     }
+ 
+     /** @param  array<int,string>|null  $userIds  null = everyone */
+     public function punches(?array $userIds, string $dari, string $sampai, bool $denganCuriga = false): array
+     {
+-        $dari = PunchRules::tglValid($dari);
+-        $sampai = PunchRules::tglValid($sampai);
+-        if ($dari === '' || $sampai === '') {
+-            throw new HrisError('validation_failed', 'Perlu from & to (YYYY-MM-DD).', 422);
+-        }
+-        if ($sampai < $dari) {
+-            [$dari, $sampai] = [$sampai, $dari];
+-        }
+-        $q = HrisKetukan::query()->whereBetween('tanggal_kerja', [$dari, $sampai])->orderBy('tanggal_kerja')->orderBy('waktu');
+-        if ($userIds !== null) {
+-            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
+-        }
+-        $rows = $q->get();
+-        $this->support->hangatkanNama($rows->pluck('user_id')->all());
+-        $this->support->siapkanMasuk($userIds, $dari, $sampai);
+-        $out = [];
+-        try {
+-            foreach ($rows as $r) {
+-                $out[] = $this->shape($r, $denganCuriga);
+-            }
+-        } finally {
+-            $this->support->resetMasukSiap();
+-        }
+-
+-        return ['dari' => $dari, 'sampai' => $sampai, 'ketukan' => $out];
++        return $this->queues->punches($userIds, $dari, $sampai, $denganCuriga);
+     }
+ 
+     /**
+@@ -395,31 +352,15 @@ private function bentukRiwayat(array $daftar, string $arah, bool $denganCuriga):
+         return $best === null ? null : $this->shape($best, $denganCuriga);
+     }
+ 
+-    /** Queued punches, longest-waiting first. @param  array<int,string>|null  $userIds */
++    /** @param  array<int,string>|null  $userIds */
+     public function queue(?array $userIds, bool $denganCuriga = false): array
+     {
+-        $q = HrisKetukan::query()->where('status', 'MENUNGGU')->orderBy('waktu')->limit(500);
+-        if ($userIds !== null) {
+-            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
+-        }
+-        $out = [];
+-        foreach ($q->get() as $r) {
+-            $out[] = $this->shape($r, $denganCuriga);
+-        }
+-
+-        return $out;
++        return $this->queues->queue($userIds, $denganCuriga);
+     }
+ 
+     public function punchPhotoPath(string $id): ?string
+     {
+-        $row = HrisKetukan::query()->find(self::s($id));
+-        if (! $row || ! $row->foto_path) {
+-            return null;
+-        }
+-        $disk = Storage::disk('local');
+-        $key = 'hris-faces/'.$row->foto_path;
+-
+-        return $disk->exists($key) ? $disk->path($key) : null;
++        return $this->queues->punchPhotoPath($id);
+     }
+ 
+     /** The one-call punch-screen bootstrap: shift, today's punches, locations, server time. */
+-- 
+2.56.0
+

@@ -1,0 +1,39 @@
+From 0114cb2a0e3d004b379fe992e8c43db8523d03ae Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:18:03 +0700
+Subject: [PATCH 107/107] test(hris): follow the kolomInfo flag to the
+ attendance support unit
+
+---
+ tests/Feature/Hris/B1FleksibelTest.php | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/tests/Feature/Hris/B1FleksibelTest.php b/tests/Feature/Hris/B1FleksibelTest.php
+index b45f874..ce915a5 100644
+--- a/tests/Feature/Hris/B1FleksibelTest.php
++++ b/tests/Feature/Hris/B1FleksibelTest.php
+@@ -2,6 +2,7 @@
+ 
+ use App\Modules\Hris\Models\HrisKetukan;
+ use App\Modules\Hris\Services\HrisAttendanceService;
++use App\Modules\Hris\Services\HrisAttendanceSupport;
+ use App\Modules\Hris\Services\HrisImporKaryawanService;
+ use App\Modules\Hris\Services\HrisJadwalSinkron;
+ use App\Modules\Hris\Services\HrisKaryawanService;
+@@ -302,8 +303,11 @@
+     $svc = app(HrisAttendanceService::class);
+     // Pretend the owner has not applied the migration yet: the column check
+     // is cached per request, so forcing it covers the whole punch + shape.
+-    $prop = new ReflectionProperty(HrisAttendanceService::class, 'kolomInfo');
+-    $prop->setValue($svc, false);
++    // The flag lives on the shared support unit; force it on the instance
++    // wired into this service so the whole flow sees the miss.
++    $unit = new ReflectionProperty(HrisAttendanceService::class, 'support');
++    $prop = new ReflectionProperty(HrisAttendanceSupport::class, 'kolomInfo');
++    $prop->setValue($unit->getValue($svc), false);
+ 
+     $out = $svc->recordPunch(hrisMe('u-dwipa'),
+         hrisWajahPunch('u-dwipa'), hrisMs(2026, 10, 20, 8, 10));
+-- 
+2.56.0
+

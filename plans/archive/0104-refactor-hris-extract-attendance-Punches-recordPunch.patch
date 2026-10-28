@@ -1,0 +1,890 @@
+From 7ced1e5798eb32de9546bf4d8865fc8e0985da5c Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:15:50 +0700
+Subject: [PATCH 104/107] refactor(hris): extract attendance Punches
+ (recordPunch, lokasi)
+
+---
+ .../Hris/Services/HrisAttendancePunches.php   | 428 ++++++++++++++++++
+ .../Hris/Services/HrisAttendanceService.php   | 382 +---------------
+ 2 files changed, 440 insertions(+), 370 deletions(-)
+ create mode 100644 app/Modules/Hris/Services/HrisAttendancePunches.php
+
+diff --git a/app/Modules/Hris/Services/HrisAttendancePunches.php b/app/Modules/Hris/Services/HrisAttendancePunches.php
+new file mode 100644
+index 0000000..123250c
+--- /dev/null
++++ b/app/Modules/Hris/Services/HrisAttendancePunches.php
+@@ -0,0 +1,428 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Modules\Hris\Services;
++
++use App\Modules\Absensi\Services\AbsensiService;
++use App\Modules\Hris\Models\HrisKetukan;
++use App\Modules\Hris\Models\HrisLokasi;
++use Illuminate\Database\QueryException;
++
++/**
++ * Punch recording (MASUK/PULANG) and the location register it validates
++ * against. Shift answers come from HrisAttendanceShifts, face matching from
++ * HrisAttendanceFaces, projection from HrisAttendanceSupport.
++ */
++final class HrisAttendancePunches
++{
++    public function __construct(
++        private readonly HrisSettingsService $settings,
++        private readonly HrisAuditService $audit,
++        private readonly AbsensiService $absensi,
++        private readonly HrisAttendanceShifts $shifts,
++        private readonly HrisAttendanceFaces $faces,
++        private readonly HrisAttendanceSupport $support,
++    ) {}
++
++    private static function s(mixed $v): string
++    {
++        return HrisAttendanceSupport::s($v);
++    }
++
++    /** @return array<int,array{id:string,nama:string,lat:float,lng:float,radius:int,aktif:bool}> */
++    public function locations(bool $onlyActive = true): array
++    {
++        $q = HrisLokasi::query()->orderBy('nama');
++        if ($onlyActive) {
++            $q->where('aktif', true);
++        }
++        $out = [];
++        // Only the shaped columns cross the wire (was: full rows).
++        foreach ($q->get(['id', 'nama', 'lat', 'lng', 'radius_m', 'aktif']) as $r) {
++            $out[] = ['id' => $r->id, 'nama' => $r->nama,
++                'lat' => (float) $r->lat, 'lng' => (float) $r->lng,
++                'radius' => (int) $r->radius_m, 'aktif' => (bool) $r->aktif];
++        }
++
++        return $out;
++    }
++
++    public function saveLocation(array $row): HrisLokasi
++    {
++        $nama = self::s($row['nama'] ?? '');
++        if ($nama === '') {
++            throw new HrisError('validation_failed', 'Nama lokasi wajib diisi.', 422);
++        }
++        $data = [
++            'nama' => mb_substr($nama, 0, 120),
++            'lat' => (float) ($row['lat'] ?? 0),
++            'lng' => (float) ($row['lng'] ?? 0),
++            'radius_m' => PunchRules::clampRadius($row['radius'] ?? 120),
++            'aktif' => ! empty($row['aktif']),
++        ];
++        $id = self::s($row['id'] ?? '');
++        $lok = $id !== '' ? HrisLokasi::query()->find($id) : null;
++        if ($lok) {
++            $lok->fill($data)->save();
++        } else {
++            $lok = HrisLokasi::query()->create($data);
++        }
++
++        return $lok;
++    }
++
++    public function deleteLocation(string $id): bool
++    {
++        $lok = HrisLokasi::query()->find(self::s($id));
++        if (! $lok) {
++            return false;
++        }
++
++        return (bool) $lok->delete();
++    }
++
++    /**
++     * One-time import of the legacy absensi locations as a starting point
++     * (A5). Idempotent by nama: re-running updates the same rows.
++     */
++    public function importLocations(string $by): array
++    {
++        $dibuat = 0;
++        $diperbarui = 0;
++        foreach ($this->absensi->locations(false) as $l) {
++            $ada = HrisLokasi::query()->where('nama', self::s($l['nama'] ?? ''))->first();
++            $data = ['lat' => (float) ($l['lat'] ?? 0), 'lng' => (float) ($l['lng'] ?? 0),
++                'radius_m' => PunchRules::clampRadius($l['radius'] ?? 120),
++                'aktif' => ! empty($l['aktif'])];
++            if ($ada) {
++                $ada->fill($data)->save();
++                $diperbarui++;
++            } else {
++                HrisLokasi::query()->create(['nama' => mb_substr(self::s($l['nama'] ?? ''), 0, 120)] + $data);
++                $dibuat++;
++            }
++        }
++        $this->audit->record($by, 'impor_lokasi', 'hris_lokasi', '', ['dibuat' => $dibuat, 'diperbarui' => $diperbarui]);
++
++        return ['dibuat' => $dibuat, 'diperbarui' => $diperbarui];
++    }
++
++    // ---------------------------------------------------------------- punches
++    //
++    // The SUBJECT always comes from the token and the TIME from the server —
++    // never from the request body or the phone clock.
++
++    /** @param  array{id:string,name:string}  $me */
++    public function recordPunch(array $me, array $in, ?int $nowMs = null): array
++    {
++        $set = $this->settings->all();
++        $uid = self::s($me['id'] ?? '');
++        $nama = self::s($me['name'] ?? '');
++        if ($uid === '') {
++            throw new HrisError('unauthenticated', 'Login required.', 401);
++        }
++        $arah = strtoupper(self::s($in['arah'] ?? ''));
++        if ($arah !== 'MASUK' && $arah !== 'PULANG') {
++            throw new HrisError('validation_failed', 'Arah absen harus MASUK atau PULANG.', 422);
++        }
++        $now = $nowMs ?? PunchRules::ms();
++        $lat = (float) ($in['lat'] ?? 0);
++        $lng = (float) ($in['lng'] ?? 0);
++        $akurasi = (int) ($in['akurasi'] ?? 0);
++
++        $semuaLokasi = $this->locations(true);
++        $dekat = ($lat || $lng) ? PunchRules::nearestLocation($lat, $lng, $semuaLokasi) : null;
++        $dalamArea = $dekat
++            ? PunchRules::dalamArea($dekat['jarak'], $dekat['lokasi']['radius'], $akurasi, (int) $set['akurasiMaks'])
++            : false;
++        if ($semuaLokasi === []) {
++            // Not set up yet: calling everybody "outside" would queue the whole first day.
++            $dalamArea = true;
++        }
++
++        $menit = PunchRules::menitWib($now);
++        [$tgl, $shift] = $arah === 'MASUK' ? $this->shifts->jadwalUntukMasuk($uid, $now) : $this->shifts->jadwalUntukPulang($uid, $now);
++        $shiftArr = is_array($shift) ? $shift : null;
++        $adaShift = $shiftArr !== null && empty($shiftArr['libur']);
++        $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
++
++        // Block shifts (J4): a MASUK belongs to the block its time falls in
++        // (the last block after midnight of yesterday's shift); a PULANG to
++        // the block of the MASUK it closes (set below).
++        $blokList = $shiftArr['blok'] ?? [];
++        $blok = $blokList === [] ? 1
++            : ($tgl !== PunchRules::tglWib($now) ? count($blokList) : PunchRules::blokUntuk($blokList, $menit));
++        if ($blokList !== []) {
++            // The block's own duration is the target, never a per-person override.
++            $durasiKerja = ['default' => (int) ($durasiKerja['default'] ?? 540), 'orang' => []];
++        }
++        $telat = null;
++        $target = null;
++        $durasi = null;
++        $pulangAwal = false;
++        $kurang = 0;
++        $luarWaktu = false;
++        $dalamShift = false;
++        $tanpaMasuk = false;
++        $masuk = null;
++
++        if ($arah === 'MASUK') {
++            // VALID inside [mulai - awalMenit, selesai]; late inside the
++            // shift stays VALID and is only stamped telat_menit.
++            $jendela = $blokList !== [] ? $blokList[$blok - 1] : $shiftArr;
++            if ($adaShift) {
++                $dalamShift = PunchRules::masukDalamJendela($menit,
++                    $jendela['mulai'], $jendela['selesai'], (int) $set['awalMenit']);
++                $luarWaktu = ! $dalamShift;
++                $telat = PunchRules::telatMenit($menit, $jendela['mulai'], (int) $set['toleransiTelat']);
++            }
++            $target = PunchRules::targetDurasiMenit(
++                $shiftArr['sumber'] ?? null, $jendela['mulai'] ?? '', $jendela['selesai'] ?? '',
++                $durasiKerja, $uid);
++        } else {
++            $masuk = HrisKetukan::query()
++                ->where('user_id', $uid)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
++                ->where('waktu', '>=', $now - 18 * 3600 * 1000)
++                ->orderByDesc('waktu')->first();
++            if ($masuk !== null && $blokList !== []) {
++                // J4: once a block is closed, a PULANG in a later block does
++                // not overwrite it — that later block simply had no MASUK.
++                $blokJam = PunchRules::blokUntuk($blokList, $menit);
++                if ($blokJam > (int) $masuk->blok && HrisKetukan::query()->where('user_id', $uid)
++                    ->where('tanggal_kerja', $masuk->tanggal_kerja)->where('arah', 'PULANG')
++                    ->where('blok', (int) $masuk->blok)->exists()) {
++                    $masuk = null;
++                    $blok = $blokJam;
++                }
++            }
++            if ($masuk === null) {
++                $tanpaMasuk = true;
++            } else {
++                $blok = max(1, (int) $masuk->blok);
++                $tgl = PunchRules::workDateForPulang(HrisAttendanceSupport::tglDari($masuk->tanggal_kerja), PunchRules::tglWib($now));
++                // The goal comes from the MASUK row's shift snapshot, never
++                // a re-read: a roster edited mid-day must not move it.
++                $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $masuk->waktu, 'tanggal_kerja' => $tgl,
++                    'shift_sumber' => (string) $masuk->shift_sumber, 'shift_mulai' => (string) $masuk->shift_mulai,
++                    'shift_selesai' => (string) $masuk->shift_selesai], $durasiKerja, $uid);
++                $target = $tujuan['target_menit'];
++                $durasi = (int) floor(($now - (int) $masuk->waktu) / 60000);
++                $nilai = PunchRules::nilaiPulangPada($now, $tujuan['boleh_pulang_ms'], (int) $set['pulangLewatMenit']);
++                $luarWaktu = $nilai['terlambat'];
++                $dalamShift = ! $nilai['terlambat'];
++                $pulangAwal = $nilai['pulang_awal'];
++                $kurang = $nilai['kurang_menit'];
++            }
++        }
++
++        // ALWAYS matched, even when no descriptor was sent: skipping the check
++        // for a missing descriptor lets anyone through as "unenrolled".
++        $stored = $this->faces->storedFace($uid);
++        $probeModel = mb_substr(self::s($in['model'] ?? ''), 0, 64);
++        // Signed proof (S3): a valid `buktiWajah` replaces the client
++        // descriptor (bound to the request model and photo). While the flag
++        // is on, a punch without a proof ignores the client descriptor, so
++        // it queues like a face mismatch instead of validating.
++        $bukti = is_string($in['buktiWajah'] ?? null) ? trim($in['buktiWajah']) : '';
++        if ($bukti !== '') {
++            $in['descriptor'] = BuktiWajah::verifikasi($bukti, $probeModel,
++                is_string($in['foto'] ?? null) ? $in['foto'] : null);
++        } elseif (BuktiWajah::wajib()) {
++            $in['descriptor'] = null;
++        }
++        if ($stored && $probeModel !== '' && $stored['model'] !== '' && $stored['model'] !== $probeModel) {
++            // A descriptor of another model proves nothing either way.
++            $w = ['skor' => null, 'ok' => false, 'terdaftar' => true];
++        } else {
++            $ambang = FaceMatcher::ambangUntuk($stored['model'] ?? $probeModel,
++                is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
++            $w = FaceMatcher::match($stored['descriptor'] ?? null, $in['descriptor'] ?? null, $ambang);
++        }
++        // Whoever was never enrolled always queues WAJAH_KOSONG (A18): the
++        // punch screen locks until Daftar Wajah, and the server never lets a
++        // stranger through as "unenrolled".
++        $wajahHalangi = $w['terdaftar'] ? ! $w['ok'] : true;
++
++        $alasan = PunchRules::tentukanAlasan($dalamArea, $shift,
++            $wajahHalangi, $w['terdaftar'], $tanpaMasuk, (bool) $set['tanpaShiftBoleh'], $luarWaktu);
++        $status = $alasan === '' ? 'VALID' : 'MENUNGGU';
++        $alasanKru = mb_substr(trim(self::s($in['alasan'] ?? '')), 0, 255);
++        if ($status === 'MENUNGGU' && $alasanKru === '') {
++            throw new HrisError('validation_failed',
++                'Absen ini di luar ketentuan, jadi harus disertai alasan untuk diajukan.', 422);
++        }
++
++        // MASUK: the first one wins. A second MASUK is no error — the crew
++        // member tapping twice on a slow signal just needs to be told.
++        if ($arah === 'MASUK') {
++            $ada = HrisKetukan::query()->where('user_id', $uid)
++                ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')->where('blok', $blok)->first();
++            if ($ada) {
++                return ['duplikat' => true, 'punch' => $this->support->shape($ada), 'wajahTerdaftar' => $w['terdaftar']];
++            }
++        }
++
++        // Suspicion flags (A16): computed now, stored in info, never a queue
++        // reason. A PULANG overwrite excludes the row it replaces (the same
++        // submission being corrected is not "the previous punch").
++        $gantiId = null;
++        if ($arah === 'PULANG') {
++            $gantiId = HrisKetukan::query()->where('user_id', $uid)
++                ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->value('id');
++        }
++        $curiga = $this->tandaCurigaUntuk($uid, $now, $lat, $lng, $akurasi, $dekat,
++            $gantiId !== null ? (string) $gantiId : null);
++
++        $data = [
++            'user_id' => $uid, 'user_ulid' => null, 'tanggal_kerja' => $tgl, 'arah' => $arah,
++            'blok' => $blok, 'waktu' => $now, 'lat' => $lat, 'lng' => $lng, 'akurasi_m' => (int) ($in['akurasi'] ?? 0),
++            'lokasi_id' => $dekat ? $dekat['lokasi']['id'] : null,
++            'jarak_m' => $dekat ? $dekat['jarak'] : -1, 'dalam_area' => $dalamArea,
++            'shift_kode' => is_array($shift) ? mb_substr((string) $shift['kode'], 0, 32) : '',
++            // A block shift snapshots its block's hours: the target and
++            // lateness of each block are read back from these.
++            'shift_mulai' => is_array($shift) ? (string) ($blokList[$blok - 1]['mulai'] ?? $shift['mulai']) : '',
++            'shift_selesai' => is_array($shift) ? (string) ($blokList[$blok - 1]['selesai'] ?? $shift['selesai']) : '',
++            'lintas_hari' => is_array($shift) ? ($blokList !== []
++                ? $blokList[$blok - 1]['selesai'] <= $blokList[$blok - 1]['mulai'] : (bool) $shift['lintas_hari']) : false,
++            // NONE = genuinely unscheduled, TAK_TERBACA = the roster could not
++            // be read then. The difference is only asked about months later,
++            // and nothing else stores the answer.
++            'shift_sumber' => is_array($shift) ? (string) $shift['sumber'] : ($shift === false ? 'TAK_TERBACA' : 'NONE'),
++            'dalam_shift' => $dalamShift,
++            'skor_wajah' => isset($w['skor']) && $w['skor'] !== null ? min(9.9999, max(0.0, (float) $w['skor'])) : null,
++            'wajah_model' => $probeModel !== '' ? $probeModel : ($stored['model'] ?? ''),
++            'wajah_ok' => (bool) $w['ok'],
++            'foto_path' => HrisAttendanceSupport::storePhoto($in['foto'] ?? null),
++            'status' => $status, 'alasan_antrean' => $alasan === '' ? null : [$alasan],
++            'alasan_kru' => $alasanKru,
++        ];
++        if ($this->support->kolomInfoAda()) {
++            // The info column is new: servers whose owner has not applied the
++            // migration yet read live values through shape() instead.
++            $data['info'] = [
++                'telat_menit' => $telat,
++                'pulang_awal' => $pulangAwal,
++                'kurang_menit' => $kurang,
++                'target_menit' => $target,
++                'durasi_menit' => $durasi,
++                'jumlah_blok' => count($blokList),
++                'curiga' => $curiga,
++            ];
++        }
++        if ($arah === 'PULANG') {
++            // The last one wins — and a new punch is a new submission, so a
++            // previous decision trail is cleared with it.
++            $row = HrisKetukan::query()->where('user_id', $uid)
++                ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->first();
++            if ($row) {
++                $row = self::timpaPulang($row, $data);
++            } else {
++                try {
++                    $row = HrisKetukan::query()->create($data);
++                } catch (QueryException $e) {
++                    // Two PULANG taps landing together: UNIQUE(user, date,
++                    // arah) lets one in; the other overwrites it like any
++                    // repeat instead of answering 500.
++                    $row = HrisKetukan::query()->where('user_id', $uid)
++                        ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->first();
++                    if (! $row) {
++                        HrisAttendanceSupport::deletePhoto($data['foto_path'] ?? null);
++                        throw $e;
++                    }
++                    $row = self::timpaPulang($row, $data);
++                }
++            }
++        } else {
++            try {
++                $row = HrisKetukan::query()->create($data);
++            } catch (QueryException $e) {
++                // Two MASUK taps landing together: UNIQUE(user, date, arah)
++                // lets one in; the other gets the same answer as any repeat.
++                $ada = HrisKetukan::query()->where('user_id', $uid)
++                    ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')->where('blok', $blok)->first();
++                if (! $ada) {
++                    throw $e;
++                }
++                HrisAttendanceSupport::deletePhoto($data['foto_path']);
++
++                return ['duplikat' => true, 'punch' => $this->support->shape($ada), 'wajahTerdaftar' => $w['terdaftar']];
++            }
++        }
++
++        if ($arah === 'MASUK' && $blok > 1) {
++            $this->tandaiPulangTerlewat($uid, $tgl, $blok - 1);
++        }
++
++        return ['duplikat' => false, 'punch' => $this->support->shape($row->fresh()), 'wajahTerdaftar' => $w['terdaftar']];
++    }
++
++    /**
++     * J4: the next block started while the previous one was never closed.
++     * The MASUK of that block keeps its status; it is only flagged.
++     */
++    private function tandaiPulangTerlewat(string $uid, string $tgl, int $blok): void
++    {
++        if (! $this->support->kolomInfoAda()) {
++            return;
++        }
++        $base = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)->where('blok', $blok);
++        $masuk = (clone $base)->where('arah', 'MASUK')->first();
++        if ($masuk && ! (clone $base)->where('arah', 'PULANG')->exists()) {
++            $masuk->info = ['pulang_terlewat' => true] + (is_array($masuk->info) ? $masuk->info : []);
++            $masuk->save();
++        }
++    }
++
++    /**
++     * Suspicion inputs from the database for one punch (A16): the person's
++     * previous punch and whether another user sent the same point within
++     * ±5 minutes.
++     *
++     * @param  array{lokasi:array,jarak:int}|null  $dekat
++     * @return array<int,string>
++     */
++    private function tandaCurigaUntuk(string $uid, int $now, float $lat, float $lng, int $akurasi, ?array $dekat, ?string $kecualiId): array
++    {
++        $sebelum = HrisKetukan::query()->where('user_id', $uid)->where('waktu', '<', $now)
++            ->when($kecualiId !== null, fn ($q) => $q->where('id', '!=', $kecualiId))
++            ->orderByDesc('waktu')->first();
++        $kembar = HrisKetukan::query()->where('user_id', '!=', $uid)
++            ->whereRaw('ABS(`lat` - ?) < 0.000000001', [$lat])
++            ->whereRaw('ABS(`lng` - ?) < 0.000000001', [$lng])
++            ->where('waktu', '>=', $now - 5 * 60 * 1000)
++            ->where('waktu', '<=', $now + 5 * 60 * 1000)
++            ->exists();
++
++        return PunchRules::tandaCuriga($lat, $lng, $akurasi,
++            $dekat ? ['lat' => (float) $dekat['lokasi']['lat'], 'lng' => (float) $dekat['lokasi']['lng']] : null,
++            $sebelum ? ['lat' => (float) $sebelum->lat, 'lng' => (float) $sebelum->lng] : null,
++            $kembar);
++    }
++
++    /**
++     * Overwrite a PULANG row. The replaced photo is deleted only after the
++     * save lands, so a failed save keeps the old evidence; a newly stored
++     * photo of a failed save is removed instead of orphaned.
++     */
++    private static function timpaPulang(HrisKetukan $row, array $data): HrisKetukan
++    {
++        $lama = $row->foto_path;
++        try {
++            $row->fill($data + [
++                'diputus_oleh' => '', 'diputus_at' => 0, 'nota' => '',
++            ])->save();
++        } catch (\Throwable $e) {
++            if (($data['foto_path'] ?? null) !== $lama) {
++                HrisAttendanceSupport::deletePhoto($data['foto_path'] ?? null);
++            }
++            throw $e;
++        }
++        if ($lama && $lama !== $row->foto_path) {
++            HrisAttendanceSupport::deletePhoto($lama);
++        }
++
++        return $row;
++    }
++}
+diff --git a/app/Modules/Hris/Services/HrisAttendanceService.php b/app/Modules/Hris/Services/HrisAttendanceService.php
+index 6d2391b..7545e33 100644
+--- a/app/Modules/Hris/Services/HrisAttendanceService.php
++++ b/app/Modules/Hris/Services/HrisAttendanceService.php
+@@ -46,6 +46,8 @@ final class HrisAttendanceService
+ 
+     private readonly HrisAttendanceFaces $faces;
+ 
++    private readonly HrisAttendancePunches $punches;
++
+     public function __construct(
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+@@ -57,6 +59,7 @@ public function __construct(
+         $this->support = new HrisAttendanceSupport($users, $jadwal, $settings);
+         $this->shifts = new HrisAttendanceShifts($jadwal);
+         $this->faces = new HrisAttendanceFaces($settings, $audit, $this->support);
++        $this->punches = new HrisAttendancePunches($settings, $audit, $absensi, $this->shifts, $this->faces, $this->support);
+     }
+ 
+ 
+@@ -112,79 +115,22 @@ public function shiftFor(string $userId, string $ymd, ?int $menit = null): array
+     /** @return array<int,array{id:string,nama:string,lat:float,lng:float,radius:int,aktif:bool}> */
+     public function locations(bool $onlyActive = true): array
+     {
+-        $q = HrisLokasi::query()->orderBy('nama');
+-        if ($onlyActive) {
+-            $q->where('aktif', true);
+-        }
+-        $out = [];
+-        // Only the shaped columns cross the wire (was: full rows).
+-        foreach ($q->get(['id', 'nama', 'lat', 'lng', 'radius_m', 'aktif']) as $r) {
+-            $out[] = ['id' => $r->id, 'nama' => $r->nama,
+-                'lat' => (float) $r->lat, 'lng' => (float) $r->lng,
+-                'radius' => (int) $r->radius_m, 'aktif' => (bool) $r->aktif];
+-        }
+-
+-        return $out;
++        return $this->punches->locations($onlyActive);
+     }
+ 
+     public function saveLocation(array $row): HrisLokasi
+     {
+-        $nama = self::s($row['nama'] ?? '');
+-        if ($nama === '') {
+-            throw new HrisError('validation_failed', 'Nama lokasi wajib diisi.', 422);
+-        }
+-        $data = [
+-            'nama' => mb_substr($nama, 0, 120),
+-            'lat' => (float) ($row['lat'] ?? 0),
+-            'lng' => (float) ($row['lng'] ?? 0),
+-            'radius_m' => PunchRules::clampRadius($row['radius'] ?? 120),
+-            'aktif' => ! empty($row['aktif']),
+-        ];
+-        $id = self::s($row['id'] ?? '');
+-        $lok = $id !== '' ? HrisLokasi::query()->find($id) : null;
+-        if ($lok) {
+-            $lok->fill($data)->save();
+-        } else {
+-            $lok = HrisLokasi::query()->create($data);
+-        }
+-
+-        return $lok;
++        return $this->punches->saveLocation($row);
+     }
+ 
+     public function deleteLocation(string $id): bool
+     {
+-        $lok = HrisLokasi::query()->find(self::s($id));
+-        if (! $lok) {
+-            return false;
+-        }
+-
+-        return (bool) $lok->delete();
++        return $this->punches->deleteLocation($id);
+     }
+ 
+-    /**
+-     * One-time import of the legacy absensi locations as a starting point
+-     * (A5). Idempotent by nama: re-running updates the same rows.
+-     */
+-    public function importLocations(string $by): array
++        public function importLocations(string $by): array
+     {
+-        $dibuat = 0;
+-        $diperbarui = 0;
+-        foreach ($this->absensi->locations(false) as $l) {
+-            $ada = HrisLokasi::query()->where('nama', self::s($l['nama'] ?? ''))->first();
+-            $data = ['lat' => (float) ($l['lat'] ?? 0), 'lng' => (float) ($l['lng'] ?? 0),
+-                'radius_m' => PunchRules::clampRadius($l['radius'] ?? 120),
+-                'aktif' => ! empty($l['aktif'])];
+-            if ($ada) {
+-                $ada->fill($data)->save();
+-                $diperbarui++;
+-            } else {
+-                HrisLokasi::query()->create(['nama' => mb_substr(self::s($l['nama'] ?? ''), 0, 120)] + $data);
+-                $dibuat++;
+-            }
+-        }
+-        $this->audit->record($by, 'impor_lokasi', 'hris_lokasi', '', ['dibuat' => $dibuat, 'diperbarui' => $diperbarui]);
+-
+-        return ['dibuat' => $dibuat, 'diperbarui' => $diperbarui];
++        return $this->punches->importLocations($by);
+     }
+ 
+     // ---------------------------------------------------------------- faces
+@@ -246,265 +192,10 @@ public function facePhotoPath(string $userId): ?string
+     /** @param  array{id:string,name:string}  $me */
+     public function recordPunch(array $me, array $in, ?int $nowMs = null): array
+     {
+-        $set = $this->settings->all();
+-        $uid = self::s($me['id'] ?? '');
+-        $nama = self::s($me['name'] ?? '');
+-        if ($uid === '') {
+-            throw new HrisError('unauthenticated', 'Login required.', 401);
+-        }
+-        $arah = strtoupper(self::s($in['arah'] ?? ''));
+-        if ($arah !== 'MASUK' && $arah !== 'PULANG') {
+-            throw new HrisError('validation_failed', 'Arah absen harus MASUK atau PULANG.', 422);
+-        }
+-        $now = $nowMs ?? PunchRules::ms();
+-        $lat = (float) ($in['lat'] ?? 0);
+-        $lng = (float) ($in['lng'] ?? 0);
+-        $akurasi = (int) ($in['akurasi'] ?? 0);
+-
+-        $semuaLokasi = $this->locations(true);
+-        $dekat = ($lat || $lng) ? PunchRules::nearestLocation($lat, $lng, $semuaLokasi) : null;
+-        $dalamArea = $dekat
+-            ? PunchRules::dalamArea($dekat['jarak'], $dekat['lokasi']['radius'], $akurasi, (int) $set['akurasiMaks'])
+-            : false;
+-        if ($semuaLokasi === []) {
+-            // Not set up yet: calling everybody "outside" would queue the whole first day.
+-            $dalamArea = true;
+-        }
+-
+-        $menit = PunchRules::menitWib($now);
+-        [$tgl, $shift] = $arah === 'MASUK' ? $this->shifts->jadwalUntukMasuk($uid, $now) : $this->shifts->jadwalUntukPulang($uid, $now);
+-        $shiftArr = is_array($shift) ? $shift : null;
+-        $adaShift = $shiftArr !== null && empty($shiftArr['libur']);
+-        $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
+-
+-        // Block shifts (J4): a MASUK belongs to the block its time falls in
+-        // (the last block after midnight of yesterday's shift); a PULANG to
+-        // the block of the MASUK it closes (set below).
+-        $blokList = $shiftArr['blok'] ?? [];
+-        $blok = $blokList === [] ? 1
+-            : ($tgl !== PunchRules::tglWib($now) ? count($blokList) : PunchRules::blokUntuk($blokList, $menit));
+-        if ($blokList !== []) {
+-            // The block's own duration is the target, never a per-person override.
+-            $durasiKerja = ['default' => (int) ($durasiKerja['default'] ?? 540), 'orang' => []];
+-        }
+-        $telat = null;
+-        $target = null;
+-        $durasi = null;
+-        $pulangAwal = false;
+-        $kurang = 0;
+-        $luarWaktu = false;
+-        $dalamShift = false;
+-        $tanpaMasuk = false;
+-        $masuk = null;
+-
+-        if ($arah === 'MASUK') {
+-            // VALID inside [mulai - awalMenit, selesai]; late inside the
+-            // shift stays VALID and is only stamped telat_menit.
+-            $jendela = $blokList !== [] ? $blokList[$blok - 1] : $shiftArr;
+-            if ($adaShift) {
+-                $dalamShift = PunchRules::masukDalamJendela($menit,
+-                    $jendela['mulai'], $jendela['selesai'], (int) $set['awalMenit']);
+-                $luarWaktu = ! $dalamShift;
+-                $telat = PunchRules::telatMenit($menit, $jendela['mulai'], (int) $set['toleransiTelat']);
+-            }
+-            $target = PunchRules::targetDurasiMenit(
+-                $shiftArr['sumber'] ?? null, $jendela['mulai'] ?? '', $jendela['selesai'] ?? '',
+-                $durasiKerja, $uid);
+-        } else {
+-            $masuk = HrisKetukan::query()
+-                ->where('user_id', $uid)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+-                ->where('waktu', '>=', $now - 18 * 3600 * 1000)
+-                ->orderByDesc('waktu')->first();
+-            if ($masuk !== null && $blokList !== []) {
+-                // J4: once a block is closed, a PULANG in a later block does
+-                // not overwrite it — that later block simply had no MASUK.
+-                $blokJam = PunchRules::blokUntuk($blokList, $menit);
+-                if ($blokJam > (int) $masuk->blok && HrisKetukan::query()->where('user_id', $uid)
+-                    ->where('tanggal_kerja', $masuk->tanggal_kerja)->where('arah', 'PULANG')
+-                    ->where('blok', (int) $masuk->blok)->exists()) {
+-                    $masuk = null;
+-                    $blok = $blokJam;
+-                }
+-            }
+-            if ($masuk === null) {
+-                $tanpaMasuk = true;
+-            } else {
+-                $blok = max(1, (int) $masuk->blok);
+-                $tgl = PunchRules::workDateForPulang(self::tglDari($masuk->tanggal_kerja), PunchRules::tglWib($now));
+-                // The goal comes from the MASUK row's shift snapshot, never
+-                // a re-read: a roster edited mid-day must not move it.
+-                $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $masuk->waktu, 'tanggal_kerja' => $tgl,
+-                    'shift_sumber' => (string) $masuk->shift_sumber, 'shift_mulai' => (string) $masuk->shift_mulai,
+-                    'shift_selesai' => (string) $masuk->shift_selesai], $durasiKerja, $uid);
+-                $target = $tujuan['target_menit'];
+-                $durasi = (int) floor(($now - (int) $masuk->waktu) / 60000);
+-                $nilai = PunchRules::nilaiPulangPada($now, $tujuan['boleh_pulang_ms'], (int) $set['pulangLewatMenit']);
+-                $luarWaktu = $nilai['terlambat'];
+-                $dalamShift = ! $nilai['terlambat'];
+-                $pulangAwal = $nilai['pulang_awal'];
+-                $kurang = $nilai['kurang_menit'];
+-            }
+-        }
+-
+-        // ALWAYS matched, even when no descriptor was sent: skipping the check
+-        // for a missing descriptor lets anyone through as "unenrolled".
+-        $stored = $this->faces->storedFace($uid);
+-        $probeModel = mb_substr(self::s($in['model'] ?? ''), 0, 64);
+-        // Signed proof (S3): a valid `buktiWajah` replaces the client
+-        // descriptor (bound to the request model and photo). While the flag
+-        // is on, a punch without a proof ignores the client descriptor, so
+-        // it queues like a face mismatch instead of validating.
+-        $bukti = is_string($in['buktiWajah'] ?? null) ? trim($in['buktiWajah']) : '';
+-        if ($bukti !== '') {
+-            $in['descriptor'] = BuktiWajah::verifikasi($bukti, $probeModel,
+-                is_string($in['foto'] ?? null) ? $in['foto'] : null);
+-        } elseif (BuktiWajah::wajib()) {
+-            $in['descriptor'] = null;
+-        }
+-        if ($stored && $probeModel !== '' && $stored['model'] !== '' && $stored['model'] !== $probeModel) {
+-            // A descriptor of another model proves nothing either way.
+-            $w = ['skor' => null, 'ok' => false, 'terdaftar' => true];
+-        } else {
+-            $ambang = FaceMatcher::ambangUntuk($stored['model'] ?? $probeModel,
+-                is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
+-            $w = FaceMatcher::match($stored['descriptor'] ?? null, $in['descriptor'] ?? null, $ambang);
+-        }
+-        // Whoever was never enrolled always queues WAJAH_KOSONG (A18): the
+-        // punch screen locks until Daftar Wajah, and the server never lets a
+-        // stranger through as "unenrolled".
+-        $wajahHalangi = $w['terdaftar'] ? ! $w['ok'] : true;
+-
+-        $alasan = PunchRules::tentukanAlasan($dalamArea, $shift,
+-            $wajahHalangi, $w['terdaftar'], $tanpaMasuk, (bool) $set['tanpaShiftBoleh'], $luarWaktu);
+-        $status = $alasan === '' ? 'VALID' : 'MENUNGGU';
+-        $alasanKru = mb_substr(trim(self::s($in['alasan'] ?? '')), 0, 255);
+-        if ($status === 'MENUNGGU' && $alasanKru === '') {
+-            throw new HrisError('validation_failed',
+-                'Absen ini di luar ketentuan, jadi harus disertai alasan untuk diajukan.', 422);
+-        }
+-
+-        // MASUK: the first one wins. A second MASUK is no error — the crew
+-        // member tapping twice on a slow signal just needs to be told.
+-        if ($arah === 'MASUK') {
+-            $ada = HrisKetukan::query()->where('user_id', $uid)
+-                ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')->where('blok', $blok)->first();
+-            if ($ada) {
+-                return ['duplikat' => true, 'punch' => $this->shape($ada), 'wajahTerdaftar' => $w['terdaftar']];
+-            }
+-        }
+-
+-        // Suspicion flags (A16): computed now, stored in info, never a queue
+-        // reason. A PULANG overwrite excludes the row it replaces (the same
+-        // submission being corrected is not "the previous punch").
+-        $gantiId = null;
+-        if ($arah === 'PULANG') {
+-            $gantiId = HrisKetukan::query()->where('user_id', $uid)
+-                ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->value('id');
+-        }
+-        $curiga = $this->tandaCurigaUntuk($uid, $now, $lat, $lng, $akurasi, $dekat,
+-            $gantiId !== null ? (string) $gantiId : null);
+-
+-        $data = [
+-            'user_id' => $uid, 'user_ulid' => null, 'tanggal_kerja' => $tgl, 'arah' => $arah,
+-            'blok' => $blok, 'waktu' => $now, 'lat' => $lat, 'lng' => $lng, 'akurasi_m' => (int) ($in['akurasi'] ?? 0),
+-            'lokasi_id' => $dekat ? $dekat['lokasi']['id'] : null,
+-            'jarak_m' => $dekat ? $dekat['jarak'] : -1, 'dalam_area' => $dalamArea,
+-            'shift_kode' => is_array($shift) ? mb_substr((string) $shift['kode'], 0, 32) : '',
+-            // A block shift snapshots its block's hours: the target and
+-            // lateness of each block are read back from these.
+-            'shift_mulai' => is_array($shift) ? (string) ($blokList[$blok - 1]['mulai'] ?? $shift['mulai']) : '',
+-            'shift_selesai' => is_array($shift) ? (string) ($blokList[$blok - 1]['selesai'] ?? $shift['selesai']) : '',
+-            'lintas_hari' => is_array($shift) ? ($blokList !== []
+-                ? $blokList[$blok - 1]['selesai'] <= $blokList[$blok - 1]['mulai'] : (bool) $shift['lintas_hari']) : false,
+-            // NONE = genuinely unscheduled, TAK_TERBACA = the roster could not
+-            // be read then. The difference is only asked about months later,
+-            // and nothing else stores the answer.
+-            'shift_sumber' => is_array($shift) ? (string) $shift['sumber'] : ($shift === false ? 'TAK_TERBACA' : 'NONE'),
+-            'dalam_shift' => $dalamShift,
+-            'skor_wajah' => isset($w['skor']) && $w['skor'] !== null ? min(9.9999, max(0.0, (float) $w['skor'])) : null,
+-            'wajah_model' => $probeModel !== '' ? $probeModel : ($stored['model'] ?? ''),
+-            'wajah_ok' => (bool) $w['ok'],
+-            'foto_path' => self::storePhoto($in['foto'] ?? null),
+-            'status' => $status, 'alasan_antrean' => $alasan === '' ? null : [$alasan],
+-            'alasan_kru' => $alasanKru,
+-        ];
+-        if ($this->support->kolomInfoAda()) {
+-            // The info column is new: servers whose owner has not applied the
+-            // migration yet read live values through shape() instead.
+-            $data['info'] = [
+-                'telat_menit' => $telat,
+-                'pulang_awal' => $pulangAwal,
+-                'kurang_menit' => $kurang,
+-                'target_menit' => $target,
+-                'durasi_menit' => $durasi,
+-                'jumlah_blok' => count($blokList),
+-                'curiga' => $curiga,
+-            ];
+-        }
+-        if ($arah === 'PULANG') {
+-            // The last one wins — and a new punch is a new submission, so a
+-            // previous decision trail is cleared with it.
+-            $row = HrisKetukan::query()->where('user_id', $uid)
+-                ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->first();
+-            if ($row) {
+-                $row = self::timpaPulang($row, $data);
+-            } else {
+-                try {
+-                    $row = HrisKetukan::query()->create($data);
+-                } catch (QueryException $e) {
+-                    // Two PULANG taps landing together: UNIQUE(user, date,
+-                    // arah) lets one in; the other overwrites it like any
+-                    // repeat instead of answering 500.
+-                    $row = HrisKetukan::query()->where('user_id', $uid)
+-                        ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->first();
+-                    if (! $row) {
+-                        self::deletePhoto($data['foto_path'] ?? null);
+-                        throw $e;
+-                    }
+-                    $row = self::timpaPulang($row, $data);
+-                }
+-            }
+-        } else {
+-            try {
+-                $row = HrisKetukan::query()->create($data);
+-            } catch (QueryException $e) {
+-                // Two MASUK taps landing together: UNIQUE(user, date, arah)
+-                // lets one in; the other gets the same answer as any repeat.
+-                $ada = HrisKetukan::query()->where('user_id', $uid)
+-                    ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')->where('blok', $blok)->first();
+-                if (! $ada) {
+-                    throw $e;
+-                }
+-                self::deletePhoto($data['foto_path']);
+-
+-                return ['duplikat' => true, 'punch' => $this->shape($ada), 'wajahTerdaftar' => $w['terdaftar']];
+-            }
+-        }
+-
+-        if ($arah === 'MASUK' && $blok > 1) {
+-            $this->tandaiPulangTerlewat($uid, $tgl, $blok - 1);
+-        }
+-
+-        return ['duplikat' => false, 'punch' => $this->shape($row->fresh()), 'wajahTerdaftar' => $w['terdaftar']];
+-    }
+-
+-    /**
+-     * J4: the next block started while the previous one was never closed.
+-     * The MASUK of that block keeps its status; it is only flagged.
+-     */
+-    private function tandaiPulangTerlewat(string $uid, string $tgl, int $blok): void
+-    {
+-        if (! $this->support->kolomInfoAda()) {
+-            return;
+-        }
+-        $base = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)->where('blok', $blok);
+-        $masuk = (clone $base)->where('arah', 'MASUK')->first();
+-        if ($masuk && ! (clone $base)->where('arah', 'PULANG')->exists()) {
+-            $masuk->info = ['pulang_terlewat' => true] + (is_array($masuk->info) ? $masuk->info : []);
+-            $masuk->save();
+-        }
++        return $this->punches->recordPunch($me, $in, $nowMs);
+     }
+ 
++    
+     /** @return array{terdaftar:bool,cocok:bool} */
+     public function cekWajah(array $me, array $in): array
+     {
+@@ -513,32 +204,7 @@ public function cekWajah(array $me, array $in): array
+ 
+     
+ 
+-    /**
+-     * Suspicion inputs from the database for one punch (A16): the person's
+-     * previous punch and whether another user sent the same point within
+-     * ±5 minutes.
+-     *
+-     * @param  array{lokasi:array,jarak:int}|null  $dekat
+-     * @return array<int,string>
+-     */
+-    private function tandaCurigaUntuk(string $uid, int $now, float $lat, float $lng, int $akurasi, ?array $dekat, ?string $kecualiId): array
+-    {
+-        $sebelum = HrisKetukan::query()->where('user_id', $uid)->where('waktu', '<', $now)
+-            ->when($kecualiId !== null, fn ($q) => $q->where('id', '!=', $kecualiId))
+-            ->orderByDesc('waktu')->first();
+-        $kembar = HrisKetukan::query()->where('user_id', '!=', $uid)
+-            ->whereRaw('ABS(`lat` - ?) < 0.000000001', [$lat])
+-            ->whereRaw('ABS(`lng` - ?) < 0.000000001', [$lng])
+-            ->where('waktu', '>=', $now - 5 * 60 * 1000)
+-            ->where('waktu', '<=', $now + 5 * 60 * 1000)
+-            ->exists();
+-
+-        return PunchRules::tandaCuriga($lat, $lng, $akurasi,
+-            $dekat ? ['lat' => (float) $dekat['lokasi']['lat'], 'lng' => (float) $dekat['lokasi']['lng']] : null,
+-            $sebelum ? ['lat' => (float) $sebelum->lat, 'lng' => (float) $sebelum->lng] : null,
+-            $kembar);
+-    }
+-
++    
+     
+ 
+     /**
+@@ -896,31 +562,7 @@ public static function deletePhoto(?string $key): void
+         HrisAttendanceSupport::deletePhoto($key);
+     }
+ 
+-    /**
+-     * Overwrite a PULANG row. The replaced photo is deleted only after the
+-     * save lands, so a failed save keeps the old evidence; a newly stored
+-     * photo of a failed save is removed instead of orphaned.
+-     */
+-    private static function timpaPulang(HrisKetukan $row, array $data): HrisKetukan
+-    {
+-        $lama = $row->foto_path;
+-        try {
+-            $row->fill($data + [
+-                'diputus_oleh' => '', 'diputus_at' => 0, 'nota' => '',
+-            ])->save();
+-        } catch (\Throwable $e) {
+-            if (($data['foto_path'] ?? null) !== $lama) {
+-                self::deletePhoto($data['foto_path'] ?? null);
+-            }
+-            throw $e;
+-        }
+-        if ($lama && $lama !== $row->foto_path) {
+-            self::deletePhoto($lama);
+-        }
+-
+-        return $row;
+-    }
+-
++    
+     
+     /**
+      * Public alias of the descriptor cleaner for the signed proof
+-- 
+2.56.0
+

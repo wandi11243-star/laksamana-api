@@ -1,0 +1,805 @@
+From 3956adeb6c365b6dfd60f2e266ecf7193e994146 Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:15:16 +0700
+Subject: [PATCH 101/107] refactor(hris): extract attendance Support (names,
+ prefetch, shape, photos)
+
+---
+ .../Hris/Services/HrisAttendanceService.php   | 289 ++-----------
+ .../Hris/Services/HrisAttendanceSupport.php   | 385 ++++++++++++++++++
+ 2 files changed, 415 insertions(+), 259 deletions(-)
+ create mode 100644 app/Modules/Hris/Services/HrisAttendanceSupport.php
+
+diff --git a/app/Modules/Hris/Services/HrisAttendanceService.php b/app/Modules/Hris/Services/HrisAttendanceService.php
+index bd5dd55..33d4cbe 100644
+--- a/app/Modules/Hris/Services/HrisAttendanceService.php
++++ b/app/Modules/Hris/Services/HrisAttendanceService.php
+@@ -33,9 +33,15 @@
+  * fall back to each person's default shift, HARI_LIBUR comes only from the
+  * person's own day off (a public holiday earns PH instead), and enrolment
+  * rejects a face that matches anyone else's.
++ *
++ * Composition root only: every concern lives in its own unit
++ * (Support/Shifts/Faces/Punches/Queues/Riwayat) wired here, so attendance
++ * changes land in one panel instead of one 1700-line file.
+  */
+ final class HrisAttendanceService
+ {
++    private readonly HrisAttendanceSupport $support;
++
+     public function __construct(
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+@@ -43,141 +49,24 @@ public function __construct(
+         private readonly AbsensiService $absensi,
+         private readonly AccountRepository $users,
+         private readonly HrisCalendarService $kalender,
+-    ) {}
+-
+-    /** @var array<string,string> user_id → display name (best-effort, per request) */
+-    private array $namaCache = [];
+-
+-    /** @var array<string,string> user_id → division (best-effort, per request) */
+-    private array $divisiCache = [];
+-
+-    private function namaUser(string $userId): string
+-    {
+-        if (! isset($this->namaCache[$userId])) {
+-            try {
+-                $u = $this->users->userById($userId);
+-                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
+-            } catch (\Throwable) {
+-                $this->namaCache[$userId] = $userId;
+-            }
+-        }
+-
+-        return $this->namaCache[$userId];
++    ) {
++        $this->support = new HrisAttendanceSupport($users, $jadwal, $settings);
+     }
+ 
+-    private function divisiUser(string $userId): string
+-    {
+-        if (! isset($this->divisiCache[$userId])) {
+-            try {
+-                $this->divisiCache[$userId] = $this->jadwal->divisiUser($userId);
+-            } catch (\Throwable) {
+-                $this->divisiCache[$userId] = '';
+-            }
+-        }
+ 
+-        return $this->divisiCache[$userId];
+-    }
++    
++    
+ 
+-    /**
+-     * Pre-warm the per-request name cache for a batch of user ids in ONE
+-     * query, so list shaping does not query once per distinct user.
+-     *
+-     * @param  array<int,string>  $userIds
+-     */
+-    public function hangatkanNama(array $userIds): void
+-    {
+-        $kurang = [];
+-        foreach ($userIds as $u) {
+-            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
+-            if ($u !== '' && ! isset($this->namaCache[$u])) {
+-                $kurang[] = $u;
+-            }
+-        }
+-        if ($kurang === []) {
+-            return;
+-        }
+-        try {
+-            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
+-                $id = (string) $id;
+-                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
+-            }
+-        } catch (\Throwable) {
+-            // Best-effort: unknown names fall back per row in namaUser().
+-        }
+-        foreach ($kurang as $u) {
+-            $this->namaCache[$u] ??= $u;
+-        }
+-    }
+-
+-    /**
+-     * @var array<string,array<int,array{waktu:int,tanggal_kerja:string,shift_sumber:string,shift_mulai:string,shift_selesai:string}>>|null
+-     *                                                                                                                                      MASUK partners per user, warmed by punches() for one range.
+-     */
+-    private ?array $masukSiap = null;
+-
+-    /**
+-     * Prefetch MASUK rows for a date range in ONE query, so rows without a
+-     * stored info column do not each re-query their MASUK partner.
+-     *
+-     * @param  array<int,string>|null  $userIds  null = everyone
+-     */
+-    private function siapkanMasuk(?array $userIds, string $dari, string $sampai): void
+-    {
+-        $bawah = (int) (strtotime($dari.' 00:00:00') * 1000) - 18 * 3600 * 1000;
+-        $atas = (int) (strtotime($sampai.' 00:00:00') * 1000) + 2 * 86400 * 1000;
+-        $q = HrisKetukan::query()
+-            ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+-            ->where('waktu', '>=', $bawah)->where('waktu', '<=', $atas)
+-            ->orderBy('waktu');
+-        if ($userIds !== null) {
+-            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
+-        }
+-        $peta = [];
+-        foreach ($q->get(['user_id', 'waktu', 'tanggal_kerja', 'shift_sumber', 'shift_mulai', 'shift_selesai']) as $m) {
+-            $peta[(string) $m->user_id][] = ['waktu' => (int) $m->waktu,
+-                'tanggal_kerja' => self::tglDari($m->tanggal_kerja),
+-                'shift_sumber' => (string) ($m->shift_sumber ?? ''),
+-                'shift_mulai' => (string) ($m->shift_mulai ?? ''),
+-                'shift_selesai' => (string) ($m->shift_selesai ?? '')];
+-        }
+-        $this->masukSiap = $peta;
+-    }
+ 
+-    /**
+-     * Latest MASUK partner for a PULANG row: the prefetched one when warmed,
+-     * else one query (single-row shape() calls).
+-     *
+-     * @return array{waktu:int,tanggal_kerja:string,shift_sumber:string,shift_mulai:string,shift_selesai:string}|null
+-     */
+-    private function masukUntuk(HrisKetukan $r): ?array
++    /** @param  array<int,string>  $userIds */
++    public function hangatkanNama(array $userIds): void
+     {
+-        $bawah = (int) $r->waktu - 18 * 3600 * 1000;
+-        if ($this->masukSiap !== null) {
+-            $ketemu = null;
+-            foreach ($this->masukSiap[(string) $r->user_id] ?? [] as $m) {
+-                if ($m['waktu'] >= $bawah && $m['waktu'] <= (int) $r->waktu) {
+-                    $ketemu = $m;
+-                }
+-            }
+-
+-            return $ketemu;
+-        }
+-        $m = HrisKetukan::query()
+-            ->where('user_id', $r->user_id)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+-            ->where('waktu', '>=', $bawah)
+-            ->where('waktu', '<=', (int) $r->waktu)
+-            ->orderByDesc('waktu')->first();
+-        if ($m === null) {
+-            return null;
+-        }
+-
+-        return ['waktu' => (int) $m->waktu,
+-            'tanggal_kerja' => self::tglDari($m->tanggal_kerja),
+-            'shift_sumber' => (string) ($m->shift_sumber ?? ''),
+-            'shift_mulai' => (string) ($m->shift_mulai ?? ''),
+-            'shift_selesai' => (string) ($m->shift_selesai ?? '')];
++        $this->support->hangatkanNama($userIds);
+     }
+ 
++    
++    
++    
+     /** A DATE column value (string or Carbon) as YYYY-MM-DD. */
+     private static function tglDari(mixed $v): string
+     {
+@@ -701,7 +590,7 @@ public function resetFace(string $by, string $userId): bool
+     public function listFaces(): array
+     {
+         $wajah = HrisWajah::query()->where('status', 'AKTIF')->orderBy('user_id')->get();
+-        $this->hangatkanNama($wajah->pluck('user_id')->all());
++        $this->support->hangatkanNama($wajah->pluck('user_id')->all());
+         // Fail counts first need the enrolled ids: the audit scan is narrowed
+         // to those ref_ids (same 7-day window) instead of loading every
+         // `wajah_dicek` row's data. Counts for other ref_ids never reach the
+@@ -721,7 +610,7 @@ public function listFaces(): array
+         $out = [];
+         foreach ($wajah as $r) {
+             $set = is_array($r->descriptor) ? FaceMatcher::storedSet(array_values($r->descriptor)) : null;
+-            $out[] = ['user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
++            $out[] = ['user_id' => $r->user_id, 'nama' => $this->support->namaUser($r->user_id),
+                 'model' => $r->model,
+                 'consent_at' => $r->consent_at?->toIso8601String(),
+                 'dibuat_oleh' => $r->dibuat_oleh, 'ada_foto' => $r->foto_path ? true : false,
+@@ -1001,7 +890,7 @@ public function recordPunch(array $me, array $in, ?int $nowMs = null): array
+             'status' => $status, 'alasan_antrean' => $alasan === '' ? null : [$alasan],
+             'alasan_kru' => $alasanKru,
+         ];
+-        if ($this->kolomInfoAda()) {
++        if ($this->support->kolomInfoAda()) {
+             // The info column is new: servers whose owner has not applied the
+             // migration yet read live values through shape() instead.
+             $data['info'] = [
+@@ -1067,7 +956,7 @@ public function recordPunch(array $me, array $in, ?int $nowMs = null): array
+      */
+     private function tandaiPulangTerlewat(string $uid, string $tgl, int $blok): void
+     {
+-        if (! $this->kolomInfoAda()) {
++        if (! $this->support->kolomInfoAda()) {
+             return;
+         }
+         $base = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)->where('blok', $blok);
+@@ -1134,24 +1023,7 @@ public function cekWajah(array $me, array $in): array
+         return ['terdaftar' => true, 'cocok' => $m['ok']];
+     }
+ 
+-    /** Whether hris_ketukan.info exists (read-only information_schema check, cached per request). */
+-    private ?bool $kolomInfo = null;
+-
+-    private function kolomInfoAda(): bool
+-    {
+-        if ($this->kolomInfo !== null) {
+-            return $this->kolomInfo;
+-        }
+-        try {
+-            $ada = HrisKetukan::query()->getConnection()->selectOne(
+-                'SELECT COUNT(*) c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+-                ['hris_ketukan', 'info']);
+-
+-            return $this->kolomInfo = ((int) ($ada->c ?? 0)) > 0;
+-        } catch (\Throwable) {
+-            return $this->kolomInfo = false;
+-        }
+-    }
++    
+ 
+     /**
+      * Suspicion inputs from the database for one punch (A16): the person's
+@@ -1179,50 +1051,7 @@ private function tandaCurigaUntuk(string $uid, int $now, float $lat, float $lng,
+             $kembar);
+     }
+ 
+-    /**
+-     * Punch metrics for shape(): the stored info row, or recomputed live
+-     * with pure PunchRules helpers when the row (or the server) predates
+-     * the info column — with curiga [] since flags need punch-time context.
+-     */
+-    private function infoUntuk(HrisKetukan $r): array
+-    {
+-        $tersimpan = $r->getAttribute('info');
+-        if (is_array($tersimpan) && $tersimpan !== []) {
+-            return $tersimpan;
+-        }
+-
+-        return $this->hitungInfoLive($r);
+-    }
+-
+-    private function hitungInfoLive(HrisKetukan $r): array
+-    {
+-        $set = $this->settings->all();
+-        $kerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
+-        if ($r->arah === 'PULANG') {
+-            $masuk = $this->masukUntuk($r);
+-            if ($masuk === null) {
+-                return ['telat_menit' => null, 'pulang_awal' => false, 'kurang_menit' => 0,
+-                    'target_menit' => null, 'durasi_menit' => null, 'curiga' => []];
+-            }
+-            $tujuan = PunchRules::tujuanPulang($masuk, $kerja, (string) $r->user_id);
+-            $target = $tujuan['target_menit'];
+-            $durasi = (int) floor(((int) $r->waktu - $masuk['waktu']) / 60000);
+-            $nilai = PunchRules::nilaiPulangPada((int) $r->waktu, $tujuan['boleh_pulang_ms'], (int) $set['pulangLewatMenit']);
+-
+-            return ['telat_menit' => null, 'pulang_awal' => $nilai['pulang_awal'],
+-                'kurang_menit' => $nilai['kurang_menit'],
+-                'target_menit' => $target, 'durasi_menit' => $durasi, 'curiga' => []];
+-        }
+-        $telat = PunchRules::jamKeMenit($r->shift_mulai) >= 0
+-            ? PunchRules::telatMenit(PunchRules::menitWib((int) $r->waktu), $r->shift_mulai, (int) $set['toleransiTelat'])
+-            : null;
+-        $target = PunchRules::targetDurasiMenit(
+-            $r->shift_sumber !== '' ? $r->shift_sumber : null,
+-            $r->shift_mulai, $r->shift_selesai, $kerja, (string) $r->user_id);
+-
+-        return ['telat_menit' => $telat, 'pulang_awal' => false, 'kurang_menit' => 0,
+-            'target_menit' => $target, 'durasi_menit' => null, 'curiga' => []];
+-    }
++    
+ 
+     /**
+      * HR decides a queued punch. Only while still MENUNGGU with the version
+@@ -1268,15 +1097,15 @@ public function punches(?array $userIds, string $dari, string $sampai, bool $den
+             $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
+         }
+         $rows = $q->get();
+-        $this->hangatkanNama($rows->pluck('user_id')->all());
+-        $this->siapkanMasuk($userIds, $dari, $sampai);
++        $this->support->hangatkanNama($rows->pluck('user_id')->all());
++        $this->support->siapkanMasuk($userIds, $dari, $sampai);
+         $out = [];
+         try {
+             foreach ($rows as $r) {
+                 $out[] = $this->shape($r, $denganCuriga);
+             }
+         } finally {
+-            $this->masukSiap = null;
++            $this->support->resetMasukSiap();
+         }
+ 
+         return ['dari' => $dari, 'sampai' => $sampai, 'ketukan' => $out];
+@@ -1558,50 +1387,9 @@ public function meToday(array $me): array
+         ];
+     }
+ 
+-    /**
+-     * Public projection of a punch (never the raw photo bytes).
+-     * curiga[] is HR/head-only: crew (and the puncher's own response) get [].
+-     */
+-    public function shape(HrisKetukan $r, bool $denganCuriga = false): array
++        public function shape(HrisKetukan $r, bool $denganCuriga = false): array
+     {
+-        $info = $this->infoUntuk($r);
+-        $curiga = [];
+-        if ($denganCuriga) {
+-            foreach ((array) ($info['curiga'] ?? []) as $c) {
+-                if (is_string($c) && $c !== '') {
+-                    $curiga[] = $c;
+-                }
+-            }
+-        }
+-
+-        return [
+-            'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
+-            'divisi' => $this->divisiUser($r->user_id),
+-            'tanggal_kerja' => $r->tanggal_kerja,
+-            'arah' => $r->arah, 'blok' => max(1, (int) $r->blok), 'waktu' => (int) $r->waktu,
+-            'jam' => PunchRules::jamWib((int) $r->waktu),
+-            'lat' => (float) $r->lat, 'lng' => (float) $r->lng, 'akurasi_m' => (int) $r->akurasi_m,
+-            'lokasi_id' => $r->lokasi_id, 'jarak_m' => (int) $r->jarak_m,
+-            'dalam_area' => (bool) $r->dalam_area,
+-            'shift_kode' => $r->shift_kode, 'shift_mulai' => $r->shift_mulai,
+-            'shift_selesai' => $r->shift_selesai, 'lintas_hari' => (bool) $r->lintas_hari,
+-            'shift_sumber' => $r->shift_sumber, 'dalam_shift' => (bool) $r->dalam_shift,
+-            'telat_menit' => $info['telat_menit'] ?? null,
+-            'pulang_awal' => (bool) ($info['pulang_awal'] ?? false),
+-            'kurang_menit' => (int) ($info['kurang_menit'] ?? 0),
+-            'target_menit' => $info['target_menit'] ?? null,
+-            'jumlah_blok' => isset($info['jumlah_blok']) ? (int) $info['jumlah_blok'] : null,
+-            'durasi_menit' => $info['durasi_menit'] ?? null,
+-            'curiga' => $curiga,
+-            'skor_wajah' => $r->skor_wajah === null ? null : (float) $r->skor_wajah,
+-            'wajah_ok' => (bool) $r->wajah_ok,
+-            'status' => $r->status, 'alasan_antrean' => $r->alasan_antrean ?? [],
+-            'alasan_kru' => $r->alasan_kru,
+-            'diputus_oleh' => $r->diputus_oleh, 'diputus_at' => (int) $r->diputus_at,
+-            'nota' => $r->nota, 'berubah' => (int) $r->version,
+-            'ada_foto' => $r->foto_path ? true : false,
+-            'foto_url' => $r->foto_path ? "/api/v1/hris/punches/{$r->id}/photo" : null,
+-        ];
++        return $this->support->shape($r, $denganCuriga);
+     }
+ 
+     // ---------------------------------------------------------------- photos
+@@ -1612,29 +1400,12 @@ public function shape(HrisKetukan $r, bool $denganCuriga = false): array
+ 
+     public static function storePhoto(mixed $foto): ?string
+     {
+-        $foto = is_string($foto) ? trim($foto) : '';
+-        if ($foto === '') {
+-            return null;
+-        }
+-        if (str_starts_with($foto, 'data:')) {
+-            $pos = strpos($foto, ',');
+-            $foto = $pos === false ? '' : substr($foto, $pos + 1);
+-        }
+-        $bytes = base64_decode($foto, true);
+-        if ($bytes === false || $bytes === '' || strlen($bytes) > 5 * 1024 * 1024) {
+-            throw new HrisError('validation_failed', 'Foto tidak valid (base64, maks 5 MB).', 422);
+-        }
+-        $key = 'foto_'.strtolower((string) Str::ulid()).'.jpg';
+-        Storage::disk('local')->put('hris-faces/'.$key, $bytes);
+-
+-        return $key;
++        return HrisAttendanceSupport::storePhoto($foto);
+     }
+ 
+     public static function deletePhoto(?string $key): void
+     {
+-        if ($key) {
+-            Storage::disk('local')->delete('hris-faces/'.$key);
+-        }
++        HrisAttendanceSupport::deletePhoto($key);
+     }
+ 
+     /**
+@@ -1677,7 +1448,7 @@ private static function cleanDescriptor(mixed $d): array
+      */
+     public static function bersihkanDeskriptor(mixed $d): array
+     {
+-        return self::bersihkanSatu($d);
++        return HrisAttendanceSupport::bersihkanDeskriptor($d);
+     }
+ 
+     /**
+diff --git a/app/Modules/Hris/Services/HrisAttendanceSupport.php b/app/Modules/Hris/Services/HrisAttendanceSupport.php
+new file mode 100644
+index 0000000..5bb1a0f
+--- /dev/null
++++ b/app/Modules/Hris/Services/HrisAttendanceSupport.php
+@@ -0,0 +1,385 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Modules\Hris\Services;
++
++use App\Auth\AccountRepository;
++use App\Modules\Hris\Models\HrisKetukan;
++use App\Modules\Jadwal\Services\JadwalService;
++use Illuminate\Support\Facades\Storage;
++use Illuminate\Support\Str;
++
++/**
++ * Shared attendance infrastructure: per-request name/division caches, the
++ * MASUK prefetch, punch projection (shape/info), photo storage and face
++ * descriptor cleaners. One instance is wired into every attendance unit so
++ * the prefetch warmed by punches() is the one shape() reads.
++ */
++final class HrisAttendanceSupport
++{
++    public function __construct(
++        private readonly AccountRepository $users,
++        private readonly JadwalService $jadwal,
++        private readonly HrisSettingsService $settings,
++    ) {}
++
++    /** @var array<string,string> user_id → display name (best-effort, per request) */
++    private array $namaCache = [];
++
++    /** @var array<string,string> user_id → division (best-effort, per request) */
++    private array $divisiCache = [];
++
++    public function namaUser(string $userId): string
++    {
++        if (! isset($this->namaCache[$userId])) {
++            try {
++                $u = $this->users->userById($userId);
++                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
++            } catch (\Throwable) {
++                $this->namaCache[$userId] = $userId;
++            }
++        }
++
++        return $this->namaCache[$userId];
++    }
++
++    public function divisiUser(string $userId): string
++    {
++        if (! isset($this->divisiCache[$userId])) {
++            try {
++                $this->divisiCache[$userId] = $this->jadwal->divisiUser($userId);
++            } catch (\Throwable) {
++                $this->divisiCache[$userId] = '';
++            }
++        }
++
++        return $this->divisiCache[$userId];
++    }
++
++    /**
++     * Pre-warm the per-request name cache for a batch of user ids in ONE
++     * query, so list shaping does not query once per distinct user.
++     *
++     * @param  array<int,string>  $userIds
++     */
++    public function hangatkanNama(array $userIds): void
++    {
++        $kurang = [];
++        foreach ($userIds as $u) {
++            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
++            if ($u !== '' && ! isset($this->namaCache[$u])) {
++                $kurang[] = $u;
++            }
++        }
++        if ($kurang === []) {
++            return;
++        }
++        try {
++            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
++                $id = (string) $id;
++                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
++            }
++        } catch (\Throwable) {
++            // Best-effort: unknown names fall back per row in namaUser().
++        }
++        foreach ($kurang as $u) {
++            $this->namaCache[$u] ??= $u;
++        }
++    }
++
++    /**
++     * @var array<string,array<int,array{waktu:int,tanggal_kerja:string,shift_sumber:string,shift_mulai:string,shift_selesai:string}>>|null
++     *                                                                                                                                      MASUK partners per user, warmed by punches() for one range.
++     */
++    private ?array $masukSiap = null;
++
++    /**
++     * Prefetch MASUK rows for a date range in ONE query, so rows without a
++     * stored info column do not each re-query their MASUK partner.
++     *
++     * @param  array<int,string>|null  $userIds  null = everyone
++     */
++    public function siapkanMasuk(?array $userIds, string $dari, string $sampai): void
++    {
++        $bawah = (int) (strtotime($dari.' 00:00:00') * 1000) - 18 * 3600 * 1000;
++        $atas = (int) (strtotime($sampai.' 00:00:00') * 1000) + 2 * 86400 * 1000;
++        $q = HrisKetukan::query()
++            ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
++            ->where('waktu', '>=', $bawah)->where('waktu', '<=', $atas)
++            ->orderBy('waktu');
++        if ($userIds !== null) {
++            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
++        }
++        $peta = [];
++        foreach ($q->get(['user_id', 'waktu', 'tanggal_kerja', 'shift_sumber', 'shift_mulai', 'shift_selesai']) as $m) {
++            $peta[(string) $m->user_id][] = ['waktu' => (int) $m->waktu,
++                'tanggal_kerja' => self::tglDari($m->tanggal_kerja),
++                'shift_sumber' => (string) ($m->shift_sumber ?? ''),
++                'shift_mulai' => (string) ($m->shift_mulai ?? ''),
++                'shift_selesai' => (string) ($m->shift_selesai ?? '')];
++        }
++        $this->masukSiap = $peta;
++    }
++
++    public function resetMasukSiap(): void
++    {
++        $this->masukSiap = null;
++    }
++
++    /**
++     * Latest MASUK partner for a PULANG row: the prefetched one when warmed,
++     * else one query (single-row shape() calls).
++     *
++     * @return array{waktu:int,tanggal_kerja:string,shift_sumber:string,shift_mulai:string,shift_selesai:string}|null
++     */
++    private function masukUntuk(HrisKetukan $r): ?array
++    {
++        $bawah = (int) $r->waktu - 18 * 3600 * 1000;
++        if ($this->masukSiap !== null) {
++            $ketemu = null;
++            foreach ($this->masukSiap[(string) $r->user_id] ?? [] as $m) {
++                if ($m['waktu'] >= $bawah && $m['waktu'] <= (int) $r->waktu) {
++                    $ketemu = $m;
++                }
++            }
++
++            return $ketemu;
++        }
++        $m = HrisKetukan::query()
++            ->where('user_id', $r->user_id)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
++            ->where('waktu', '>=', $bawah)
++            ->where('waktu', '<=', (int) $r->waktu)
++            ->orderByDesc('waktu')->first();
++        if ($m === null) {
++            return null;
++        }
++
++        return ['waktu' => (int) $m->waktu,
++            'tanggal_kerja' => self::tglDari($m->tanggal_kerja),
++            'shift_sumber' => (string) ($m->shift_sumber ?? ''),
++            'shift_mulai' => (string) ($m->shift_mulai ?? ''),
++            'shift_selesai' => (string) ($m->shift_selesai ?? '')];
++    }
++
++    /** A DATE column value (string or Carbon) as YYYY-MM-DD. */
++    public static function tglDari(mixed $v): string
++    {
++        return $v instanceof \DateTimeInterface ? $v->format('Y-m-d') : substr(self::s($v), 0, 10);
++    }
++
++    public static function s(mixed $v): string
++    {
++        return is_array($v) || is_object($v) ? '' : trim((string) $v);
++    }
++
++    /** Whether hris_ketukan.info exists (read-only information_schema check, cached per request). */
++    private ?bool $kolomInfo = null;
++
++    public function kolomInfoAda(): bool
++    {
++        if ($this->kolomInfo !== null) {
++            return $this->kolomInfo;
++        }
++        try {
++            $ada = HrisKetukan::query()->getConnection()->selectOne(
++                'SELECT COUNT(*) c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
++                ['hris_ketukan', 'info']);
++
++            return $this->kolomInfo = ((int) ($ada->c ?? 0)) > 0;
++        } catch (\Throwable) {
++            return $this->kolomInfo = false;
++        }
++    }
++
++    /**
++     * Punch metrics for shape(): the stored info row, or recomputed live
++     * with pure PunchRules helpers when the row (or the server) predates
++     * the info column — with curiga [] since flags need punch-time context.
++     */
++    private function infoUntuk(HrisKetukan $r): array
++    {
++        $tersimpan = $r->getAttribute('info');
++        if (is_array($tersimpan) && $tersimpan !== []) {
++            return $tersimpan;
++        }
++
++        return $this->hitungInfoLive($r);
++    }
++
++    private function hitungInfoLive(HrisKetukan $r): array
++    {
++        $set = $this->settings->all();
++        $kerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
++        if ($r->arah === 'PULANG') {
++            $masuk = $this->masukUntuk($r);
++            if ($masuk === null) {
++                return ['telat_menit' => null, 'pulang_awal' => false, 'kurang_menit' => 0,
++                    'target_menit' => null, 'durasi_menit' => null, 'curiga' => []];
++            }
++            $tujuan = PunchRules::tujuanPulang($masuk, $kerja, (string) $r->user_id);
++            $target = $tujuan['target_menit'];
++            $durasi = (int) floor(((int) $r->waktu - $masuk['waktu']) / 60000);
++            $nilai = PunchRules::nilaiPulangPada((int) $r->waktu, $tujuan['boleh_pulang_ms'], (int) $set['pulangLewatMenit']);
++
++            return ['telat_menit' => null, 'pulang_awal' => $nilai['pulang_awal'],
++                'kurang_menit' => $nilai['kurang_menit'],
++                'target_menit' => $target, 'durasi_menit' => $durasi, 'curiga' => []];
++        }
++        $telat = PunchRules::jamKeMenit($r->shift_mulai) >= 0
++            ? PunchRules::telatMenit(PunchRules::menitWib((int) $r->waktu), $r->shift_mulai, (int) $set['toleransiTelat'])
++            : null;
++        $target = PunchRules::targetDurasiMenit(
++            $r->shift_sumber !== '' ? $r->shift_sumber : null,
++            $r->shift_mulai, $r->shift_selesai, $kerja, (string) $r->user_id);
++
++        return ['telat_menit' => $telat, 'pulang_awal' => false, 'kurang_menit' => 0,
++            'target_menit' => $target, 'durasi_menit' => null, 'curiga' => []];
++    }
++
++    /**
++     * Public projection of a punch (never the raw photo bytes).
++     * curiga[] is HR/head-only: crew (and the puncher's own response) get [].
++     */
++    public function shape(HrisKetukan $r, bool $denganCuriga = false): array
++    {
++        $info = $this->infoUntuk($r);
++        $curiga = [];
++        if ($denganCuriga) {
++            foreach ((array) ($info['curiga'] ?? []) as $c) {
++                if (is_string($c) && $c !== '') {
++                    $curiga[] = $c;
++                }
++            }
++        }
++
++        return [
++            'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
++            'divisi' => $this->divisiUser($r->user_id),
++            'tanggal_kerja' => $r->tanggal_kerja,
++            'arah' => $r->arah, 'blok' => max(1, (int) $r->blok), 'waktu' => (int) $r->waktu,
++            'jam' => PunchRules::jamWib((int) $r->waktu),
++            'lat' => (float) $r->lat, 'lng' => (float) $r->lng, 'akurasi_m' => (int) $r->akurasi_m,
++            'lokasi_id' => $r->lokasi_id, 'jarak_m' => (int) $r->jarak_m,
++            'dalam_area' => (bool) $r->dalam_area,
++            'shift_kode' => $r->shift_kode, 'shift_mulai' => $r->shift_mulai,
++            'shift_selesai' => $r->shift_selesai, 'lintas_hari' => (bool) $r->lintas_hari,
++            'shift_sumber' => $r->shift_sumber, 'dalam_shift' => (bool) $r->dalam_shift,
++            'telat_menit' => $info['telat_menit'] ?? null,
++            'pulang_awal' => (bool) ($info['pulang_awal'] ?? false),
++            'kurang_menit' => (int) ($info['kurang_menit'] ?? 0),
++            'target_menit' => $info['target_menit'] ?? null,
++            'jumlah_blok' => isset($info['jumlah_blok']) ? (int) $info['jumlah_blok'] : null,
++            'durasi_menit' => $info['durasi_menit'] ?? null,
++            'curiga' => $curiga,
++            'skor_wajah' => $r->skor_wajah === null ? null : (float) $r->skor_wajah,
++            'wajah_ok' => (bool) $r->wajah_ok,
++            'status' => $r->status, 'alasan_antrean' => $r->alasan_antrean ?? [],
++            'alasan_kru' => $r->alasan_kru,
++            'diputus_oleh' => $r->diputus_oleh, 'diputus_at' => (int) $r->diputus_at,
++            'nota' => $r->nota, 'berubah' => (int) $r->version,
++            'ada_foto' => $r->foto_path ? true : false,
++            'foto_url' => $r->foto_path ? "/api/v1/hris/punches/{$r->id}/photo" : null,
++        ];
++    }
++
++    // ---------------------------------------------------------------- photos
++    //
++    // Face and audit photos live private under storage/app/hris-faces (never
++    // public, never logged). The client sends base64 (EXIF GPS already
++    // stripped on device); the server stores bytes under a made-up key.
++
++    public static function storePhoto(mixed $foto): ?string
++    {
++        $foto = is_string($foto) ? trim($foto) : '';
++        if ($foto === '') {
++            return null;
++        }
++        if (str_starts_with($foto, 'data:')) {
++            $pos = strpos($foto, ',');
++            $foto = $pos === false ? '' : substr($foto, $pos + 1);
++        }
++        $bytes = base64_decode($foto, true);
++        if ($bytes === false || $bytes === '' || strlen($bytes) > 5 * 1024 * 1024) {
++            throw new HrisError('validation_failed', 'Foto tidak valid (base64, maks 5 MB).', 422);
++        }
++        $key = 'foto_'.strtolower((string) Str::ulid()).'.jpg';
++        Storage::disk('local')->put('hris-faces/'.$key, $bytes);
++
++        return $key;
++    }
++
++    public static function deletePhoto(?string $key): void
++    {
++        if ($key) {
++            Storage::disk('local')->delete('hris-faces/'.$key);
++        }
++    }
++
++    /** @return array<int,float> */
++    public static function cleanDescriptor(mixed $d): array
++    {
++        return self::bersihkanSatu($d);
++    }
++
++    /**
++     * Public alias of the descriptor cleaner for the signed proof
++     * (BuktiWajah verifies through the same rules; its failures surface as
++     * bukti_wajah_tidak_valid instead of validation_failed).
++     *
++     * @return array<int,float>
++     */
++    public static function bersihkanDeskriptor(mixed $d): array
++    {
++        return self::bersihkanSatu($d);
++    }
++
++    /**
++     * Normalize enrolment input to a descriptor set (W2): `descriptors`
++     * (1–3, each validated like a single descriptor) wins; otherwise the
++     * old single `descriptor`. The PWA sends both for old-API compat.
++     *
++     * @return array<int,array<int,float>>
++     */
++    public static function cleanDescriptorSet(mixed $banyak, mixed $satu): array
++    {
++        if ($banyak !== null) {
++            if (! is_array($banyak) || $banyak === []) {
++                throw new HrisError('validation_failed', 'Sidik wajah tidak lengkap. Coba daftarkan ulang.', 422);
++            }
++            $banyak = array_values($banyak);
++            if (count($banyak) > 3) {
++                throw new HrisError('validation_failed', 'Pendaftaran wajah maksimal 3 sidik.', 422);
++            }
++            $out = [];
++            foreach ($banyak as $d) {
++                $out[] = self::bersihkanSatu($d);
++            }
++
++            return $out;
++        }
++
++        return [self::bersihkanSatu($satu)];
++    }
++
++    /** @return array<int,float> */
++    public static function bersihkanSatu(mixed $d): array
++    {
++        if (! is_array($d)) {
++            throw new HrisError('validation_failed', 'Sidik wajah tidak lengkap. Coba daftarkan ulang.', 422);
++        }
++        $d = array_values($d);
++        if (count($d) < 32 || count($d) > 1024) {
++            throw new HrisError('validation_failed', 'Sidik wajah tidak lengkap. Coba daftarkan ulang.', 422);
++        }
++        $out = [];
++        foreach ($d as $v) {
++            if (! is_numeric($v)) {
++                throw new HrisError('validation_failed', 'Sidik wajah berisi nilai bukan angka.', 422);
++            }
++            $out[] = (float) $v;
++        }
++
++        return $out;
++    }
++}
+-- 
+2.56.0
+

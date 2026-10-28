@@ -1,0 +1,505 @@
+From 31abefa1ccaa8896ec274c4a5cd948cfccf3a6a3 Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:15:28 +0700
+Subject: [PATCH 102/107] refactor(hris): extract attendance Shifts (shiftFor,
+ jadwal, blok)
+
+---
+ .../Hris/Services/HrisAttendanceService.php   | 205 +---------------
+ .../Hris/Services/HrisAttendanceShifts.php    | 227 ++++++++++++++++++
+ 2 files changed, 240 insertions(+), 192 deletions(-)
+ create mode 100644 app/Modules/Hris/Services/HrisAttendanceShifts.php
+
+diff --git a/app/Modules/Hris/Services/HrisAttendanceService.php b/app/Modules/Hris/Services/HrisAttendanceService.php
+index 33d4cbe..da93f25 100644
+--- a/app/Modules/Hris/Services/HrisAttendanceService.php
++++ b/app/Modules/Hris/Services/HrisAttendanceService.php
+@@ -42,6 +42,8 @@ final class HrisAttendanceService
+ {
+     private readonly HrisAttendanceSupport $support;
+ 
++    private readonly HrisAttendanceShifts $shifts;
++
+     public function __construct(
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+@@ -51,6 +53,7 @@ public function __construct(
+         private readonly HrisCalendarService $kalender,
+     ) {
+         $this->support = new HrisAttendanceSupport($users, $jadwal, $settings);
++        $this->shifts = new HrisAttendanceShifts($jadwal);
+     }
+ 
+ 
+@@ -88,201 +91,19 @@ private static function s(mixed $v): string
+     // roster, so their default shift (sumber BAWAAN) is their fixed schedule.
+ 
+     /**
+-     * `blok` lists the blocks of a block shift (J4, ADR-0012) and is [] for
+-     * a plain shift; a block shift ignores a per-cell time override.
+-     *
+      * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array}|null|false
+      */
+     public function shiftFor(string $userId, string $ymd, ?int $menit = null): array|null|false
+     {
+-        $userId = self::s($userId);
+-        $ymd = PunchRules::tglValid($ymd);
+-        if ($userId === '' || $ymd === '') {
+-            return null;
+-        }
+-        try {
+-            $d = $this->jadwal->shiftRange($userId, $ymd, $ymd);
+-        } catch (\Throwable) {
+-            return false;
+-        }
+-        foreach ($d['rows'] ?? [] as $r) {
+-            if ((string) ($r['u'] ?? '') === $userId) {
+-                $m = (string) ($r['m'] ?? '');
+-                $s = (string) ($r['s'] ?? '');
+-
+-                return ['kode' => (string) ($r['t'] ?? ''), 'mulai' => $m, 'selesai' => $s,
+-                    'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
+-                    'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
+-                    'blok' => $this->blokKode((string) ($r['t'] ?? ''))];
+-            }
+-        }
+-
+-        return $this->defaultShift($userId);
+-    }
+-
+-    /**
+-     * Month-range shift map for riwayat(): ONE `shiftRange` for the whole
+-     * month plus ONE default-shift resolution, instead of one `shiftFor`
+-     * per day (one roster query plus setting/karyawan lookups each). Every
+-     * value is built exactly like `shiftFor()` returns it for that day; the
+-     * block lookup is memoized per distinct shift code.
+-     *
+-     * @return array<string,array|null|false>|false tgl → shift, or false when the roster did not answer
+-     */
+-    private function petaShiftSebulan(string $userId, string $dari, string $sampai): array|false
+-    {
+-        try {
+-            $rentang = $this->jadwal->shiftRange($userId, $dari, $sampai);
+-        } catch (\Throwable) {
+-            return false;
+-        }
+-        $sel = [];
+-        foreach ($rentang['rows'] ?? [] as $r) {
+-            if ((string) ($r['u'] ?? '') === $userId && isset($r['d'])) {
+-                $sel[(string) $r['d']] = $r;
+-            }
+-        }
+-        $bawaan = $this->defaultShift($userId);
+-        $blok = [];
+-        $peta = [];
+-        for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
+-            if (! isset($sel[$tgl])) {
+-                $peta[$tgl] = $bawaan;
+-
+-                continue;
+-            }
+-            $r = $sel[$tgl];
+-            $kode = (string) ($r['t'] ?? '');
+-            $m = (string) ($r['m'] ?? '');
+-            $s = (string) ($r['s'] ?? '');
+-            $blok[$kode] ??= $this->blokKode($kode);
+-            $peta[$tgl] = ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
+-                'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
+-                'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
+-                'blok' => $blok[$kode]];
+-        }
+-
+-        return $peta;
+-    }
+-
+-    /** @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int}|null|false */
+-    private function defaultShift(string $userId): array|null|false
+-    {
+-        try {
+-            $set = JsonDoc::toArray($this->jadwal->setting());
+-            $divisi = $this->jadwal->divisiUser($userId);
+-        } catch (\Throwable) {
+-            return false;
+-        }
+-        if ($divisi !== Divisi::NONSHIFT) {
+-            return null;
+-        }
+-        // J8: the Karyawan record first, then the old Jadwal map.
+-        $kode = (string) (HrisKaryawan::query()->where('user_id', $userId)->value('shift_bawaan') ?? '');
+-        if ($kode === '') {
+-            $kru = $set['shiftKru'] ?? [];
+-            $kode = is_array($kru) ? (string) ($kru[$userId] ?? '') : '';
+-        }
+-        if ($kode === '') {
+-            return null;
+-        }
+-        $shifts = $set['shifts'] ?? [];
+-        $d = (is_array($shifts) && isset($shifts[$kode]) && is_array($shifts[$kode])) ? $shifts[$kode] : [];
+-        $m = (string) ($d['m'] ?? '');
+-        $s = (string) ($d['s'] ?? '');
+-        if ($m === '' || $s === '') {
+-            return null;
+-        }
+-
+-        return ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
+-            'lintas_hari' => $s <= $m, 'sumber' => 'BAWAAN',
+-            'libur' => ! empty($d['libur']) ? 1 : 0, 'blok' => PunchRules::blokDari($d)];
+-    }
+-
+-    /**
+-     * Work date and shift for a MASUK at $now. An arrival after midnight
+-     * belongs to yesterday's overnight shift while that shift has not ended
+-     * and its last block has no MASUK yet; otherwise it is today's.
+-     *
+-     * @return array{0:string,1:array|null|false}
+-     */
+-    private function jadwalUntukMasuk(string $uid, int $now): array
+-    {
+-        $hariIni = PunchRules::tglWib($now);
+-        $menit = PunchRules::menitWib($now);
+-        if ($menit < 720) {
+-            $kemarin = date('Y-m-d', strtotime($hariIni.' -1 day'));
+-            $s = $this->shiftFor($uid, $kemarin);
+-            if (is_array($s) && empty($s['libur'])) {
+-                $blok = $s['blok'] ?? [];
+-                $akhir = $blok !== [] ? $blok[count($blok) - 1] : $s;
+-                $m = PunchRules::jamKeMenit($akhir['mulai']);
+-                $e = PunchRules::jamKeMenit($akhir['selesai']);
+-                if ($m >= 0 && $e >= 0 && $e < $m && $menit <= $e
+-                    && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
+-                        ->where('arah', 'MASUK')->where('blok', max(1, count($blok)))->exists()) {
+-                    return [$kemarin, $s];
+-                }
+-            }
+-        }
+-
+-        return [$hariIni, $this->shiftFor($uid, $hariIni, $menit)];
+-    }
+-
+-    /**
+-     * Shift context of a PULANG at $now: the roster of the work date its
+-     * MASUK (≤ 18 h earlier) belongs to, so a night shift closing after
+-     * midnight is never judged by the next day's cell (empty → TANPA_SHIFT,
+-     * OFF → HARI_LIBUR). The work date itself is set from that MASUK later.
+-     *
+-     * @return array{0:string,1:array|null|false}
+-     */
+-    private function jadwalUntukPulang(string $uid, int $now): array
+-    {
+-        $hariIni = PunchRules::tglWib($now);
+-        $masuk = HrisKetukan::query()->where('user_id', $uid)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+-            ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
+-        $tgl = $masuk ? self::tglDari($masuk->tanggal_kerja) : $hariIni;
+-
+-        return [$hariIni, $this->shiftFor($uid, $tgl, $tgl === $hariIni ? PunchRules::menitWib($now) : null)];
+-    }
+-
+-    /**
+-     * Work date and shift on the crew screen: yesterday while a night shift
+-     * that started yesterday is still open (its MASUK has no PULANG yet and
+-     * is under 18 h old), else the work date a MASUK now would get.
+-     *
+-     * @return array{0:string,1:array|null|false}
+-     */
+-    private function jadwalLayar(string $uid, int $now): array
+-    {
+-        $kemarin = date('Y-m-d', strtotime(PunchRules::tglWib($now).' -1 day'));
+-        $terbuka = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
+-            ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')->where('lintas_hari', true)
+-            ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
+-        if ($terbuka && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
+-            ->where('arah', 'PULANG')->where('blok', (int) $terbuka->blok)->exists()) {
+-            return [$kemarin, $this->shiftFor($uid, $kemarin)];
+-        }
+-
+-        return $this->jadwalUntukMasuk($uid, $now);
+-    }
+-
+-    /** @return array<int,array{mulai:string,selesai:string}> blocks of one shift code ([] = plain) */
+-    private function blokKode(string $kode): array
+-    {
+-        if ($kode === '') {
+-            return [];
+-        }
+-        try {
+-            $shifts = JsonDoc::toArray($this->jadwal->setting())['shifts'] ?? [];
+-        } catch (\Throwable) {
+-            return [];
+-        }
+-
+-        return PunchRules::blokDari(is_array($shifts) ? ($shifts[$kode] ?? null) : null);
++        return $this->shifts->shiftFor($userId, $ymd, $menit);
+     }
+ 
++    
++    
++    
++    
++    
++    
+     // ---------------------------------------------------------------- locations
+ 
+     /** @return array<int,array{id:string,nama:string,lat:float,lng:float,radius:int,aktif:bool}> */
+@@ -734,7 +555,7 @@ public function recordPunch(array $me, array $in, ?int $nowMs = null): array
+         }
+ 
+         $menit = PunchRules::menitWib($now);
+-        [$tgl, $shift] = $arah === 'MASUK' ? $this->jadwalUntukMasuk($uid, $now) : $this->jadwalUntukPulang($uid, $now);
++        [$tgl, $shift] = $arah === 'MASUK' ? $this->shifts->jadwalUntukMasuk($uid, $now) : $this->shifts->jadwalUntukPulang($uid, $now);
+         $shiftArr = is_array($shift) ? $shift : null;
+         $adaShift = $shiftArr !== null && empty($shiftArr['libur']);
+         $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
+@@ -1150,7 +971,7 @@ public function riwayat(string $userId, string $bulan, bool $denganCuriga = fals
+         $hari = [];
+         $rosterTakTerbaca = false;
+         // ONE roster range for the whole month (was one shiftFor per day).
+-        $petaShift = $this->petaShiftSebulan($userId, $dari, $sampai);
++        $petaShift = $this->shifts->petaShiftSebulan($userId, $dari, $sampai);
+         $ringkas = ['terlambat' => 0, 'pulang_awal' => 0, 'absen' => 0,
+             'tidak_clock_in' => 0, 'hadir' => 0, 'menunggu' => 0, 'terjadwal' => 0];
+ 
+@@ -1273,7 +1094,7 @@ public function meToday(array $me): array
+     {
+         $uid = self::s($me['id'] ?? '');
+         $now = PunchRules::ms();
+-        [$tgl, $shift] = $this->jadwalLayar($uid, $now);
++        [$tgl, $shift] = $this->shifts->jadwalLayar($uid, $now);
+         $semua = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)
+             ->orderBy('waktu')->get()->map(fn ($r) => $this->shape($r))->values()->all();
+         $blokList = is_array($shift) ? ($shift['blok'] ?? []) : [];
+diff --git a/app/Modules/Hris/Services/HrisAttendanceShifts.php b/app/Modules/Hris/Services/HrisAttendanceShifts.php
+new file mode 100644
+index 0000000..c19f6e9
+--- /dev/null
++++ b/app/Modules/Hris/Services/HrisAttendanceShifts.php
+@@ -0,0 +1,227 @@
++<?php
++
++declare(strict_types=1);
++
++namespace App\Modules\Hris\Services;
++
++use App\Modules\Hris\Models\HrisKaryawan;
++use App\Modules\Hris\Models\HrisKetukan;
++use App\Modules\Jadwal\Services\JadwalService;
++use App\Support\Divisi;
++use App\Support\JsonDoc;
++
++/**
++ * Shift resolution for attendance: the roster cell (or the person's default
++ * shift) behind every punch, plus the work-date answers for the crew screen.
++ */
++final class HrisAttendanceShifts
++{
++    public function __construct(
++        private readonly JadwalService $jadwal,
++    ) {}
++
++    // ---------------------------------------------------------------- shifts
++    //
++    // THREE answers, like Absensi: array = shift found, null = genuinely
++    // unscheduled, false = the roster did not answer (record, do not queue).
++    // For shift-Divisi crew the roster cell is the ONLY schedule (owner
++    // decision 2026-10-24): an empty cell is unscheduled, exactly what the
++    // team roster shows as "Belum diatur". Nonshift (kantor) staff have no
++    // roster, so their default shift (sumber BAWAAN) is their fixed schedule.
++
++    /**
++     * `blok` lists the blocks of a block shift (J4, ADR-0012) and is [] for
++     * a plain shift; a block shift ignores a per-cell time override.
++     *
++     * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array}|null|false
++     */
++    public function shiftFor(string $userId, string $ymd, ?int $menit = null): array|null|false
++    {
++        $userId = HrisAttendanceSupport::s($userId);
++        $ymd = PunchRules::tglValid($ymd);
++        if ($userId === '' || $ymd === '') {
++            return null;
++        }
++        try {
++            $d = $this->jadwal->shiftRange($userId, $ymd, $ymd);
++        } catch (\Throwable) {
++            return false;
++        }
++        foreach ($d['rows'] ?? [] as $r) {
++            if ((string) ($r['u'] ?? '') === $userId) {
++                $m = (string) ($r['m'] ?? '');
++                $s = (string) ($r['s'] ?? '');
++
++                return ['kode' => (string) ($r['t'] ?? ''), 'mulai' => $m, 'selesai' => $s,
++                    'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
++                    'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
++                    'blok' => $this->blokKode((string) ($r['t'] ?? ''))];
++            }
++        }
++
++        return $this->defaultShift($userId);
++    }
++
++    /**
++     * Month-range shift map for riwayat(): ONE `shiftRange` for the whole
++     * month plus ONE default-shift resolution, instead of one `shiftFor`
++     * per day (one roster query plus setting/karyawan lookups each). Every
++     * value is built exactly like `shiftFor()` returns it for that day; the
++     * block lookup is memoized per distinct shift code.
++     *
++     * @return array<string,array|null|false>|false tgl → shift, or false when the roster did not answer
++     */
++    public function petaShiftSebulan(string $userId, string $dari, string $sampai): array|false
++    {
++        try {
++            $rentang = $this->jadwal->shiftRange($userId, $dari, $sampai);
++        } catch (\Throwable) {
++            return false;
++        }
++        $sel = [];
++        foreach ($rentang['rows'] ?? [] as $r) {
++            if ((string) ($r['u'] ?? '') === $userId && isset($r['d'])) {
++                $sel[(string) $r['d']] = $r;
++            }
++        }
++        $bawaan = $this->defaultShift($userId);
++        $blok = [];
++        $peta = [];
++        for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
++            if (! isset($sel[$tgl])) {
++                $peta[$tgl] = $bawaan;
++
++                continue;
++            }
++            $r = $sel[$tgl];
++            $kode = (string) ($r['t'] ?? '');
++            $m = (string) ($r['m'] ?? '');
++            $s = (string) ($r['s'] ?? '');
++            $blok[$kode] ??= $this->blokKode($kode);
++            $peta[$tgl] = ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
++                'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
++                'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
++                'blok' => $blok[$kode]];
++        }
++
++        return $peta;
++    }
++
++    /** @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int}|null|false */
++    private function defaultShift(string $userId): array|null|false
++    {
++        try {
++            $set = JsonDoc::toArray($this->jadwal->setting());
++            $divisi = $this->jadwal->divisiUser($userId);
++        } catch (\Throwable) {
++            return false;
++        }
++        if ($divisi !== Divisi::NONSHIFT) {
++            return null;
++        }
++        // J8: the Karyawan record first, then the old Jadwal map.
++        $kode = (string) (HrisKaryawan::query()->where('user_id', $userId)->value('shift_bawaan') ?? '');
++        if ($kode === '') {
++            $kru = $set['shiftKru'] ?? [];
++            $kode = is_array($kru) ? (string) ($kru[$userId] ?? '') : '';
++        }
++        if ($kode === '') {
++            return null;
++        }
++        $shifts = $set['shifts'] ?? [];
++        $d = (is_array($shifts) && isset($shifts[$kode]) && is_array($shifts[$kode])) ? $shifts[$kode] : [];
++        $m = (string) ($d['m'] ?? '');
++        $s = (string) ($d['s'] ?? '');
++        if ($m === '' || $s === '') {
++            return null;
++        }
++
++        return ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
++            'lintas_hari' => $s <= $m, 'sumber' => 'BAWAAN',
++            'libur' => ! empty($d['libur']) ? 1 : 0, 'blok' => PunchRules::blokDari($d)];
++    }
++
++    /**
++     * Work date and shift for a MASUK at $now. An arrival after midnight
++     * belongs to yesterday's overnight shift while that shift has not ended
++     * and its last block has no MASUK yet; otherwise it is today's.
++     *
++     * @return array{0:string,1:array|null|false}
++     */
++    public function jadwalUntukMasuk(string $uid, int $now): array
++    {
++        $hariIni = PunchRules::tglWib($now);
++        $menit = PunchRules::menitWib($now);
++        if ($menit < 720) {
++            $kemarin = date('Y-m-d', strtotime($hariIni.' -1 day'));
++            $s = $this->shiftFor($uid, $kemarin);
++            if (is_array($s) && empty($s['libur'])) {
++                $blok = $s['blok'] ?? [];
++                $akhir = $blok !== [] ? $blok[count($blok) - 1] : $s;
++                $m = PunchRules::jamKeMenit($akhir['mulai']);
++                $e = PunchRules::jamKeMenit($akhir['selesai']);
++                if ($m >= 0 && $e >= 0 && $e < $m && $menit <= $e
++                    && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
++                        ->where('arah', 'MASUK')->where('blok', max(1, count($blok)))->exists()) {
++                    return [$kemarin, $s];
++                }
++            }
++        }
++
++        return [$hariIni, $this->shiftFor($uid, $hariIni, $menit)];
++    }
++
++    /**
++     * Shift context of a PULANG at $now: the roster of the work date its
++     * MASUK (≤ 18 h earlier) belongs to, so a night shift closing after
++     * midnight is never judged by the next day's cell (empty → TANPA_SHIFT,
++     * OFF → HARI_LIBUR). The work date itself is set from that MASUK later.
++     *
++     * @return array{0:string,1:array|null|false}
++     */
++    public function jadwalUntukPulang(string $uid, int $now): array
++    {
++        $hariIni = PunchRules::tglWib($now);
++        $masuk = HrisKetukan::query()->where('user_id', $uid)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
++            ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
++        $tgl = $masuk ? HrisAttendanceSupport::tglDari($masuk->tanggal_kerja) : $hariIni;
++
++        return [$hariIni, $this->shiftFor($uid, $tgl, $tgl === $hariIni ? PunchRules::menitWib($now) : null)];
++    }
++
++    /**
++     * Work date and shift on the crew screen: yesterday while a night shift
++     * that started yesterday is still open (its MASUK has no PULANG yet and
++     * is under 18 h old), else the work date a MASUK now would get.
++     *
++     * @return array{0:string,1:array|null|false}
++     */
++    public function jadwalLayar(string $uid, int $now): array
++    {
++        $kemarin = date('Y-m-d', strtotime(PunchRules::tglWib($now).' -1 day'));
++        $terbuka = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
++            ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')->where('lintas_hari', true)
++            ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
++        if ($terbuka && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
++            ->where('arah', 'PULANG')->where('blok', (int) $terbuka->blok)->exists()) {
++            return [$kemarin, $this->shiftFor($uid, $kemarin)];
++        }
++
++        return $this->jadwalUntukMasuk($uid, $now);
++    }
++
++    /** @return array<int,array{mulai:string,selesai:string}> blocks of one shift code ([] = plain) */
++    private function blokKode(string $kode): array
++    {
++        if ($kode === '') {
++            return [];
++        }
++        try {
++            $shifts = JsonDoc::toArray($this->jadwal->setting())['shifts'] ?? [];
++        } catch (\Throwable) {
++            return [];
++        }
++
++        return PunchRules::blokDari(is_array($shifts) ? ($shifts[$kode] ?? null) : null);
++    }
++}
+-- 
+2.56.0
+

@@ -1,0 +1,200 @@
+From 12a75a03f141a553c05f54a2645b32eb43dd9176 Mon Sep 17 00:00:00 2001
+From: opencode <opencode@local>
+Date: Wed, 28 Oct 2026 12:08:14 +0700
+Subject: [PATCH 100/107] test(hris): pin punch/queue/faces/riwayat seams
+ before attendance split
+
+---
+ tests/Feature/Hris/B1DecisionTest.php | 31 ++++++++++++++++++
+ tests/Feature/Hris/B1FaceCekTest.php  | 45 +++++++++++++++++++++++++
+ tests/Feature/Hris/B1PunchTest.php    | 47 +++++++++++++++++++++++++++
+ tests/Feature/Hris/B1RiwayatTest.php  | 22 +++++++++++++
+ 4 files changed, 145 insertions(+)
+
+diff --git a/tests/Feature/Hris/B1DecisionTest.php b/tests/Feature/Hris/B1DecisionTest.php
+index e3b3003..969ec2a 100644
+--- a/tests/Feature/Hris/B1DecisionTest.php
++++ b/tests/Feature/Hris/B1DecisionTest.php
+@@ -102,3 +102,34 @@ function hrisQueued(string $uid, string $alasan = 'LUAR_AREA'): HrisKetukan
+     expect($baru->status)->toBe('VALID')
+         ->and($baru->diputus_oleh)->not->toBe('');
+ });
++
++it('orders the queue longest-waiting first across crew', function () {
++    hrisSettings(['tanpaShiftBoleh' => true]);
++    app(HrisAttendanceService::class)->saveLocation(
++        ['nama' => 'Outlet', 'lat' => -6.2, 'lng' => 106.8, 'radius' => 120, 'aktif' => true]);
++    $svc = app(HrisAttendanceService::class);
++    $a = $svc->recordPunch(['id' => 'u-dwipa', 'name' => 'u-dwipa'],
++        ['arah' => 'MASUK', 'lat' => -6.0, 'lng' => 107.5, 'alasan' => 'dinas luar'],
++        hrisMs(2026, 10, 20, 9, 0));
++    $b = $svc->recordPunch(['id' => 'u-andry', 'name' => 'u-andry'],
++        ['arah' => 'MASUK', 'lat' => -6.1, 'lng' => 107.6, 'alasan' => 'dinas luar'],
++        hrisMs(2026, 10, 20, 10, 0));
++
++    $antre = $svc->queue(null);
++    expect(array_column($antre, 'id'))->toBe([$a['punch']['id'], $b['punch']['id']]);
++});
++
++it('serves curiga only when asked (HR eyes)', function () {
++    hrisQueued('u-dwipa');
++    $svc = app(HrisAttendanceService::class);
++
++    $tutup = $svc->queue(null, false);
++    expect($tutup)->toHaveCount(1)->and($tutup[0]['curiga'])->toBe([]);
++
++    $buka = $svc->queue(null, true);
++    expect($buka[0]['curiga'])->toContain('AKURASI_JANGGAL');
++
++    $rentang = $svc->punches(null, '2026-10-20', '2026-10-20', true);
++    expect($rentang['ketukan'])->toHaveCount(1)
++        ->and($rentang['ketukan'][0]['curiga'])->toContain('AKURASI_JANGGAL');
++});
+diff --git a/tests/Feature/Hris/B1FaceCekTest.php b/tests/Feature/Hris/B1FaceCekTest.php
+index d8c120f..a57552e 100644
+--- a/tests/Feature/Hris/B1FaceCekTest.php
++++ b/tests/Feature/Hris/B1FaceCekTest.php
+@@ -2,6 +2,9 @@
+ 
+ use App\Modules\Hris\Models\HrisAudit;
+ use App\Modules\Hris\Models\HrisWajah;
++use App\Modules\Hris\Services\HrisAttendanceService;
++use App\Modules\Hris\Services\PunchRules;
++use Illuminate\Support\Facades\Cache;
+ use Illuminate\Support\Facades\Storage;
+ 
+ require_once __DIR__.'/helpers.php';
+@@ -104,3 +107,45 @@
+         ->and(HrisAudit::query()->count())->toBe($audit + 2)
+         ->and(HrisAudit::query()->where('aksi', 'wajah_dicek')->count())->toBe(2);
+ });
++
++it('pins the face list, check log and calibration after checks', function () {
++    hrisSettings();
++    hrisEnrolOnce('u-dwipa');
++    $svc = app(HrisAttendanceService::class);
++
++    expect($svc->cekWajah(hrisMe('u-dwipa'),
++        ['descriptor' => hrisWajahSeed('u-dwipa'), 'model' => 'sface-2021dec-int8']))
++        ->toBe(['terdaftar' => true, 'cocok' => true]);
++    expect($svc->cekWajah(hrisMe('u-dwipa'),
++        ['descriptor' => hrisWajahSeed('u-andry'), 'model' => 'sface-2021dec-int8']))
++        ->toBe(['terdaftar' => true, 'cocok' => false]);
++
++    $saya = null;
++    foreach ($svc->listFaces() as $f) {
++        if ($f['user_id'] === 'u-dwipa') {
++            $saya = $f;
++        }
++    }
++    expect($saya)->not->toBeNull()
++        ->and($saya)->toHaveKeys(['user_id', 'nama', 'model', 'ada_foto', 'jumlah_descriptor', 'gagal_cek_7h'])
++        ->and($saya['jumlah_descriptor'])->toBe(1)
++        ->and($saya['ada_foto'])->toBeTrue()
++        ->and($saya['gagal_cek_7h'])->toBe(1);
++
++    $log = $svc->cekLog('u-dwipa', 10);
++    expect($log)->toHaveCount(2)
++        ->and($log[0]['cocok'])->toBeFalse()
++        ->and($log[1]['cocok'])->toBeTrue()
++        ->and($log[0]['model'])->toBe('sface-2021dec-int8')
++        ->and($log[0]['skor'])->not->toBeNull();
++
++    // The calibration caches per WIB day; forget it so this test owns the scan.
++    Cache::forget('hris:kalibrasi:v1:'.PunchRules::tglWib(PunchRules::ms()));
++    $kal = $svc->kalibrasi();
++    expect($kal)->toHaveKey('sface-2021dec-int8');
++    $m = $kal['sface-2021dec-int8'];
++    expect($m['n'])->toBeGreaterThanOrEqual(2)
++        ->and($m['p50'])->toBeLessThanOrEqual($m['p90'])
++        ->and($m['p90'])->toBeLessThanOrEqual($m['p95'])
++        ->and($m['p95'])->toBeLessThanOrEqual($m['p99']);
++});
+diff --git a/tests/Feature/Hris/B1PunchTest.php b/tests/Feature/Hris/B1PunchTest.php
+index 3c75008..ec6d20f 100644
+--- a/tests/Feature/Hris/B1PunchTest.php
++++ b/tests/Feature/Hris/B1PunchTest.php
+@@ -207,3 +207,50 @@
+ it('knows no holiday until HR enters one', function () {
+     expect(app(HrisCalendar::class)->isHoliday('2026-12-25'))->toBeFalse();
+ });
++
++it('lists punches identical to their single-row shapes (prefetch seam)', function () {
++    hrisSettings(['tanpaShiftBoleh' => true]);
++    hrisEnrolOnce('u-dwipa');
++    $me = hrisMe('u-dwipa');
++    hrisPunch($me, hrisWajahPunch('u-dwipa'), hrisMs(2026, 10, 20, 8, 0));
++    hrisPunch($me, hrisWajahPunch('u-dwipa', 'PULANG'), hrisMs(2026, 10, 20, 17, 0));
++
++    // punches() warms the MASUK prefetch; shape() of the same row reads it
++    // live. Both paths must project the identical array.
++    $svc = app(HrisAttendanceService::class);
++    $daftar = $svc->punches(['u-dwipa'], '2026-10-20', '2026-10-20')['ketukan'];
++    expect($daftar)->toHaveCount(2);
++    foreach ($daftar as $s) {
++        expect($s)->toBe($svc->shape(HrisKetukan::query()->find($s['id'])));
++    }
++});
++
++it('bootstraps the punch screen after enrolment and a MASUK', function () {
++    hrisSettings(['tanpaShiftBoleh' => true]);
++    hrisEnrolOnce('u-dwipa');
++    hrisPlantShift('u-dwipa', hrisToday(), 'PAGI', '00:00', '23:59');
++    $svc = app(HrisAttendanceService::class);
++
++    $sebelum = $svc->meToday(hrisMe('u-dwipa'));
++    expect($sebelum)->toHaveKeys(['siapa', 'tgl', 'waktuServer', 'jam', 'shift', 'blokAktif',
++        'masuk', 'pulang', 'ketukanHariIni', 'sisaKemarin', 'wajahTerdaftar', 'wajahJumlah',
++        'lokasi', 'aturan', 'targetMenit', 'targetAsal', 'bolehPulang'])
++        ->and($sebelum['wajahTerdaftar'])->toBeTrue()
++        ->and($sebelum['wajahJumlah'])->toBe(1)
++        ->and($sebelum['masuk'])->toBeNull()
++        ->and($sebelum['targetMenit'])->toBeNull()
++        ->and($sebelum['bolehPulang'])->toBeNull()
++        ->and($sebelum['aturan'])->toMatchArray(['akurasiMaks' => 100, 'awalMenit' => 180,
++            'pulangLewatMenit' => 180, 'toleransiTelat' => 5]);
++
++    $masuk = hrisPunch(hrisMe('u-dwipa'), hrisWajahPunch('u-dwipa'));
++    expect($masuk['punch']['status'])->toBe('VALID');
++
++    $sesudah = $svc->meToday(hrisMe('u-dwipa'));
++    expect($sesudah['masuk'])->not->toBeNull()
++        ->and($sesudah['masuk']['id'])->toBe($masuk['punch']['id'])
++        ->and($sesudah['targetMenit'])->not->toBeNull()
++        ->and($sesudah['bolehPulang'])->not->toBeNull()
++        ->and($sesudah['targetAsal'])->not->toBeNull()
++        ->and(count($sesudah['ketukanHariIni']))->toBeGreaterThanOrEqual(1);
++});
+diff --git a/tests/Feature/Hris/B1RiwayatTest.php b/tests/Feature/Hris/B1RiwayatTest.php
+index 8a53d60..5ea3e33 100644
+--- a/tests/Feature/Hris/B1RiwayatTest.php
++++ b/tests/Feature/Hris/B1RiwayatTest.php
+@@ -151,3 +151,25 @@ function hrisRiwayatBulan(): void
+     expect($r['hari'][0]['jenis'])->toBe('masa-depan');
+     expect($r['ringkasan'])->toMatchArray(['terlambat' => 0, 'pulang_awal' => 0, 'absen' => 0, 'tidak_clock_in' => 0, 'hadir' => 0, 'menunggu' => 0]);
+ });
++
++it('snapshots the roster shift on each kerja day (month-map seam)', function () {
++    hrisSettings([]);
++    hrisEnrolOnce('u-dwipa');
++    hrisRiwayatBulan();
++    hrisRiwayatPunch(hrisMe('u-dwipa'), hrisWajahPunch('u-dwipa', 'MASUK'), hrisMs(2026, 9, 3, 8, 0));
++
++    // The month map must agree with the single-day lookup for that date.
++    $svc = app(HrisAttendanceService::class);
++    $satu = $svc->shiftFor('u-dwipa', '2026-09-03');
++    $r = $svc->riwayat('u-dwipa', '2026-09');
++
++    $hari = [];
++    foreach ($r['hari'] as $h) {
++        $hari[$h['tanggal']] = $h;
++    }
++    expect($hari['2026-09-03']['jenis'])->toBe('kerja')
++        ->and($hari['2026-09-03']['shift'])->toMatchArray(['kode' => 'PAGI', 'sumber' => 'JADWAL'])
++        ->and($hari['2026-09-03']['shift'])->toBe($satu)
++        ->and($r['rosterTakTerbaca'])->toBeFalse()
++        ->and($r['lokasi'])->toBeArray();
++});
+-- 
+2.56.0
+

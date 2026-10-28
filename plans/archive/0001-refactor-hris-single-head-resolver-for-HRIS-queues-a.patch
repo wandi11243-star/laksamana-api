@@ -1,0 +1,282 @@
+From 90cea07954147331de5a5569f4c15e85793b982b Mon Sep 17 00:00:00 2001
+From: dwipapap <dwipahyaki@gmail.com>
+Date: Wed, 28 Oct 2026 12:14:54 +0700
+Subject: [PATCH] refactor(hris): single head-resolver for HRIS queues and
+ scopes
+
+HrisDivisiService now owns the one head read (petaDua): canonical
+shift rows are guaranteed via bawaan, shift heads come from the Jadwal
+blob once, kantor heads from hris_divisi_kepala once, projected into
+id-keyed and kode-keyed views (petaKepala/petaKepalaKode, 1:1 via the
+unique hris_divisi.kode). HrisLingkup head methods delegate to the kode
+view; both assertBolehPutus copies delegate to one policy method with
+byte-identical messages; per-row butuhHr lookups move to
+butuhHrPemohon. HrisJadwalSinkron gains kepalaSemua so the blob is read
+once. No semantics change: same heads, same self/HR fallbacks.
+
+Tests: php artisan test tests/Feature/Hris green (0 failures, 2505
+assertions; 335 warnings are pre-existing missing-.env bootstrap noise);
+php -l + Pint clean.
+---
+ .../Hris/Services/HrisDivisiService.php       | 81 +++++++++++++++++--
+ .../Hris/Services/HrisJadwalSinkron.php       | 12 ++-
+ .../Hris/Services/HrisKoreksiAbsenService.php | 21 +----
+ app/Modules/Hris/Services/HrisLingkup.php     | 13 ++-
+ .../Hris/Services/HrisUbahShiftService.php    | 21 +----
+ 5 files changed, 98 insertions(+), 50 deletions(-)
+
+diff --git a/app/Modules/Hris/Services/HrisDivisiService.php b/app/Modules/Hris/Services/HrisDivisiService.php
+index fd43e4b..207599a 100644
+--- a/app/Modules/Hris/Services/HrisDivisiService.php
++++ b/app/Modules/Hris/Services/HrisDivisiService.php
+@@ -65,23 +65,56 @@ public function kepala(HrisDivisi $d): array
+         return HrisDivisiKepala::query()->where('divisi_id', $d->id)->orderBy('created_at')->pluck('user_id')->all();
+     }
+ 
+-    /** @return array<string,array<int,string>> userId => ids of the Divisi they head (both kinds) */
+-    public function petaKepala(): array
++    /**
++     * The ONE head read both key views project from: every live Divisi with
++     * its heads — shift Divisi from the Jadwal `heads` blob (by kode, the
++     * code Jadwal and HRIS share), kantor Divisi from hris_divisi_kepala.
++     * `kode` is unique per Divisi, so ids and kodes map 1:1 through it.
++     *
++     * @return array{ids:array<string,array<int,string>>,kodes:array<string,array<int,string>>}
++     */
++    private function petaDua(): array
+     {
+-        $out = [];
+-        foreach (HrisDivisi::query()->get() as $d) {
+-            foreach ($this->kepala($d) as $uid) {
+-                $out[$uid][] = (string) $d->id;
++        // The canonical shift rows are the join between blob kodes and ids;
++        // guarantee them here so a head is never lost on a fresh core where
++        // no Divisi flow ran yet (idempotent by design).
++        $this->bawaan->pastikan();
++        $blob = $this->jadwal->kepalaSemua();
++        $kantor = [];
++        foreach (HrisDivisiKepala::query()->orderBy('created_at')->get(['divisi_id', 'user_id']) as $k) {
++            $kantor[(string) $k->divisi_id][] = (string) $k->user_id;
++        }
++        $ids = [];
++        $kodes = [];
++        foreach (HrisDivisi::query()->get(['id', 'kode', 'jenis']) as $d) {
++            $kepala = $d->jenis === 'shift'
++                ? (is_array($blob[$d->kode] ?? null) ? array_values(array_map('strval', $blob[$d->kode])) : [])
++                : array_values($kantor[(string) $d->id] ?? []);
++            foreach ($kepala as $uid) {
++                $ids[(string) $uid][] = (string) $d->id;
++                $kodes[(string) $uid][] = (string) $d->kode;
+             }
+         }
+ 
+-        return $out;
++        return ['ids' => $ids, 'kodes' => $kodes];
++    }
++
++    /** @return array<string,array<int,string>> userId => ids of the Divisi they head (both kinds) */
++    public function petaKepala(): array
++    {
++        return $this->petaDua()['ids'];
++    }
++
++    /** @return array<string,array<int,string>> userId => kodes of the Divisi they head (both kinds) */
++    public function petaKepalaKode(): array
++    {
++        return $this->petaDua()['kodes'];
+     }
+ 
+     /** Whether a request for this employee must be decided by HR. */
+     public function butuhHr(string $userId, ?string $divisiId): bool
+     {
+-        $peta = $this->petaKepala();
++        $peta = $this->petaDua()['ids'];
+         if (isset($peta[$userId]) || $divisiId === null) {
+             return true;
+         }
+@@ -94,6 +127,38 @@ public function butuhHr(string $userId, ?string $divisiId): bool
+         return true;
+     }
+ 
++    /** Whether the pemohon (by user id) must be decided by HR: one Karyawan lookup, then the policy. */
++    public function butuhHrPemohon(string $pemohonUserId): bool
++    {
++        $k = HrisKaryawan::query()->with('divisi')->where('user_id', $pemohonUserId)->first();
++
++        return $this->butuhHr($pemohonUserId, $k?->divisi_id === null ? null : (string) $k->divisi_id);
++    }
++
++    /**
++     * Head in current scope (never self) or HR fallback (division without
++     * a head, or the requester is a head themself). One policy for every
++     * HRIS queue; $apa is the decision noun (`koreksi absen`, `ubah shift`).
++     */
++    public function assertBolehPutus(string $uid, string $pemohonUserId, bool $hrAdmin, string $apa): void
++    {
++        if ($uid === '') {
++            throw new HrisError('forbidden', "Putusan {$apa} hanya oleh kepala divisi atau HR.", 403);
++        }
++        if ($pemohonUserId === $uid) {
++            throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
++        }
++        $k = HrisKaryawan::query()->where('user_id', $pemohonUserId)->first();
++        $peta = $this->petaDua()['ids'];
++        if ($k && in_array((string) $k->divisi_id, $peta[$uid] ?? [], true)) {
++            return;
++        }
++        if ($hrAdmin && $this->butuhHr($pemohonUserId, $k ? (string) $k->divisi_id : null)) {
++            return;
++        }
++        throw new HrisError('forbidden', "Putusan {$apa} hanya oleh kepala divisi kru tersebut atau HR pengganti.", 403);
++    }
++
+     /** Decision contacts shown on the employee's own profile. */
+     public function pemutus(string $userId, ?HrisDivisi $d): array
+     {
+diff --git a/app/Modules/Hris/Services/HrisJadwalSinkron.php b/app/Modules/Hris/Services/HrisJadwalSinkron.php
+index adeb331..a74df5e 100644
+--- a/app/Modules/Hris/Services/HrisJadwalSinkron.php
++++ b/app/Modules/Hris/Services/HrisJadwalSinkron.php
+@@ -56,12 +56,20 @@ public function tempatkan(string $userId, ?string $kodeShift, string $by): void
+         $this->jadwal->saveSetting($d, 'HRIS:'.$by);
+     }
+ 
++    /** The whole `heads` map (divisi kode => [userId…]); one blob read. */
++    public function kepalaSemua(): array
++    {
++        $heads = $this->blob()['heads'] ?? [];
++
++        return is_array($heads) ? $heads : [];
++    }
++
+     /** @return array<int,string> heads of one shift Divisi */
+     public function kepalaShift(string $kode): array
+     {
+-        $heads = $this->blob()['heads'] ?? [];
++        $semua = $this->kepalaSemua();
+ 
+-        return is_array($heads) && is_array($heads[$kode] ?? null) ? array_values(array_map('strval', $heads[$kode])) : [];
++        return is_array($semua[$kode] ?? null) ? array_values(array_map('strval', $semua[$kode])) : [];
+     }
+ 
+     /** @param  array<int,string>  $userIds */
+diff --git a/app/Modules/Hris/Services/HrisKoreksiAbsenService.php b/app/Modules/Hris/Services/HrisKoreksiAbsenService.php
+index ee3515c..ed3ab3d 100644
+--- a/app/Modules/Hris/Services/HrisKoreksiAbsenService.php
++++ b/app/Modules/Hris/Services/HrisKoreksiAbsenService.php
+@@ -459,29 +459,14 @@ private function terapkan(HrisKoreksiAbsen $r, string $uid, string $nama, string
+      */
+     private function assertBolehPutus(string $uid, HrisKoreksiAbsen $row): void
+     {
+-        if ($uid === '') {
+-            throw new HrisError('forbidden', 'Putusan koreksi absen hanya oleh kepala divisi atau HR.', 403);
+-        }
+-        if (self::s($row->user_id) === $uid) {
+-            throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
+-        }
+-        $k = HrisKaryawan::query()->where('user_id', $row->user_id)->first();
+-        $peta = $this->divisi->petaKepala();
+-        if ($k && in_array((string) $k->divisi_id, $peta[$uid] ?? [], true)) {
+-            return;
+-        }
+-        if ($this->access->isModuleAdmin($uid, 'hris') && $this->butuhHr($row)) {
+-            return;
+-        }
+-        throw new HrisError('forbidden', 'Putusan koreksi absen hanya oleh kepala divisi kru tersebut atau HR pengganti.', 403);
++        $this->divisi->assertBolehPutus($uid, (string) $row->user_id,
++            $this->access->isModuleAdmin($uid, 'hris'), 'koreksi absen');
+     }
+ 
+     /** True when no head can decide this row, so HR steps in via Kelola. */
+     private function butuhHr(HrisKoreksiAbsen $row): bool
+     {
+-        $k = HrisKaryawan::query()->with('divisi')->where('user_id', $row->user_id)->first();
+-
+-        return $this->divisi->butuhHr((string) $row->user_id, $k?->divisi_id === null ? null : (string) $k->divisi_id);
++        return $this->divisi->butuhHrPemohon((string) $row->user_id);
+     }
+ 
+     private function assertApprover(array $me): string
+diff --git a/app/Modules/Hris/Services/HrisLingkup.php b/app/Modules/Hris/Services/HrisLingkup.php
+index 8b89687..abb6541 100644
+--- a/app/Modules/Hris/Services/HrisLingkup.php
++++ b/app/Modules/Hris/Services/HrisLingkup.php
+@@ -6,7 +6,6 @@
+ 
+ use App\Auth\OfficeAccess;
+ use App\Modules\Jadwal\Services\JadwalService;
+-use App\Support\Divisi;
+ 
+ /**
+  * Lingkup for HRIS screens (CONTEXT.md): whose data a User may see or change.
+@@ -23,7 +22,7 @@ final class HrisLingkup
+ {
+     public function __construct(
+         private readonly OfficeAccess $access,
+-        private readonly Divisi $divisi,
++        private readonly HrisDivisiService $kepala,
+         private readonly JadwalService $jadwal,
+         private readonly HrisSettingsService $settings,
+     ) {}
+@@ -49,13 +48,19 @@ public function isHr(array $me): bool
+ 
+     public function isHead(array $me): bool
+     {
+-        return $this->divisi->isHead(self::id($me));
++        $p = $this->kepala->petaKepalaKode();
++        $id = self::id($me);
++
++        return isset($p[$id]) && count($p[$id]) > 0;
+     }
+ 
+     /** @return array<int,string> divisions the user heads */
+     public function headDivisi(array $me): array
+     {
+-        return $this->divisi->headDivisi(self::id($me));
++        $p = $this->kepala->petaKepalaKode();
++        $id = self::id($me);
++
++        return isset($p[$id]) ? array_values($p[$id]) : [];
+     }
+ 
+     public function lingkup(array $me): string
+diff --git a/app/Modules/Hris/Services/HrisUbahShiftService.php b/app/Modules/Hris/Services/HrisUbahShiftService.php
+index 35c45bb..a263e7b 100644
+--- a/app/Modules/Hris/Services/HrisUbahShiftService.php
++++ b/app/Modules/Hris/Services/HrisUbahShiftService.php
+@@ -410,29 +410,14 @@ public function putuskan(array $me, string $id, array $in): array
+      */
+     private function assertBolehPutus(string $uid, HrisUbahShift $row): void
+     {
+-        if ($uid === '') {
+-            throw new HrisError('forbidden', 'Putusan ubah shift hanya oleh kepala divisi atau HR.', 403);
+-        }
+-        if (self::s($row->user_id) === $uid) {
+-            throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
+-        }
+-        $k = HrisKaryawan::query()->where('user_id', $row->user_id)->first();
+-        $peta = $this->divisi->petaKepala();
+-        if ($k && in_array((string) $k->divisi_id, $peta[$uid] ?? [], true)) {
+-            return;
+-        }
+-        if ($this->access->isModuleAdmin($uid, 'hris') && $this->butuhHr($row)) {
+-            return;
+-        }
+-        throw new HrisError('forbidden', 'Putusan ubah shift hanya oleh kepala divisi kru tersebut atau HR pengganti.', 403);
++        $this->divisi->assertBolehPutus($uid, (string) $row->user_id,
++            $this->access->isModuleAdmin($uid, 'hris'), 'ubah shift');
+     }
+ 
+     /** True when no head can decide this row, so HR steps in via Kelola. */
+     private function butuhHr(HrisUbahShift $row): bool
+     {
+-        $k = HrisKaryawan::query()->with('divisi')->where('user_id', $row->user_id)->first();
+-
+-        return $this->divisi->butuhHr((string) $row->user_id, $k?->divisi_id === null ? null : (string) $k->divisi_id);
++        return $this->divisi->butuhHrPemohon((string) $row->user_id);
+     }
+ 
+     private function assertApprover(array $me): string
+-- 
+2.56.0
+
