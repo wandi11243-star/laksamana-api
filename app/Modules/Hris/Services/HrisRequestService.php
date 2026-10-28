@@ -32,6 +32,9 @@ final class HrisRequestService
 
     public const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
+    /** @var callable(string):void|null test seam before the Jadwal cell write */
+    public static $ujiGagalTulis = null;
+
     public function __construct(
         private readonly HrisBalanceService $saldo,
         private readonly HrisAuditService $audit,
@@ -229,8 +232,21 @@ final class HrisRequestService
     {
         // Locked re-read inside one transaction: two deciders at once queue
         // here, and the second sees the first one's status.
-        return self::atomic(fn () => $this->decideLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $status, $nota, $berubah));
+        try {
+            return self::atomic(fn () => $this->decideLocked($me,
+                HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id),
+                $status, $nota, $berubah));
+        } catch (HrisError $e) {
+            // The decide transaction rolled back, so an unexpected cell-write
+            // failure is audited here (it would vanish inside). The internal
+            // flag never reaches the client: a clean copy is rethrown.
+            if ($e->errorCode === 'jadwal_tulis_ditolak' && ($e->details['tak_terduga'] ?? false)) {
+                $this->audit->record(Teks::s($me['name'] ?? ''), 'pengajuan_gagal_tulis', 'hris_pengajuan',
+                    (string) $row->id, ['status' => HrisPengajuan::query()->find($row->id)?->status, 'galat' => 'tulis_gagal']);
+                throw new HrisError($e->errorCode, $e->getMessage(), $e->status);
+            }
+            throw $e;
+        }
     }
 
     /** @template T @param callable():T $fn @return T */
@@ -319,10 +335,16 @@ final class HrisRequestService
             if ($pakai !== []) {
                 $this->saldo->kembalikan('PENGAJUAN', $row->id, 'Gagal tulis Jadwal, dikembalikan');
             }
-            $msg = $e instanceof HrisError ? $e->getMessage()
-                : trim((string) preg_replace('/^tidak_berhak:\s*/', '', $e->getMessage()));
+            if ($e instanceof HrisError || str_starts_with(trim($e->getMessage()), 'tidak_berhak:')) {
+                $msg = $e instanceof HrisError ? $e->getMessage()
+                    : trim((string) preg_replace('/^tidak_berhak:\s*/', '', $e->getMessage()));
+                throw new HrisError('jadwal_tulis_ditolak',
+                    'Sel Jadwal gagal ditulis ('.$msg.'). Minta admin Jadwal memberi hak tulis, lalu putuskan lagi.', 422);
+            }
+            report($e);
             throw new HrisError('jadwal_tulis_ditolak',
-                'Sel Jadwal gagal ditulis ('.$msg.'). Minta admin Jadwal memberi hak tulis, lalu putuskan lagi.', 422);
+                'Sel Jadwal gagal ditulis. Minta admin Jadwal memberi hak tulis, lalu putuskan lagi.', 422,
+                ['tak_terduga' => true]);
         }
     }
 
@@ -379,6 +401,9 @@ final class HrisRequestService
         $defs = [];
         foreach ($this->shift->list() as $x) {
             $defs[(string) $x['kode']] = $x;
+        }
+        if (self::$ujiGagalTulis) {
+            (self::$ujiGagalTulis)('jadwal');
         }
         if ($hapus) {
             $hapusRows = [];
