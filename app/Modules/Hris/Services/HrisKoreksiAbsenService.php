@@ -10,6 +10,7 @@ use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Jadwal\Services\JadwalService;
+use App\Support\Teks;
 use Illuminate\Support\Carbon;
 
 /**
@@ -42,11 +43,6 @@ final class HrisKoreksiAbsenService
         return max(1, (int) $this->settings->get('koreksiMaksHari', 7));
     }
 
-    private static function s(mixed $v): string
-    {
-        return is_array($v) || is_object($v) ? '' : trim((string) $v);
-    }
-
     private static function hariIni(): string
     {
         return PunchRules::tglWib(PunchRules::ms());
@@ -59,14 +55,14 @@ final class HrisKoreksiAbsenService
      */
     public function ajukan(array $me, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         [$u, $k] = $this->karyawanAktif($uid);
-        $tgl = PunchRules::tglValid(self::s($in['tanggal_kerja'] ?? ''));
+        $tgl = PunchRules::tglValid(Teks::s($in['tanggal_kerja'] ?? ''));
         if ($tgl === '') {
             throw new HrisError('validation_failed', 'Tanggal kerja butuh format YYYY-MM-DD.', 422);
         }
-        $arah = strtoupper(self::s($in['arah'] ?? ''));
+        $arah = strtoupper(Teks::s($in['arah'] ?? ''));
         if ($arah !== 'MASUK' && $arah !== 'PULANG') {
             throw new HrisError('validation_failed', 'Arah harus MASUK (clock-in) atau PULANG (clock-out).', 422);
         }
@@ -74,15 +70,15 @@ final class HrisKoreksiAbsenService
         if ($blok === false || $blok < 1) {
             throw new HrisError('validation_failed', 'Blok harus bilangan bulat minimal 1.', 422);
         }
-        $jam = self::s($in['jam'] ?? '');
+        $jam = Teks::s($in['jam'] ?? '');
         if (PunchRules::jamKeMenit($jam) < 0) {
             throw new HrisError('validation_failed', 'Jam butuh format HH:MM, contoh 08:05.', 422);
         }
-        $alasan = mb_substr(self::s($in['alasan'] ?? ''), 0, 500);
+        $alasan = mb_substr(Teks::s($in['alasan'] ?? ''), 0, 500);
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan koreksi absen wajib diisi.', 422);
         }
-        $kunci = self::s($in['idempotency_key'] ?? '');
+        $kunci = Teks::s($in['idempotency_key'] ?? '');
         if ($kunci === '' || strlen($kunci) > 64) {
             throw new HrisError('validation_failed', 'idempotency_key wajib (maks 64 karakter).', 422);
         }
@@ -166,10 +162,10 @@ final class HrisKoreksiAbsenService
      */
     public function riwayatSaya(array $me, ?string $status, int $page, int $perPage): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         $this->karyawanAktif($uid);
         $q = HrisKoreksiAbsen::query()->where('user_id', $uid)->orderByDesc('tanggal_kerja')->orderByDesc('created_at');
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $this->assertStatus($status);
             $q->where('status', $status);
@@ -186,9 +182,9 @@ final class HrisKoreksiAbsenService
 
     public function detailSaya(array $me, string $id): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         $this->karyawanAktif($uid);
-        $row = HrisKoreksiAbsen::query()->find(self::s($id))
+        $row = HrisKoreksiAbsen::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         if ($row->user_id !== $uid) {
             throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
@@ -199,12 +195,12 @@ final class HrisKoreksiAbsenService
 
     public function batal(array $me, string $id, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         $this->karyawanAktif($uid);
         $row = HrisKoreksiAbsen::query()->getConnection()->transaction(function () use ($uid, $nama, $id, $in) {
             $r = HrisKoreksiAbsen::query()->where('user_id', $uid)
-                ->lockForUpdate()->find(self::s($id))
+                ->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             if ($r->status !== HrisKoreksiAbsen::MENUNGGU) {
@@ -225,7 +221,7 @@ final class HrisKoreksiAbsenService
     /** Head queue: MENUNGGU rows this caller may decide (head scope, never self). */
     public function antreanKepala(array $me): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '') {
             return [];
         }
@@ -259,7 +255,7 @@ final class HrisKoreksiAbsenService
     {
         $this->assertApprover($me);
         $q = HrisKoreksiAbsen::query()->orderByDesc('tanggal_kerja')->orderByDesc('created_at');
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $this->assertStatus($status);
             $q->where('status', $status);
@@ -292,7 +288,7 @@ final class HrisKoreksiAbsenService
     public function detailKelola(array $me, string $id): array
     {
         $this->assertApprover($me);
-        $row = HrisKoreksiAbsen::query()->find(self::s($id))
+        $row = HrisKoreksiAbsen::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
 
         return $this->detail($row);
@@ -301,8 +297,8 @@ final class HrisKoreksiAbsenService
     /** Decision detail is visible to the current head or the HR fallback. */
     public function detailPemutus(array $me, string $id): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $row = HrisKoreksiAbsen::query()->find(self::s($id))
+        $uid = Teks::s($me['id'] ?? '');
+        $row = HrisKoreksiAbsen::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         $this->assertBolehPutus($uid, $row);
 
@@ -316,20 +312,20 @@ final class HrisKoreksiAbsenService
      */
     public function putuskan(array $me, string $id, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
-        $status = strtoupper(self::s($in['status'] ?? ''));
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
+        $status = strtoupper(Teks::s($in['status'] ?? ''));
         if ($status !== HrisKoreksiAbsen::DISETUJUI && $status !== HrisKoreksiAbsen::DITOLAK) {
             throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
         }
-        $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 500);
+        $catatan = mb_substr(Teks::s($in['catatan'] ?? ''), 0, 500);
         if ($status === HrisKoreksiAbsen::DITOLAK && $catatan === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
         }
 
         $row = HrisKoreksiAbsen::query()->getConnection()->transaction(function () use (
             $uid, $nama, $id, $in, $status, $catatan) {
-            $r = HrisKoreksiAbsen::query()->lockForUpdate()->find(self::s($id))
+            $r = HrisKoreksiAbsen::query()->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             $this->assertBolehPutus($uid, $r);
@@ -389,11 +385,11 @@ final class HrisKoreksiAbsenService
         $sel = $this->jadwal->readCell($r->user_id, $tgl);
         $shift = $this->attendance->shiftFor($r->user_id, $tgl);
         $def = is_array($shift) ? $shift : null;
-        $mulai = self::s($sel['m'] ?? '');
+        $mulai = Teks::s($sel['m'] ?? '');
         if ($mulai === '') {
             $mulai = $def === null ? '' : (string) ($def['mulai'] ?? '');
         }
-        $selesai = self::s($sel['s'] ?? '');
+        $selesai = Teks::s($sel['s'] ?? '');
         if ($selesai === '') {
             $selesai = $def === null ? '' : (string) ($def['selesai'] ?? '');
         }
@@ -462,7 +458,7 @@ final class HrisKoreksiAbsenService
         if ($uid === '') {
             throw new HrisError('forbidden', 'Putusan koreksi absen hanya oleh kepala divisi atau HR.', 403);
         }
-        if (self::s($row->user_id) === $uid) {
+        if (Teks::s($row->user_id) === $uid) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }
         $k = HrisKaryawan::query()->where('user_id', $row->user_id)->first();
@@ -486,7 +482,7 @@ final class HrisKoreksiAbsenService
 
     private function assertApprover(array $me): string
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '' || ! $this->access->isModuleAdmin($uid, 'hris')) {
             throw new HrisError('forbidden', 'Koreksi absen Kelola hanya untuk Admin Modul HRIS.', 403);
         }

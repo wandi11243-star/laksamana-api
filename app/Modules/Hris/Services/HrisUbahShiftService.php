@@ -11,6 +11,7 @@ use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisRosterEvent;
 use App\Modules\Hris\Models\HrisUbahShift;
 use App\Modules\Jadwal\Services\JadwalService;
+use App\Support\Teks;
 use Illuminate\Support\Carbon;
 
 /**
@@ -45,11 +46,6 @@ final class HrisUbahShiftService
         private readonly HrisPeriodeKunci $periode,
     ) {}
 
-    private static function s(mixed $v): string
-    {
-        return is_array($v) || is_object($v) ? '' : trim((string) $v);
-    }
-
     private static function hariIni(): string
     {
         return PunchRules::tglWib(PunchRules::ms());
@@ -62,20 +58,20 @@ final class HrisUbahShiftService
      */
     public function ajukan(array $me, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         [$u, $k] = $this->karyawanAktif($uid);
-        $tgl = PunchRules::tglValid(self::s($in['tanggal_kerja'] ?? ''));
+        $tgl = PunchRules::tglValid(Teks::s($in['tanggal_kerja'] ?? ''));
         if ($tgl === '') {
             throw new HrisError('validation_failed', 'Tanggal kerja butuh format YYYY-MM-DD.', 422);
         }
         $this->periode->pastikanTerbuka($tgl);
-        $kodeBaru = self::s($in['shift_baru'] ?? '');
-        $alasan = mb_substr(self::s($in['alasan'] ?? ''), 0, 500);
+        $kodeBaru = Teks::s($in['shift_baru'] ?? '');
+        $alasan = mb_substr(Teks::s($in['alasan'] ?? ''), 0, 500);
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan ubah shift wajib diisi.', 422);
         }
-        $kunci = self::s($in['idempotency_key'] ?? '');
+        $kunci = Teks::s($in['idempotency_key'] ?? '');
         if ($kunci === '' || strlen($kunci) > 64) {
             throw new HrisError('validation_failed', 'idempotency_key wajib (maks 64 karakter).', 422);
         }
@@ -186,10 +182,10 @@ final class HrisUbahShiftService
      */
     public function riwayatSaya(array $me, ?string $status, int $page, int $perPage): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         $this->karyawanAktif($uid);
         $q = HrisUbahShift::query()->where('user_id', $uid)->orderByDesc('tanggal_kerja')->orderByDesc('created_at');
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $this->assertStatus($status);
             $q->where('status', $status);
@@ -206,9 +202,9 @@ final class HrisUbahShiftService
 
     public function detailSaya(array $me, string $id): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         $this->karyawanAktif($uid);
-        $row = HrisUbahShift::query()->find(self::s($id))
+        $row = HrisUbahShift::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         if ($row->user_id !== $uid) {
             throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
@@ -219,12 +215,12 @@ final class HrisUbahShiftService
 
     public function batal(array $me, string $id, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         $this->karyawanAktif($uid);
         $row = HrisUbahShift::query()->getConnection()->transaction(function () use ($uid, $nama, $id, $in) {
             $r = HrisUbahShift::query()->where('user_id', $uid)
-                ->lockForUpdate()->find(self::s($id))
+                ->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             if ($r->status !== HrisUbahShift::MENUNGGU) {
@@ -245,7 +241,7 @@ final class HrisUbahShiftService
     /** Head queue: MENUNGGU rows this caller may decide (head scope, never self). */
     public function antreanKepala(array $me): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '') {
             return [];
         }
@@ -292,7 +288,7 @@ final class HrisUbahShiftService
         $out = [];
         foreach ($rows as $r) {
             if ($r->status === HrisUbahShift::APPLYING) {
-                if ($r->diputus_oleh_id !== self::s($me['id'] ?? '')) {
+                if ($r->diputus_oleh_id !== Teks::s($me['id'] ?? '')) {
                     continue;
                 }
             } elseif (! $this->butuhHr($r)) {
@@ -309,7 +305,7 @@ final class HrisUbahShiftService
     public function detailKelola(array $me, string $id): array
     {
         $this->assertApprover($me);
-        $row = HrisUbahShift::query()->find(self::s($id))
+        $row = HrisUbahShift::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
 
         return $this->detail($row, $this->sel($row->user_id, (string) $row->tanggal_kerja->format('Y-m-d')));
@@ -318,8 +314,8 @@ final class HrisUbahShiftService
     /** Decision detail is visible to the current head or the HR fallback. */
     public function detailPemutus(array $me, string $id): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $row = HrisUbahShift::query()->find(self::s($id))
+        $uid = Teks::s($me['id'] ?? '');
+        $row = HrisUbahShift::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         if ($row->status === HrisUbahShift::APPLYING && $row->diputus_oleh_id === $uid) {
             // A persisted approval may be resumed by its frozen approver even
@@ -338,13 +334,13 @@ final class HrisUbahShiftService
      */
     public function putuskan(array $me, string $id, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
-        $status = strtoupper(self::s($in['status'] ?? ''));
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
+        $status = strtoupper(Teks::s($in['status'] ?? ''));
         if ($status !== HrisUbahShift::DISETUJUI && $status !== HrisUbahShift::DITOLAK) {
             throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
         }
-        $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 500);
+        $catatan = mb_substr(Teks::s($in['catatan'] ?? ''), 0, 500);
         if ($status === HrisUbahShift::DITOLAK && $catatan === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
         }
@@ -352,7 +348,7 @@ final class HrisUbahShiftService
         $resume = false;
         $row = HrisUbahShift::query()->getConnection()->transaction(function () use (
             $uid, $nama, $id, $in, $status, $catatan, &$resume) {
-            $r = HrisUbahShift::query()->lockForUpdate()->find(self::s($id))
+            $r = HrisUbahShift::query()->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             if ($status === HrisUbahShift::DISETUJUI) {
@@ -413,7 +409,7 @@ final class HrisUbahShiftService
         if ($uid === '') {
             throw new HrisError('forbidden', 'Putusan ubah shift hanya oleh kepala divisi atau HR.', 403);
         }
-        if (self::s($row->user_id) === $uid) {
+        if (Teks::s($row->user_id) === $uid) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }
         $k = HrisKaryawan::query()->where('user_id', $row->user_id)->first();
@@ -437,7 +433,7 @@ final class HrisUbahShiftService
 
     private function assertApprover(array $me): string
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '' || ! $this->access->isModuleAdmin($uid, 'hris')) {
             throw new HrisError('forbidden', 'Riwayat roster hanya untuk Admin Modul HRIS.', 403);
         }
@@ -468,8 +464,8 @@ final class HrisUbahShiftService
                     $nama = (string) $r->diputus_oleh;
                     $sel = $this->sel($r->user_id, $tgl);
                     $target = ['t' => (string) $r->shift_baru_kode,
-                        'm' => self::s($r->shift_baru['m'] ?? ''), 's' => self::s($r->shift_baru['s'] ?? ''),
-                        'n' => self::s($r->shift_baru['n'] ?? '')];
+                        'm' => Teks::s($r->shift_baru['m'] ?? ''), 's' => Teks::s($r->shift_baru['s'] ?? ''),
+                        'n' => Teks::s($r->shift_baru['n'] ?? '')];
                     if (self::$ujiSebelumCAS) {
                         (self::$ujiSebelumCAS)($r);
                     }
@@ -552,8 +548,8 @@ final class HrisUbahShiftService
         $tgl = (string) $row->tanggal_kerja->format('Y-m-d');
         $awal = $row->shift_lama ?? [];
         if ($sel === null || (string) ($sel['t'] ?? '') !== (string) ($awal['kode'] ?? '')
-            || self::s($sel['m'] ?? '') !== self::s($awal['m'] ?? '')
-            || self::s($sel['s'] ?? '') !== self::s($awal['s'] ?? '')) {
+            || Teks::s($sel['m'] ?? '') !== Teks::s($awal['m'] ?? '')
+            || Teks::s($sel['s'] ?? '') !== Teks::s($awal['s'] ?? '')) {
             throw new HrisError('sel_berubah',
                 'Sel jadwal sudah berubah dari sumber lain. Tinjau nilai terkini sebelum memutus.', 409,
                 ['terkini' => $sel === null ? null : $this->potret($sel, $defs[(string) ($sel['t'] ?? '')] ?? null)]);
@@ -631,17 +627,17 @@ final class HrisUbahShiftService
         }
 
         return ['kode' => (string) ($sel['t'] ?? ''), 'nama' => (string) ($def['nama'] ?? ''),
-            'mulai' => self::s($sel['m'] ?? '') !== '' ? self::s($sel['m']) : (string) ($def['mulai'] ?? ''),
-            'selesai' => self::s($sel['s'] ?? '') !== '' ? self::s($sel['s']) : (string) ($def['selesai'] ?? ''),
+            'mulai' => Teks::s($sel['m'] ?? '') !== '' ? Teks::s($sel['m']) : (string) ($def['mulai'] ?? ''),
+            'selesai' => Teks::s($sel['s'] ?? '') !== '' ? Teks::s($sel['s']) : (string) ($def['selesai'] ?? ''),
             'blok' => $def['blok'] ?? [], 'libur' => (bool) ($def['libur'] ?? false),
-            'm' => self::s($sel['m'] ?? ''), 's' => self::s($sel['s'] ?? ''), 'n' => self::s($sel['n'] ?? '')];
+            'm' => Teks::s($sel['m'] ?? ''), 's' => Teks::s($sel['s'] ?? ''), 'n' => Teks::s($sel['n'] ?? '')];
     }
 
     /** Whether the effective shift already started (WIB, first block, work date). */
     private function sudahMulai(string $tgl, array $def, ?array $cell = null): bool
     {
         $blok = $def['blok'] ?? [];
-        $mulai = self::s($cell['m'] ?? '');
+        $mulai = Teks::s($cell['m'] ?? '');
         if ($mulai === '') {
             $mulai = is_array($blok[0] ?? null)
                 ? (string) ($blok[0]['mulai'] ?? '') : (string) ($def['mulai'] ?? '');
