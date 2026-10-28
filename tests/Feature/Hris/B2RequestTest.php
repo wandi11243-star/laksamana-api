@@ -40,6 +40,26 @@ it('files a CUTI request after a balance grant', function () {
     test()->getJson("/api/v1/hris/requests/{$r['id']}", $h)->assertOk()->assertJsonPath('data.hari', 3);
 });
 
+it('exposes diajukan_at as the filing time in ms', function () {
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', 'u-dwipa', 'CUTI', 12, 'Saldo awal Talenta');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+
+    $sebelum = (int) (microtime(true) * 1000);
+    $r = test()->postJson('/api/v1/hris/requests',
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-02', 'alasan' => 'Keluarga'],
+        $h)->assertCreated()->json('data');
+    $sesudah = (int) (microtime(true) * 1000);
+
+    // `created_at` is second-precision, so the ms value floors to the second.
+    expect($r['diajukan_at'])->toBeInt()
+        ->toBeGreaterThanOrEqual($sebelum - 1000)->toBeLessThanOrEqual($sesudah);
+    $row = HrisPengajuan::query()->find($r['id']);
+    expect($row->created_at)->not->toBeNull();
+    expect($r['diajukan_at'])->toBe((int) $row->created_at->timestamp * 1000);
+});
+
 it('refuses requests without balance or without IZIN proof', function () {
     hrisSettings();
     $t = hrisToken('u-dwipa');
