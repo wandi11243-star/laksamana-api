@@ -351,6 +351,8 @@ drives it (docs/deploy.md).
 | GET | `/hris/balances?user` | scoped | Always a list (HR without a filter sees their own); rows carry `nama` |
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
 | POST | `/hris/balances/adjust` | HR | `{user, jenis, delta, catatan}` — reason required; negative beyond balance is `422 saldo_kurang` |
+| POST | `/hris/balances/koreksi-kedaluwarsa` | HR | `{mutasi_id, kedaluwarsa?, catatan}` — PH earn rows only; a move that would reorder consumed FIFO history is `422` |
+| POST | `/hris/balances/import` | HR | `{mutasi: [{user, jenis, jumlah, tanggal, kedaluwarsa?, catatan?, kunci?}]}` or multipart `file` (.json/.csv); `coba: true` dry-runs (validates + reports, writes nothing). Idempotent per `kunci`: `{dibuat, dilewati, galat, coba}` |
 | GET | `/hris/requests?user&status&jenis` | scoped | Request list (max 500); rows carry the requester's `nama` |
 | POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?}` — IZIN needs proof; CUTI/PH need balance. `201` |
 | GET | `/hris/requests/{id}` | scoped | One request |
@@ -389,6 +391,9 @@ drives it (docs/deploy.md).
 - Approved CUTI from the old Jadwal panel is deducted once during the
   transition (idempotent); requests beyond the balance are skipped and
   reported for HR to top up.
+- Expiry correction (`koreksi-kedaluwarsa`) moves no money — saldo stays the
+  row sum — and a batch that already served usage keeps its FIFO rank; the
+  rest is corrected with a delta `adjust` instead.
 
 ## B3 — meal allowance, discipline, team KPI, People Score
 

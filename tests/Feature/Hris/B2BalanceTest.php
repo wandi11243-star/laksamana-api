@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisError;
@@ -204,4 +205,115 @@ it('earns PH when a holiday punch is decided VALID late', function () {
 
     expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(1);
     expect(HrisKetukan::query()->find($id)->status)->toBe('VALID');
+});
+
+it('corrects a PH expiry before any use and keeps FIFO honest', function () {
+    hrisSettings();
+    $a = hrisSaldo()->earn('u-dwipa', 'PH', 2, 'JATAH', 'uji-exp-a', '2026-10-01', '2026-11-01', 'uji');
+    $b = hrisSaldo()->earn('u-dwipa', 'PH', 5, 'JATAH', 'uji-exp-b', '2026-10-02', '2027-02-01', 'uji');
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+
+    // Correct the later batch to an earlier expiry: FIFO now serves it first.
+    test()->postJson('/api/v1/hris/balances/koreksi-kedaluwarsa',
+        ['mutasi_id' => $b[0]->id, 'kedaluwarsa' => '2026-10-15', 'catatan' => 'Salah input Talenta'], $h)
+        ->assertOk()->assertJsonPath('data.mutasi_id', (string) $b[0]->id);
+
+    $fifo = hrisSaldo()->batchFIFO('u-dwipa', 'PH');
+    expect(array_column($fifo, 'id'))->toBe([(string) $b[0]->id, (string) $a[0]->id]);
+
+    // Expiry metadata moves no money: saldo is still the row sum.
+    $jumlah = (int) HrisSaldoMutasi::query()->where('user_id', 'u-dwipa')->where('jenis', 'PH')->sum('delta');
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(7)->and($jumlah)->toBe(7);
+
+    // The next deduction follows the corrected order.
+    hrisSaldo()->gunakan('u-dwipa', 'PH', 3, 'PENGAJUAN', 'uji-exp-pakai', 'uji');
+    expect(hrisSaldo()->sisaBatch($b[0]->id))->toBe(2);
+    expect(hrisSaldo()->sisaBatch($a[0]->id))->toBe(2);
+});
+
+it('refuses expiry moves that rewrite consumed FIFO history', function () {
+    hrisSettings();
+    $a = hrisSaldo()->earn('u-dwipa', 'PH', 2, 'JATAH', 'uji-g-a', '2026-10-01', '2026-11-01', 'uji');
+    hrisSaldo()->earn('u-dwipa', 'PH', 5, 'JATAH', 'uji-g-b', '2026-10-02', '2027-02-01', 'uji');
+    hrisSaldo()->gunakan('u-dwipa', 'PH', 1, 'PENGAJUAN', 'uji-g-pakai', 'uji');
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+
+    // A already served a deduction; moving it behind B rewrites history.
+    test()->postJson('/api/v1/hris/balances/koreksi-kedaluwarsa',
+        ['mutasi_id' => $a[0]->id, 'kedaluwarsa' => '2027-03-01', 'catatan' => 'Coba acak'], $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+
+    // A cosmetic move that keeps the rank is still allowed.
+    test()->postJson('/api/v1/hris/balances/koreksi-kedaluwarsa',
+        ['mutasi_id' => $a[0]->id, 'kedaluwarsa' => '2026-11-15', 'catatan' => 'Koreksi tanggal'], $h)->assertOk();
+
+    // FIFO order and money untouched by the refusal.
+    $fifo = hrisSaldo()->batchFIFO('u-dwipa', 'PH');
+    expect($fifo[0]['id'])->toBe((string) $a[0]->id);
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(6);
+});
+
+it('keeps expiry correction to PH earn rows with a reason', function () {
+    hrisSettings();
+    $cuti = hrisSaldo()->earn('u-dwipa', 'CUTI', 12, 'JATAH', 'uji-k-cuti', '2026-10-01', null, 'uji');
+    $ph = hrisSaldo()->earn('u-dwipa', 'PH', 2, 'JATAH', 'uji-k-ph', '2026-10-01', '2026-11-01', 'uji');
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+    $koreksi = fn ($body) => test()->postJson('/api/v1/hris/balances/koreksi-kedaluwarsa', $body, $h);
+
+    // CUTI never expires; usage rows are not earn batches; unknown ids are 404.
+    $koreksi(['mutasi_id' => $cuti[0]->id, 'kedaluwarsa' => '2027-01-01', 'catatan' => 'Coba'])->assertStatus(422);
+    $pakai = hrisSaldo()->gunakan('u-dwipa', 'PH', 1, 'PENGAJUAN', 'uji-k-pakai', 'uji');
+    $koreksi(['mutasi_id' => $pakai[0]->id, 'kedaluwarsa' => '2027-01-01', 'catatan' => 'Coba'])->assertStatus(422);
+    $koreksi(['mutasi_id' => 'tidak-ada', 'kedaluwarsa' => '2027-01-01', 'catatan' => 'Coba'])->assertStatus(404);
+
+    // A reason and an expiry on/after the earn date are required.
+    $koreksi(['mutasi_id' => $ph[0]->id, 'kedaluwarsa' => '2027-01-01', 'catatan' => ''])->assertStatus(422);
+    $koreksi(['mutasi_id' => $ph[0]->id, 'kedaluwarsa' => '2026-09-01', 'catatan' => 'Mundur'])->assertStatus(422);
+    $koreksi(['mutasi_id' => $ph[0]->id, 'kedaluwarsa' => '2026-13-40', 'catatan' => 'Coba'])->assertStatus(422);
+
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(1);
+});
+
+it('keeps crew out of expiry correction', function () {
+    hrisSettings();
+    $ph = hrisSaldo()->earn('u-dwipa', 'PH', 2, 'JATAH', 'uji-k-ph', '2026-10-01', '2026-11-01', 'uji');
+    $t = hrisToken('u-dwipa');
+
+    test()->postJson('/api/v1/hris/balances/koreksi-kedaluwarsa',
+        ['mutasi_id' => $ph[0]->id, 'kedaluwarsa' => '2027-01-01', 'catatan' => 'Coba'],
+        ['Authorization' => 'Bearer '.$t])->assertStatus(403);
+
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(2);
+});
+
+it('dry-runs a balance import without writing, then applies it', function () {
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+    $sebelum = HrisSaldoMutasi::query()->count();
+    $body = ['mutasi' => [
+        ['user' => 'u-dwipa', 'jenis' => 'CUTI', 'jumlah' => 12, 'tanggal' => '2026-10-01', 'catatan' => 'Saldo awal', 'kunci' => 'uji-imp-1'],
+        ['user' => 'u-dwipa', 'jenis' => 'PH', 'jumlah' => 2, 'tanggal' => '2026-10-01', 'kedaluwarsa' => '2027-01-01', 'kunci' => 'uji-imp-2'],
+        ['user' => '', 'jenis' => 'CUTI', 'jumlah' => 0, 'tanggal' => '2026-13-40'],
+    ], 'coba' => true];
+
+    // Preview: validated + reported, zero writes.
+    $r = test()->postJson('/api/v1/hris/balances/import', $body, $h)->assertOk()->json('data');
+    expect($r['dibuat'])->toBe(2)->and($r['coba'])->toBeTrue()->and($r['galat'])->toHaveCount(1);
+    expect(HrisSaldoMutasi::query()->count())->toBe($sebelum);
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(0);
+
+    // Apply: writes exactly the previewed rows; a repeat skips by kunci.
+    $body['coba'] = false;
+    $r = test()->postJson('/api/v1/hris/balances/import', $body, $h)->assertOk()->json('data');
+    expect($r['dibuat'])->toBe(2)->and($r['dilewati'])->toBe(0);
+    expect(HrisSaldoMutasi::query()->count())->toBe($sebelum + 2);
+    expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(12);
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(2);
+
+    $r = test()->postJson('/api/v1/hris/balances/import', $body, $h)->assertOk()->json('data');
+    expect($r['dibuat'])->toBe(0)->and($r['dilewati'])->toBe(2)->and($r['galat'])->toHaveCount(1);
 });
