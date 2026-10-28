@@ -16,7 +16,18 @@ final class HrisSaldoMutasi extends CoreRecord
 {
     protected $table = 'hris_saldo_mutasi';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'user_ulid',
+        'jenis',
+        'delta',
+        'sumber_tipe',
+        'sumber_id',
+        'batch_id',
+        'tanggal',
+        'kedaluwarsa',
+        'catatan',
+    ];
 
     protected function casts(): array
     {

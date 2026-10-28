@@ -24,7 +24,23 @@ final class HrisKoreksiAbsen extends CoreRecord
 
     protected $table = 'hris_koreksi_absen';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'user_ulid',
+        'tanggal_kerja',
+        'arah',
+        'blok',
+        'jam',
+        'alasan',
+        'status',
+        'diajukan_oleh',
+        'diajukan_at',
+        'diputus_oleh_id',
+        'diputus_oleh',
+        'diputus_at',
+        'catatan',
+        'idempotency_key',
+    ];
 
     protected function casts(): array
     {
