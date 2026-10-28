@@ -418,7 +418,7 @@ final class HrisProfilService
     /** Write the requested Account fields, then verify on read-back. */
     protected function tulisAkun(HrisPerubahanProfil $row): void
     {
-        if (self::$ujiGagalTulis) {
+        if (self::$ujiGagalTulis && app()->runningUnitTests()) {
             (self::$ujiGagalTulis)('akun', $row);
 
             return;

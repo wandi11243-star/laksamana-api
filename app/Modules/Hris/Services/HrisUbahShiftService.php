@@ -423,7 +423,7 @@ final class HrisUbahShiftService
                     $target = ['t' => (string) $r->shift_baru_kode,
                         'm' => Teks::s($r->shift_baru['m'] ?? ''), 's' => Teks::s($r->shift_baru['s'] ?? ''),
                         'n' => Teks::s($r->shift_baru['n'] ?? '')];
-                    if (self::$ujiSebelumCAS) {
+                    if (self::$ujiSebelumCAS && app()->runningUnitTests()) {
                         (self::$ujiSebelumCAS)($r);
                     }
                     $applied = $this->jadwal->applyCellIfUnchanged(
@@ -431,7 +431,7 @@ final class HrisUbahShiftService
                         function () use ($r, $sel): void {
                             [, $k] = $this->karyawanAktif($r->user_id, utamakanPesan: true);
                             $this->assertSiapTerap($r, $sel, $this->defsInti(), $k);
-                            if (self::$ujiGagalTulis) {
+                            if (self::$ujiGagalTulis && app()->runningUnitTests()) {
                                 (self::$ujiGagalTulis)('jadwal', $r);
                             }
                         },
@@ -445,7 +445,7 @@ final class HrisUbahShiftService
                             ['terkini' => $applied['cell']]);
                     }
                     $sideEffect = true;
-                    if (self::$ujiSesudahTulis) {
+                    if (self::$ujiSesudahTulis && app()->runningUnitTests()) {
                         (self::$ujiSesudahTulis)($r);
                     }
                     $r->fill(['status' => HrisUbahShift::DISETUJUI,
