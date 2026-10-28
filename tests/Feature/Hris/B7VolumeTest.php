@@ -8,6 +8,7 @@ use App\Modules\Hris\Services\HrisScoreService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 
 require_once __DIR__.'/helpers.php';
@@ -184,6 +185,9 @@ it('mengalibrasi distribusi skor miring dengan query tetap', function () {
     }
 
     volResetLog();
+    // kalibrasi() caches per WIB day (intended production behavior): forget
+    // the first-phase result so the second call recomputes over both phases.
+    Cache::forget('hris:kalibrasi:v1:'.PunchRules::tglWib(PunchRules::ms()));
     $kal2 = $svc->kalibrasi();
     $besar = volHitungQuery();
 
