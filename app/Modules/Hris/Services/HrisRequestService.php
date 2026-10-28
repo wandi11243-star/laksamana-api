@@ -167,9 +167,15 @@ final class HrisRequestService
     // ---------------------------------------------------------------- read
 
     /** @param  array<int,string>|null  $userIds */
-    public function list(?array $userIds, ?string $status, ?string $jenis): array
+    public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null): array
     {
         $q = HrisPengajuan::query()->orderByDesc('created_at');
+        if ($page !== null || $perPage !== null) {
+            // Paged reads need a deterministic order across pages: filing
+            // time (`diajukan_at` is `created_at`), then id as tiebreak for
+            // rows filed within the same second.
+            $q->orderByDesc('id');
+        }
         if ($userIds !== null) {
             $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
         }
@@ -181,14 +187,27 @@ final class HrisRequestService
         if ($jenis !== '') {
             $q->where('jenis', self::assertJenis($jenis));
         }
-        $out = [];
-        $rows = $q->limit(500)->get();
+        if ($page === null && $perPage === null) {
+            $out = [];
+            $rows = $q->limit(500)->get();
+            $this->hangatkanNama($rows->pluck('user_id')->all());
+            foreach ($rows as $r) {
+                $out[] = $this->shape($r);
+            }
+
+            return $out;
+        }
+        $page = max(1, $page ?? 1);
+        $perPage = min(500, max(1, $perPage ?? 500));
+        $total = (clone $q)->count();
+        $rows = $q->skip(($page - 1) * $perPage)->take($perPage)->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
+        $out = [];
         foreach ($rows as $r) {
             $out[] = $this->shape($r);
         }
 
-        return $out;
+        return ['data' => $out, 'meta' => ['total' => $total, 'page' => $page, 'per_page' => $perPage]];
     }
 
     public function shape(HrisPengajuan $r): array

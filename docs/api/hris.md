@@ -351,7 +351,7 @@ drives it (docs/deploy.md).
 | GET | `/hris/balances?user` | scoped | Always a list (HR without a filter sees their own); rows carry `nama` |
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
 | POST | `/hris/balances/adjust` | HR | `{user, jenis, delta, catatan}` — reason required; negative beyond balance is `422 saldo_kurang` |
-| GET | `/hris/requests?user&status&jenis` | scoped | Request list (max 500); rows carry the requester's `nama` |
+| GET | `/hris/requests?user&status&jenis&page?&per_page?` | scoped | Request list, newest first; rows carry the requester's `nama`. No paging params → bare list (max 500, legacy shape, no `meta`). With `page?`/`per_page?` (`page` ≥ 1, `per_page` 1–500, default `per_page` 500) → `{data, meta{total,page,per_page}}` |
 | POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?}` — IZIN needs proof; CUTI/PH need balance. `201` |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
@@ -374,6 +374,11 @@ drives it (docs/deploy.md).
 ```
 
 - `diajukan_at` is the filing time (`created_at`) in ms since epoch.
+- `GET /hris/requests` without `page`/`per_page` returns the legacy bare
+  list (no `meta`); with either param it returns `{data,
+  meta{total,page,per_page}}` ordered by `diajukan_at` desc, `id` desc.
+  (`docs/api/openapi.json` has no per-path `parameters` section for this
+  endpoint, so the params live here only.)
 - Filing deducts nothing; approval deducts FIFO (oldest PH expiry first)
   and writes Jadwal cells (`CUTI`→`CUTI`, `IZIN`→`IZIN`, `PH`→`OFF` with a
   note such as `PH 25 Des`). The old Jadwal screens keep working unchanged.

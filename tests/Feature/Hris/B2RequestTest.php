@@ -337,3 +337,52 @@ it('refuses DITOLAK without a crew note', function () {
         ->assertJsonPath('error.message', 'Penolakan wajib disertai catatan untuk kru.');
     expect(HrisPengajuan::query()->find($req->id)->status)->toBe('MENUNGGU');
 });
+
+it('keeps the legacy list shape without meta when no paging params are given', function () {
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', 'u-dwipa', 'CUTI', 12, 'Saldo awal Talenta');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+    hrisRequest(hrisMe('u-dwipa'),
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-02', 'alasan' => 'Keluarga']);
+
+    $body = test()->getJson('/api/v1/hris/requests', $h)->assertOk()->json();
+    expect($body)->toHaveKey('data')->not->toHaveKey('meta');
+    expect($body['data'])->toHaveCount(1);
+});
+
+it('pages the request list with an accurate total', function () {
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', 'u-dwipa', 'CUTI', 12, 'Saldo awal Talenta');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+    $ids = [];
+    foreach (['2026-11-02', '2026-11-03', '2026-11-04'] as $tgl) {
+        $ids[] = hrisRequest(hrisMe('u-dwipa'),
+            ['jenis' => 'CUTI', 'dari' => $tgl, 'sampai' => $tgl, 'alasan' => 'Keluarga'])->id;
+    }
+
+    $p1 = test()->getJson('/api/v1/hris/requests?per_page=2', $h)->assertOk()->json();
+    expect($p1['data'])->toHaveCount(2);
+    expect($p1['meta'])->toMatchArray(['total' => 3, 'page' => 1, 'per_page' => 2]);
+    expect(array_column($p1['data'], 'id'))->toBe([$ids[2], $ids[1]]);
+
+    $p2 = test()->getJson('/api/v1/hris/requests?page=2&per_page=2', $h)->assertOk()->json();
+    expect(array_column($p2['data'], 'id'))->toBe([$ids[0]]);
+    expect($p2['meta'])->toMatchArray(['total' => 3, 'page' => 2, 'per_page' => 2]);
+
+    // `page` alone still pages, with the legacy 500 cap as the default.
+    $def = test()->getJson('/api/v1/hris/requests?page=1', $h)->assertOk()->json();
+    expect($def['meta'])->toMatchArray(['total' => 3, 'page' => 1, 'per_page' => 500]);
+    expect($def['data'])->toHaveCount(3);
+});
+
+it('rejects out-of-range paging params', function () {
+    hrisSettings();
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+
+    test()->getJson('/api/v1/hris/requests?per_page=501', $h)->assertStatus(422);
+    test()->getJson('/api/v1/hris/requests?page=0', $h)->assertStatus(422);
+    test()->getJson('/api/v1/hris/requests?per_page=0', $h)->assertStatus(422);
+});
