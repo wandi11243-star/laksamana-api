@@ -4,6 +4,7 @@ use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Services\HrisAttendanceService;
+use App\Modules\Hris\Services\HrisCalendarService;
 use App\Modules\Hris\Services\HrisSettingsService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -109,6 +110,12 @@ function hrisMs(int $y, int $mo, int $d, int $h, int $mi): int
 function hrisDate(int $y, int $mo, int $d): string
 {
     return sprintf('%04d-%02d-%02d', $y, $mo, $d);
+}
+
+/** Plant a national holiday on the date (HR calendar). */
+function hrisHoliday(string $tgl, string $nama = 'Libur uji'): void
+{
+    app(HrisCalendarService::class)->save(['tanggal' => $tgl, 'nama' => $nama, 'jenis' => 'NASIONAL'], 'test');
 }
 
 /** Plant a Jadwal cell as an admin (fabricated admin identity, pure array check). */

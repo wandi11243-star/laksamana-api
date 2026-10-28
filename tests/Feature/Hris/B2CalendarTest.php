@@ -2,7 +2,6 @@
 
 use App\Modules\Hris\Models\HrisKalender;
 use App\Modules\Hris\Services\HrisAttendanceService;
-use App\Modules\Hris\Services\HrisCalendarService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
@@ -15,11 +14,6 @@ beforeEach(fn () => Storage::fake('local'));
  * A public holiday never queues a punch (only the person's own day off
  * does); the last test pins that.
  */
-
-function hrisHoliday(string $tgl, string $nama = 'Libur uji'): void
-{
-    app(HrisCalendarService::class)->save(['tanggal' => $tgl, 'nama' => $nama, 'jenis' => 'NASIONAL'], 'test');
-}
 
 it('manages the calendar as HR', function () {
     hrisMakeHr('u-admin');
