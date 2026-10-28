@@ -352,7 +352,7 @@ drives it (docs/deploy.md).
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
 | POST | `/hris/balances/adjust` | HR | `{user, jenis, delta, catatan}` — reason required; negative beyond balance is `422 saldo_kurang` |
 | GET | `/hris/requests?user&status&jenis&page?&per_page?` | scoped | Request list, newest first; rows carry the requester's `nama`. No paging params → bare list (max 500, legacy shape, no `meta`). With `page?`/`per_page?` (`page` ≥ 1, `per_page` 1–500, default `per_page` 500) → `{data, meta{total,page,per_page}}` |
-| POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?}` — IZIN needs proof; CUTI/PH need balance. `201` |
+| POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs proof; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
 | DELETE | `/hris/requests/{id}` | scoped | Cancel with `?berubah=` (the seen version; absent = old behavior): requester while waiting; HR also after approval (refund + cell cleanup). Stale → `409 version_conflict` |
