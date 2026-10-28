@@ -230,16 +230,19 @@ final class HrisRequestService
      * Cancel: the requester while waiting; HR any time before final, and
      * after approval with refund + Jadwal cell cleanup.
      */
-    public function cancel(array $me, HrisPengajuan $row): HrisPengajuan
+    public function cancel(array $me, HrisPengajuan $row, ?int $berubah = null): HrisPengajuan
     {
         return self::atomic(fn () => $this->cancelLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id)));
+            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $berubah));
     }
 
-    private function cancelLocked(array $me, HrisPengajuan $row): HrisPengajuan
+    private function cancelLocked(array $me, HrisPengajuan $row, ?int $berubah): HrisPengajuan
     {
         $uid = self::s($me['id'] ?? '');
         $nama = self::s($me['name'] ?? '');
+        if ($berubah !== null && (int) $row->version !== $berubah) {
+            throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
         $isHr = $this->lingkup->isHr($me);
         $final = in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true);
         if ($final && ! ($isHr && $row->status === 'DISETUJUI')) {
@@ -268,12 +271,12 @@ final class HrisRequestService
      * of the requester's division (HR only when the division has no head);
      * MENUNGGU_HRD takes HRD. Anything else is already decided.
      */
-    public function decide(array $me, HrisPengajuan $row, string $status, string $nota): HrisPengajuan
+    public function decide(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah = null): HrisPengajuan
     {
         // Locked re-read inside one transaction: two deciders at once queue
         // here, and the second sees the first one's status.
         return self::atomic(fn () => $this->decideLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $status, $nota));
+            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $status, $nota, $berubah));
     }
 
     /** @template T @param callable():T $fn @return T */
@@ -282,7 +285,7 @@ final class HrisRequestService
         return HrisPengajuan::query()->getConnection()->transaction($fn);
     }
 
-    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota): HrisPengajuan
+    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah): HrisPengajuan
     {
         $nama = self::s($me['name'] ?? '');
         $status = strtoupper(self::s($status));
@@ -290,6 +293,12 @@ final class HrisRequestService
             throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
         }
         $nota = mb_substr(self::s($nota), 0, 255);
+        if ($status === 'DITOLAK' && $nota === '') {
+            throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
+        }
+        if ($berubah !== null && (int) $row->version !== $berubah) {
+            throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
         $now = PunchRules::ms();
         $isHr = $this->lingkup->isHr($me);
 

@@ -97,13 +97,19 @@ final class HrisRequestController extends HrisBaseController
     /** Cancel (requester while waiting; HR also after approval, with refund). */
     public function destroy(Request $r, string $id): JsonResponse
     {
+        $d = $r->validate([
+            'berubah' => ['nullable', 'integer', 'min:1'],
+            'version' => ['nullable', 'integer', 'min:1'],
+        ]);
         $me = $this->me($r);
+        $berubah = isset($d['berubah']) ? (int) $d['berubah']
+            : (isset($d['version']) ? (int) $d['version'] : null);
 
-        return $this->run(function () use ($me, $id) {
+        return $this->run(function () use ($me, $id, $berubah) {
             $row = $this->find($id);
             $this->lingkup->assertCanSee($me, $row->user_id);
 
-            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row));
+            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah));
         });
     }
 
@@ -113,13 +119,17 @@ final class HrisRequestController extends HrisBaseController
         $d = $r->validate([
             'status' => ['required', 'string', 'max:16'],
             'nota' => ['nullable', 'string', 'max:255'],
+            'berubah' => ['nullable', 'integer', 'min:1'],
+            'version' => ['nullable', 'integer', 'min:1'],
         ]);
         $me = $this->me($r);
+        $berubah = isset($d['berubah']) ? (int) $d['berubah']
+            : (isset($d['version']) ? (int) $d['version'] : null);
 
-        return $this->run(function () use ($me, $id, $d) {
+        return $this->run(function () use ($me, $id, $d, $berubah) {
             $row = $this->find($id);
             $hasil = $this->pengajuan->shape(
-                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? ''));
+                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah));
 
             return $hasil;
         });

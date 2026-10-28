@@ -220,3 +220,73 @@ it('lets HR cancel an approved request with refund and cell cleanup', function (
     $cells = app(JadwalService::class)->shiftRange($crew, '2026-11-02', '2026-11-03')['rows'] ?? [];
     expect($cells)->toBe([]);
 });
+
+it('rejects a stale berubah on decide with 409 version_conflict', function () {
+    Http::fake();
+    $crew = hrisBarCrew();
+    if ($crew === null) {
+        $this->markTestSkipped('no bar crew in the restored roster');
+    }
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    app(HrisBalanceService::class)->adjust('test', $crew, 'CUTI', 12, 'Saldo awal Talenta');
+    $req = hrisRequest(hrisMe($crew),
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-03', 'alasan' => 'Keluarga']);
+    // Head step first: both deciders see MENUNGGU_HRD at the same version.
+    app(HrisRequestService::class)->decide(hrisMe('u-arif'), $req, 'DISETUJUI', 'ok');
+    $v = (int) HrisPengajuan::query()->find($req->id)->version;
+
+    $t = hrisToken('u-admin');
+    $h = ['Authorization' => 'Bearer '.$t];
+    test()->postJson("/api/v1/hris/requests/{$req->id}/decision",
+        ['status' => 'DISETUJUI', 'nota' => 'acc', 'berubah' => $v], $h)
+        ->assertOk()->assertJsonPath('data.status', 'DISETUJUI');
+    // Second decider with the same (now stale) token: 409, first decision stands.
+    test()->postJson("/api/v1/hris/requests/{$req->id}/decision",
+        ['status' => 'DITOLAK', 'nota' => 'batal', 'berubah' => $v], $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'version_conflict');
+    $row = HrisPengajuan::query()->find($req->id);
+    expect($row->status)->toBe('DISETUJUI');
+    expect($row->hrd_nota)->toBe('acc');
+});
+
+it('rejects cancel with a stale berubah after a decision', function () {
+    Http::fake();
+    $crew = hrisBarCrew();
+    if ($crew === null) {
+        $this->markTestSkipped('no bar crew in the restored roster');
+    }
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    app(HrisBalanceService::class)->adjust('test', $crew, 'CUTI', 12, 'Saldo awal Talenta');
+    $req = hrisRequest(hrisMe($crew),
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-03', 'alasan' => 'Keluarga']);
+    $v0 = (int) HrisPengajuan::query()->find($req->id)->version;
+    app(HrisRequestService::class)->decide(hrisMe('u-arif'), $req, 'DISETUJUI', 'ok');
+
+    // The requester cancels with the filing-time token (?berubah=, like the
+    // PWA sends): someone moved the request on, so this is a 409.
+    $t = hrisToken($crew);
+    test()->deleteJson("/api/v1/hris/requests/{$req->id}?berubah={$v0}", [],
+        ['Authorization' => 'Bearer '.$t])
+        ->assertStatus(409)->assertJsonPath('error.code', 'version_conflict');
+    expect(HrisPengajuan::query()->find($req->id)->status)->toBe('MENUNGGU_HRD');
+});
+
+it('refuses DITOLAK without a crew note', function () {
+    $crew = hrisBarCrew();
+    if ($crew === null) {
+        $this->markTestSkipped('no bar crew in the restored roster');
+    }
+    hrisSettings();
+    app(HrisBalanceService::class)->adjust('test', $crew, 'CUTI', 12, 'Saldo awal Talenta');
+    $req = hrisRequest(hrisMe($crew),
+        ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-02', 'alasan' => 'Keluarga']);
+
+    $t = hrisToken('u-arif');
+    test()->postJson("/api/v1/hris/requests/{$req->id}/decision",
+        ['status' => 'DITOLAK'], ['Authorization' => 'Bearer '.$t])
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
+        ->assertJsonPath('error.message', 'Penolakan wajib disertai catatan untuk kru.');
+    expect(HrisPengajuan::query()->find($req->id)->status)->toBe('MENUNGGU');
+});
