@@ -32,6 +32,57 @@ final class HrisMealService
         return is_array($v) || is_object($v) ? '' : trim((string) $v);
     }
 
+    /** @var array<string,string> user_id → display name (best-effort, per request) */
+    private array $namaCache = [];
+
+    /** @var array<string,array<string,mixed>|null> user_id → user row (null = unknown), per request */
+    private array $barisCache = [];
+
+    private function barisUser(string $userId): ?array
+    {
+        if (! array_key_exists($userId, $this->barisCache)) {
+            try {
+                $this->barisCache[$userId] = $this->users->userById($userId);
+            } catch (\Throwable) {
+                $this->barisCache[$userId] = null;
+            }
+        }
+
+        return $this->barisCache[$userId];
+    }
+
+    /**
+     * Pre-warm the per-request name cache in ONE query (twin of
+     * HrisRequestService::hangatkanNama for the meal rows).
+     *
+     * @param  array<int,string>  $userIds
+     */
+    private function hangatkanNama(array $userIds): void
+    {
+        $kurang = [];
+        foreach ($userIds as $u) {
+            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
+            if ($u !== '' && ! isset($this->namaCache[$u])) {
+                $kurang[] = $u;
+            }
+        }
+        if ($kurang === []) {
+            return;
+        }
+        try {
+            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
+                $id = (string) $id;
+                $nama = trim($nama);
+                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
+            }
+        } catch (\Throwable) {
+            // Best-effort: unknown names fall back per row in namaOf().
+        }
+        foreach ($kurang as $u) {
+            $this->namaCache[$u] ??= $u;
+        }
+    }
+
     public static function bulanValid(mixed $v): string
     {
         $v = trim((string) $v);
@@ -149,7 +200,9 @@ final class HrisMealService
         }
         $rows = [];
         $total = 0;
-        foreach ($this->userIdsInMonth($bulan) as $uid) {
+        $uids = $this->userIdsInMonth($bulan);
+        $this->hangatkanNama($uids);
+        foreach ($uids as $uid) {
             $b = $this->barisUntuk($uid, $bulan);
             $rows[] = $b;
             $total += $b['total'];
@@ -189,7 +242,9 @@ final class HrisMealService
                     ['antrean' => $antrean]);
             }
             $n = 0;
-            foreach ($this->userIdsInMonth($bulan) as $uid) {
+            $uids = $this->userIdsInMonth($bulan);
+            $this->hangatkanNama($uids);
+            foreach ($uids as $uid) {
                 $b = $this->barisUntuk($uid, $bulan);
                 HrisRekapUangMakan::query()->create([
                     'periode_id' => $periode->id, 'user_id' => $uid, 'divisi' => $b['divisi'],
@@ -219,7 +274,9 @@ final class HrisMealService
         if ($periode && $periode->status === 'TERKUNCI') {
             $rows = [];
             $total = 0;
-            foreach (HrisRekapUangMakan::query()->where('periode_id', $periode->id)->orderBy('user_id')->get() as $r) {
+            $snap = HrisRekapUangMakan::query()->where('periode_id', $periode->id)->orderBy('user_id')->get();
+            $this->hangatkanNama($snap->pluck('user_id')->all());
+            foreach ($snap as $r) {
                 $rows[] = ['user_id' => $r->user_id, 'nama' => $this->namaOf($r->user_id),
                     'divisi' => $r->divisi, 'grade' => $r->grade,
                     'hari_hadir' => (int) $r->hari_hadir, 'nominal' => (int) $r->nominal,
@@ -289,9 +346,8 @@ final class HrisMealService
 
     private function gradeOf(string $userId): string
     {
-        try {
-            $u = $this->users->userById($userId);
-        } catch (\Throwable) {
+        $u = $this->barisUser($userId);
+        if ($u === null) {
             return '';
         }
 
@@ -300,12 +356,11 @@ final class HrisMealService
 
     private function namaOf(string $userId): string
     {
-        try {
-            $u = $this->users->userById($userId);
-
-            return $u ? trim((string) ($u['name'] ?? $userId)) : $userId;
-        } catch (\Throwable) {
-            return $userId;
+        if (! isset($this->namaCache[$userId])) {
+            $u = $this->barisUser($userId);
+            $this->namaCache[$userId] = $u ? trim((string) ($u['name'] ?? $userId)) : $userId;
         }
+
+        return $this->namaCache[$userId];
     }
 }
