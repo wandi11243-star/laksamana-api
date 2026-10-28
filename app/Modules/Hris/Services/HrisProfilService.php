@@ -9,6 +9,7 @@ use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPerubahanProfil;
+use App\Support\Teks;
 
 /**
  * Profile change requests (issue #344): crew propose contact changes, HR
@@ -53,10 +54,7 @@ final class HrisProfilService
         private readonly HrisDivisiService $divisi,
     ) {}
 
-    private static function s(mixed $v): string
-    {
-        return is_array($v) || is_object($v) ? '' : trim((string) $v);
-    }
+    use HrisRequestGuard;
 
     private static function hariIni(): string
     {
@@ -68,7 +66,7 @@ final class HrisProfilService
     /** Current contact truth for the token holder, from both storages. */
     public function profil(array $me): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         [$u, $k] = $this->karyawanAktif($uid);
         $kontak = $this->kontakSekarang($u, $k);
 
@@ -95,10 +93,10 @@ final class HrisProfilService
      */
     public function riwayatSaya(array $me, ?string $status, int $page, int $perPage): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         $this->karyawanAktif($uid);
         $q = HrisPerubahanProfil::query()->where('user_id', $uid)->orderByDesc('created_at')->orderByDesc('id');
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $this->assertStatus($status);
             $q->where('status', $status);
@@ -116,9 +114,9 @@ final class HrisProfilService
     /** Own request detail; another person's id is a 404, never a 403. */
     public function detailSaya(array $me, string $id): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         $this->karyawanAktif($uid);
-        $row = HrisPerubahanProfil::query()->find(self::s($id))
+        $row = HrisPerubahanProfil::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         if ($row->user_id !== $uid) {
             throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
@@ -134,8 +132,8 @@ final class HrisProfilService
      */
     public function ajukan(array $me, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         [$u, $k] = $this->karyawanAktif($uid);
         $kini = $this->kontakSekarang($u, $k);
 
@@ -154,7 +152,7 @@ final class HrisProfilService
             throw new HrisError('tidak_ada_perubahan', 'Tidak ada perubahan: nilai sama dengan data saat ini.', 422);
         }
 
-        $token = self::s($in['revisi_profil'] ?? '');
+        $token = Teks::s($in['revisi_profil'] ?? '');
         if ($token === '') {
             throw new HrisError('validation_failed', 'revisi_profil wajib dikirim bersama pengajuan.', 422);
         }
@@ -163,7 +161,7 @@ final class HrisProfilService
                 ['terkini' => $kini]);
         }
 
-        $kunci = self::s($in['idempotency_key'] ?? '');
+        $kunci = Teks::s($in['idempotency_key'] ?? '');
         if ($kunci === '' || strlen($kunci) > 64) {
             throw new HrisError('validation_failed', 'idempotency_key wajib (maks 64 karakter).', 422);
         }
@@ -213,12 +211,12 @@ final class HrisProfilService
     /** Cancel an own request while it still waits for HR. */
     public function batal(array $me, string $id, array $in): array
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         $this->karyawanAktif($uid);
         $row = HrisPerubahanProfil::query()->getConnection()->transaction(function () use ($uid, $nama, $id, $in) {
             $r = HrisPerubahanProfil::query()->where('user_id', $uid)
-                ->lockForUpdate()->find(self::s($id))
+                ->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             if ($r->status !== HrisPerubahanProfil::MENUNGGU) {
@@ -240,7 +238,7 @@ final class HrisProfilService
 
     private function assertApprover(array $me): string
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '' || ! $this->access->isModuleAdmin($uid, 'hris')) {
             throw new HrisError('forbidden', 'Antrean perubahan profil hanya untuk Admin Modul HRIS.', 403);
         }
@@ -256,17 +254,17 @@ final class HrisProfilService
     public function antrean(array $me, ?string $status, ?string $divisi, ?string $q, int $page, int $perPage, ?string $userId = null): array
     {
         $this->assertApprover($me);
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status === '') {
             $status = HrisPerubahanProfil::MENUNGGU;
         }
         $this->assertStatus($status);
-        $userId = self::s($userId ?? '');
+        $userId = Teks::s($userId ?? '');
         $rows = HrisPerubahanProfil::query()->where('status', $status)
             ->when($userId !== '', fn ($w) => $w->where('user_id', $userId))
             ->orderBy('created_at')->orderBy('id')->get();
-        $divisi = self::s($divisi ?? '');
-        $cari = mb_strtolower(self::s($q ?? ''));
+        $divisi = Teks::s($divisi ?? '');
+        $cari = mb_strtolower(Teks::s($q ?? ''));
         $karyawan = HrisKaryawan::query()->with(['divisi', 'jabatan'])
             ->whereIn('user_id', $rows->pluck('user_id')->unique()->all())->get()->keyBy('user_id');
         $nama = $this->users->namesByIds($rows->pluck('user_id')->unique()->all());
@@ -293,7 +291,7 @@ final class HrisProfilService
     public function detailKelola(array $me, string $id): array
     {
         $this->assertApprover($me);
-        $row = HrisPerubahanProfil::query()->find(self::s($id))
+        $row = HrisPerubahanProfil::query()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
 
         return $this->detail($row, $this->kontakSekarang($row->user_id), true);
@@ -305,18 +303,18 @@ final class HrisProfilService
     public function putuskan(array $me, string $id, array $in): array
     {
         $uid = $this->assertApprover($me);
-        $nama = self::s($me['name'] ?? '');
-        $status = strtoupper(self::s($in['status'] ?? ''));
+        $nama = Teks::s($me['name'] ?? '');
+        $status = strtoupper(Teks::s($in['status'] ?? ''));
         if ($status !== HrisPerubahanProfil::DISETUJUI && $status !== HrisPerubahanProfil::DITOLAK) {
             throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
         }
-        $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 500);
+        $catatan = mb_substr(Teks::s($in['catatan'] ?? ''), 0, 500);
         if ($status === HrisPerubahanProfil::DITOLAK && $catatan === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
         }
 
         $row = HrisPerubahanProfil::query()->getConnection()->transaction(function () use ($uid, $id, $in, $status, $nama, $catatan) {
-            $r = HrisPerubahanProfil::query()->lockForUpdate()->find(self::s($id))
+            $r = HrisPerubahanProfil::query()->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             if (in_array($r->status, [HrisPerubahanProfil::DISETUJUI, HrisPerubahanProfil::DITOLAK,
@@ -399,7 +397,7 @@ final class HrisProfilService
         $patch = $row->perubahan ?? [];
         if (isset($patch['email']) && $patch['email'] !== ''
             && ($du = $this->users->emailOwner($patch['email'], $row->user_id))) {
-            throw new HrisError('email_taken', 'Email sudah dipakai '.self::s($du['name'] ?? 'user lain').'.', 422);
+            throw new HrisError('email_taken', 'Email sudah dipakai '.Teks::s($du['name'] ?? 'user lain').'.', 422);
         }
         $konflik = [];
         foreach ($patch as $f => $baru) {
@@ -443,8 +441,8 @@ final class HrisProfilService
         $this->users->updateUser($row->user_id, $kolom);
         $this->access->forgetUser($row->user_id);
         $segar = $this->users->userById($row->user_id) ?? [];
-        $email = mb_strtolower(self::s($segar['email'] ?? ''), 'UTF-8');
-        $hp = self::s($segar['no_hp'] ?? '');
+        $email = mb_strtolower(Teks::s($segar['email'] ?? ''), 'UTF-8');
+        $hp = Teks::s($segar['no_hp'] ?? '');
         if (array_key_exists('email', $kolom) && $email !== mb_strtolower((string) $kolom['email'], 'UTF-8')) {
             throw new HrisError('email_tak_tersimpan',
                 'Email tidak tersimpan di akun (kolom email belum tersedia). Minta admin menyiapkan kolomnya lalu coba lagi.', 422);
@@ -489,24 +487,15 @@ final class HrisProfilService
 
     /**
      * The employee must exist on both sides and still be employed. Returns
-     * the [User row, Karyawan] pair for the caller to shape.
+     * the [User row, Karyawan] pair for the caller to shape. Per-flow
+     * wrapper: this flow says "Profil hanya untuk karyawan aktif." — the
+     * gate itself lives in HrisRequestGuard::karyawanAktifInti.
      *
      * @return array{0:array<string,mixed>,1:HrisKaryawan}
      */
     private function karyawanAktif(string $uid, bool $utamakanPesan = false): array
     {
-        $u = $this->users->userById($uid);
-        if (! $u || (int) ($u['active'] ?? 0) !== 1) {
-            throw new HrisError('karyawan_nonaktif',
-                $utamakanPesan ? 'User sudah nonaktif; penerapan dibatalkan.' : 'Profil hanya untuk karyawan aktif.', 422);
-        }
-        $k = HrisKaryawan::query()->with(['divisi', 'jabatan'])->where('user_id', $uid)->first();
-        if (! $k || ($k->tanggal_keluar !== null && $k->tanggal_keluar->format('Y-m-d') < self::hariIni())) {
-            throw new HrisError('karyawan_nonaktif',
-                $utamakanPesan ? 'Karyawan sudah keluar; penerapan dibatalkan.' : 'Profil hanya untuk karyawan aktif.', 422);
-        }
-
-        return [$u, $k];
+        return $this->karyawanAktifInti($uid, 'Profil hanya untuk karyawan aktif.', $utamakanPesan);
     }
 
     /**
@@ -526,11 +515,11 @@ final class HrisProfilService
         $u = is_array($u) ? $u : [];
 
         return [
-            'email' => mb_strtolower(self::s($u['email'] ?? ''), 'UTF-8'),
-            'no_hp' => self::s($u['no_hp'] ?? ''),
-            'alamat' => ($v = self::s($k?->alamat ?? '')) === '' ? null : $v,
-            'kontak_darurat_nama' => ($v = self::s($k?->kontak_darurat_nama ?? '')) === '' ? null : $v,
-            'kontak_darurat_hp' => ($v = self::s($k?->kontak_darurat_hp ?? '')) === '' ? null : $v,
+            'email' => mb_strtolower(Teks::s($u['email'] ?? ''), 'UTF-8'),
+            'no_hp' => Teks::s($u['no_hp'] ?? ''),
+            'alamat' => ($v = Teks::s($k?->alamat ?? '')) === '' ? null : $v,
+            'kontak_darurat_nama' => ($v = Teks::s($k?->kontak_darurat_nama ?? '')) === '' ? null : $v,
+            'kontak_darurat_hp' => ($v = Teks::s($k?->kontak_darurat_hp ?? '')) === '' ? null : $v,
         ];
     }
 
@@ -555,14 +544,14 @@ final class HrisProfilService
         }
         $out = [];
         if (array_key_exists('email', $mentah)) {
-            $e = mb_strtolower(self::s($mentah['email']), 'UTF-8');
+            $e = mb_strtolower(Teks::s($mentah['email']), 'UTF-8');
             if ($e !== '' && ! AccountService::emailValid($e)) {
                 throw new HrisError('bad_email', 'Format email tidak valid.', 422);
             }
             $out['email'] = mb_substr($e, 0, 190);
         }
         if (array_key_exists('no_hp', $mentah)) {
-            $h = self::s($mentah['no_hp']);
+            $h = Teks::s($mentah['no_hp']);
             if (strlen($h) > 32) {
                 throw new HrisError('bad_no_hp', 'No. HP maksimal 32 karakter.', 422);
             }
@@ -571,7 +560,7 @@ final class HrisProfilService
         $teks = ['alamat' => 500, 'kontak_darurat_nama' => 120, 'kontak_darurat_hp' => 32];
         foreach ($teks as $f => $max) {
             if (array_key_exists($f, $mentah)) {
-                $v = mb_substr(self::s($mentah[$f]), 0, $max);
+                $v = mb_substr(Teks::s($mentah[$f]), 0, $max);
                 $out[$f] = $v === '' ? null : $v;
             }
         }

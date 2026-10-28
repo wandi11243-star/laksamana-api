@@ -11,6 +11,7 @@ use App\Modules\Hris\Models\HrisRosterEvent;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
+use App\Support\Teks;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -43,58 +44,7 @@ final class HrisRequestService
         private readonly HrisPeriodeKunci $periode,
     ) {}
 
-    /** @var array<string,string> user_id → display name (best-effort, per request) */
-    private array $namaCache = [];
-
-    private function namaUser(string $userId): string
-    {
-        if (! isset($this->namaCache[$userId])) {
-            try {
-                $u = $this->users->userById($userId);
-                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
-            } catch (\Throwable) {
-                $this->namaCache[$userId] = $userId;
-            }
-        }
-
-        return $this->namaCache[$userId];
-    }
-
-    /**
-     * Pre-warm the per-request name cache in ONE query (twin of
-     * HrisAttendanceService::hangatkanNama for the request list).
-     *
-     * @param  array<int,string>  $userIds
-     */
-    private function hangatkanNama(array $userIds): void
-    {
-        $kurang = [];
-        foreach ($userIds as $u) {
-            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
-            if ($u !== '' && ! isset($this->namaCache[$u])) {
-                $kurang[] = $u;
-            }
-        }
-        if ($kurang === []) {
-            return;
-        }
-        try {
-            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
-                $id = (string) $id;
-                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
-            }
-        } catch (\Throwable) {
-            // Best-effort: unknown names fall back per row in namaUser().
-        }
-        foreach ($kurang as $u) {
-            $this->namaCache[$u] ??= $u;
-        }
-    }
-
-    private static function s(mixed $v): string
-    {
-        return is_array($v) || is_object($v) ? '' : trim((string) $v);
-    }
+    use HrisRequestGuard;
 
     public static function assertJenis(string $jenis): string
     {
@@ -117,12 +67,12 @@ final class HrisRequestService
     /** @param  array{id:string,name:string}  $me */
     public function create(array $me, array $in): HrisPengajuan
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         if ($uid === '') {
             throw new HrisError('unauthenticated', 'Login required.', 401);
         }
-        $jenis = self::assertJenis(self::s($in['jenis'] ?? ''));
+        $jenis = self::assertJenis(Teks::s($in['jenis'] ?? ''));
         $dari = PunchRules::tglValid($in['dari'] ?? '');
         $sampai = PunchRules::tglValid($in['sampai'] ?? $in['dari'] ?? '');
         if ($dari === '' || $sampai === '') {
@@ -135,11 +85,11 @@ final class HrisRequestService
         if ($hari > 31) {
             throw new HrisError('validation_failed', 'Satu pengajuan maksimal 31 hari.', 422);
         }
-        $alasan = mb_substr(trim(self::s($in['alasan'] ?? '')), 0, 500);
+        $alasan = mb_substr(trim(Teks::s($in['alasan'] ?? '')), 0, 500);
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan pengajuan wajib diisi.', 422);
         }
-        $lampiran = self::storeLampiran($in['lampiran'] ?? null, self::s($in['lampiran_nama'] ?? ''));
+        $lampiran = self::storeLampiran($in['lampiran'] ?? null, Teks::s($in['lampiran_nama'] ?? ''));
         if ($jenis === 'IZIN' && $lampiran === null) {
             throw new HrisError('validation_failed', 'Pengajuan IZIN wajib melampirkan bukti.', 422);
         }
@@ -156,7 +106,7 @@ final class HrisRequestService
             'lampiran_path' => $lampiran['path'] ?? null,
             'lampiran_nama' => $lampiran['nama'] ?? null,
             'lampiran_mime' => $lampiran['mime'] ?? null,
-            'status' => 'MENUNGGU',
+            'status' => HrisPengajuan::MENUNGGU,
         ]);
         $this->audit->record($nama, 'pengajuan_dibuat', 'hris_pengajuan', $row->id,
             ['jenis' => $jenis, 'hari' => $hari]);
@@ -173,11 +123,11 @@ final class HrisRequestService
         if ($userIds !== null) {
             $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
         }
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $q->where('status', $status);
         }
-        $jenis = self::s($jenis ?? '');
+        $jenis = Teks::s($jenis ?? '');
         if ($jenis !== '') {
             $q->where('jenis', self::assertJenis($jenis));
         }
@@ -210,7 +160,7 @@ final class HrisRequestService
 
     public function lampiranPath(string $id): ?array
     {
-        $row = HrisPengajuan::query()->find(self::s($id));
+        $row = HrisPengajuan::query()->find(Teks::s($id));
         if (! $row || ! $row->lampiran_path) {
             return null;
         }
@@ -230,30 +180,37 @@ final class HrisRequestService
      * Cancel: the requester while waiting; HR any time before final, and
      * after approval with refund + Jadwal cell cleanup.
      */
-    public function cancel(array $me, HrisPengajuan $row): HrisPengajuan
+    public function cancel(array $me, HrisPengajuan $row, ?int $berubah = null): HrisPengajuan
     {
         return self::atomic(fn () => $this->cancelLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id)));
+            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $berubah));
     }
 
-    private function cancelLocked(array $me, HrisPengajuan $row): HrisPengajuan
+    private function cancelLocked(array $me, HrisPengajuan $row, ?int $berubah): HrisPengajuan
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
+        if ($berubah !== null && (int) $row->version !== $berubah) {
+            throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
         $isHr = $this->lingkup->isHr($me);
-        $final = in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true);
-        if ($final && ! ($isHr && $row->status === 'DISETUJUI')) {
+        $final = in_array($row->status, [HrisPengajuan::DISETUJUI, HrisPengajuan::DITOLAK, HrisPengajuan::DIBATALKAN], true);
+        if ($final && ! ($isHr && $row->status === HrisPengajuan::DISETUJUI)) {
             throw new HrisError('validation_failed', 'Pengajuan ini sudah final dan tidak bisa dibatalkan.', 422);
         }
         if (! $isHr && $row->user_id !== $uid) {
             throw new HrisError('forbidden', 'Hanya pengaju atau HR yang bisa membatalkan.', 403);
         }
-        if ($row->status === 'DISETUJUI') {
+        if ($row->status === HrisPengajuan::DISETUJUI) {
+            $mulai = Carbon::parse($row->tgl_mulai, 'Asia/Jakarta');
+            for ($i = 0; $i < (int) $row->hari; $i++) {
+                $this->periode->pastikanTerbuka($mulai->copy()->addDays($i)->format('Y-m-d'));
+            }
             $this->refund($row, $nama);
             $this->writeCells($row, [], true, (string) $row->hrd_oleh, 'pembatalan HR atas pengajuan DISETUJUI');
         }
         self::deleteLampiran($row->lampiran_path);
-        $row->fill(['status' => 'DIBATALKAN', 'lampiran_path' => null,
+        $row->fill(['status' => HrisPengajuan::DIBATALKAN, 'lampiran_path' => null,
             'lampiran_nama' => null, 'lampiran_mime' => null])->save();
         $this->audit->record($nama, 'pengajuan_dibatalkan', 'hris_pengajuan', $row->id,
             ['jenis' => $row->jenis]);
@@ -268,12 +225,12 @@ final class HrisRequestService
      * of the requester's division (HR only when the division has no head);
      * MENUNGGU_HRD takes HRD. Anything else is already decided.
      */
-    public function decide(array $me, HrisPengajuan $row, string $status, string $nota): HrisPengajuan
+    public function decide(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah = null): HrisPengajuan
     {
         // Locked re-read inside one transaction: two deciders at once queue
         // here, and the second sees the first one's status.
         return self::atomic(fn () => $this->decideLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $status, $nota));
+            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $status, $nota, $berubah));
     }
 
     /** @template T @param callable():T $fn @return T */
@@ -282,41 +239,47 @@ final class HrisRequestService
         return HrisPengajuan::query()->getConnection()->transaction($fn);
     }
 
-    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota): HrisPengajuan
+    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah): HrisPengajuan
     {
-        $nama = self::s($me['name'] ?? '');
-        $status = strtoupper(self::s($status));
-        if ($status !== 'DISETUJUI' && $status !== 'DITOLAK') {
+        $nama = Teks::s($me['name'] ?? '');
+        $status = strtoupper(Teks::s($status));
+        if ($status !== HrisPengajuan::DISETUJUI && $status !== HrisPengajuan::DITOLAK) {
             throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
         }
-        $nota = mb_substr(self::s($nota), 0, 255);
+        $nota = mb_substr(Teks::s($nota), 0, 255);
+        if ($status === HrisPengajuan::DITOLAK && $nota === '') {
+            throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
+        }
+        if ($berubah !== null && (int) $row->version !== $berubah) {
+            throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
         $now = PunchRules::ms();
         $isHr = $this->lingkup->isHr($me);
 
-        if ($row->status === 'MENUNGGU') {
+        if ($row->status === HrisPengajuan::MENUNGGU) {
             $this->assertHeadStep($me, $row, $isHr);
             $row->fill([
-                'head_oleh_id' => self::s($me['id'] ?? ''), 'head_oleh' => mb_substr($nama, 0, 120),
+                'head_oleh_id' => Teks::s($me['id'] ?? ''), 'head_oleh' => mb_substr($nama, 0, 120),
                 'head_at' => $now, 'head_nota' => $nota,
-                'status' => $status === 'DISETUJUI' ? 'MENUNGGU_HRD' : 'DITOLAK',
+                'status' => $status === HrisPengajuan::DISETUJUI ? HrisPengajuan::MENUNGGU_HRD : HrisPengajuan::DITOLAK,
             ])->save();
             $this->audit->record($nama, 'pengajuan_diputus_kepala', 'hris_pengajuan', $row->id,
                 ['status' => $row->status]);
 
             return $row->fresh();
         }
-        if ($row->status === 'MENUNGGU_HRD') {
+        if ($row->status === HrisPengajuan::MENUNGGU_HRD) {
             if (! $isHr) {
                 throw new HrisError('forbidden', 'Tahap ini menunggu keputusan HRD.', 403);
             }
-            if (self::s($me['id'] ?? '') === $row->user_id) {
+            if (Teks::s($me['id'] ?? '') === $row->user_id) {
                 throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
             }
-            if ($status === 'DISETUJUI') {
+            if ($status === HrisPengajuan::DISETUJUI) {
                 $this->approve($row, $nama);
             }
             $row->fill([
-                'hrd_oleh_id' => self::s($me['id'] ?? ''), 'hrd_oleh' => mb_substr($nama, 0, 120),
+                'hrd_oleh_id' => Teks::s($me['id'] ?? ''), 'hrd_oleh' => mb_substr($nama, 0, 120),
                 'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => $status,
             ])->save();
             $this->audit->record($nama, 'pengajuan_diputus_hrd', 'hris_pengajuan', $row->id,
@@ -473,22 +436,22 @@ final class HrisRequestService
         }
 
         return (string) ($a['t'] ?? '') === (string) ($b['kode'] ?? '')
-            && self::s($a['m'] ?? '') === self::s($b['m'] ?? '')
-            && self::s($a['s'] ?? '') === self::s($b['s'] ?? '');
+            && Teks::s($a['m'] ?? '') === Teks::s($b['m'] ?? '')
+            && Teks::s($a['s'] ?? '') === Teks::s($b['s'] ?? '');
     }
 
     private function potretSel(array $c, array $defs): array
     {
         $kode = (string) ($c['t'] ?? $c['kode'] ?? '');
         $def = $defs[$kode] ?? [];
-        $m = self::s($c['m'] ?? '');
-        $s = self::s($c['s'] ?? '');
+        $m = Teks::s($c['m'] ?? '');
+        $s = Teks::s($c['s'] ?? '');
 
         return ['kode' => $kode, 'nama' => (string) ($def['nama'] ?? ''),
             'mulai' => $m !== '' ? $m : (string) ($def['mulai'] ?? ''),
             'selesai' => $s !== '' ? $s : (string) ($def['selesai'] ?? ''),
             'blok' => $def['blok'] ?? [], 'libur' => (bool) ($def['libur'] ?? false),
-            'm' => $m, 's' => $s, 'n' => self::s($c['n'] ?? '')];
+            'm' => $m, 's' => $s, 'n' => Teks::s($c['n'] ?? '')];
     }
 
     // ---------------------------------------------------------------- heads
@@ -511,13 +474,13 @@ final class HrisRequestService
      */
     public function antreanKepala(array $me): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '' || ! $this->lingkup->isHead($me)) {
             return [];
         }
         $divs = $this->lingkup->headDivisi($me);
         $out = [];
-        $rows = HrisPengajuan::query()->where('status', 'MENUNGGU')->orderBy('created_at')->get();
+        $rows = HrisPengajuan::query()->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
         // One cached roster scan for every requester (was one resolve per row).
         $divMap = [];
@@ -548,7 +511,7 @@ final class HrisRequestService
 
     private function assertHeadStep(array $me, HrisPengajuan $row, bool $isHr): void
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === $row->user_id) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }

@@ -14,6 +14,16 @@ use App\Core\Models\CoreRecord;
  */
 final class HrisPengajuan extends CoreRecord
 {
+    public const MENUNGGU = 'MENUNGGU';
+
+    public const MENUNGGU_HRD = 'MENUNGGU_HRD';
+
+    public const DISETUJUI = 'DISETUJUI';
+
+    public const DITOLAK = 'DITOLAK';
+
+    public const DIBATALKAN = 'DIBATALKAN';
+
     protected $table = 'hris_pengajuan';
 
     protected $fillable = [
