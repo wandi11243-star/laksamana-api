@@ -16,7 +16,27 @@ final class HrisPengajuan extends CoreRecord
 {
     protected $table = 'hris_pengajuan';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'user_ulid',
+        'jenis',
+        'tgl_mulai',
+        'tgl_selesai',
+        'hari',
+        'alasan',
+        'lampiran_path',
+        'lampiran_nama',
+        'lampiran_mime',
+        'status',
+        'head_oleh_id',
+        'head_oleh',
+        'head_at',
+        'head_nota',
+        'hrd_oleh_id',
+        'hrd_oleh',
+        'hrd_at',
+        'hrd_nota',
+    ];
 
     protected function casts(): array
     {
