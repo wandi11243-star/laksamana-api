@@ -702,6 +702,18 @@ Who may call:
 
 **Audit boundary:** `hris_roster_event` starts at deploy (manual/batch/clear edits, approved shift changes, and finalized leave requests). It does not backfill past manual SQL or legacy panel writes; those stay out of scope and are documented as such.
 
+## Machine contract (openapi.json, plan 024)
+
+`docs/api/openapi.json` is the machine-readable twin of this file for the
+request/balance surface; `packages/api` in the sibling repo generates types
+from it. The `HrisRequest`, `HrisBalanceSummary`, `HrisBalanceRow`,
+`HrisBalanceBatch` and `HrisBalanceMutation` components pin the shapes
+`HrisRequestService::shape()`, `HrisBalanceService::ringkas()` and
+`::riwayat()` return (keys in the same order, `diajukan_at` and `berubah`
+required). `tests/Unit/HrisOpenApiTest.php` fails the build when the code
+and the components drift apart — when you add a response key here, add it
+there too. Other hris paths keep the generic `Success`/`Error` refs.
+
 ## For laksamana-hris
 
 `packages/api` generates types from `openapi.json` (tag `hris`). Web PWA:
