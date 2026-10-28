@@ -253,6 +253,10 @@ final class HrisRequestService
             throw new HrisError('forbidden', 'Hanya pengaju atau HR yang bisa membatalkan.', 403);
         }
         if ($row->status === 'DISETUJUI') {
+            $mulai = Carbon::parse($row->tgl_mulai, 'Asia/Jakarta');
+            for ($i = 0; $i < (int) $row->hari; $i++) {
+                $this->periode->pastikanTerbuka($mulai->copy()->addDays($i)->format('Y-m-d'));
+            }
             $this->refund($row, $nama);
             $this->writeCells($row, [], true, (string) $row->hrd_oleh, 'pembatalan HR atas pengajuan DISETUJUI');
         }
