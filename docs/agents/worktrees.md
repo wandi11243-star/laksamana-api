@@ -121,7 +121,8 @@ migrations sharing one test database would rebuild it (~90 s) on every run.
 
 Run only the touched module's test folder, never the full suite (CLAUDE.md §4,
 pass criteria). Check how many PHP processes are already running first
-(`tasklist | grep -c php` on Windows; more than about six means wait), never run
+(Windows: `tasklist | grep -c php`; Linux: `pgrep -c php` — prints 0 and exits 1
+when idle; more than about six means wait), never run
 two test runs at once — every run transacts all legacy databases — and treat
 deadlocks or `QueryException`s that only appear under load as contention: rerun
 alone before debugging. After a parity run with

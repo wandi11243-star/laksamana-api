@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Services;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -78,6 +79,7 @@ final class HrisBalanceService
 
     /**
      * Earn batches with remainder, oldest-expiry first (NULL expiry last).
+     * One GROUP BY remainder query for all batches (was one SUM per batch).
      *
      * @return array<int,array{id:string,sisa:int,kedaluwarsa:string|null,tanggal:string}>
      */
@@ -88,11 +90,17 @@ final class HrisBalanceService
             ->whereColumn('batch_id', 'id')
             ->orderByRaw('kedaluwarsa IS NULL, kedaluwarsa ASC')->orderBy('tanggal')->orderBy('id')
             ->get();
+        if ($earns->isEmpty()) {
+            return [];
+        }
+        $sisa = HrisSaldoMutasi::query()->whereIn('batch_id', $earns->pluck('id')->all())
+            ->groupBy('batch_id')->selectRaw('batch_id, SUM(delta) AS sisa')
+            ->pluck('sisa', 'batch_id');
         $out = [];
         foreach ($earns as $e) {
-            $sisa = $this->sisaBatch($e->id);
-            if ($sisa > 0) {
-                $out[] = ['id' => $e->id, 'sisa' => $sisa,
+            $s = (int) ($sisa[$e->id] ?? 0);
+            if ($s > 0) {
+                $out[] = ['id' => $e->id, 'sisa' => $s,
                     'kedaluwarsa' => $e->kedaluwarsa?->format('Y-m-d'),
                     'tanggal' => $e->tanggal->format('Y-m-d')];
             }
@@ -167,7 +175,9 @@ final class HrisBalanceService
             // then sees this one's rows (idempotent hit or a smaller saldo).
             self::lockLedger($userId, $jenis);
             $ada = HrisSaldoMutasi::query()->where('sumber_tipe', $sumberTipe)
-                ->where('sumber_id', 'like', $prefix.'%')->get();
+                ->where(function ($q) use ($prefix) {
+                    $q->where('sumber_id', $prefix)->orWhere('sumber_id', 'like', $prefix.'#%');
+                })->get();
             if ($ada->isNotEmpty()) {
                 return $ada->all();
             }
@@ -213,6 +223,9 @@ final class HrisBalanceService
         if ($catatan === '') {
             throw new HrisError('validation_failed', 'Penyesuaian saldo wajib disertai alasan.', 422);
         }
+        if (abs($delta) > 365) {
+            throw new HrisError('validation_failed', 'Penyesuaian maksimal 365 per transaksi.', 422);
+        }
         $today = PunchRules::tglWib(PunchRules::ms());
         $key = 'ADJ-'.strtolower((string) Str::ulid());
         if ($delta > 0) {
@@ -228,6 +241,203 @@ final class HrisBalanceService
     }
 
     /**
+     * Correct one earn batch's expiry (a wrong first-expiry poisons every
+     * later FIFO deduction). Metadata only: no delta moves, so saldo is
+     * untouched. Guardrail: a batch that already served usage keeps its
+     * FIFO rank — reordering consumed history is refused; correct the rest
+     * with a delta adjust instead.
+     */
+    public function koreksiKedaluwarsa(string $by, string $mutasiId, ?string $kedaluwarsaBaru, string $catatan): HrisSaldoMutasi
+    {
+        $catatan = self::s($catatan);
+        if ($catatan === '') {
+            throw new HrisError('validation_failed', 'Koreksi kedaluwarsa wajib disertai alasan.', 422);
+        }
+        $row = HrisSaldoMutasi::query()->find(self::s($mutasiId));
+        if (! $row) {
+            throw new HrisError('not_found', 'Mutasi tidak ada.', 404);
+        }
+        if ((string) $row->batch_id !== (string) $row->id || (int) $row->delta < 1) {
+            throw new HrisError('validation_failed', 'Hanya baris perolehan yang bisa dikoreksi kedaluwarsanya.', 422);
+        }
+        $jenis = self::assertJenis((string) $row->jenis);
+        if ($jenis !== 'PH') {
+            throw new HrisError('validation_failed', 'Hanya saldo PH yang punya kedaluwarsa.', 422);
+        }
+        $mentah = $kedaluwarsaBaru === null ? '' : trim($kedaluwarsaBaru);
+        $baru = $mentah === '' ? null : PunchRules::tglValid($mentah);
+        if ($mentah !== '' && $baru === null) {
+            throw new HrisError('validation_failed', 'Tanggal hangus harus YYYY-MM-DD.', 422);
+        }
+        $lama = $row->kedaluwarsa?->format('Y-m-d');
+        if ($baru === $lama) {
+            return $row;
+        }
+        if ($baru !== null && $baru < $row->tanggal->format('Y-m-d')) {
+            throw new HrisError('validation_failed', 'Tanggal hangus tidak boleh sebelum tanggal perolehan.', 422);
+        }
+        $terpakai = HrisSaldoMutasi::query()->where('batch_id', $row->id)->where('id', '!=', $row->id)->exists();
+        if ($terpakai && $this->urutanFifo((string) $row->user_id, $jenis, null)
+            !== $this->urutanFifo((string) $row->user_id, $jenis, [(string) $row->id => $baru])) {
+            throw new HrisError('validation_failed', 'Koreksi ditolak: batch sudah terpakai, urutan FIFO tidak boleh berubah.', 422);
+        }
+
+        return self::atomic(function () use ($by, $row, $jenis, $baru, $lama) {
+            self::lockLedger((string) $row->user_id, $jenis);
+            $row->fill(['kedaluwarsa' => $baru])->save();
+            $this->audit->record($by, 'kedaluwarsa_dikoreksi', 'hris_saldo_mutasi', (string) $row->user_id,
+                ['mutasi_id' => (string) $row->id, 'jenis' => $jenis, 'dari' => $lama, 'ke' => $baru]);
+
+            return $row->fresh();
+        });
+    }
+
+    /**
+     * Batch ids with remainder, oldest-expiry first (NULL last) — the same
+     * order batchFIFO serves, with one expiry overridden but unsaved. The
+     * preview half of the koreksi FIFO guard.
+     *
+     * @param  array<string,string|null>  $ganti  batch id => preview expiry
+     * @return array<int,string>
+     */
+    private function urutanFifo(string $userId, string $jenis, ?array $ganti): array
+    {
+        $earn = HrisSaldoMutasi::query()->where('user_id', $userId)->where('jenis', $jenis)
+            ->whereColumn('batch_id', 'id')->get();
+        $list = [];
+        foreach ($earn as $e) {
+            if ($this->sisaBatch($e->id) <= 0) {
+                continue;
+            }
+            $kunci = (string) $e->id;
+            $exp = array_key_exists($kunci, $ganti ?? []) ? $ganti[$kunci] : $e->kedaluwarsa?->format('Y-m-d');
+            $list[] = ['id' => $kunci, 'exp' => $exp, 'tgl' => $e->tanggal->format('Y-m-d')];
+        }
+        usort($list, static fn ($a, $b): int => [($a['exp'] === null), ($a['exp'] ?? ''), $a['tgl'], $a['id']]
+            <=> [($b['exp'] === null), ($b['exp'] ?? ''), $b['tgl'], $b['id']]);
+
+        return array_column($list, 'id');
+    }
+
+    /**
+     * Bulk opening-balance import for the Talenta comparison: validates
+     * every row, reports per-row failures, writes via earn() (idempotent
+     * per kunci). With $coba the whole batch rolls back after reporting —
+     * the same --coba semantics as hris:impor-karyawan.
+     *
+     * @param  array<int,array<string,mixed>>  $rows
+     * @return array{dibuat:int, dilewati:int, galat:array<int,array{baris:int,pesan:string}>, coba:bool}
+     */
+    public function impor(array $rows, string $by, bool $coba = false): array
+    {
+        $lapor = ['dibuat' => 0, 'dilewati' => 0, 'galat' => [], 'coba' => $coba];
+        DB::connection('core')->beginTransaction();
+        try {
+            $n = 0;
+            foreach ($rows as $r) {
+                $n++;
+                try {
+                    if (! is_array($r)) {
+                        throw new HrisError('validation_failed', "Baris {$n}: baris harus objek.", 422);
+                    }
+                    $lapor[$this->imporBaris($r, $n)]++;
+                } catch (HrisError $e) {
+                    $lapor['galat'][] = ['baris' => $n, 'pesan' => $e->getMessage()];
+                }
+            }
+            $this->audit->record($by, 'saldo_diimpor', 'hris_saldo_mutasi', '',
+                ['dibuat' => $lapor['dibuat'], 'coba' => $coba]);
+            if ($coba) {
+                DB::connection('core')->rollBack();
+            } else {
+                DB::connection('core')->commit();
+            }
+        } catch (\Throwable $e) {
+            DB::connection('core')->rollBack();
+            throw $e;
+        }
+
+        return $lapor;
+    }
+
+    /** One import row: validated, idempotent per kunci. @return 'dibuat'|'dilewati' */
+    private function imporBaris(array $r, int $baris): string
+    {
+        try {
+            $jenis = self::assertJenis(self::s($r['jenis'] ?? ''));
+        } catch (HrisError) {
+            throw new HrisError('validation_failed', "Baris {$baris}: jenis saldo harus PH atau CUTI.", 422);
+        }
+        $user = self::s($r['user'] ?? $r['user_id'] ?? '');
+        $jumlah = (int) ($r['jumlah'] ?? 0);
+        $tanggal = PunchRules::tglValid($r['tanggal'] ?? '');
+        $mentahHangus = self::s($r['kedaluwarsa'] ?? '');
+        $kedaluwarsa = $mentahHangus === '' ? null : PunchRules::tglValid($mentahHangus);
+        if ($user === '' || $jumlah < 1 || $tanggal === '') {
+            throw new HrisError('validation_failed', "Baris {$baris}: butuh user, jumlah ≥ 1 dan tanggal YYYY-MM-DD.", 422);
+        }
+        if ($mentahHangus !== '' && $kedaluwarsa === null) {
+            throw new HrisError('validation_failed', "Baris {$baris}: tanggal hangus harus YYYY-MM-DD.", 422);
+        }
+        $kunci = self::s($r['kunci'] ?? '');
+        $sumberId = $kunci !== '' ? mb_substr($kunci, 0, 96) : 'IMPOR-'.strtolower((string) Str::ulid());
+        if (HrisSaldoMutasi::query()->where('sumber_tipe', 'IMPOR')->where('sumber_id', $sumberId)->exists()) {
+            return 'dilewati';
+        }
+        $this->earn($user, $jenis, $jumlah, 'IMPOR', $sumberId, $tanggal, $kedaluwarsa, self::s($r['catatan'] ?? ''));
+
+        return 'dibuat';
+    }
+
+    /**
+     * Parse an uploaded .json or .csv import file into impor rows. CSV
+     * columns: user,jenis,jumlah,tanggal[,kedaluwarsa,catatan,kunci] with an
+     * optional header row. Mirrors HrisCalendarService::parseFile.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public static function parseFile(string $bytes, string $nama): array
+    {
+        $ext = strtolower((string) pathinfo($nama, PATHINFO_EXTENSION));
+        if ($ext === 'json') {
+            $d = json_decode($bytes, true);
+            if (! is_array($d)) {
+                throw new HrisError('validation_failed', 'Berkas JSON tidak valid.', 422);
+            }
+            // Accept both [{…}] and {"mutasi":[{…}]}.
+            if (isset($d['mutasi']) && is_array($d['mutasi'])) {
+                $d = $d['mutasi'];
+            }
+
+            return array_values(array_filter($d, 'is_array'));
+        }
+        if ($ext === 'csv') {
+            $out = [];
+            foreach (preg_split('/\r\n|\r|\n/', $bytes) as $line) {
+                $line = trim($line);
+                if ($line === '') {
+                    continue;
+                }
+                $c = str_getcsv($line);
+                if (count($c) < 4) {
+                    continue;
+                }
+                if (strtolower(trim((string) $c[0])) === 'user') {
+                    continue; // header
+                }
+                $out[] = ['user' => trim((string) $c[0]), 'jenis' => trim((string) $c[1]),
+                    'jumlah' => trim((string) $c[2]), 'tanggal' => trim((string) $c[3]),
+                    'kedaluwarsa' => trim((string) ($c[4] ?? '')),
+                    'catatan' => trim((string) ($c[5] ?? '')),
+                    'kunci' => trim((string) ($c[6] ?? ''))];
+            }
+
+            return $out;
+        }
+        throw new HrisError('validation_failed', 'Berkas harus .json atau .csv.', 422);
+    }
+
+    /**
      * Give back what one source consumed (approved request cancelled, or a
      * cell write that failed after deduction): new earn rows mirroring each
      * usage chunk. Idempotent per (PENGEMBALIAN, source): a repeated call
@@ -239,7 +449,9 @@ final class HrisBalanceService
     {
         $prefix = mb_substr(trim($sumberId), 0, 90);
         $pakai = HrisSaldoMutasi::query()->where('sumber_tipe', $sumberTipe)
-            ->where('sumber_id', 'like', $prefix.'%')->where('delta', '<', 0)
+            ->where(function ($q) use ($prefix) {
+                $q->where('sumber_id', $prefix)->orWhere('sumber_id', 'like', $prefix.'#%');
+            })->where('delta', '<', 0)
             ->orderBy('sumber_id')->get();
         if ($pakai->isEmpty()) {
             return [];
@@ -249,15 +461,23 @@ final class HrisBalanceService
         return self::atomic(function () use ($pakai, $prefix, $catatan, $u0): array {
             self::lockLedger((string) $u0->user_id, (string) $u0->jenis);
             $ada = HrisSaldoMutasi::query()->where('sumber_tipe', 'PENGEMBALIAN')
-                ->where('sumber_id', 'like', $prefix.'%')->get();
+                ->where(function ($q) use ($prefix) {
+                    $q->where('sumber_id', $prefix)->orWhere('sumber_id', 'like', $prefix.'#%');
+                })->get();
             if ($ada->isNotEmpty()) {
                 return $ada->all();
             }
             $today = PunchRules::tglWib(PunchRules::ms());
+            // One query for every consumed batch's expiry (was one find per usage row).
+            $batchIds = array_values(array_unique(array_filter(
+                $pakai->pluck('batch_id')->all(), fn ($v) => is_string($v) || is_int($v))));
+            $batchRows = $batchIds === []
+                ? collect()
+                : HrisSaldoMutasi::query()->whereIn('id', $batchIds)->get()->keyBy('id');
             $out = [];
             $n = 0;
             foreach ($pakai as $u) {
-                $batch = $u->batch_id ? HrisSaldoMutasi::query()->find($u->batch_id) : null;
+                $batch = $u->batch_id ? ($batchRows[$u->batch_id] ?? null) : null;
                 $hangus = ($batch && $batch->kedaluwarsa) ? $batch->kedaluwarsa->format('Y-m-d') : null;
                 if ($u->jenis === 'PH' && ($hangus === null || $hangus < $today)) {
                     // The original batch is gone or past: return usable balance.
@@ -291,8 +511,15 @@ final class HrisBalanceService
         $jatuh = HrisSaldoMutasi::query()->where('jenis', 'PH')
             ->whereColumn('batch_id', 'id')
             ->whereNotNull('kedaluwarsa')->where('kedaluwarsa', '<', $today)->get();
+        if ($jatuh->isEmpty()) {
+            return ['hangus' => 0, 'baris' => 0];
+        }
+        // One GROUP BY remainder query for all expired batches (was one SUM per batch).
+        $sisaMap = HrisSaldoMutasi::query()->whereIn('batch_id', $jatuh->pluck('id')->all())
+            ->groupBy('batch_id')->selectRaw('batch_id, SUM(delta) AS sisa')
+            ->pluck('sisa', 'batch_id');
         foreach ($jatuh as $e) {
-            $sisa = $this->sisaBatch($e->id);
+            $sisa = (int) ($sisaMap[$e->id] ?? 0);
             if ($sisa <= 0) {
                 continue;
             }
@@ -325,7 +552,8 @@ final class HrisBalanceService
     public function ringkas(string $userId, int $jatahCuti): array
     {
         $today = PunchRules::tglWib(PunchRules::ms());
-        $ambang = self::tambahBulan($today, 1); // placeholder; B4 reminds at 14 days
+        // Same 14-day window as the perhatian box (HrisPerhatianService::phSegeraHangus).
+        $ambang = date('Y-m-d', strtotime($today.' +14 days'));
         $dekat = [];
         foreach ($this->batchFIFO($userId, 'PH') as $b) {
             if ($b['kedaluwarsa'] !== null && $b['kedaluwarsa'] <= $ambang) {

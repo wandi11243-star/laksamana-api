@@ -1,0 +1,114 @@
+<?php
+
+use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Services\HrisRequestService;
+use Illuminate\Container\Container;
+use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionResolverInterface;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\DateFactory;
+use Illuminate\Support\Facades\Facade;
+
+/*
+ * Plan 024: pin the V1 hris request/balance response shapes against
+ * docs/api/openapi.json components. The request pin is live — it calls the
+ * real HrisRequestService::shape() on an in-memory row (the name cache is
+ * preset, so no query runs) and requires its keys to equal the HrisRequest
+ * component properties in order. The balance pins are static (ringkas() and
+ * riwayat() need the ledger), but their required lists mirror the service
+ * code they document. No DB: Eloquent gets a resolver that can only hand
+ * out an unconnected Connection (date casts need its grammar), and it is
+ * removed again after the live test — runs in CI.
+ */
+
+function openapiDocument(): array
+{
+    $doc = json_decode((string) file_get_contents(dirname(__DIR__, 2).'/docs/api/openapi.json'), true);
+    assert(is_array($doc));
+
+    return $doc;
+}
+
+function withoutDbResolver(): void
+{
+    $app = new Container;
+    Container::setInstance($app);
+    Facade::setFacadeApplication($app);
+    $app->singleton('date', fn () => new DateFactory);
+    Model::setConnectionResolver(new class implements ConnectionResolverInterface
+    {
+        public function connection($name = null): Connection
+        {
+            return new Connection(static fn () => throw new RuntimeException('Unit: must not open a DB connection'));
+        }
+
+        public function getDefaultConnection(): string
+        {
+            return 'core';
+        }
+
+        public function setDefaultConnection($name): void {}
+    });
+}
+
+function forgetDbResolver(): void
+{
+    (new ReflectionProperty(Model::class, 'resolver'))->setValue(null, null);
+    Facade::setFacadeApplication(null);
+}
+
+function hrisShapeService(): HrisRequestService
+{
+    $svc = (new ReflectionClass(HrisRequestService::class))->newInstanceWithoutConstructor();
+    $cache = new ReflectionProperty(HrisRequestService::class, 'namaCache');
+    $cache->setValue($svc, ['u-dwipa' => 'Dwipa']);
+
+    return $svc;
+}
+
+it('keeps diajukan_at and berubah required on the HrisRequest component', function () {
+    $schema = openapiDocument()['components']['schemas']['HrisRequest'];
+
+    expect($schema['required'])->toContain('diajukan_at', 'berubah', 'id', 'status');
+});
+
+it('matches shape() keys to the HrisRequest component properties in order', function () {
+    withoutDbResolver();
+    try {
+        $row = new HrisPengajuan([
+            'id' => '01JTEST', 'user_id' => 'u-dwipa', 'jenis' => 'CUTI',
+            'tgl_mulai' => '2026-11-02', 'tgl_selesai' => '2026-11-04',
+            'hari' => 3, 'alasan' => 'Keluarga',
+            'lampiran_path' => null, 'lampiran_nama' => null,
+            'status' => 'MENUNGGU',
+            'head_oleh' => '', 'head_at' => 0, 'head_nota' => '',
+            'hrd_oleh' => '', 'hrd_at' => 0, 'hrd_nota' => '',
+        ]);
+        $row->version = 1;
+        $row->created_at = Carbon::parse('2026-10-20 10:00:00+07:00');
+
+        $shape = hrisShapeService()->shape($row);
+        $props = array_keys(openapiDocument()['components']['schemas']['HrisRequest']['properties']);
+
+        expect(array_keys($shape))->toBe($props)
+            ->and($shape['diajukan_at'])->toBe($row->created_at->timestamp * 1000)
+            ->and($shape['nama'])->toBe('Dwipa')
+            ->and($shape['berubah'])->toBe(1);
+    } finally {
+        forgetDbResolver();
+    }
+});
+
+it('pins the balance summary and mutation components to the service structures', function () {
+    // Mirrors HrisBalanceService::ringkas() (PH.saldo/hangus_dekat,
+    // CUTI.saldo/jatah_tahunan) and ::riwayat() row keys.
+    $schemas = openapiDocument()['components']['schemas'];
+
+    expect($schemas['HrisBalanceSummary']['required'])->toBe(['PH', 'CUTI'])
+        ->and($schemas['HrisBalanceSummary']['properties']['PH']['required'])->toBe(['saldo', 'hangus_dekat'])
+        ->and($schemas['HrisBalanceSummary']['properties']['CUTI']['required'])->toBe(['saldo', 'jatah_tahunan'])
+        ->and($schemas['HrisBalanceMutation']['required'])
+        ->toBe(['id', 'tanggal', 'jenis', 'delta', 'sumber', 'catatan', 'kedaluwarsa'])
+        ->and($schemas['HrisBalanceRow']['required'])->toBe(['user_id', 'nama', 'PH', 'CUTI']);
+});

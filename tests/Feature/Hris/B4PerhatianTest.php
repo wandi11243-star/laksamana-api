@@ -179,7 +179,7 @@ it('shows waiting requests only to approvers', function () {
     hrisMakeHr('u-admin');
     $req = app(HrisRequestService::class)->create(hrisMe($crew),
         ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
-            'lampiran' => base64_encode('SURATDOKTER'), 'lampiran_nama' => 'surat.txt']);
+            'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
     expect($req->status)->toBe('MENUNGGU');
 
     // The head sees it; the requesting crew member does not.

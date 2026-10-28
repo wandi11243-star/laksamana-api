@@ -11,6 +11,7 @@ use App\Modules\Hris\Models\HrisRosterEvent;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
+use App\Support\Teks;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -31,6 +32,9 @@ final class HrisRequestService
 
     public const BULAN_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
+    /** @var callable(string):void|null test seam before the Jadwal cell write */
+    public static $ujiGagalTulis = null;
+
     public function __construct(
         private readonly HrisBalanceService $saldo,
         private readonly HrisAuditService $audit,
@@ -43,58 +47,7 @@ final class HrisRequestService
         private readonly HrisPeriodeKunci $periode,
     ) {}
 
-    /** @var array<string,string> user_id → display name (best-effort, per request) */
-    private array $namaCache = [];
-
-    private function namaUser(string $userId): string
-    {
-        if (! isset($this->namaCache[$userId])) {
-            try {
-                $u = $this->users->userById($userId);
-                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
-            } catch (\Throwable) {
-                $this->namaCache[$userId] = $userId;
-            }
-        }
-
-        return $this->namaCache[$userId];
-    }
-
-    /**
-     * Pre-warm the per-request name cache in ONE query (twin of
-     * HrisAttendanceService::hangatkanNama for the request list).
-     *
-     * @param  array<int,string>  $userIds
-     */
-    private function hangatkanNama(array $userIds): void
-    {
-        $kurang = [];
-        foreach ($userIds as $u) {
-            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
-            if ($u !== '' && ! isset($this->namaCache[$u])) {
-                $kurang[] = $u;
-            }
-        }
-        if ($kurang === []) {
-            return;
-        }
-        try {
-            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
-                $id = (string) $id;
-                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
-            }
-        } catch (\Throwable) {
-            // Best-effort: unknown names fall back per row in namaUser().
-        }
-        foreach ($kurang as $u) {
-            $this->namaCache[$u] ??= $u;
-        }
-    }
-
-    private static function s(mixed $v): string
-    {
-        return is_array($v) || is_object($v) ? '' : trim((string) $v);
-    }
+    use HrisRequestGuard;
 
     public static function assertJenis(string $jenis): string
     {
@@ -114,15 +67,24 @@ final class HrisRequestService
 
     // ---------------------------------------------------------------- create
 
+    /**
+     * True when the last create() call inserted a row; false when it
+     * replayed an earlier row through an idempotency key. Reset on every
+     * call, so the controller can answer 201 vs 200 like the other
+     * idempotent submit endpoints (ubah shift, koreksi absen, profil).
+     */
+    public bool $dibuat = true;
+
     /** @param  array{id:string,name:string}  $me */
     public function create(array $me, array $in): HrisPengajuan
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $this->dibuat = true;
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
         if ($uid === '') {
             throw new HrisError('unauthenticated', 'Login required.', 401);
         }
-        $jenis = self::assertJenis(self::s($in['jenis'] ?? ''));
+        $jenis = self::assertJenis(Teks::s($in['jenis'] ?? ''));
         $dari = PunchRules::tglValid($in['dari'] ?? '');
         $sampai = PunchRules::tglValid($in['sampai'] ?? $in['dari'] ?? '');
         if ($dari === '' || $sampai === '') {
@@ -135,29 +97,68 @@ final class HrisRequestService
         if ($hari > 31) {
             throw new HrisError('validation_failed', 'Satu pengajuan maksimal 31 hari.', 422);
         }
-        $alasan = mb_substr(trim(self::s($in['alasan'] ?? '')), 0, 500);
+        $alasan = mb_substr(trim(Teks::s($in['alasan'] ?? '')), 0, 500);
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan pengajuan wajib diisi.', 422);
         }
-        $lampiran = self::storeLampiran($in['lampiran'] ?? null, self::s($in['lampiran_nama'] ?? ''));
-        if ($jenis === 'IZIN' && $lampiran === null) {
+        $adaLampiran = is_string($in['lampiran'] ?? null) && trim((string) $in['lampiran']) !== '';
+        if ($jenis === 'IZIN' && ! $adaLampiran) {
             throw new HrisError('validation_failed', 'Pengajuan IZIN wajib melampirkan bukti.', 422);
         }
-        if ($jenis !== 'IZIN') {
-            $sisa = $this->saldo->saldo($uid, $jenis);
-            if ($sisa < $hari) {
-                throw new HrisError('saldo_kurang', "Saldo {$jenis} kurang: sisa {$sisa}, butuh {$hari}.", 422,
-                    ['saldo' => $sisa, 'butuh' => $hari]);
-            }
+        $kunci = Teks::s($in['idempotency_key'] ?? '');
+        if (strlen($kunci) > 64) {
+            throw new HrisError('validation_failed', 'idempotency_key maksimal 64 karakter.', 422);
         }
-        $row = HrisPengajuan::query()->create([
-            'user_id' => $uid, 'user_ulid' => null, 'jenis' => $jenis,
-            'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'alasan' => $alasan,
-            'lampiran_path' => $lampiran['path'] ?? null,
-            'lampiran_nama' => $lampiran['nama'] ?? null,
-            'lampiran_mime' => $lampiran['mime'] ?? null,
-            'status' => 'MENUNGGU',
-        ]);
+        $namaLampiran = $adaLampiran
+            ? (trim(Teks::s($in['lampiran_nama'] ?? '')) !== '' ? mb_substr(trim(Teks::s($in['lampiran_nama'] ?? '')), 0, 180) : 'lampiran')
+            : '';
+        $row = HrisPengajuan::query()->getConnection()->transaction(function () use (
+            $uid, $jenis, $dari, $sampai, $hari, $alasan, $in, $kunci, $adaLampiran, $namaLampiran) {
+            if ($kunci !== '') {
+                $sama = HrisPengajuan::query()->where('user_id', $uid)
+                    ->where('idempotency_key', $kunci)->lockForUpdate()->first();
+                if ($sama) {
+                    // Same key + same payload replays the old row (twin of the
+                    // ubah-shift/koreksi-absen/profil replay); anything else
+                    // is a key clash. Only a still-waiting row replays.
+                    $cocok = $sama->status === HrisPengajuan::MENUNGGU
+                        && (string) $sama->jenis === $jenis
+                        && (string) $sama->tgl_mulai->format('Y-m-d') === $dari
+                        && (string) $sama->tgl_selesai->format('Y-m-d') === $sampai
+                        && (string) $sama->alasan === $alasan
+                        && ((bool) $sama->lampiran_path) === $adaLampiran
+                        && (string) ($sama->lampiran_nama ?? '') === $namaLampiran;
+                    if (! $cocok) {
+                        throw new HrisError('idempotency_bentrok',
+                            'Kunci ini sudah dipakai pengajuan lain. Pakai kunci baru.', 409);
+                    }
+                    $this->dibuat = false;
+
+                    return $sama;
+                }
+            }
+            if ($jenis !== 'IZIN') {
+                $sisa = $this->saldo->saldo($uid, $jenis);
+                if ($sisa < $hari) {
+                    throw new HrisError('saldo_kurang', "Saldo {$jenis} kurang: sisa {$sisa}, butuh {$hari}.", 422,
+                        ['saldo' => $sisa, 'butuh' => $hari]);
+                }
+            }
+            // Stored only on the create branch, so a replay never orphans a file.
+            $lampiran = $adaLampiran
+                ? self::storeLampiran($in['lampiran'] ?? null, Teks::s($in['lampiran_nama'] ?? ''), $uid)
+                : null;
+
+            return HrisPengajuan::query()->create([
+                'user_id' => $uid, 'user_ulid' => null, 'jenis' => $jenis,
+                'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'alasan' => $alasan,
+                'lampiran_path' => $lampiran['path'] ?? null,
+                'lampiran_nama' => $lampiran['nama'] ?? null,
+                'lampiran_mime' => $lampiran['mime'] ?? null,
+                'status' => HrisPengajuan::MENUNGGU,
+                'idempotency_key' => $kunci === '' ? null : $kunci,
+            ]);
+        });
         $this->audit->record($nama, 'pengajuan_dibuat', 'hris_pengajuan', $row->id,
             ['jenis' => $jenis, 'hari' => $hari]);
 
@@ -167,28 +168,47 @@ final class HrisRequestService
     // ---------------------------------------------------------------- read
 
     /** @param  array<int,string>|null  $userIds */
-    public function list(?array $userIds, ?string $status, ?string $jenis): array
+    public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null): array
     {
         $q = HrisPengajuan::query()->orderByDesc('created_at');
+        if ($page !== null || $perPage !== null) {
+            // Paged reads need a deterministic order across pages: filing
+            // time (`diajukan_at` is `created_at`), then id as tiebreak for
+            // rows filed within the same second.
+            $q->orderByDesc('id');
+        }
         if ($userIds !== null) {
             $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
         }
-        $status = strtoupper(self::s($status ?? ''));
+        $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $q->where('status', $status);
         }
-        $jenis = self::s($jenis ?? '');
+        $jenis = Teks::s($jenis ?? '');
         if ($jenis !== '') {
             $q->where('jenis', self::assertJenis($jenis));
         }
-        $out = [];
-        $rows = $q->limit(500)->get();
+        if ($page === null && $perPage === null) {
+            $out = [];
+            $rows = $q->limit(500)->get();
+            $this->hangatkanNama($rows->pluck('user_id')->all());
+            foreach ($rows as $r) {
+                $out[] = $this->shape($r);
+            }
+
+            return $out;
+        }
+        $page = max(1, $page ?? 1);
+        $perPage = min(500, max(1, $perPage ?? 500));
+        $total = (clone $q)->count();
+        $rows = $q->skip(($page - 1) * $perPage)->take($perPage)->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
+        $out = [];
         foreach ($rows as $r) {
             $out[] = $this->shape($r);
         }
 
-        return $out;
+        return ['data' => $out, 'meta' => ['total' => $total, 'page' => $page, 'per_page' => $perPage]];
     }
 
     public function shape(HrisPengajuan $r): array
@@ -204,13 +224,14 @@ final class HrisRequestService
             'status' => $r->status,
             'head_oleh' => $r->head_oleh, 'head_at' => (int) $r->head_at, 'head_nota' => $r->head_nota,
             'hrd_oleh' => $r->hrd_oleh, 'hrd_at' => (int) $r->hrd_at, 'hrd_nota' => $r->hrd_nota,
+            'diajukan_at' => $r->created_at === null ? null : (int) $r->created_at->timestamp * 1000,
             'berubah' => (int) $r->version,
         ];
     }
 
     public function lampiranPath(string $id): ?array
     {
-        $row = HrisPengajuan::query()->find(self::s($id));
+        $row = HrisPengajuan::query()->find(Teks::s($id));
         if (! $row || ! $row->lampiran_path) {
             return null;
         }
@@ -230,30 +251,37 @@ final class HrisRequestService
      * Cancel: the requester while waiting; HR any time before final, and
      * after approval with refund + Jadwal cell cleanup.
      */
-    public function cancel(array $me, HrisPengajuan $row): HrisPengajuan
+    public function cancel(array $me, HrisPengajuan $row, ?int $berubah = null): HrisPengajuan
     {
         return self::atomic(fn () => $this->cancelLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id)));
+            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $berubah));
     }
 
-    private function cancelLocked(array $me, HrisPengajuan $row): HrisPengajuan
+    private function cancelLocked(array $me, HrisPengajuan $row, ?int $berubah): HrisPengajuan
     {
-        $uid = self::s($me['id'] ?? '');
-        $nama = self::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        $nama = Teks::s($me['name'] ?? '');
+        if ($berubah !== null && (int) $row->version !== $berubah) {
+            throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
         $isHr = $this->lingkup->isHr($me);
-        $final = in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true);
-        if ($final && ! ($isHr && $row->status === 'DISETUJUI')) {
+        $final = in_array($row->status, [HrisPengajuan::DISETUJUI, HrisPengajuan::DITOLAK, HrisPengajuan::DIBATALKAN], true);
+        if ($final && ! ($isHr && $row->status === HrisPengajuan::DISETUJUI)) {
             throw new HrisError('validation_failed', 'Pengajuan ini sudah final dan tidak bisa dibatalkan.', 422);
         }
         if (! $isHr && $row->user_id !== $uid) {
             throw new HrisError('forbidden', 'Hanya pengaju atau HR yang bisa membatalkan.', 403);
         }
-        if ($row->status === 'DISETUJUI') {
+        if ($row->status === HrisPengajuan::DISETUJUI) {
+            $mulai = Carbon::parse($row->tgl_mulai, 'Asia/Jakarta');
+            for ($i = 0; $i < (int) $row->hari; $i++) {
+                $this->periode->pastikanTerbuka($mulai->copy()->addDays($i)->format('Y-m-d'));
+            }
             $this->refund($row, $nama);
             $this->writeCells($row, [], true, (string) $row->hrd_oleh, 'pembatalan HR atas pengajuan DISETUJUI');
         }
         self::deleteLampiran($row->lampiran_path);
-        $row->fill(['status' => 'DIBATALKAN', 'lampiran_path' => null,
+        $row->fill(['status' => HrisPengajuan::DIBATALKAN, 'lampiran_path' => null,
             'lampiran_nama' => null, 'lampiran_mime' => null])->save();
         $this->audit->record($nama, 'pengajuan_dibatalkan', 'hris_pengajuan', $row->id,
             ['jenis' => $row->jenis]);
@@ -268,12 +296,25 @@ final class HrisRequestService
      * of the requester's division (HR only when the division has no head);
      * MENUNGGU_HRD takes HRD. Anything else is already decided.
      */
-    public function decide(array $me, HrisPengajuan $row, string $status, string $nota): HrisPengajuan
+    public function decide(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah = null): HrisPengajuan
     {
         // Locked re-read inside one transaction: two deciders at once queue
         // here, and the second sees the first one's status.
-        return self::atomic(fn () => $this->decideLocked($me,
-            HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id), $status, $nota));
+        try {
+            return self::atomic(fn () => $this->decideLocked($me,
+                HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id),
+                $status, $nota, $berubah));
+        } catch (HrisError $e) {
+            // The decide transaction rolled back, so an unexpected cell-write
+            // failure is audited here (it would vanish inside). The internal
+            // flag never reaches the client: a clean copy is rethrown.
+            if ($e->errorCode === 'jadwal_tulis_ditolak' && ($e->details['tak_terduga'] ?? false)) {
+                $this->audit->record(Teks::s($me['name'] ?? ''), 'pengajuan_gagal_tulis', 'hris_pengajuan',
+                    (string) $row->id, ['status' => HrisPengajuan::query()->find($row->id)?->status, 'galat' => 'tulis_gagal']);
+                throw new HrisError($e->errorCode, $e->getMessage(), $e->status);
+            }
+            throw $e;
+        }
     }
 
     /** @template T @param callable():T $fn @return T */
@@ -282,41 +323,47 @@ final class HrisRequestService
         return HrisPengajuan::query()->getConnection()->transaction($fn);
     }
 
-    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota): HrisPengajuan
+    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah): HrisPengajuan
     {
-        $nama = self::s($me['name'] ?? '');
-        $status = strtoupper(self::s($status));
-        if ($status !== 'DISETUJUI' && $status !== 'DITOLAK') {
+        $nama = Teks::s($me['name'] ?? '');
+        $status = strtoupper(Teks::s($status));
+        if ($status !== HrisPengajuan::DISETUJUI && $status !== HrisPengajuan::DITOLAK) {
             throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
         }
-        $nota = mb_substr(self::s($nota), 0, 255);
+        $nota = mb_substr(Teks::s($nota), 0, 255);
+        if ($status === HrisPengajuan::DITOLAK && $nota === '') {
+            throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
+        }
+        if ($berubah !== null && (int) $row->version !== $berubah) {
+            throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
         $now = PunchRules::ms();
         $isHr = $this->lingkup->isHr($me);
 
-        if ($row->status === 'MENUNGGU') {
+        if ($row->status === HrisPengajuan::MENUNGGU) {
             $this->assertHeadStep($me, $row, $isHr);
             $row->fill([
-                'head_oleh_id' => self::s($me['id'] ?? ''), 'head_oleh' => mb_substr($nama, 0, 120),
+                'head_oleh_id' => Teks::s($me['id'] ?? ''), 'head_oleh' => mb_substr($nama, 0, 120),
                 'head_at' => $now, 'head_nota' => $nota,
-                'status' => $status === 'DISETUJUI' ? 'MENUNGGU_HRD' : 'DITOLAK',
+                'status' => $status === HrisPengajuan::DISETUJUI ? HrisPengajuan::MENUNGGU_HRD : HrisPengajuan::DITOLAK,
             ])->save();
             $this->audit->record($nama, 'pengajuan_diputus_kepala', 'hris_pengajuan', $row->id,
                 ['status' => $row->status]);
 
             return $row->fresh();
         }
-        if ($row->status === 'MENUNGGU_HRD') {
+        if ($row->status === HrisPengajuan::MENUNGGU_HRD) {
             if (! $isHr) {
                 throw new HrisError('forbidden', 'Tahap ini menunggu keputusan HRD.', 403);
             }
-            if (self::s($me['id'] ?? '') === $row->user_id) {
+            if (Teks::s($me['id'] ?? '') === $row->user_id) {
                 throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
             }
-            if ($status === 'DISETUJUI') {
+            if ($status === HrisPengajuan::DISETUJUI) {
                 $this->approve($row, $nama);
             }
             $row->fill([
-                'hrd_oleh_id' => self::s($me['id'] ?? ''), 'hrd_oleh' => mb_substr($nama, 0, 120),
+                'hrd_oleh_id' => Teks::s($me['id'] ?? ''), 'hrd_oleh' => mb_substr($nama, 0, 120),
                 'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => $status,
             ])->save();
             $this->audit->record($nama, 'pengajuan_diputus_hrd', 'hris_pengajuan', $row->id,
@@ -356,10 +403,16 @@ final class HrisRequestService
             if ($pakai !== []) {
                 $this->saldo->kembalikan('PENGAJUAN', $row->id, 'Gagal tulis Jadwal, dikembalikan');
             }
-            $msg = $e instanceof HrisError ? $e->getMessage()
-                : trim((string) preg_replace('/^tidak_berhak:\s*/', '', $e->getMessage()));
+            if ($e instanceof HrisError || str_starts_with(trim($e->getMessage()), 'tidak_berhak:')) {
+                $msg = $e instanceof HrisError ? $e->getMessage()
+                    : trim((string) preg_replace('/^tidak_berhak:\s*/', '', $e->getMessage()));
+                throw new HrisError('jadwal_tulis_ditolak',
+                    'Sel Jadwal gagal ditulis ('.$msg.'). Minta admin Jadwal memberi hak tulis, lalu putuskan lagi.', 422);
+            }
+            report($e);
             throw new HrisError('jadwal_tulis_ditolak',
-                'Sel Jadwal gagal ditulis ('.$msg.'). Minta admin Jadwal memberi hak tulis, lalu putuskan lagi.', 422);
+                'Sel Jadwal gagal ditulis. Minta admin Jadwal memberi hak tulis, lalu putuskan lagi.', 422,
+                ['tak_terduga' => true]);
         }
     }
 
@@ -417,6 +470,9 @@ final class HrisRequestService
         foreach ($this->shift->list() as $x) {
             $defs[(string) $x['kode']] = $x;
         }
+        if (self::$ujiGagalTulis) {
+            (self::$ujiGagalTulis)('jadwal');
+        }
         if ($hapus) {
             $hapusRows = [];
             foreach ($this->cellRows($row) as $c) {
@@ -473,22 +529,22 @@ final class HrisRequestService
         }
 
         return (string) ($a['t'] ?? '') === (string) ($b['kode'] ?? '')
-            && self::s($a['m'] ?? '') === self::s($b['m'] ?? '')
-            && self::s($a['s'] ?? '') === self::s($b['s'] ?? '');
+            && Teks::s($a['m'] ?? '') === Teks::s($b['m'] ?? '')
+            && Teks::s($a['s'] ?? '') === Teks::s($b['s'] ?? '');
     }
 
     private function potretSel(array $c, array $defs): array
     {
         $kode = (string) ($c['t'] ?? $c['kode'] ?? '');
         $def = $defs[$kode] ?? [];
-        $m = self::s($c['m'] ?? '');
-        $s = self::s($c['s'] ?? '');
+        $m = Teks::s($c['m'] ?? '');
+        $s = Teks::s($c['s'] ?? '');
 
         return ['kode' => $kode, 'nama' => (string) ($def['nama'] ?? ''),
             'mulai' => $m !== '' ? $m : (string) ($def['mulai'] ?? ''),
             'selesai' => $s !== '' ? $s : (string) ($def['selesai'] ?? ''),
             'blok' => $def['blok'] ?? [], 'libur' => (bool) ($def['libur'] ?? false),
-            'm' => $m, 's' => $s, 'n' => self::s($c['n'] ?? '')];
+            'm' => $m, 's' => $s, 'n' => Teks::s($c['n'] ?? '')];
     }
 
     // ---------------------------------------------------------------- heads
@@ -511,19 +567,33 @@ final class HrisRequestService
      */
     public function antreanKepala(array $me): array
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === '' || ! $this->lingkup->isHead($me)) {
             return [];
         }
         $divs = $this->lingkup->headDivisi($me);
         $out = [];
-        $rows = HrisPengajuan::query()->where('status', 'MENUNGGU')->orderBy('created_at')->get();
+        $rows = HrisPengajuan::query()->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
+        // One cached roster scan for every requester (was one resolve per row).
+        $divMap = [];
+        try {
+            foreach ($this->jadwal->rosterWithDivisi() as $m) {
+                $m = (array) $m;
+                $uid = trim((string) ($m['id'] ?? $m['user_id'] ?? ''));
+                if ($uid !== '') {
+                    $divMap[$uid] = (string) ($m['divisi'] ?? '');
+                }
+            }
+        } catch (\Throwable) {
+            $divMap = [];
+        }
         foreach ($rows as $r) {
             if ($r->user_id === $uid) {
                 continue;
             }
-            if (! in_array($this->requesterDivisi($r->user_id), $divs, true)) {
+            $div = $divMap[$r->user_id] ?? $this->requesterDivisi($r->user_id);
+            if (! in_array($div, $divs, true)) {
                 continue;
             }
             $out[] = $this->shape($r);
@@ -534,7 +604,7 @@ final class HrisRequestService
 
     private function assertHeadStep(array $me, HrisPengajuan $row, bool $isHr): void
     {
-        $uid = self::s($me['id'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
         if ($uid === $row->user_id) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }
@@ -557,21 +627,41 @@ final class HrisRequestService
 
     // ---------------------------------------------------------------- files
 
+    /**
+     * Bukti IZIN yang boleh disimpan: PDF, JPEG, atau PNG — diverifikasi dari
+     * isi berkas (magic bytes via finfo), BUKAN dari header data-URL yang
+     * bisa dipalsukan pengirim. Batas 10 pengajuan menunggu berlampiran per
+     * pengguna: 10 berkas x 10 MB = maks ~100 MB blob menggantung per pengguna,
+     * cukup untuk kru normal (1-2 pengajuan menunggu) tapi menutup
+     * penimbunan penyimpanan massal; pembatalan menghapus blob (lihat
+     * cancel()) sehingga kuota bebas lagi.
+     */
+    public const LAMPIRAN_MIME = [
+        'application/pdf' => 'pdf',
+        'image/jpeg' => 'jpg',
+        'image/png' => 'png',
+    ];
+
+    public const MAKS_LAMPIRAN_MENUNGGU = 10;
+
     /** @return array{path:string,nama:string,mime:string}|null */
-    private static function storeLampiran(mixed $lampiran, string $nama): ?array
+    private static function storeLampiran(mixed $lampiran, string $nama, string $uid): ?array
     {
         $lampiran = is_string($lampiran) ? trim($lampiran) : '';
         if ($lampiran === '') {
             return null;
         }
-        $mime = 'application/octet-stream';
+        $menunggu = HrisPengajuan::query()->where('user_id', $uid)
+            ->whereIn('status', ['MENUNGGU', 'MENUNGGU_HRD'])
+            ->whereNotNull('lampiran_path')->count();
+        if ($menunggu >= self::MAKS_LAMPIRAN_MENUNGGU) {
+            throw new HrisError('validation_failed',
+                'Terlalu banyak lampiran menunggu (maks 10). Selesaikan atau batalkan pengajuan lama dulu.', 422);
+        }
         if (str_starts_with($lampiran, 'data:')) {
             $pos = strpos($lampiran, ',');
             if ($pos === false) {
                 throw new HrisError('validation_failed', 'Lampiran tidak valid.', 422);
-            }
-            if (preg_match('#^data:([a-z0-9/+.-]+);base64$#i', substr($lampiran, 0, $pos), $m)) {
-                $mime = strtolower($m[1]);
             }
             $lampiran = substr($lampiran, $pos + 1);
         }
@@ -579,11 +669,16 @@ final class HrisRequestService
         if ($bytes === false || $bytes === '' || strlen($bytes) > 10 * 1024 * 1024) {
             throw new HrisError('validation_failed', 'Lampiran tidak valid (base64, maks 10 MB).', 422);
         }
-        $key = 'lampiran_'.strtolower((string) Str::ulid()).'.bin';
+        $disadap = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: 'application/octet-stream';
+        $ekstensi = self::LAMPIRAN_MIME[$disadap] ?? null;
+        if ($ekstensi === null) {
+            throw new HrisError('validation_failed', 'Lampiran harus PDF, JPG, atau PNG.', 422);
+        }
+        $key = 'lampiran_'.strtolower((string) Str::ulid()).'.'.$ekstensi;
         Storage::disk('local')->put('hris-lampiran/'.$key, $bytes);
         $nama = trim($nama) !== '' ? mb_substr(trim($nama), 0, 180) : 'lampiran';
 
-        return ['path' => $key, 'nama' => $nama, 'mime' => mb_substr($mime, 0, 120)];
+        return ['path' => $key, 'nama' => $nama, 'mime' => mb_substr($disadap, 0, 120)];
     }
 
     public static function deleteLampiran(?string $key): void
@@ -621,7 +716,9 @@ final class HrisRequestService
                 continue;
             }
             $sudah = HrisSaldoMutasi::query()->where('sumber_tipe', 'JADWAL_LAMA')
-                ->where('sumber_id', 'like', $jid.'%')->exists();
+                ->where(function ($q) use ($jid) {
+                    $q->where('sumber_id', $jid)->orWhere('sumber_id', 'like', $jid.'#%');
+                })->exists();
             if ($sudah) {
                 continue;
             }

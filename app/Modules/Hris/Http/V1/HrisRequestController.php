@@ -34,15 +34,24 @@ final class HrisRequestController extends HrisBaseController
             'user' => ['nullable', 'string', 'max:64'],
             'status' => ['nullable', 'string', 'max:16'],
             'jenis' => ['nullable', 'string', 'max:8'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
         $me = $this->me($r);
 
-        return $this->run(function () use ($me, $d) {
+        try {
             $req = self::s($d['user'] ?? '');
             $scope = $this->lingkup->scopeUsers($me, $req === '' ? null : $req);
+            if (! isset($d['page']) && ! isset($d['per_page'])) {
+                return ApiResponse::ok($this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null));
+            }
+            $hasil = $this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null,
+                (int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 500));
 
-            return $this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null);
-        });
+            return ApiResponse::ok($hasil['data'], $hasil['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function store(Request $r): JsonResponse
@@ -54,10 +63,18 @@ final class HrisRequestController extends HrisBaseController
             'alasan' => ['required', 'string', 'max:500'],
             'lampiran' => ['nullable', 'string', 'max:14000000'],
             'lampiran_nama' => ['nullable', 'string', 'max:180'],
+            'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
         $me = $this->me($r);
 
-        return $this->run(fn () => $this->pengajuan->shape($this->pengajuan->create($me, $d)), 201);
+        try {
+            $row = $this->pengajuan->create($me, $d);
+            $dibuat = $this->pengajuan->dibuat;
+
+            return ApiResponse::ok($this->pengajuan->shape($row), [], $dibuat ? 201 : 200);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function show(Request $r, string $id): JsonResponse
@@ -97,13 +114,19 @@ final class HrisRequestController extends HrisBaseController
     /** Cancel (requester while waiting; HR also after approval, with refund). */
     public function destroy(Request $r, string $id): JsonResponse
     {
+        $d = $r->validate([
+            'berubah' => ['nullable', 'integer'],
+            'version' => ['nullable', 'integer'],
+        ]);
         $me = $this->me($r);
+        $berubah = isset($d['berubah']) ? (int) $d['berubah']
+            : (isset($d['version']) ? (int) $d['version'] : null);
 
-        return $this->run(function () use ($me, $id) {
+        return $this->run(function () use ($me, $id, $berubah) {
             $row = $this->find($id);
             $this->lingkup->assertCanSee($me, $row->user_id);
 
-            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row));
+            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah));
         });
     }
 
@@ -113,13 +136,17 @@ final class HrisRequestController extends HrisBaseController
         $d = $r->validate([
             'status' => ['required', 'string', 'max:16'],
             'nota' => ['nullable', 'string', 'max:255'],
+            'berubah' => ['nullable', 'integer'],
+            'version' => ['nullable', 'integer'],
         ]);
         $me = $this->me($r);
+        $berubah = isset($d['berubah']) ? (int) $d['berubah']
+            : (isset($d['version']) ? (int) $d['version'] : null);
 
-        return $this->run(function () use ($me, $id, $d) {
+        return $this->run(function () use ($me, $id, $d, $berubah) {
             $row = $this->find($id);
             $hasil = $this->pengajuan->shape(
-                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? ''));
+                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah));
 
             return $hasil;
         });

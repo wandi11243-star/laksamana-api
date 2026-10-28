@@ -26,6 +26,54 @@ final class HrisDisiplinService
         return is_array($v) || is_object($v) ? '' : trim((string) $v);
     }
 
+    /** @var array<string,string> user_id → display name (best-effort, per request) */
+    private array $namaCache = [];
+
+    private function namaUser(string $userId): string
+    {
+        if (! isset($this->namaCache[$userId])) {
+            try {
+                $u = $this->users->userById($userId);
+                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
+            } catch (\Throwable) {
+                $this->namaCache[$userId] = $userId;
+            }
+        }
+
+        return $this->namaCache[$userId];
+    }
+
+    /**
+     * Pre-warm the per-request name cache in ONE query (twin of
+     * HrisRequestService::hangatkanNama for the disiplin list).
+     *
+     * @param  array<int,string>  $userIds
+     */
+    private function hangatkanNama(array $userIds): void
+    {
+        $kurang = [];
+        foreach ($userIds as $u) {
+            $u = is_array($u) || is_object($u) ? '' : trim((string) $u);
+            if ($u !== '' && ! isset($this->namaCache[$u])) {
+                $kurang[] = $u;
+            }
+        }
+        if ($kurang === []) {
+            return;
+        }
+        try {
+            foreach ($this->users->namesByIds($kurang) as $id => $nama) {
+                $id = (string) $id;
+                $this->namaCache[$id] = $nama !== '' ? $nama : $id;
+            }
+        } catch (\Throwable) {
+            // Best-effort: unknown names fall back per row in namaUser().
+        }
+        foreach ($kurang as $u) {
+            $this->namaCache[$u] ??= $u;
+        }
+    }
+
     public static function assertTingkat(string $t): string
     {
         $t = strtoupper(trim($t));
@@ -52,7 +100,9 @@ final class HrisDisiplinService
             $q->whereBetween('tanggal', [$dari, $sampai]);
         }
         $out = [];
-        foreach ($q->limit(500)->get() as $r) {
+        $rows = $q->limit(500)->get();
+        $this->hangatkanNama($rows->pluck('user_id')->all());
+        foreach ($rows as $r) {
             $out[] = $this->shape($r);
         }
 
@@ -96,12 +146,7 @@ final class HrisDisiplinService
 
     public function shape(HrisPelanggaran $r): array
     {
-        try {
-            $u = $this->users->userById($r->user_id);
-            $nama = $u ? (string) ($u['name'] ?? $r->user_id) : $r->user_id;
-        } catch (\Throwable) {
-            $nama = $r->user_id;
-        }
+        $nama = $this->namaUser($r->user_id);
 
         return [
             'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $nama,

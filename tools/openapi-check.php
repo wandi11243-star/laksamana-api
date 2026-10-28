@@ -3,11 +3,18 @@
 declare(strict_types=1);
 
 /**
- * OpenAPI drift check (#83).
+ * OpenAPI drift check (#83, plan 024).
  *
- * Compares docs/api/openapi.json with the live `/api/v1` routes of the account,
- * jadwal and marketing modules and exits non-zero, listing every difference:
- * a route/method missing from the document, or documented but not routed.
+ * Compares docs/api/openapi.json with the live `/api/v1` routes of the
+ * account, jadwal, marketing, hris, menu and news modules and exits
+ * non-zero, listing every difference: a route/method missing from the
+ * document, or documented but not routed.
+ *
+ * Coverage is prefix-scoped on purpose: the remaining modules
+ * (absensi, akademi, automation, bd, dw, event, finance, hlife, homepage,
+ * hr, infopagi, kompas, konten, radar, reservasi, stock, ticketing) are
+ * follow-ups (plan 024 warn-first output) — backfill one module per
+ * change, same pattern as menu/news below.
  *
  * Path parameters compare by position, so `{id}` vs `{user}` is not drift
  * (each `{…}` segment normalises to `{}`).
@@ -16,7 +23,7 @@ declare(strict_types=1);
  */
 $root = dirname(__DIR__);
 $docPath = $root.'/docs/api/openapi.json';
-$prefixes = ['api/v1/account', 'api/v1/jadwal', 'api/v1/marketing', 'api/v1/hris'];
+$prefixes = ['api/v1/account', 'api/v1/jadwal', 'api/v1/marketing', 'api/v1/hris', 'api/v1/menu', 'api/v1/news'];
 
 /** `api/v1/x/{id}` and `/api/v1/x/{user}` both normalise to `api/v1/x/{}`. */
 function normalize(string $path): string

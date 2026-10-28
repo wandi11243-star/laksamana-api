@@ -347,16 +347,18 @@ drives it (docs/deploy.md).
 | POST | `/hris/calendar` | HR | `{tanggal, nama, jenis?}` — same date twice is `422`. `201 {id}` |
 | DELETE | `/hris/calendar/{id}` | HR | `{hapus: 1}` |
 | POST | `/hris/calendar/import` | HR | `{libur: [{tanggal, nama, jenis?}]}` or multipart `file` (.json/.csv). Upsert by date: `{dibuat, diperbarui}` |
-| GET | `/hris/balances/me` | self | `{PH: {saldo, hangus_dekat}, CUTI: {saldo, jatah_tahunan}}` |
+| GET | `/hris/balances/me` | self | `{PH: {saldo, hangus_dekat}, CUTI: {saldo, jatah_tahunan}}` — `hangus_dekat` lists PH batches expiring within 14 days (same window as the `ph_hangus` perhatian item) |
 | GET | `/hris/balances?user` | scoped | Always a list (HR without a filter sees their own); rows carry `nama` |
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
 | POST | `/hris/balances/adjust` | HR | `{user, jenis, delta, catatan}` — reason required; negative beyond balance is `422 saldo_kurang` |
-| GET | `/hris/requests?user&status&jenis` | scoped | Request list (max 500); rows carry the requester's `nama` |
-| POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?}` — IZIN needs proof; CUTI/PH need balance. `201` |
+| POST | `/hris/balances/koreksi-kedaluwarsa` | HR | `{mutasi_id, kedaluwarsa?, catatan}` — PH earn rows only; a move that would reorder consumed FIFO history is `422` |
+| POST | `/hris/balances/import` | HR | `{mutasi: [{user, jenis, jumlah, tanggal, kedaluwarsa?, catatan?, kunci?}]}` or multipart `file` (.json/.csv); `coba: true` dry-runs (validates + reports, writes nothing). Idempotent per `kunci`: `{dibuat, dilewati, galat, coba}` |
+| GET | `/hris/requests?user&status&jenis&page?&per_page?` | scoped | Request list, newest first; rows carry the requester's `nama`. No paging params → bare list (max 500, legacy shape, no `meta`). With `page?`/`per_page?` (`page` ≥ 1, `per_page` 1–500, default `per_page` 500) → `{data, meta{total,page,per_page}}` |
+| POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs proof; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
-| DELETE | `/hris/requests/{id}` | scoped | Cancel: requester while waiting; HR also after approval (refund + cell cleanup) |
-| POST | `/hris/requests/{id}/decision` | head/HRD | `{status: DISETUJUI\|DITOLAK, nota?}` — head step (`MENUNGGU` → `MENUNGGU_HRD`), then HRD step |
+| DELETE | `/hris/requests/{id}` | scoped | Cancel with `?berubah=` (the seen version; absent = old behavior): requester while waiting; HR also after approval (refund + cell cleanup). Stale → `409 version_conflict` |
+| POST | `/hris/requests/{id}/decision` | head/HRD | `{status: DISETUJUI\|DITOLAK, nota?, berubah?}` — head step (`MENUNGGU` → `MENUNGGU_HRD`), then HRD step. `berubah` is the seen version (absent = old behavior); stale → `409 version_conflict`, decided → `409 already_decided`. DITOLAK needs `nota` (`422 validation_failed`) |
 
 ### Request item
 
@@ -366,12 +368,19 @@ drives it (docs/deploy.md).
   "tgl_mulai": "2026-11-02", "tgl_selesai": "2026-11-04", "hari": 3,
   "alasan": "Keluarga", "ada_lampiran": false,
   "status": "MENUNGGU_HRD",
+  "diajukan_at": 1760918400000,
   "head_oleh": "Arif", "head_at": 1760918400000, "head_nota": "ok",
   "hrd_oleh": "", "hrd_at": 0, "hrd_nota": "",
   "berubah": 1
 }
 ```
 
+- `diajukan_at` is the filing time (`created_at`) in ms since epoch.
+- `GET /hris/requests` without `page`/`per_page` returns the legacy bare
+  list (no `meta`); with either param it returns `{data,
+  meta{total,page,per_page}}` ordered by `diajukan_at` desc, `id` desc.
+  (`docs/api/openapi.json` has no per-path `parameters` section for this
+  endpoint, so the params live here only.)
 - Filing deducts nothing; approval deducts FIFO (oldest PH expiry first)
   and writes Jadwal cells (`CUTI`→`CUTI`, `IZIN`→`IZIN`, `PH`→`OFF` with a
   note such as `PH 25 Des`). The old Jadwal screens keep working unchanged.
@@ -389,6 +398,9 @@ drives it (docs/deploy.md).
 - Approved CUTI from the old Jadwal panel is deducted once during the
   transition (idempotent); requests beyond the balance are skipped and
   reported for HR to top up.
+- Expiry correction (`koreksi-kedaluwarsa`) moves no money — saldo stays the
+  row sum — and a batch that already served usage keeps its FIFO rank; the
+  rest is corrected with a delta `adjust` instead.
 
 ## B3 — meal allowance, discipline, team KPI, People Score
 
@@ -699,6 +711,18 @@ Who may call:
 **Migration:** apply `2026_10_26_090000_create_hris_koreksi_absen.php` on the `core` connection after reviewing `php artisan migrate:status`; it creates only `hris_koreksi_absen`. Do not enable the feature before the migration is present.
 
 **Audit boundary:** `hris_roster_event` starts at deploy (manual/batch/clear edits, approved shift changes, and finalized leave requests). It does not backfill past manual SQL or legacy panel writes; those stay out of scope and are documented as such.
+
+## Machine contract (openapi.json, plan 024)
+
+`docs/api/openapi.json` is the machine-readable twin of this file for the
+request/balance surface; `packages/api` in the sibling repo generates types
+from it. The `HrisRequest`, `HrisBalanceSummary`, `HrisBalanceRow`,
+`HrisBalanceBatch` and `HrisBalanceMutation` components pin the shapes
+`HrisRequestService::shape()`, `HrisBalanceService::ringkas()` and
+`::riwayat()` return (keys in the same order, `diajukan_at` and `berubah`
+required). `tests/Unit/HrisOpenApiTest.php` fails the build when the code
+and the components drift apart — when you add a response key here, add it
+there too. Other hris paths keep the generic `Success`/`Error` refs.
 
 ## For laksamana-hris
 

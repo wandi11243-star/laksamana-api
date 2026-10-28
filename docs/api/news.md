@@ -77,3 +77,10 @@ Write rules:
   Scripts/styles/iframes/forms are removed with their content, other tags are
   unwrapped, `href`/`src` must be http(s) (links also mailto/tel) or relative.
 - Validation errors → `422 validation_failed` with an Indonesian message.
+
+## Machine contract (openapi.json, plan 024)
+
+Every row above is also in `docs/api/openapi.json` under the `news` tag (the
+`packages/api` generator in the sibling repo reads that file). When you add
+a route here, add the path there too — `tools/openapi-check.php` fails the
+build on any undocumented `/api/v1/news` route.

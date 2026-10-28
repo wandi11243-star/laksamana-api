@@ -26,7 +26,25 @@ final class HrisUbahShift extends CoreRecord
 
     protected $table = 'hris_ubah_shift';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'user_ulid',
+        'tanggal_kerja',
+        'shift_lama_kode',
+        'shift_lama',
+        'shift_baru_kode',
+        'shift_baru',
+        'jadwal_sumber_hash',
+        'alasan',
+        'status',
+        'diajukan_oleh',
+        'diajukan_at',
+        'diputus_oleh_id',
+        'diputus_oleh',
+        'diputus_at',
+        'catatan',
+        'idempotency_key',
+    ];
 
     protected function casts(): array
     {

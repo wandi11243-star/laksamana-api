@@ -14,9 +14,40 @@ use App\Core\Models\CoreRecord;
  */
 final class HrisPengajuan extends CoreRecord
 {
+    public const MENUNGGU = 'MENUNGGU';
+
+    public const MENUNGGU_HRD = 'MENUNGGU_HRD';
+
+    public const DISETUJUI = 'DISETUJUI';
+
+    public const DITOLAK = 'DITOLAK';
+
+    public const DIBATALKAN = 'DIBATALKAN';
+
     protected $table = 'hris_pengajuan';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'user_ulid',
+        'jenis',
+        'tgl_mulai',
+        'tgl_selesai',
+        'hari',
+        'alasan',
+        'lampiran_path',
+        'lampiran_nama',
+        'lampiran_mime',
+        'status',
+        'head_oleh_id',
+        'head_oleh',
+        'head_at',
+        'head_nota',
+        'hrd_oleh_id',
+        'hrd_oleh',
+        'hrd_at',
+        'hrd_nota',
+        'idempotency_key',
+    ];
 
     protected function casts(): array
     {
