@@ -347,7 +347,7 @@ drives it (docs/deploy.md).
 | POST | `/hris/calendar` | HR | `{tanggal, nama, jenis?}` — same date twice is `422`. `201 {id}` |
 | DELETE | `/hris/calendar/{id}` | HR | `{hapus: 1}` |
 | POST | `/hris/calendar/import` | HR | `{libur: [{tanggal, nama, jenis?}]}` or multipart `file` (.json/.csv). Upsert by date: `{dibuat, diperbarui}` |
-| GET | `/hris/balances/me` | self | `{PH: {saldo, hangus_dekat}, CUTI: {saldo, jatah_tahunan}}` |
+| GET | `/hris/balances/me` | self | `{PH: {saldo, hangus_dekat}, CUTI: {saldo, jatah_tahunan}}` — `hangus_dekat` lists PH batches expiring within 14 days (same window as the `ph_hangus` perhatian item) |
 | GET | `/hris/balances?user` | scoped | Always a list (HR without a filter sees their own); rows carry `nama` |
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
 | POST | `/hris/balances/adjust` | HR | `{user, jenis, delta, catatan}` — reason required; negative beyond balance is `422 saldo_kurang` |
