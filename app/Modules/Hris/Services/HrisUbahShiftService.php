@@ -78,7 +78,7 @@ final class HrisUbahShiftService
             throw new HrisError('validation_failed', 'idempotency_key wajib (maks 64 karakter).', 422);
         }
 
-        $defs = $this->defs();
+        $defs = $this->defsInti();
         $raw = $this->jadwal->readCell($uid, $tgl);
         // Build the frozen snapshot and source fingerprint from one observed
         // cell representation; separate grid and raw reads could straddle an edit.
@@ -86,8 +86,8 @@ final class HrisUbahShiftService
         $defLama = $sel === null ? null : ($defs[(string) ($sel['t'] ?? '')] ?? null);
         $this->assertBisaDiajukan($uid, $tgl, $sel, $defLama, $kodeBaru, $defs, $k);
         $defBaru = $defs[$kodeBaru];
-        $awal = $this->potret($sel, $defLama);
-        $tujuan = $this->potret(['t' => $kodeBaru, 'm' => '', 's' => '',
+        $awal = self::potretInti($sel, $defLama);
+        $tujuan = self::potretInti(['t' => $kodeBaru, 'm' => '', 's' => '',
             'n' => (string) ($sel['n'] ?? '')], $defBaru);
         $sourceHash = $this->jadwal->cellFingerprint($raw);
 
@@ -430,7 +430,7 @@ final class HrisUbahShiftService
                         $r->user_id, $tgl, (string) $r->jadwal_sumber_hash, $target, $r->id, $nama,
                         function () use ($r, $sel): void {
                             [, $k] = $this->karyawanAktif($r->user_id, utamakanPesan: true);
-                            $this->assertSiapTerap($r, $sel, $this->defs(), $k);
+                            $this->assertSiapTerap($r, $sel, $this->defsInti(), $k);
                             if (self::$ujiGagalTulis) {
                                 (self::$ujiGagalTulis)('jadwal', $r);
                             }
@@ -509,7 +509,7 @@ final class HrisUbahShiftService
             || Teks::s($sel['s'] ?? '') !== Teks::s($awal['s'] ?? '')) {
             throw new HrisError('sel_berubah',
                 'Sel jadwal sudah berubah dari sumber lain. Tinjau nilai terkini sebelum memutus.', 409,
-                ['terkini' => $sel === null ? null : $this->potret($sel, $defs[(string) ($sel['t'] ?? '')] ?? null)]);
+                ['terkini' => $sel === null ? null : self::potretInti($sel, $defs[(string) ($sel['t'] ?? '')] ?? null)]);
         }
         $defBaru = $defs[(string) $row->shift_baru_kode] ?? null;
         if ($defBaru === null || ! $defBaru['aktif'] || $defBaru['libur']) {
@@ -554,35 +554,10 @@ final class HrisUbahShiftService
         return $this->karyawanAktifInti($uid, 'Fitur ini hanya untuk karyawan aktif.', $utamakanPesan);
     }
 
-    /** @return array<string,array<string,mixed>> shift code => def shape */
-    private function defs(): array
-    {
-        $out = [];
-        foreach ($this->shift->list() as $x) {
-            $out[$x['kode']] = $x;
-        }
-
-        return $out;
-    }
-
     /** Explicit roster cell of one crew member on one date, if any. */
     private function sel(string $uid, string $tgl): ?array
     {
         return $this->jadwal->readCell($uid, $tgl);
-    }
-
-    /** Frozen snapshot of a cell: code, def detail, effective hours, note. */
-    private function potret(?array $sel, ?array $def): ?array
-    {
-        if ($sel === null || $def === null) {
-            return null;
-        }
-
-        return ['kode' => (string) ($sel['t'] ?? ''), 'nama' => (string) ($def['nama'] ?? ''),
-            'mulai' => Teks::s($sel['m'] ?? '') !== '' ? Teks::s($sel['m']) : (string) ($def['mulai'] ?? ''),
-            'selesai' => Teks::s($sel['s'] ?? '') !== '' ? Teks::s($sel['s']) : (string) ($def['selesai'] ?? ''),
-            'blok' => $def['blok'] ?? [], 'libur' => (bool) ($def['libur'] ?? false),
-            'm' => Teks::s($sel['m'] ?? ''), 's' => Teks::s($sel['s'] ?? ''), 'n' => Teks::s($sel['n'] ?? '')];
     }
 
     /** Whether the effective shift already started (WIB, first block, work date). */
@@ -629,7 +604,7 @@ final class HrisUbahShiftService
     {
         $awal = $r->shift_lama ?? [];
         $baru = $r->shift_baru ?? [];
-        $live = $kini === null ? null : $this->potret($kini, $this->defs()[(string) ($kini['t'] ?? '')] ?? null);
+        $live = $kini === null ? null : self::potretInti($kini, $this->defsInti()[(string) ($kini['t'] ?? '')] ?? null);
 
         return [
             'id' => $r->id, 'user_id' => $r->user_id,

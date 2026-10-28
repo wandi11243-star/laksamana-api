@@ -470,17 +470,6 @@ final class HrisKoreksiAbsenService
         return $this->karyawanAktifInti($uid, 'Fitur ini hanya untuk karyawan aktif.', $utamakanPesan);
     }
 
-    /** @return array<string,array<string,mixed>> shift code => def shape */
-    private function defs(): array
-    {
-        $out = [];
-        foreach ($this->shift->list() as $x) {
-            $out[$x['kode']] = $x;
-        }
-
-        return $out;
-    }
-
     private function assertStatus(string $status): void
     {
         if (! in_array($status, [HrisKoreksiAbsen::MENUNGGU, HrisKoreksiAbsen::DISETUJUI,

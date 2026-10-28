@@ -182,4 +182,29 @@ trait HrisRequestGuard
 
         return $out;
     }
+
+    /** @return array<string,array<string,mixed>> shift code => def shape */
+    protected function defsInti(): array
+    {
+        $out = [];
+        foreach ($this->shift->list() as $x) {
+            $out[$x['kode']] = $x;
+        }
+
+        return $out;
+    }
+
+    /** Frozen snapshot of a cell: code, def detail, effective hours, note. */
+    protected static function potretInti(?array $sel, ?array $def): ?array
+    {
+        if ($sel === null || $def === null) {
+            return null;
+        }
+
+        return ['kode' => (string) ($sel['t'] ?? ''), 'nama' => (string) ($def['nama'] ?? ''),
+            'mulai' => Teks::s($sel['m'] ?? '') !== '' ? Teks::s($sel['m']) : (string) ($def['mulai'] ?? ''),
+            'selesai' => Teks::s($sel['s'] ?? '') !== '' ? Teks::s($sel['s']) : (string) ($def['selesai'] ?? ''),
+            'blok' => $def['blok'] ?? [], 'libur' => (bool) ($def['libur'] ?? false),
+            'm' => Teks::s($sel['m'] ?? ''), 's' => Teks::s($sel['s'] ?? ''), 'n' => Teks::s($sel['n'] ?? '')];
+    }
 }
