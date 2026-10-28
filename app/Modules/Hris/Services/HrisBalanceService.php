@@ -174,7 +174,9 @@ final class HrisBalanceService
             // then sees this one's rows (idempotent hit or a smaller saldo).
             self::lockLedger($userId, $jenis);
             $ada = HrisSaldoMutasi::query()->where('sumber_tipe', $sumberTipe)
-                ->where('sumber_id', 'like', $prefix.'%')->get();
+                ->where(function ($q) use ($prefix) {
+                    $q->where('sumber_id', $prefix)->orWhere('sumber_id', 'like', $prefix.'#%');
+                })->get();
             if ($ada->isNotEmpty()) {
                 return $ada->all();
             }
@@ -246,7 +248,9 @@ final class HrisBalanceService
     {
         $prefix = mb_substr(trim($sumberId), 0, 90);
         $pakai = HrisSaldoMutasi::query()->where('sumber_tipe', $sumberTipe)
-            ->where('sumber_id', 'like', $prefix.'%')->where('delta', '<', 0)
+            ->where(function ($q) use ($prefix) {
+                $q->where('sumber_id', $prefix)->orWhere('sumber_id', 'like', $prefix.'#%');
+            })->where('delta', '<', 0)
             ->orderBy('sumber_id')->get();
         if ($pakai->isEmpty()) {
             return [];
@@ -256,7 +260,9 @@ final class HrisBalanceService
         return self::atomic(function () use ($pakai, $prefix, $catatan, $u0): array {
             self::lockLedger((string) $u0->user_id, (string) $u0->jenis);
             $ada = HrisSaldoMutasi::query()->where('sumber_tipe', 'PENGEMBALIAN')
-                ->where('sumber_id', 'like', $prefix.'%')->get();
+                ->where(function ($q) use ($prefix) {
+                    $q->where('sumber_id', $prefix)->orWhere('sumber_id', 'like', $prefix.'#%');
+                })->get();
             if ($ada->isNotEmpty()) {
                 return $ada->all();
             }
