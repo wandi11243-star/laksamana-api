@@ -519,11 +519,25 @@ final class HrisRequestService
         $out = [];
         $rows = HrisPengajuan::query()->where('status', 'MENUNGGU')->orderBy('created_at')->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
+        // One cached roster scan for every requester (was one resolve per row).
+        $divMap = [];
+        try {
+            foreach ($this->jadwal->rosterWithDivisi() as $m) {
+                $m = (array) $m;
+                $uid = trim((string) ($m['id'] ?? $m['user_id'] ?? ''));
+                if ($uid !== '') {
+                    $divMap[$uid] = (string) ($m['divisi'] ?? '');
+                }
+            }
+        } catch (\Throwable) {
+            $divMap = [];
+        }
         foreach ($rows as $r) {
             if ($r->user_id === $uid) {
                 continue;
             }
-            if (! in_array($this->requesterDivisi($r->user_id), $divs, true)) {
+            $div = $divMap[$r->user_id] ?? $this->requesterDivisi($r->user_id);
+            if (! in_array($div, $divs, true)) {
                 continue;
             }
             $out[] = $this->shape($r);
