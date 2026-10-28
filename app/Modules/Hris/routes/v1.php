@@ -86,6 +86,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('balances', [B::class, 'index']);
     Route::get('balances/mutations', [B::class, 'mutations']);
     Route::post('balances/adjust', [B::class, 'adjust']);
+    Route::post('balances/koreksi-kedaluwarsa', [B::class, 'koreksiKedaluwarsa']);
+    Route::post('balances/import', [B::class, 'import']);
 
     Route::get('requests', [R::class, 'index']);
     Route::post('requests', [R::class, 'store']);
