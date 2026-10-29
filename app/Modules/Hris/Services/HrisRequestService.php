@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Services;
 use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Models\HrisPengajuanTahap;
 use App\Modules\Hris\Models\HrisRosterEvent;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -45,6 +46,7 @@ final class HrisRequestService
         private readonly HrisRosterEventService $event,
         private readonly HrisShiftService $shift,
         private readonly HrisPeriodeKunci $periode,
+        private readonly HrisPolicyResolver $kebijakan,
     ) {}
 
     use HrisRequestGuard;
@@ -161,6 +163,14 @@ final class HrisRequestService
         });
         $this->audit->record($nama, 'pengajuan_dibuat', 'hris_pengajuan', $row->id,
             ['jenis' => $jenis, 'hari' => $hari]);
+        // Freeze the winning policy chain, if any. Legacy rows (no policy)
+        // keep walking the old 2-step; the snapshot never moves afterwards.
+        try {
+            $this->kebijakan->snapshot($row->fresh(), $this->requesterDivisi($uid));
+        } catch (\Throwable) {
+            // Division unreadable: the request still files on the legacy path.
+        }
+        $row->loadMissing('tahapan');
 
         return $row;
     }
@@ -170,7 +180,7 @@ final class HrisRequestService
     /** @param  array<int,string>|null  $userIds */
     public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null): array
     {
-        $q = HrisPengajuan::query()->orderByDesc('created_at');
+        $q = HrisPengajuan::query()->with('tahapan')->orderByDesc('created_at');
         if ($page !== null || $perPage !== null) {
             // Paged reads need a deterministic order across pages: filing
             // time (`diajukan_at` is `created_at`), then id as tiebreak for
@@ -213,6 +223,18 @@ final class HrisRequestService
 
     public function shape(HrisPengajuan $r): array
     {
+        // Never probe the database here: HrisOpenApiTest pins shape() keys
+        // with a resolver that throws on any connection. Callers eager-load
+        // 'tahapan' (list/queue/create/find/decide), so use only what's loaded.
+        $tahapan = [];
+        if ($r->relationLoaded('tahapan')) {
+            foreach ($r->tahapan->sortBy('urutan') as $t) {
+                $tahapan[] = ['id' => $t->id, 'urutan' => (int) $t->urutan, 'peran' => $t->peran,
+                    'aturan' => $t->aturan, 'status' => $t->status,
+                    'oleh_id' => $t->oleh_id, 'nota' => $t->nota, 'diputus_at' => (int) $t->diputus_at];
+            }
+        }
+
         return [
             'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
             'jenis' => $r->jenis,
@@ -224,6 +246,7 @@ final class HrisRequestService
             'status' => $r->status,
             'head_oleh' => $r->head_oleh, 'head_at' => (int) $r->head_at, 'head_nota' => $r->head_nota,
             'hrd_oleh' => $r->hrd_oleh, 'hrd_at' => (int) $r->hrd_at, 'hrd_nota' => $r->hrd_nota,
+            'tahapan' => $tahapan,
             'diajukan_at' => $r->created_at === null ? null : (int) $r->created_at->timestamp * 1000,
             'berubah' => (int) $r->version,
         ];
@@ -296,14 +319,14 @@ final class HrisRequestService
      * of the requester's division (HR only when the division has no head);
      * MENUNGGU_HRD takes HRD. Anything else is already decided.
      */
-    public function decide(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah = null): HrisPengajuan
+    public function decide(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah = null, ?string $tahapId = null): HrisPengajuan
     {
         // Locked re-read inside one transaction: two deciders at once queue
         // here, and the second sees the first one's status.
         try {
             return self::atomic(fn () => $this->decideLocked($me,
                 HrisPengajuan::query()->lockForUpdate()->findOrFail($row->id),
-                $status, $nota, $berubah));
+                $status, $nota, $berubah, $tahapId));
         } catch (HrisError $e) {
             // The decide transaction rolled back, so an unexpected cell-write
             // failure is audited here (it would vanish inside). The internal
@@ -323,7 +346,7 @@ final class HrisRequestService
         return HrisPengajuan::query()->getConnection()->transaction($fn);
     }
 
-    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah): HrisPengajuan
+    private function decideLocked(array $me, HrisPengajuan $row, string $status, string $nota, ?int $berubah, ?string $tahapId = null): HrisPengajuan
     {
         $nama = Teks::s($me['name'] ?? '');
         $status = strtoupper(Teks::s($status));
@@ -336,6 +359,11 @@ final class HrisRequestService
         }
         if ($berubah !== null && (int) $row->version !== $berubah) {
             throw new HrisError('version_conflict', 'Pengajuan sudah berubah. Muat ulang dulu.', 409);
+        }
+        // Policy snapshot present: walk the frozen chain instead of the
+        // legacy 2-step. Requests filed before policies keep the old path.
+        if (HrisPengajuanTahap::query()->where('pengajuan_id', $row->id)->exists()) {
+            return $this->decideTahap($me, $row, $status, $nota, $tahapId);
         }
         $now = PunchRules::ms();
         $isHr = $this->lingkup->isHr($me);
@@ -372,6 +400,112 @@ final class HrisRequestService
             return $row->fresh();
         }
         throw new HrisError('already_decided', 'Pengajuan ini sudah diputus.', 409);
+    }
+
+    /** Next waiting snapshot step, if the request runs on a policy chain. */
+    public function tahapBerikutnya(HrisPengajuan|string $pengajuan): ?HrisPengajuanTahap
+    {
+        $id = $pengajuan instanceof HrisPengajuan ? $pengajuan->id : $pengajuan;
+
+        return HrisPengajuanTahap::query()->where('pengajuan_id', $id)
+            ->where('status', HrisPengajuanTahap::MENUNGGU)->orderBy('urutan')->first();
+    }
+
+    /**
+     * Generic step-by-step decision on the frozen chain. DITOLAK ends the
+     * request at any step; DISETUJUI advances, and only the last step
+     * approves (deduct + Jadwal cells) like the legacy HRD step.
+     */
+    private function decideTahap(array $me, HrisPengajuan $row, string $status, string $nota, ?string $tahapId): HrisPengajuan
+    {
+        $nama = Teks::s($me['name'] ?? '');
+        $uid = Teks::s($me['id'] ?? '');
+        if ($uid === $row->user_id) {
+            throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
+        }
+        $tahap = $this->tahapBerikutnya($row);
+        if (! $tahap) {
+            throw new HrisError('already_decided', 'Pengajuan ini sudah diputus.', 409);
+        }
+        if ($tahapId !== null && $tahapId !== '' && $tahapId !== $tahap->id) {
+            throw new HrisError('version_conflict', 'Tahap sudah berubah. Muat ulang dulu.', 409);
+        }
+        $this->assertBolehTahap($me, $row, $tahap);
+        $now = PunchRules::ms();
+        $tahap->fill(['oleh_id' => $uid, 'nota' => $nota, 'diputus_at' => $now, 'status' => $status])->save();
+        if ($status === HrisPengajuan::DITOLAK) {
+            $row->fill([
+                'hrd_oleh_id' => $uid, 'hrd_oleh' => mb_substr($nama, 0, 120),
+                'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => HrisPengajuan::DITOLAK,
+            ])->save();
+            $this->audit->record($nama, 'pengajuan_diputus_tahap', 'hris_pengajuan', $row->id,
+                ['tahap' => $tahap->peran, 'status' => $status]);
+
+            return $row->fresh();
+        }
+        // First approver names the legacy head trail; the final approver
+        // names the HRD trail, so old roster screens keep their two names.
+        if ((int) $tahap->urutan === 1) {
+            $row->fill([
+                'head_oleh_id' => $uid, 'head_oleh' => mb_substr($nama, 0, 120),
+                'head_at' => $now, 'head_nota' => $nota,
+            ])->save();
+        }
+        if ($this->tahapBerikutnya($row)) {
+            $row->fill(['status' => HrisPengajuan::MENUNGGU])->save();
+            $this->audit->record($nama, 'pengajuan_diputus_tahap', 'hris_pengajuan', $row->id,
+                ['tahap' => $tahap->peran, 'status' => $status]);
+
+            return $row->fresh();
+        }
+        $this->approve($row, $nama);
+        $row->fill([
+            'hrd_oleh_id' => $uid, 'hrd_oleh' => mb_substr($nama, 0, 120),
+            'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => $status,
+        ])->save();
+        $this->audit->record($nama, 'pengajuan_diputus_tahap', 'hris_pengajuan', $row->id,
+            ['tahap' => $tahap->peran, 'status' => $status]);
+
+        return $row->fresh();
+    }
+
+    /** Who may decide this snapshot step: head, HR, or the named person. */
+    private function assertBolehTahap(array $me, HrisPengajuan $row, HrisPengajuanTahap $tahap): void
+    {
+        $uid = Teks::s($me['id'] ?? '');
+        $isHr = $this->lingkup->isHr($me);
+        switch ($tahap->peran) {
+            case 'HR':
+            case 'FINANCE':
+                if (! $isHr) {
+                    throw new HrisError('forbidden', 'Tahap ini menunggu keputusan HRD.', 403);
+                }
+
+                return;
+            case 'ORANG_TERTENTU':
+                if ($tahap->orang_user_id !== null && $tahap->orang_user_id !== '' && $uid === $tahap->orang_user_id) {
+                    return;
+                }
+                if ($isHr) {
+                    return;
+                }
+                throw new HrisError('forbidden', 'Tahap ini menunggu penanggung jawab yang ditunjuk.', 403);
+            default: // ATASAN_LANGSUNG | KEPALA_DIVISI
+                $div = $this->requesterDivisi($row->user_id);
+                if ($this->lingkup->isHead($me) && in_array($div, $this->lingkup->headDivisi($me), true)) {
+                    return;
+                }
+                // No head for this division: HR takes the step too.
+                try {
+                    $adaKepala = $div !== Divisi::NONSHIFT && $this->jadwal->divHasHead($div);
+                } catch (\Throwable) {
+                    $adaKepala = false;
+                }
+                if ($isHr && ! $adaKepala) {
+                    return;
+                }
+                throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);
+        }
     }
 
     // ---------------------------------------------------------------- approval
@@ -573,7 +707,7 @@ final class HrisRequestService
         }
         $divs = $this->lingkup->headDivisi($me);
         $out = [];
-        $rows = HrisPengajuan::query()->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
+        $rows = HrisPengajuan::query()->with('tahapan')->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
         // One cached roster scan for every requester (was one resolve per row).
         $divMap = [];

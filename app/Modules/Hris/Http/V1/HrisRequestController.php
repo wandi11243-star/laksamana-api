@@ -126,27 +126,29 @@ final class HrisRequestController extends HrisBaseController
             $row = $this->find($id);
             $this->lingkup->assertCanSee($me, $row->user_id);
 
-            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah));
+            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah)->loadMissing('tahapan'));
         });
     }
 
-    /** Decide (head step, then HRD step). */
+    /** Decide (head step, then HRD step; or the policy snapshot step). */
     public function decide(Request $r, string $id): JsonResponse
     {
         $d = $r->validate([
             'status' => ['required', 'string', 'max:16'],
             'nota' => ['nullable', 'string', 'max:255'],
+            'tahap_id' => ['nullable', 'string', 'max:26'],
             'berubah' => ['nullable', 'integer'],
             'version' => ['nullable', 'integer'],
         ]);
         $me = $this->me($r);
         $berubah = isset($d['berubah']) ? (int) $d['berubah']
             : (isset($d['version']) ? (int) $d['version'] : null);
+        $tahapId = isset($d['tahap_id']) && $d['tahap_id'] !== '' ? (string) $d['tahap_id'] : null;
 
-        return $this->run(function () use ($me, $id, $d, $berubah) {
+        return $this->run(function () use ($me, $id, $d, $berubah, $tahapId) {
             $row = $this->find($id);
             $hasil = $this->pengajuan->shape(
-                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah));
+                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah, $tahapId)->loadMissing('tahapan'));
 
             return $hasil;
         });
@@ -154,7 +156,7 @@ final class HrisRequestController extends HrisBaseController
 
     private function find(string $id): HrisPengajuan
     {
-        $row = HrisPengajuan::query()->find($id);
+        $row = HrisPengajuan::query()->with('tahapan')->find($id);
         if (! $row) {
             throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         }

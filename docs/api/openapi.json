@@ -489,6 +489,7 @@
         "hrd_oleh",
         "hrd_at",
         "hrd_nota",
+        "tahapan",
         "diajukan_at",
         "berubah"
       ],
@@ -570,6 +571,13 @@
         "hrd_nota": {
           "type": "string"
         },
+        "tahapan": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/HrisRequestTahap"
+          },
+          "description": "Frozen policy chain snapshot (empty for legacy 2-step rows)."
+        },
         "diajukan_at": {
           "type": [
             "integer",
@@ -583,6 +591,60 @@
         }
       },
       "description": "One CUTI/PH/IZIN request as returned by HrisRequestService::shape (docs/api/hris.md)."
+    },
+      "HrisRequestTahap": {
+      "type": "object",
+      "required": [
+        "id",
+        "urutan",
+        "peran",
+        "aturan",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "urutan": {
+          "type": "integer"
+        },
+        "peran": {
+          "type": "string",
+          "enum": [
+            "ATASAN_LANGSUNG",
+            "KEPALA_DIVISI",
+            "HR",
+            "FINANCE",
+            "ORANG_TERTENTU"
+          ]
+        },
+        "aturan": {
+          "type": "string",
+          "enum": [
+            "SATU_CUKUP",
+            "SEMUA_HARUS_SETUJU"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "oleh_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nota": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diputus_at": {
+          "type": "integer"
+        }
+      },
+      "description": "One frozen approval step of a policy snapshot (docs/api/hris.md)."
     },
       "HrisBalanceBatch": {
       "type": "object",
@@ -12031,6 +12093,228 @@
           },
           "409": {
             "description": "Conflict (locked or used shift)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/izin-policy": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "List leave policies per division and kind",
+        "operationId": "getApiV1HrisIzinPolicy",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted or outside Lingkup)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Replace leave policies (HR admin)",
+        "operationId": "putApiV1HrisIzinPolicy",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR admin only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/izin-policy/preview": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Preview approval chain for division, kind and dates",
+        "operationId": "getApiV1HrisIzinPolicyPreview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted or outside Lingkup)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/roster/selisih-cuti": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Leave cells without an approved request behind them (HR)",
+        "operationId": "getApiV1HrisRosterSelisihCuti",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
             "content": {
               "application/json": {
                 "schema": {
