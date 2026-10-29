@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Models;
 
 use App\Core\Models\CoreRecord;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * One CUTI/PH/IZIN request: MENUNGGU → MENUNGGU_HRD → DISETUJUI/DITOLAK,
@@ -58,5 +59,11 @@ final class HrisPengajuan extends CoreRecord
             'head_at' => 'integer',
             'hrd_at' => 'integer',
         ];
+    }
+
+    /** Frozen policy chain; empty for requests filed before policies. */
+    public function tahapan(): HasMany
+    {
+        return $this->hasMany(HrisPengajuanTahap::class, 'pengajuan_id')->orderBy('urutan');
     }
 }

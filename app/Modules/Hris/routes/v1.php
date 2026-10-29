@@ -15,6 +15,7 @@ use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
 use App\Modules\Hris\Http\V1\HrisPelamarController as A;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
+use App\Modules\Hris\Http\V1\HrisPolicyController as Z;
 use App\Modules\Hris\Http\V1\HrisProfilController as V;
 use App\Modules\Hris\Http\V1\HrisQueueController as Q;
 use App\Modules\Hris\Http\V1\HrisRekapAbsensiController as RA;
@@ -95,6 +96,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('requests/{id}/lampiran', [R::class, 'lampiran'])->where('id', '[A-Za-z0-9-]+');
     Route::delete('requests/{id}', [R::class, 'destroy'])->where('id', '[A-Za-z0-9-]+');
     Route::post('requests/{id}/decision', [R::class, 'decide'])->where('id', '[A-Za-z0-9-]+');
+
+    // Leave policy per division (B ramping): crew reads + previews, HR writes.
+    Route::get('izin-policy', [Z::class, 'index']);
+    Route::get('izin-policy/preview', [Z::class, 'preview']);
+    Route::put('izin-policy', [Z::class, 'store'])->middleware('module:hris,admin');
 
     // Meal allowance, discipline, team KPI, People Score (B3: P1–P2, S1–S5, K1).
     Route::get('meal/tarifs', [E::class, 'tarifs']);
