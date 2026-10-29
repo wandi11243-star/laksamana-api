@@ -2,6 +2,7 @@
 
 use App\Modules\Kompas\Http\V1\InvestorAnalyticsController as IA;
 use App\Modules\Kompas\Http\V1\KompasController as C;
+use App\Modules\Kompas\Http\V1\PosKasirController as P;
 use App\Modules\Kompas\Http\V1\VoidBriController as V;
 use Illuminate\Support\Facades\Route;
 
@@ -47,4 +48,11 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     Route::put('analytics', [IA::class, 'putAnalytics']);
     Route::put('analytics/access', [IA::class, 'putAccess']);
     Route::get('esb/sales', [IA::class, 'esbSales']); // analytics, cashier or kompas
+
+    // POS cashier app — shared order storage across devices (module pos)
+    Route::get('pos/orders', [P::class, 'orders']);
+    Route::post('pos/orders', [P::class, 'saveOrder']);
+    Route::put('pos/setting', [P::class, 'putSetting']);
+    Route::get('pos/backup', [P::class, 'backup']);
+    Route::post('pos/restore', [P::class, 'restore']);
 });

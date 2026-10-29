@@ -4,6 +4,7 @@ namespace App\Modules\Kompas\Http\Legacy;
 
 use App\Modules\Kompas\Services\InvestorAnalytics;
 use App\Modules\Kompas\Services\KompasState;
+use App\Modules\Kompas\Services\PosKasir;
 use App\Modules\Kompas\Services\VoidBri;
 use App\Support\Legacy\Envelope;
 use App\Support\Legacy\LegacyController;
@@ -17,8 +18,8 @@ use Symfony\Component\HttpFoundation\Response;
  * Ported so far (#28): getAll (adds a top-level `ts`), saveAll (stale-write
  * guard, `konflik` reply), simpanTarget, simpanRekap, omsetPic, performaDivisi
  * (session + the division's module), ping, stats; void log and BRI matching (#29);
- * investor and analytics (#30). Every legacy action is now served.
- * The blob actions stay open, as legacy.
+ * investor and analytics (#30); POS shared orders (#31). Every legacy action
+ * is now served. The blob actions stay open, as legacy.
  */
 class KompasLegacyController extends LegacyController
 {
@@ -28,6 +29,7 @@ class KompasLegacyController extends LegacyController
         private readonly KompasState $kompas,
         private readonly VoidBri $vb,
         private readonly InvestorAnalytics $inv,
+        private readonly PosKasir $pos,
     ) {}
 
     /** Session + module `investor` (the investor site's gate). */
@@ -218,6 +220,38 @@ class KompasLegacyController extends LegacyController
 
             case 'analyticsPeran':
                 return self::result($this->inv->saveAnalyticsRoles($b['peran'] ?? null));
+
+                // ── POS cashier app (module pos, incl. reads: the setting carries cashier PINs) ──
+            case 'posList':
+                $u = $this->sessionUser($req);
+                if (! Sesi::hasModule($u, 'pos')) {
+                    Sesi::rejectNoModule('POS');
+                }
+
+                return Envelope::okData($this->pos->list($b['dari'] ?? ''));
+
+            case 'posEkspor':
+                $u = $this->sessionUser($req);
+                if (! Sesi::hasModule($u, 'pos')) {
+                    Sesi::rejectNoModule('POS');
+                }
+
+                return Envelope::okData($this->pos->ekspor());
+
+            case 'posSimpan':
+            case 'posSetting':
+            case 'posImpor':
+                $u = $this->sessionUser($req);
+                if (! Sesi::hasModule($u, 'pos')) {
+                    Sesi::rejectNoModule('POS');
+                }
+                $nama = (string) ($u['name'] ?? '');
+
+                return self::result(match ($req->action) {
+                    'posSimpan' => $this->pos->simpan($b['order'] ?? null, isset($b['base']) ? (int) $b['base'] : 0, $nama),
+                    'posSetting' => $this->pos->settingSimpan($b['data'] ?? null, $nama),
+                    default => $this->pos->impor($b['orders'] ?? null, $b['setting'] ?? null, $nama),
+                });
 
             default:
                 return Envelope::error('Aksi tidak dikenal: '.$req->action);

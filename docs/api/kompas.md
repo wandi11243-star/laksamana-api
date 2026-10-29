@@ -106,6 +106,31 @@ These are accountability records: **nothing is deleted**. A wrong entry is cance
 
 Validation failures keep the legacy Indonesian messages → `422 invalid_request` (with `details.kurang` or `details.gagal`).
 
+## POS cashier app — `/pos` (module pos)
+
+The old POS kept orders in each browser's localStorage, so an order entered on
+one cashier computer was invisible on another. The server is now the shared
+copy every device polls; localStorage stays as the offline queue on the client.
+Two tables of its own (`pos_order` + `pos_setting`); nothing else in kompas is
+touched, so moving servers means moving just these two tables (backup on the
+old server, restore on the new one). **NO DELETE**: a cancelled order stays
+stored with status `batal`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/pos/orders?dari=` | Orders since `dari` (calendar year start when invalid) **plus every still-open order** of any date, plus the shared setting. `meta.version` = newest `updatedAt`, so a 15s poller can skip re-rendering when nothing changed. |
+| POST | `/pos/orders` | Save **one** order `{order, base?}`. `base` = the version the client loaded (or If-Match / ?version=); a mismatched stored version → `409 version_conflict` with `details.server` (the stored row), so an offline device can never flip a paid order back to open. New id → `201`. |
+| PUT | `/pos/setting` | Shared setting `{users, menu?, menuBaru?, sc?, pb1?}` → `{ts}`. **Module admin of pos only.** Stays valid: at least one active admin, SC/PB1 0–50, known keys only (printer settings are per computer and never sent). |
+| GET | `/pos/backup` | Whole POS state as a backup file `{format: lm-pos-cadangan, versi, dibuat, orders, setting}`. |
+| POST | `/pos/restore` | **ADD-ONLY** restore `{orders?, setting?}` → `{baru, ada, tolak, setting}` (`201`). An id already present is skipped, the setting installs only on an empty target — a re-uploaded old backup can never flip a paid order back to open. **Module admin of pos only.** At most 2000 orders per call. |
+
+Legacy compat (`kompas-api-mysql/api.php`, session + module `pos` for all five,
+reads included — the setting carries cashier PINs): `posList {dari?}`,
+`posSimpan {order, base?}`, `posSetting {data}`, `posEkspor {}`, `posImpor
+{orders?, setting?}`. Failures keep the legacy shape (`{ok: false, error,
+konflik?, server?}`); the byte-compatible envelope wraps successes as
+`{ok: true, data}`.
+
 ## Investor Compass — `/investor` (module investor)
 
 Figures investors see are **already summed** from the single daily map: no staff names, no per-cashier breakdown, no receivables.

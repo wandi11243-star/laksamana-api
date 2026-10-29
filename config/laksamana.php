@@ -124,7 +124,7 @@ $legacyPolicies = [
     ],
     'kompas' => [
         'default' => 'getAll',
-        'read' => ['getAll', 'omsetPic', 'stats', 'ping', 'performaDivisi', 'investorRingkas', 'investorAgenda', 'investorLaporFile', 'analyticsGet', 'voidList', 'briList'],
+        'read' => ['getAll', 'omsetPic', 'stats', 'ping', 'performaDivisi', 'investorRingkas', 'investorAgenda', 'investorLaporFile', 'analyticsGet', 'voidList', 'briList', 'posList', 'posEkspor'],
     ],
     'konten' => [
         'default' => 'getAll',
