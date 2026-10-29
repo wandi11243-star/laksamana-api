@@ -126,7 +126,7 @@ final class HrisRequestController extends HrisBaseController
             $row = $this->find($id);
             $this->lingkup->assertCanSee($me, $row->user_id);
 
-            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah));
+            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah)->loadMissing('tahapan'));
         });
     }
 
@@ -148,7 +148,7 @@ final class HrisRequestController extends HrisBaseController
         return $this->run(function () use ($me, $id, $d, $berubah, $tahapId) {
             $row = $this->find($id);
             $hasil = $this->pengajuan->shape(
-                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah, $tahapId));
+                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah, $tahapId)->loadMissing('tahapan'));
 
             return $hasil;
         });
@@ -156,7 +156,7 @@ final class HrisRequestController extends HrisBaseController
 
     private function find(string $id): HrisPengajuan
     {
-        $row = HrisPengajuan::query()->find($id);
+        $row = HrisPengajuan::query()->with('tahapan')->find($id);
         if (! $row) {
             throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         }

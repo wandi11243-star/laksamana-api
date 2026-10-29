@@ -170,6 +170,7 @@ final class HrisRequestService
         } catch (\Throwable) {
             // Division unreadable: the request still files on the legacy path.
         }
+        $row->loadMissing('tahapan');
 
         return $row;
     }
@@ -179,7 +180,7 @@ final class HrisRequestService
     /** @param  array<int,string>|null  $userIds */
     public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null): array
     {
-        $q = HrisPengajuan::query()->orderByDesc('created_at');
+        $q = HrisPengajuan::query()->with('tahapan')->orderByDesc('created_at');
         if ($page !== null || $perPage !== null) {
             // Paged reads need a deterministic order across pages: filing
             // time (`diajukan_at` is `created_at`), then id as tiebreak for
@@ -222,9 +223,12 @@ final class HrisRequestService
 
     public function shape(HrisPengajuan $r): array
     {
+        // Never probe the database here: HrisOpenApiTest pins shape() keys
+        // with a resolver that throws on any connection. Callers eager-load
+        // 'tahapan' (list/queue/create/find/decide), so use only what's loaded.
         $tahapan = [];
-        if ($r->relationLoaded('tahapan') || HrisPengajuanTahap::query()->where('pengajuan_id', $r->id)->exists()) {
-            foreach ($r->tahapan()->orderBy('urutan')->get() as $t) {
+        if ($r->relationLoaded('tahapan')) {
+            foreach ($r->tahapan->sortBy('urutan') as $t) {
                 $tahapan[] = ['id' => $t->id, 'urutan' => (int) $t->urutan, 'peran' => $t->peran,
                     'aturan' => $t->aturan, 'status' => $t->status,
                     'oleh_id' => $t->oleh_id, 'nota' => $t->nota, 'diputus_at' => (int) $t->diputus_at];
@@ -703,7 +707,7 @@ final class HrisRequestService
         }
         $divs = $this->lingkup->headDivisi($me);
         $out = [];
-        $rows = HrisPengajuan::query()->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
+        $rows = HrisPengajuan::query()->with('tahapan')->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
         // One cached roster scan for every requester (was one resolve per row).
         $divMap = [];
