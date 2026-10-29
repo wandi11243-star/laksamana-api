@@ -1,0 +1,164 @@
+# HRIS in `core`
+
+Greenfield module (Talenta replacement, ADR-0009/0010): attendance,
+leave, roster, people and hiring. Unlike the cut-over modules this file
+describes, HRIS has **no legacy import** — there is no legacy
+database/table/field mapping and no `legacy_id` composite rules here.
+Every business table below carries the ADR-0003 technical columns
+(`ulid id` PK, `created_by`/`updated_by` → `user` `SET NULL`, integer
+`version`, `created_at`/`updated_at`); they are left out of the diagram
+unless a table deviates. No table below uses `deleted_at` except where
+noted.
+
+Migrations (all on the `core` connection, apply in order after reviewing
+`php artisan migrate:status`):
+
+| Batch | Migration | Creates |
+|---|---|---|
+| B1 attendance | `2026_10_15_090000_create_hris_tables.php` | `hris_ketukan`, `hris_lokasi`, faces, settings, audit |
+| B2 leave | `2026_10_15_100000_create_hris_b2_tables.php` | `hris_kalender`, `hris_saldo_mutasi`, `hris_pengajuan` |
+| B3 people-score | `2026_10_15_110000_create_hris_b3_tables.php` | meal, discipline, KPI, score |
+| B4 attention | `2026_10_15_120000_create_hris_b4_tables.php` | reminders, geofence |
+| B5 manpower | `2026_10_15_130000_create_hris_b5_tables.php` | `hris_permintaan_tenaga`, `hris_lowongan`, `hris_pelamar`, `hris_screening` |
+| B6 coordination | `2026_10_15_140000_create_hris_b6_tables.php` | tickets, onboarding |
+| faces | `2026_10_17_090000_add_info_to_hris_ketukan.php`, `2026_10_21_090000_add_blok_to_hris_ketukan.php`, `2026_10_21_100000_add_shift_bawaan_to_hris_karyawan.php` | ketukan info/blocks, `shift_bawaan` |
+| org | `2026_10_20_090000_create_hris_karyawan_tables.php` | `hris_karyawan`, `hris_karyawan_riwayat`, `hris_divisi`, `hris_divisi_kepala`, `hris_jabatan`, `hris_jabatan_level` |
+| announce | `2026_10_22_090000_create_hris_pengumuman_tables.php` | `hris_pengumuman`, `hris_pengumuman_divisi`, `hris_pengumuman_grant` |
+| profile | `2026_10_23_090000_create_hris_perubahan_profil_table.php` | `hris_perubahan_profil` |
+| shift change | `2026_10_24_090000_create_hris_ubah_shift_tables.php` | `hris_ubah_shift` (+ events/fingerprints, see migration) |
+| corrections | `2026_10_26_090000_create_hris_koreksi_absen.php`, `2026_10_26_100000_add_blok_to_hris_koreksi_absen.php` | `hris_koreksi_absen` |
+| roster | `2026_10_26_090000_create_hris_roster_status.php`, `2026_10_27_090000_create_hris_roster_simpan.php` | `hris_roster_status`, `hris_roster_simpan`, `hris_roster_event` |
+| idempotency | `2026_10_28_090000_add_idempotency_key_to_hris_pengajuan.php` | `idempotency_key` on `hris_pengajuan` |
+| leave policy | `2026_10_29_000001_create_hris_izin_policy.php` | `hris_izin_policy`, `hris_izin_tahap`, `hris_pengajuan_tahap` |
+
+(`2026_10_16_000001_drop_hris_push_tables.php` removed the provisional
+`hris_push_token` table; push reminders are driven by `hris:harian`
+instead. `2026_10_26_…` and `2026_10_27_…` share a date prefix but are
+independent features — order inside the day follows the filename.)
+
+## ERD — leave, policy and roster saves
+
+```mermaid
+erDiagram
+    user ||--o{ hris_pengajuan : "files"
+    user ||--o{ hris_saldo_mutasi : "earns/spends"
+    hris_pengajuan ||--o{ hris_pengajuan_tahap : "freezes"
+    hris_izin_policy ||--o{ hris_izin_tahap : "orders"
+    hris_izin_tahap }o--|| hris_pengajuan_tahap : "snapshotted as"
+    hris_pengajuan }o--|| hris_saldo_mutasi : "deducts via sumber (no FK)"
+    hris_roster_simpan ||--o{ hris_roster_event : "groups (simpan_id)"
+
+    hris_pengajuan {
+        ulid id PK
+        string user_id FK
+        string user_ulid
+        string jenis "CUTI|PH|IZIN"
+        date tgl_mulai
+        date tgl_selesai
+        int hari
+        string alasan
+        string lampiran_path "null = none"
+        string lampiran_nama
+        string lampiran_mime
+        string status "MENUNGGU|MENUNGGU_HRD|DISETUJUI|DITOLAK|DIBATALKAN"
+        string head_oleh_id
+        string head_oleh
+        bigint head_at
+        string head_nota
+        string hrd_oleh_id
+        string hrd_oleh
+        bigint hrd_at
+        string hrd_nota
+        string idempotency_key "null = legacy"
+    }
+    hris_izin_policy {
+        ulid id PK
+        string divisi_id "null = global default"
+        string jenis "CUTI|PH|IZIN"
+        string nama
+        bool aktif
+        int prioritas
+    }
+    hris_izin_tahap {
+        ulid id PK
+        ulid policy_id FK "CASCADE"
+        int urutan
+        string peran "ATASAN_LANGSUNG|KEPALA_DIVISI|HR|FINANCE|ORANG_TERTENTU"
+        string aturan "SATU_CUKUP|SEMUA_HARUS_SETUJU"
+        int min_hari "null = every length"
+        string orang_user_id "ORANG_TERTENTU only"
+    }
+    hris_pengajuan_tahap {
+        ulid id PK
+        ulid pengajuan_id FK "CASCADE"
+        int urutan
+        string peran
+        string aturan
+        string status "MENUNGGU|DISETUJUI|DITOLAK"
+        string oleh_id
+        string nota
+        string orang_user_id "frozen decider"
+        bigint diputus_at
+    }
+    hris_saldo_mutasi {
+        ulid id PK
+        string user_id FK
+        string jenis "CUTI|PH"
+        int delta "signed"
+        date tanggal
+        date kedaluwarsa "null = no expiry"
+        string sumber "earn|approve|adjust|import|hangus…"
+        string catatan
+    }
+    hris_kalender {
+        ulid id PK
+        date tanggal UK
+        string nama
+        string jenis "null = libur nasional"
+    }
+    hris_roster_simpan {
+        ulid id PK
+        ulid simpan_id "batch handle"
+        date tanggal_dari
+        date tanggal_sampai
+        json divisi
+        string aktor
+        string aktor_user_id
+        string peran "HR|KEPALA"
+        string catatan
+        int jumlah_isi
+        int jumlah_hapus
+        int jumlah_berubah
+        bigint waktu
+    }
+```
+
+`hris_roster_event` is the append-only per-cell log behind the save
+header above: one row per changed cell with before/after snapshots,
+`PENGAJUAN` for approval writes versus `EDIT_MANUAL` for human roster
+edits (the cuti lock in `HrisRosterService::simpan()` tells them apart).
+`hris_roster_status` tracks month completion per division
+(`bulan`, `divisi_id`, `selesai_at`, `selesai_oleh*`, `version`).
+
+## Other tables (purpose + where defined)
+
+- Org: `hris_karyawan` (+`shift_bawaan`), `hris_karyawan_riwayat`,
+  `hris_divisi`, `hris_divisi_kepala`, `hris_jabatan`,
+  `hris_jabatan_level` — `…_karyawan_tables.php`.
+- Attendance: `hris_ketukan` (punches + face/GPS proof columns),
+  `hris_lokasi`, faces tables, `hris_pengaturan` (key-value HR settings),
+  `hris_periode`, `hris_audit` — base + ketukan alters above.
+- Uang makan: `hris_tarif_uang_makan`, `hris_rekap_uang_makan` — B3.
+- Disiplin/score: `hris_pelanggaran`, `hris_skor`, `hris_skor_formula`,
+  KPI (`hris_kpi_template`, `hris_kpi_item`, `hris_kpi_realisasi`),
+  `hris_penilaian_atasan` — B3.
+- Hiring: `hris_permintaan_tenaga`, `hris_lowongan`, `hris_pelamar`,
+  `hris_screening`, onboarding (`hris_onboarding`,
+  `hris_onboarding_template`, `hris_onboarding_langkah`) — B5/B6.
+- Comms/profile: `hris_pengumuman` (+`_divisi`, +`_grant`),
+  `hris_perubahan_profil` — announce/profile migrations.
+- Flows with their own tables: `hris_ubah_shift`, `hris_koreksi_absen`
+  (see their migration files for the fingerprint/event columns).
+
+When a feature adds a response key to `docs/api/hris.md`, check whether a
+column above needs the same treatment here — the two files are twins.

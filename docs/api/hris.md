@@ -332,6 +332,8 @@ refused either way (`409 periode_terkunci`).
 | 422 | `rejected` | Other rule rejections (legacy tone) |
 | 422 | `saldo_kurang` | Request/adjustment exceeds the balance (`details.saldo/butuh`) |
 | 422 | `jadwal_tulis_ditolak` | Approved request whose Jadwal cells the approver may not write (HRD needs jadwal-admin rights or a heading Kepala Divisi) |
+| 422 | `cuti_tak_bisa_manual` | Roster save stamping a leave code (`CUTI`/`IZIN`/`LAIN`) by hand — leave cells are born only from approved requests (`details` lists the offending cells) |
+| 422 | `cuti_terkunci` | Roster save overwriting or deleting a leave-backed cell (a `CUTI`/`IZIN` cell, or an `OFF` cell with a `PH …` note, overlapping a DISETUJUI request) — cancel through the request flow instead |
 
 ## B2 — calendar, balances, requests
 
@@ -358,7 +360,10 @@ drives it (docs/deploy.md).
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
 | DELETE | `/hris/requests/{id}` | scoped | Cancel with `?berubah=` (the seen version; absent = old behavior): requester while waiting; HR also after approval (refund + cell cleanup). Stale → `409 version_conflict` |
-| POST | `/hris/requests/{id}/decision` | head/HRD | `{status: DISETUJUI\|DITOLAK, nota?, berubah?}` — head step (`MENUNGGU` → `MENUNGGU_HRD`), then HRD step. `berubah` is the seen version (absent = old behavior); stale → `409 version_conflict`, decided → `409 already_decided`. DITOLAK needs `nota` (`422 validation_failed`) |
+| POST | `/hris/requests/{id}/decision` | head/HRD | `{status: DISETUJUI\|DITOLAK, nota?, berubah?, tahap_id?}` — legacy 2-step (head `MENUNGGU` → `MENUNGGU_HRD`, then HRD) or the frozen policy snapshot when the request carries `tahapan` (`tahap_id` selects the step; omit it for the current step). `berubah` is the seen version (absent = old behavior); stale → `409 version_conflict`, decided → `409 already_decided`. DITOLAK needs `nota` (`422 validation_failed`) |
+| GET | `/hris/izin-policy` | scoped | Leave policies visible to the caller `{data: [{id, divisi_id, jenis, nama, aktif, tahapan[]}]}`; `divisi_id: null` = global default |
+| GET | `/hris/izin-policy/preview?divisi_id?&jenis&dari&sampai?` | scoped | Approval chain preview for a (division, kind, date range): `{jenis, hari, tahapan[{urutan, peran, aturan, min_hari}]}` — the same snapshot logic filing uses, read-only |
+| PUT | `/hris/izin-policy` | HR admin | Replace the whole policy set `{policies: [{divisi_id?, jenis, nama?, aktif?, tahapan: [{peran, aturan?, min_hari?, orang_user_id?}]}]}`; in-flight requests keep their frozen snapshot |
 
 ### Request item
 
@@ -368,6 +373,10 @@ drives it (docs/deploy.md).
   "tgl_mulai": "2026-11-02", "tgl_selesai": "2026-11-04", "hari": 3,
   "alasan": "Keluarga", "ada_lampiran": false,
   "status": "MENUNGGU_HRD",
+  "tahapan": [
+    {"id": "01j…", "urutan": 1, "peran": "KEPALA_DIVISI", "aturan": "SATU_CUKUP", "status": "DISETUJUI", "oleh_id": "u-arif", "nota": "ok", "diputus_at": 1760918400000},
+    {"id": "01j…", "urutan": 2, "peran": "HR", "aturan": "SATU_CUKUP", "status": "MENUNGGU", "oleh_id": "", "nota": "", "diputus_at": 0}
+  ],
   "diajukan_at": 1760918400000,
   "head_oleh": "Arif", "head_at": 1760918400000, "head_nota": "ok",
   "hrd_oleh": "", "hrd_at": 0, "hrd_nota": "",
@@ -376,6 +385,18 @@ drives it (docs/deploy.md).
 ```
 
 - `diajukan_at` is the filing time (`created_at`) in ms since epoch.
+- `tahapan` is the frozen policy snapshot for this request (empty for legacy
+  rows filed before policies existed). Each step carries `urutan`, `peran`
+  (`ATASAN_LANGSUNG`/`KEPALA_DIVISI`/`HR`/`FINANCE`/`ORANG_TERTENTU`),
+  `aturan` (`SATU_CUKUP` = one decider suffices, `SEMUA_HARUS_SETUJU` = every
+  decider must agree), `status`, and the decision trail
+  (`oleh_id`/`nota`/`diputus_at`). Shape order matches the
+  `HrisRequestTahap` component in `openapi.json`.
+- Filing resolves the most specific active policy ((divisi × jenis) beats the
+  global default) and freezes its applicable steps — steps whose `min_hari`
+  exceeds the requested length never enter the snapshot. Changing the policy
+  later never moves running requests.
+- Filing deducts nothing; approval deducts FIFO (oldest PH expiry first)
 - `GET /hris/requests` without `page`/`per_page` returns the legacy bare
   list (no `meta`); with either param it returns `{data,
   meta{total,page,per_page}}` ordered by `diajukan_at` desc, `id` desc.
@@ -401,6 +422,19 @@ drives it (docs/deploy.md).
 - Expiry correction (`koreksi-kedaluwarsa`) moves no money — saldo stays the
   row sum — and a batch that already served usage keeps its FIFO rank; the
   rest is corrected with a delta `adjust` instead.
+
+### Kebijakan izin per divisi (policy)
+
+One policy per (division × kind: `CUTI`/`PH`/`IZIN`), each an ordered list of
+steps. A step names *who* (`peran`), the *pass rule* (`aturan`), and an
+optional `min_hari` gate (the step only applies when the requested length
+reaches it). Roles resolve at filing time against the org map
+(`HrisDivisiKepala`, HR/finance gates); a division without a head falls back
+to HR, and a decider never clears their own request. The table in B2 lists
+the three endpoints: HR admins write the whole set with one `PUT`
+(full replace, validated in one transaction), everyone previews their own
+chain with `GET …/preview` before filing. Requests filed while no policy
+matches keep the legacy 2-step walk (`MENUNGGU` → `MENUNGGU_HRD`).
 
 ## B3 — meal allowance, discipline, team KPI, People Score
 
@@ -636,7 +670,8 @@ The shift definitions stay in the Jadwal setting (`shifts`), so the old panels k
 | GET | `/hris/roster` | `bulan=YYYY-MM`, `divisi` (shift kode) | HR: any Divisi. Kepala Divisi: their own. Returns `{bulan, divisi, hari[], kru[{user_id,nama,jabatan}], sel[{u,d,t,m,s,n}], shift[], aturan, bolehDivisi}`. `shift` = active shifts for this Divisi plus any code already used in the month |
 | GET | `/hris/kelola/roster/ringkasan` | `bulan=YYYY-MM` | HR: all active shift Divisi; Kepala Divisi: only their shift Divisi; crew: 403. Returns `{bulan, mulai, tenggat, terkunci, divisi[]}`. Each Divisi includes heads, month-active crew, employed-day cell denominator, filled cells (including OFF/libur), percent, empty cells, last save, completion status, and warning count. |
 | POST | `/hris/kelola/roster/selesai` | `{bulan, divisi_id, selesai, berubah?}` | HR or the Divisi's Kepala. Marks or clears completion; may be marked with empty cells and returns `sel_kosong`. Locked month: `409 periode_terkunci`. `berubah` is the status version for optimistic concurrency. A later changed roster save clears completion and audits the reason; no-op saves preserve it. |
-| PUT | `/hris/roster` | `isi[{u,d,t,m?,s?,n?}]`, `hapus[{u,d}]`, `catatan?` (≤ 255, shown to HR) | Every row is checked: Divisi (`403`), a Kepala Divisi only from today on (`403 tanggal_lewat`; past dates are HR's), no date in a locked period (`409 periode_terkunci`), shift known/active/for this Divisi (`422`); block shifts drop `m`/`s`. Answer `{isi, hapus, berubah, peringatan[]}`. Warnings never block. A save that changed a cell is logged in `hris_roster_simpan` (published directly, no HR approval) |
+| PUT | `/hris/roster` | `isi[{u,d,t,m?,s?,n?}]`, `hapus[{u,d}]`, `catatan?` (≤ 255, shown to HR) | Every row is checked: Divisi (`403`), a Kepala Divisi only from today on (`403 tanggal_lewat`; past dates are HR's), no date in a locked period (`409 periode_terkunci`), shift known/active/for this Divisi (`422`); block shifts drop `m`/`s`. Leave codes (`CUTI`/`IZIN`/`LAIN`) cannot be stamped by hand (`422 cuti_tak_bisa_manual`), and leave-backed cells (a `CUTI`/`IZIN` cell, or an `OFF` cell with a `PH …` note, overlapping a DISETUJUI request) cannot be overwritten or cleared (`422 cuti_terkunci`) — cancel through the request flow instead. Rewriting a cell with the same code stays allowed. Answer `{isi, hapus, berubah, peringatan[]}`. Warnings never block. A save that changed a cell is logged in `hris_roster_simpan` (published directly, no HR approval) |
+| GET | `/hris/roster/selisih-cuti` | HR, `bulan=YYYY-MM`, `divisi` | Cleanup report: leave cells with no approved request behind them `{data: [{user_id, nama, tanggal, kode_roster}]}` — manual stamps from before the lock, for HR to fix by hand (nothing is auto-deleted) |
 | GET | `/hris/roster/rekap` | `bulan`, `divisi` | Per crew member: `per_shift{kode:n}`, `hari_kerja`, `hari_libur`, `kosong` |
 | GET/PUT | `/hris/roster/aturan` | `maksBeruntun` (1–31), `jedaMin` (hours, 0–24) | PUT is HR only; stored in the Jadwal setting |
 | GET | `/hris/me/jadwal` | `dari`, `sampai` (≤ 62 days) | Own cells `{tanggal, kode, nama, warna, mulai, selesai, blok[], libur}` |
@@ -716,9 +751,9 @@ Who may call:
 
 `docs/api/openapi.json` is the machine-readable twin of this file for the
 request/balance surface; `packages/api` in the sibling repo generates types
-from it. The `HrisRequest`, `HrisBalanceSummary`, `HrisBalanceRow`,
-`HrisBalanceBatch` and `HrisBalanceMutation` components pin the shapes
-`HrisRequestService::shape()`, `HrisBalanceService::ringkas()` and
+from it. The `HrisRequest`, `HrisRequestTahap`, `HrisBalanceSummary`,
+`HrisBalanceRow`, `HrisBalanceBatch` and `HrisBalanceMutation` components pin
+the shapes `HrisRequestService::shape()`, `HrisBalanceService::ringkas()` and
 `::riwayat()` return (keys in the same order, `diajukan_at` and `berubah`
 required). `tests/Unit/HrisOpenApiTest.php` fails the build when the code
 and the components drift apart — when you add a response key here, add it
