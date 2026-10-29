@@ -221,6 +221,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // Roster (J6–J7): planned in HRIS, stored by Jadwal.
     Route::get('roster', [Y::class, 'index']);
     Route::put('roster', [Y::class, 'simpan']);
+    Route::get('roster/selisih-cuti', [Y::class, 'selisihCuti']);
     Route::get('roster/rekap', [Y::class, 'rekap']);
     Route::get('roster/aturan', [Y::class, 'aturan']);
     Route::put('roster/aturan', [Y::class, 'simpanAturan']);

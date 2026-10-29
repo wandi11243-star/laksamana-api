@@ -125,6 +125,19 @@ final class HrisRosterController extends HrisBaseController
         });
     }
 
+    /** HR-only cleanup report: leave cells with no approved request behind them. */
+    public function selisihCuti(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi' => ['required', 'string', 'max:32']]);
+
+        return $this->run(function () use ($me, $d) {
+            $this->lingkup->assertHr($me, 'Laporan selisih cuti');
+
+            return $this->roster->selisihCuti($d['bulan'], $d['divisi']);
+        });
+    }
+
     public function aturan(Request $r): JsonResponse
     {
         return $this->run(fn () => $this->roster->aturan());

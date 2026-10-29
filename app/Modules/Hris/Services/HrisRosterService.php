@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Services;
 
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisKaryawan;
+use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisRosterEvent;
 use App\Modules\Hris\Models\HrisRosterStatus;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -26,6 +27,9 @@ use Illuminate\Support\Str;
  */
 final class HrisRosterService
 {
+    /** Leave codes are never stamped by hand; only an approved request writes them. */
+    private const KUNCI_MANUAL = ['CUTI', 'IZIN', 'LAIN'];
+
     public function __construct(
         private readonly JadwalService $jadwal,
         private readonly HrisShiftService $shift,
@@ -130,6 +134,7 @@ final class HrisRosterService
         $rows = [];
         $hapusRows = [];
         $orang = [];
+        $manual = [];
         foreach ($isi as $c) {
             $c = is_array($c) ? $c : [];
             [$uid, $tgl] = $this->assertBaris($c, $bolehDivisi);
@@ -141,6 +146,9 @@ final class HrisRosterService
             $div = $this->jadwal->divisiUser($uid);
             if ($def['divisi'] !== [] && ! in_array($div, $def['divisi'], true)) {
                 throw new HrisError('validation_failed', "Shift {$def['nama']} bukan untuk Divisi {$div}.", 422);
+            }
+            if (in_array($t, self::KUNCI_MANUAL, true)) {
+                $manual[] = ['u' => $uid, 'tanggal' => $tgl, 'kode' => $t];
             }
             // A block shift takes its hours from the master (J4).
             $berblok = count($def['blok']) >= 2;
@@ -154,6 +162,15 @@ final class HrisRosterService
             [$uid, $tgl] = $this->assertBaris($c, $bolehDivisi);
             $hapusRows[] = ['u' => $uid, 'd' => $tgl];
             $orang[$uid][] = $tgl;
+        }
+        if ($manual !== []) {
+            throw new HrisError('cuti_tak_bisa_manual',
+                'Cuti, izin, dan lain-lain hanya bisa ditulis lewat pengajuan yang disetujui.', 422, $manual);
+        }
+        $terkunci = $this->selTerkunci($rows, $hapusRows);
+        if ($terkunci !== []) {
+            throw new HrisError('cuti_terkunci',
+                'Sel cuti/izin yang didukung pengajuan disetujui hanya bisa diubah lewat alur pengajuan.', 422, $terkunci);
         }
         if ($rows === [] && $hapusRows === []) {
             return ['isi' => 0, 'hapus' => 0, 'berubah' => 0, 'peringatan' => []];
@@ -217,6 +234,146 @@ final class HrisRosterService
         }
 
         return $kunci;
+    }
+
+    /**
+     * Cells the save may not touch: an existing leave cell (CUTI/IZIN, or an
+     * OFF carrying a PH note) backed by an approved request overlapping that
+     * date. Rewriting the same code is idempotent and stays allowed, so old
+     * unapproved cells can still be cleaned by hand.
+     *
+     * @return array<int,array{u:string,tanggal:string,kode:string}>
+     */
+    private function selTerkunci(array $rows, array $hapusRows): array
+    {
+        $kunci = $this->kunciTersentuh($rows, $hapusRows);
+        if ($kunci === []) {
+            return [];
+        }
+        $tgls = [];
+        $uids = [];
+        foreach (array_keys($kunci) as $key) {
+            [$uid, $tgl] = explode('|', $key, 2) + [null, null];
+            $uids[] = (string) $uid;
+            $tgls[] = (string) $tgl;
+        }
+        $lama = [];
+        foreach ($this->jadwal->readAll(min($tgls), max($tgls))['sel'] as $c) {
+            $lama[(string) ($c['u'] ?? '').'|'.(string) ($c['d'] ?? '')] = $c;
+        }
+        $disetujui = $this->pengajuanDisetujui($uids);
+        $out = [];
+        foreach ($kunci as $key => $c) {
+            [$uid, $tgl] = explode('|', $key, 2) + [null, null];
+            $old = $lama[$key] ?? null;
+            if ($old === null) {
+                continue;
+            }
+            $kodeLama = (string) ($old['t'] ?? '');
+            $kodeBaru = ! empty($c['hapus']) ? null : (string) ($c['t'] ?? '');
+            if ($kodeBaru !== null && $kodeBaru === $kodeLama) {
+                continue;
+            }
+            if (! self::selPerluDukungan($kodeLama, (string) ($old['n'] ?? ''))) {
+                continue;
+            }
+            if (! self::adaDukungan($disetujui[(string) $uid] ?? [], (string) $tgl)) {
+                continue;
+            }
+            $out[] = ['u' => (string) $uid, 'tanggal' => (string) $tgl, 'kode' => $kodeBaru ?? $kodeLama];
+        }
+
+        return $out;
+    }
+
+    /** Whether the stored cell only an approved request may explain. */
+    private static function selPerluDukungan(string $kode, string $catatan): bool
+    {
+        if ($kode === 'CUTI' || $kode === 'IZIN') {
+            return true;
+        }
+        if ($kode !== 'OFF') {
+            return false;
+        }
+        // Approved PH writes OFF with a "PH 25 Des" note.
+        $n = mb_strtoupper(trim($catatan));
+
+        return $n === 'PH' || str_starts_with($n, 'PH ');
+    }
+
+    /**
+     * Approved request ranges per user: userId => [[mulai, selesai], …],
+     * both ends inclusive (YYYY-MM-DD).
+     *
+     * @param  array<int,string>  $uids
+     * @return array<string,array<int,array{0:string,1:string}>>
+     */
+    private function pengajuanDisetujui(array $uids): array
+    {
+        $uids = array_values(array_unique(array_filter(array_map('strval', $uids))));
+        if ($uids === []) {
+            return [];
+        }
+        $out = [];
+        foreach (HrisPengajuan::query()->whereIn('user_id', $uids)
+            ->where('status', HrisPengajuan::DISETUJUI)
+            ->get(['user_id', 'tgl_mulai', 'tgl_selesai']) as $p) {
+            $mulai = $p->tgl_mulai instanceof \DateTimeInterface ? $p->tgl_mulai->format('Y-m-d') : (string) $p->tgl_mulai;
+            $selesai = $p->tgl_selesai instanceof \DateTimeInterface ? $p->tgl_selesai->format('Y-m-d') : (string) $p->tgl_selesai;
+            $out[(string) $p->user_id][] = [$mulai, $selesai];
+        }
+
+        return $out;
+    }
+
+    /** Inclusive overlap of one date with approved ranges. */
+    private static function adaDukungan(array $rentang, string $tgl): bool
+    {
+        foreach ($rentang as [$mulai, $selesai]) {
+            if ($mulai <= $tgl && $tgl <= $selesai) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Read-only cleanup report: leave cells (CUTI/IZIN, or OFF with a PH
+     * note) of one Divisi month with no overlapping approved request.
+     *
+     * @return array<int,array{user_id:string,nama:string,tanggal:string,kode_roster:string}>
+     */
+    public function selisihCuti(string $bulan, string $divisi): array
+    {
+        [$dari, $sampai] = self::rentang($bulan);
+        $nama = [];
+        foreach ($this->kru($divisi) as $k) {
+            $nama[(string) $k['user_id']] = (string) $k['nama'];
+        }
+        if ($nama === []) {
+            return [];
+        }
+        $disetujui = $this->pengajuanDisetujui(array_keys($nama));
+        $out = [];
+        foreach ($this->jadwal->readAll($dari, $sampai)['sel'] as $c) {
+            $uid = (string) ($c['u'] ?? '');
+            $tgl = (string) ($c['d'] ?? '');
+            if (! isset($nama[$uid])) {
+                continue;
+            }
+            $kode = (string) ($c['t'] ?? '');
+            if (! self::selPerluDukungan($kode, (string) ($c['n'] ?? ''))) {
+                continue;
+            }
+            if (self::adaDukungan($disetujui[$uid] ?? [], $tgl)) {
+                continue;
+            }
+            $out[] = ['user_id' => $uid, 'nama' => $nama[$uid], 'tanggal' => $tgl, 'kode_roster' => $kode];
+        }
+        usort($out, fn ($a, $b) => [$a['tanggal'], $a['user_id']] <=> [$b['tanggal'], $b['user_id']]);
+
+        return $out;
     }
 
     /** One roster event per cell the manual/batch/clear write changed. */
