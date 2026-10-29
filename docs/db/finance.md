@@ -89,7 +89,9 @@ erDiagram
         string putus_oleh
         bigint putus_at
         text penanda
-        string jenis }
+        string jenis
+        bool materai
+        text ubah }
     finance_inv_penanda { ulid id PK
         string legacy_id UK
         string nama

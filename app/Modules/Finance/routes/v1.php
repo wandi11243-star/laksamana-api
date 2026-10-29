@@ -76,6 +76,9 @@ Route::middleware('auth:sanctum')->prefix('finance/invoices')->group(function ()
     Route::post('requests', [I::class, 'request']);
     Route::get('status', [I::class, 'status']);
     Route::get('file/{resId}', [I::class, 'file']);
+    // Marketing's text edits to its issued invoice (Kepada, U.P, Keterangan
+    // per row). Any caller module may write them; the version still applies.
+    Route::put('{id}/text', [I::class, 'updateText']);
 
     Route::middleware('module:finance')->group(function () {
         Route::get('/', [I::class, 'index']);

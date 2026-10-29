@@ -56,8 +56,9 @@ class InvoiceController
             return $denied;
         }
         $res = (string) $r->query('res', '');
+        $rows = $this->inv->statuses($res === '' ? [] : explode(',', $res));
 
-        return ApiResponse::ok((object) $this->inv->statuses($res === '' ? [] : explode(',', $res)));
+        return ApiResponse::ok((object) $rows, ['versions' => (object) array_map([KasKecilRecords::class, 'version'], (array) $rows)]);
     }
 
     /** The printable document of an ISSUED request: number, stamp and signature images. 404 until issued. */
@@ -94,7 +95,7 @@ class InvoiceController
         return $row ? self::withVersion($row) : self::notFound();
     }
 
-    /** Body {aksi: buat|tolak|batal, catatan?, penanda?: [signatoryId…]}; needs the request's version. */
+    /** Body {aksi: buat|tolak|batal, catatan?, penanda?: [signatoryId…], materai?: bool (buat KWITANSI)}; needs the request's version. */
     public function decide(Request $r, string $id): JsonResponse
     {
         $cur = $this->find($id);
@@ -104,9 +105,36 @@ class InvoiceController
         if ($bad = $this->stale($r, $cur)) {
             return $bad;
         }
-        $in = ['id' => $id, 'oleh' => $this->actor($r)] + array_intersect_key($r->json()->all(), ['aksi' => 1, 'catatan' => 1, 'penanda' => 1]);
+        $in = ['id' => $id, 'oleh' => $this->actor($r)] + array_intersect_key($r->json()->all(), ['aksi' => 1, 'catatan' => 1, 'penanda' => 1, 'materai' => 1]);
         try {
             return self::withVersion($this->inv->decide($in));
+        } catch (RuntimeException $e) {
+            return ApiResponse::error('invalid_request', $e->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Marketing edits the TEXT of its issued invoice (inv_ubah): {ubah:
+     * {kepada?, up?, ket?: [{asal, teks}]}}. Only text — numbers and totals
+     * are never touched; an empty string returns to the default text.
+     * Invoice kinds (INV_DP/INV_LUNAS) only. Needs the request's version.
+     */
+    public function updateText(Request $r, string $id): JsonResponse
+    {
+        if ($denied = $this->callerOnly($r)) {
+            return $denied;
+        }
+        $cur = $this->find($id);
+        if (! $cur) {
+            return self::notFound();
+        }
+        if ($bad = $this->stale($r, $cur)) {
+            return $bad;
+        }
+        $body = $r->json()->all();
+        $in = ['id' => $id, 'oleh' => $this->actor($r), 'ubah' => $body['ubah'] ?? []];
+        try {
+            return self::withVersion($this->inv->updateText($in));
         } catch (RuntimeException $e) {
             return ApiResponse::error('invalid_request', $e->getMessage(), 422);
         }

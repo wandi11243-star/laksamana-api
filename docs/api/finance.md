@@ -131,8 +131,9 @@ One request per reservation or marketing deal (`resId`, unique). A decision move
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/requests` | `{resId, jenis?, ringkas?}`. Idempotent per `resId`: an issued one is returned untouched; a waiting or rejected one is refreshed into a live request. `mintaOleh` is the **session user**. |
-| GET | `/status?res=a,b,…` | `{resId: request}` for at most 400 ids, without images |
-| GET | `/file/{resId}` | The printable document of an **issued** request: `{jenis, no, putusOleh, putusAt, cap, penanda[{nama, jabatan, ttd}]}`. `404 not_issued` otherwise. |
+| GET | `/status?res=a,b,…` | `{resId: request}` for at most 400 ids, without images. `meta.versions` carries each row's content hash (for `PUT /{id}/text`). |
+| GET | `/file/{resId}` | The printable document of an **issued** request: `{jenis, no, putusOleh, putusAt, cap, penanda[{nama, jabatan, ttd}], materai, ubah}`. A stamped (`materai`) file prints plain: `ttd` and `cap` are emptied server-side. `404 not_issued` otherwise. |
+| PUT | `/{id}/text` | Marketing's text edits to its issued invoice: `{ubah: {kepada?, up?, ket?: [{asal, teks}]}}`. Invoice kinds only; empty text returns to the default. Needs the request's version. |
 
 **Finance** (module `finance`):
 
@@ -141,7 +142,7 @@ One request per reservation or marketing deal (`resId`, unique). A decision move
 | GET | `/` | The queue (`?status=MENUNGGU\|DIBUAT\|DITOLAK`, `?jenis=`), newest request first. `meta.queue` (counts per kind), `meta.versions` |
 | GET | `/queue` | `{total, perJenis}`, the menu badge |
 | GET | `/{id}` | One request + version |
-| POST | `/{id}/decision` | `{aksi: buat\|tolak\|batal, catatan?, penanda?: [signatoryId…]}`. `penanda` absent = the kind's default signatories; `[]` = deliberately unsigned. `tolak` requires a `catatan`. `putusOleh` is the **session user**. Needs the request's version. |
+| POST | `/{id}/decision` | `{aksi: buat\|tolak\|batal, catatan?, penanda?: [signatoryId…], materai?: bool}`. `penanda` absent = the kind's default signatories; `[]` = deliberately unsigned. `tolak` requires a `catatan`. `buat` on a KWITANSI may set `materai` (the sheet prints plain). `putusOleh` is the **session user**. Needs the request's version. |
 | GET / PUT | `/settings` | `prefix`, `prefixInvoice`, `cap` (stamp image), `penandaDefault`, `penandaDefaultInvoice` (comma-separated signatory ids). Only the keys sent are written. PUT needs the version. |
 | GET / POST | `/signatories` | `{nama, jabatan?, ttd? (data URI), urut?, aktif?}`. POST → `201` |
 | PATCH / DELETE | `/signatories/{id}` | PATCH writes `ttd` only when sent. DELETE is refused (`422`) once the signatory is used. Both need the version. |

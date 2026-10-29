@@ -49,6 +49,49 @@ it('v1: a reservasi user requests a kwitansi as themselves and reads its status'
     $this->withToken($token)->getJson('/api/v1/finance/invoices')->assertStatus(403); // the queue is Finance's
 });
 
+it('legacy: invUbah edits only the text of an issued invoice; kwitansi refuses', function () {
+    // mkt invoice issued in fixtures? issue one first via v1 request + decision is finance-gated;
+    // legacy path covers both. Use an INV_DP request, issue it, then edit.
+    $r = invPost('invMinta', ['resId' => 'mkt-ubah-1', 'oleh' => 'Mkt', 'jenis' => 'INV_DP', 'ringkas' => ['client' => 'C']])->json('data');
+    $id = $r['id'];
+    $issued = invPost('invPutus', ['id' => $id, 'aksi' => 'buat', 'oleh' => 'Fin', 'penanda' => []])->assertOk()->json('data');
+    expect($issued['status'])->toBe('DIBUAT')->and($issued['ubah'])->toBeNull();
+
+    $ubah = ['kepada' => 'PT Baru', 'up' => '', 'ket' => [['asal' => 'Sewa sound', 'teks' => 'Sewa sound system']]];
+    $edited = invPost('invUbah', ['resId' => 'mkt-ubah-1', 'ubah' => $ubah, 'oleh' => 'Mkt'])->assertOk()->json('data');
+    expect($edited['ubah']['kepada'])->toBe('PT Baru')->and($edited['ubah']['ket'][0]['teks'])->toBe('Sewa sound system');
+
+    // A kwitansi has no such columns to edit.
+    expect(invPost('invUbah', ['resId' => 'rm-test-1', 'ubah' => $ubah])->json('error'))->toBe('hanya lembar invoice yang bisa diubah dari Marketing');
+});
+
+it('legacy + v1: materai issues a plain sheet — no signatures or stamp in the file', function () {
+    $r = invPost('invMinta', ['resId' => 'rm-mat-1', 'oleh' => 'Host'])->json('data');
+    $issued = invPost('invPutus', ['id' => $r['id'], 'aksi' => 'buat', 'oleh' => 'Fin', 'materai' => true])->assertOk()->json('data');
+    expect($issued['materai'])->toBeTrue();
+    $f = invPost('invBerkas', ['resId' => 'rm-mat-1'])->json('data');
+    expect($f['ada'])->toBeTrue()->and($f['materai'])->toBeTrue()->and($f['cap'])->toBe('');
+    foreach ($f['penanda'] as $p) {
+        expect($p['ttd'])->toBe('');
+    }
+});
+
+it('v1: Marketing edits Kepada/U.P/Keterangan with the request version', function () {
+    $token = loginAs(officeUser('u-novi'));
+    $r = $this->withToken($token)->postJson('/api/v1/finance/invoices/requests', ['resId' => 'mkt-ubah-2', 'jenis' => 'INV_LUNAS'])->json('data');
+    $v = $this->withToken($token)->getJson('/api/v1/finance/invoices/'.$r['id'])->json('meta.version');
+    $this->withToken($token)->postJson("/api/v1/finance/invoices/{$r['id']}/decision", ['aksi' => 'buat', 'penanda' => []])
+        ->assertOk();
+    $v2 = $this->withToken($token)->getJson('/api/v1/finance/invoices/'.$r['id'])->json('meta.version');
+    $this->withToken($token)->putJson("/api/v1/finance/invoices/{$r['id']}/text?version=$v2",
+        ['ubah' => ['kepada' => 'PT Baru', 'up' => 'Budi', 'ket' => [['asal' => 'a', 'teks' => 'b']]]])
+        ->assertOk()->assertJsonPath('data.ubah.kepada', 'PT Baru');
+    // Stale version is refused.
+    $this->withToken($token)->putJson("/api/v1/finance/invoices/{$r['id']}/text?version=$v2", ['ubah' => ['kepada' => 'x']])->assertStatus(409);
+    $f = $this->withToken($token)->getJson('/api/v1/finance/invoices/file/mkt-ubah-2')->json('data');
+    expect($f['ubah']['kepada'])->toBe('PT Baru');
+});
+
 it('v1: callers without finance, reservasi or marketing are refused', function () {
     $this->withToken(loginAs(officeUser('u-adit')))->postJson('/api/v1/finance/invoices/requests', ['resId' => 'x'])->assertStatus(403);
 });

@@ -77,6 +77,8 @@ class FinanceLegacyController extends LegacyController
             'invPenandaHapus' => Envelope::okData($this->inv->deleteSignatory($b['penandaId'] ?? '')),
             'invPutus' => Envelope::okData($this->inv->decide($b)),
             'invSetting' => Envelope::okData($this->inv->saveSettings(isset($b['data']) && is_array($b['data']) ? $b['data'] : $b)),
+            // Marketing edits the text (Kepada / U.P / Keterangan) of its issued invoice.
+            'invUbah' => Envelope::okData($this->inv->updateText($b + ['oleh' => $b['oleh'] ?? ''])),
             default => Envelope::error('Aksi tidak dikenal: '.$req->action),
         };
     }

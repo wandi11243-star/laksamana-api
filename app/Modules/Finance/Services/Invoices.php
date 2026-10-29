@@ -73,7 +73,7 @@ class Invoices
     private static function reqSelect(): string
     {
         return KasKecil::onCore()
-            ? 'SELECT '.KasKecil::idSelect().',`res_id`,`no_invoice`,`status`,`ringkas`,`minta_oleh`,`minta_at`,`catatan`,`putus_oleh`,`putus_at`,`penanda`,`jenis` FROM `'.KasKecil::t('inv_kwitansi').'`'
+            ? 'SELECT '.KasKecil::idSelect().',`res_id`,`no_invoice`,`status`,`ringkas`,`minta_oleh`,`minta_at`,`catatan`,`putus_oleh`,`putus_at`,`penanda`,`jenis`,`materai`,`ubah` FROM `'.KasKecil::t('inv_kwitansi').'`'
             : 'SELECT * FROM `inv_kwitansi`';
     }
 
@@ -87,6 +87,7 @@ class Invoices
     /** One request in its public shape, by the legacy id (v1 show / decision). */
     public function find(string $id): ?array
     {
+        $this->ensureColumns();
         $row = $this->db()->selectOne(self::reqSelect().' WHERE `'.KasKecil::idCol().'`=?', [$id]);
 
         return $row ? self::row($row) : null;
@@ -207,7 +208,30 @@ class Invoices
             'ringkas' => $ringkas, 'penanda' => $penanda,
             'mintaOleh' => $r->minta_oleh, 'mintaAt' => (int) $r->minta_at, 'catatan' => $r->catatan ?? '',
             'putusOleh' => $r->putus_oleh, 'putusAt' => (int) $r->putus_at,
+            // isset(): rows read before the columns existed carry NULL, which the
+            // screens render as "no kind" and drop from every tab at once.
+            'materai' => isset($r->materai) ? (int) $r->materai === 1 : false,
+            'ubah' => self::parseUbah(isset($r->ubah) ? $r->ubah : null),
         ];
+    }
+
+    /** inv_ubah_urai — the Marketing text overrides, or null when never edited. */
+    public static function parseUbah(mixed $teks): ?array
+    {
+        if ($teks === null || $teks === '') {
+            return null;
+        }
+        $d = json_decode(is_string($teks) ? $teks : (string) $teks, true);
+
+        return is_array($d) ? $d : null;
+    }
+
+    /** inv_potong — trim + cap the length (multibyte-safe when available). */
+    public static function potong(mixed $v, int $n): string
+    {
+        $v = trim((string) $v);
+
+        return function_exists('mb_substr') ? mb_substr($v, 0, $n, 'UTF-8') : substr($v, 0, $n);
     }
 
     private function byResId(string $resId): ?object
@@ -230,6 +254,7 @@ class Invoices
         $jenis = self::kind($in['jenis'] ?? 'KWITANSI');
         $ringkas = isset($in['ringkas']) && is_array($in['ringkas']) ? json_encode($in['ringkas'], JSON_UNESCAPED_UNICODE) : null;
 
+        $this->ensureColumns();
         $core = KasKecil::onCore();
         if ($core) {
             $tK = KasKecil::t('inv_kwitansi');
@@ -264,6 +289,7 @@ class Invoices
     /** inv_status_banyak — {resId: row} for at most 400 ids (no images). */
     public function statuses(mixed $resIds): array|object
     {
+        $this->ensureColumns();
         $out = [];
         if (! is_array($resIds) || ! count($resIds)) {
             return $out;
@@ -278,6 +304,7 @@ class Invoices
 
     public function list(): array
     {
+        $this->ensureColumns();
         return array_map([self::class, 'row'], $this->db()->select(self::reqSelect().' ORDER BY `minta_at` DESC'));
     }
 
@@ -314,6 +341,8 @@ class Invoices
      * inv_putus — buat (issue: number given ONCE, signatories snapshotted),
      * tolak (a note is required), batal (back to MENUNGGU; the number is kept).
      * Issuing runs under a lock so two decisions cannot take the same number.
+     * `materai` (buat only): the sheet prints plain — a materai box with empty
+     * signature columns, no digital signatures or stamp (enforced in file()).
      */
     public function decide(mixed $in): array
     {
@@ -332,6 +361,7 @@ class Invoices
             if ($core) {
                 $oleh = RowSync::fit($this->db(), $t, 'putus_oleh', $oleh);
             }
+            $this->ensureColumns();
             $stamp = $core ? ', `updated_at`=?, `version`=`version`+1' : '';
             $row = $this->db()->selectOne(self::reqSelect().' WHERE `'.$idc.'`=?', [$id]);
             if (! $row) {
@@ -341,8 +371,9 @@ class Invoices
                 $jns = isset($row->jenis) && $row->jenis !== '' ? $row->jenis : 'KWITANSI';
                 $no = $row->no_invoice !== '' ? $row->no_invoice : $this->nextNumber($jns);
                 $pen = json_encode($this->snapshotSignatories(array_key_exists('penanda', $in) ? $in['penanda'] : null, $jns), JSON_UNESCAPED_UNICODE);
-                $this->db()->update("UPDATE `$t` SET `status`='DIBUAT', `no_invoice`=?, `catatan`=?, `penanda`=?, `putus_oleh`=?, `putus_at`=?$stamp WHERE `$idc`=?",
-                    $core ? [$no, $catatan, $pen, $oleh, self::ms(), self::ms(), $id] : [$no, $catatan, $pen, $oleh, self::ms(), $id]);
+                $mat = ! empty($in['materai']) ? 1 : 0;
+                $this->db()->update("UPDATE `$t` SET `status`='DIBUAT', `no_invoice`=?, `catatan`=?, `penanda`=?, `materai`=?, `putus_oleh`=?, `putus_at`=?$stamp WHERE `$idc`=?",
+                    $core ? [$no, $catatan, $pen, $mat, $oleh, self::ms(), self::ms(), $id] : [$no, $catatan, $pen, $mat, $oleh, self::ms(), $id]);
             } elseif ($aksi === 'tolak') {
                 if ($catatan === '') {
                     throw new RuntimeException('alasan penolakan wajib diisi');
@@ -385,6 +416,7 @@ class Invoices
     /** inv_berkas — the printable file of an ISSUED request: number, stamp and live signature images. */
     public function file(mixed $resId): array
     {
+        $this->ensureColumns();
         $row = $this->byResId(self::s($resId));
         if (! $row || $row->status !== 'DIBUAT') {
             return ['ada' => false];
@@ -393,12 +425,92 @@ class Invoices
         $baris = self::row($row);
         $map = array_column($this->signatories(true), null, 'id');
         $penanda = [];
+        // Stamped = printed PLAIN: names and titles stay, signature images and
+        // the stamp are never sent. Emptied HERE so no single printer can forget.
+        $polos = ! empty($baris['materai']);
         foreach ($baris['penanda'] as $p) {
             $pid = $p['id'] ?? '';
-            $penanda[] = ['nama' => $p['nama'] ?? '', 'jabatan' => $p['jabatan'] ?? '', 'ttd' => isset($map[$pid]) ? $map[$pid]['ttd'] : ''];
+            $penanda[] = ['nama' => $p['nama'] ?? '', 'jabatan' => $p['jabatan'] ?? '',
+                'ttd' => ($polos || ! isset($map[$pid])) ? '' : $map[$pid]['ttd']];
         }
 
         return ['ada' => true, 'jenis' => $baris['jenis'], 'no' => $row->no_invoice, 'putusOleh' => $row->putus_oleh,
-            'putusAt' => (int) $row->putus_at, 'cap' => $set['cap'], 'penanda' => $penanda];
+            'putusAt' => (int) $row->putus_at, 'cap' => $polos ? '' : $set['cap'], 'penanda' => $penanda,
+            'materai' => $polos, 'ubah' => $baris['ubah']];
+    }
+
+    /**
+     * inv_ubah — Marketing edits the TEXT of its issued invoice: Kepada, U.P
+     * and the per-row Keterangan. Invoice kinds only; numbers and totals are
+     * never touched. An empty string returns to the default text, so clearing
+     * a box undoes the edit. `ket` = [{asal, teks}]: `asal` (the row's own
+     * text) travels along so an edit does not stick to the wrong row when the
+     * event's rows are reordered afterwards.
+     */
+    public function updateText(mixed $in): array
+    {
+        if (! is_array($in) || (empty($in['id']) && empty($in['resId']))) {
+            throw new RuntimeException('resId kosong');
+        }
+        $this->ensureColumns();
+        $core = KasKecil::onCore();
+        $t = KasKecil::t('inv_kwitansi');
+        $idc = KasKecil::idCol();
+        $row = ! empty($in['id'])
+            ? $this->db()->selectOne(self::reqSelect().' WHERE `'.$idc.'`=?', [self::s($in['id'])])
+            : $this->byResId(self::s($in['resId']));
+        if (! $row) {
+            throw new RuntimeException('invoice belum pernah diminta');
+        }
+        $jns = isset($row->jenis) && $row->jenis !== '' ? $row->jenis : 'KWITANSI';
+        if (! self::isInvoice($jns)) {
+            throw new RuntimeException('hanya lembar invoice yang bisa diubah dari Marketing');
+        }
+        $u = isset($in['ubah']) && is_array($in['ubah']) ? $in['ubah'] : [];
+        $ket = [];
+        if (isset($u['ket']) && is_array($u['ket'])) {
+            foreach (array_slice($u['ket'], 0, 300) as $k) {
+                if (! is_array($k)) {
+                    continue;
+                }
+                $ket[] = ['asal' => self::potong($k['asal'] ?? '', 500), 'teks' => self::potong($k['teks'] ?? '', 500)];
+            }
+        }
+        $oleh = self::potong($in['oleh'] ?? '', 120);
+        if ($core) {
+            $oleh = RowSync::fit($this->db(), $t, 'putus_oleh', $oleh);
+        }
+        $data = ['kepada' => self::potong($u['kepada'] ?? '', 200), 'up' => self::potong($u['up'] ?? '', 200),
+            'ket' => $ket, 'oleh' => $oleh, 'at' => self::ms()];
+        $stamp = $core ? ', `updated_at`=?, `version`=`version`+1' : '';
+        $this->db()->update("UPDATE `$t` SET `ubah`=?$stamp WHERE `$idc`=?",
+            $core ? [json_encode($data, JSON_UNESCAPED_UNICODE), self::ms(), self::ms(), $row->id] : [json_encode($data, JSON_UNESCAPED_UNICODE), $row->id]);
+
+        return self::row($this->db()->selectOne(self::reqSelect().' WHERE `'.$idc.'`=?', [$row->id]));
+    }
+
+    /**
+     * The `materai` + `ubah` columns, created from code when missing — the same
+     * reason the legacy lib creates its tables at runtime: deployment never
+     * runs migrations for this folder, so a new column must not 500 the whole
+     * endpoint on an install that has not seen it yet. Once per request.
+     */
+    private static bool $kolomSiap = false;
+
+    private function ensureColumns(): void
+    {
+        if (self::$kolomSiap) {
+            return;
+        }
+        self::$kolomSiap = true;
+        $t = KasKecil::t('inv_kwitansi');
+        foreach (['materai' => '`materai` TINYINT(1) NOT NULL DEFAULT 0', 'ubah' => '`ubah` TEXT NULL'] as $kolom => $ddl) {
+            $ada = $this->db()->selectOne(
+                'SELECT COUNT(*) AS c FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = ? AND `COLUMN_NAME` = ?',
+                [$t, $kolom]);
+            if (! $ada || (int) $ada->c === 0) {
+                $this->db()->statement("ALTER TABLE `$t` ADD COLUMN $ddl");
+            }
+        }
     }
 }
