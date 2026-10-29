@@ -46,6 +46,8 @@ class CampaignAnalytics
 
     public const GR_MAKS_BALAS = 4000;
 
+    public const GR_NOMOR_RESERVASI = '0856-5839-2519';
+
     public const AI_MODELS = ['muse-spark-1.3-contributor', 'muse-spark-1.3', 'muse-spark-1.2-contributor', 'muse-spark-1.2'];
 
     public const AI_URL = 'https://api.meta.ai/v1/messages';
@@ -2337,6 +2339,20 @@ class CampaignAnalytics
         return $s;
     }
 
+    public static function googleNomorResmi(string $teks): string
+    {
+        if ($teks === '') {
+            return $teks;
+        }
+
+        return (string) preg_replace('/\(?(?:\+62|62|0)\)?[\s.\-]?8(?:[\s.\-()]{0,2}\d){8,12}/', self::GR_NOMOR_RESERVASI, $teks);
+    }
+
+    public static function googleAturanNomor(): string
+    {
+        return ' Kalau perlu menyebut nomor kontak/reservasi, pakai HANYA '.self::GR_NOMOR_RESERVASI.' (WhatsApp/chat); jangan pernah mengarang nomor lain.';
+    }
+
     /** @throws RuntimeException */
     private function googlePlacesPull(string $key, string $pid, int $now): int
     {
@@ -2429,6 +2445,13 @@ class CampaignAnalytics
             $akun->terhubung = (int) $akun->refresh_exp > self::nowMs();
         }
         $ai = json_decode($this->setting('gr_ai'), true);
+        if (is_array($ai) && isset($ai['tangani']) && is_array($ai['tangani'])) {
+            foreach ($ai['tangani'] as $i => $t) {
+                if (is_array($t) && isset($t['usulanBalasan'])) {
+                    $ai['tangani'][$i]['usulanBalasan'] = self::googleNomorResmi((string) $t['usulanBalasan']);
+                }
+            }
+        }
 
         return ['tempat' => $tempat, 'harian' => $harian, 'review' => $review,
             'totalTersimpan' => $totalTersimpan, 'akun' => $akun ?: null,
@@ -2547,7 +2570,7 @@ class CampaignAnalytics
         $profil = $this->setting('profil', self::PROFIL_BAWAAN);
         $system = 'Kamu manajer pengalaman tamu (guest experience) untuk bisnis F&B di Indonesia. Jawab dalam Bahasa Indonesia. '
             .'Analisa HANYA dari review yang diberikan; jangan mengarang review, angka, atau kejadian. Setiap temuan wajib menyebut id review buktinya. '
-            .'Balas HANYA dengan satu objek JSON, tanpa teks lain.';
+            .'Balas HANYA dengan satu objek JSON, tanpa teks lain.'.self::googleAturanNomor();
         $prompt = "Profil bisnis: $profil\nReview Google ($hari hari terakhir, terbaru dulu):\n".json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             ."\n\nBuat analisa dengan bentuk JSON persis berikut:\n"
             .'{"ringkasan":"3-4 kalimat kondisi umum","sentimen":{"positif":0,"netral":0,"negatif":0},'
@@ -2602,7 +2625,7 @@ class CampaignAnalytics
             $out['tangani'][] = ['id' => $peta[(string) $x['review']],
                 'urgensi' => in_array($x['urgensi'] ?? '', ['segera', 'tinggi', 'sedang'], true) ? $x['urgensi'] : 'sedang',
                 'alasan' => self::cut($x['alasan'] ?? '', 500), 'tindakan' => self::cut($x['tindakan'] ?? '', 600),
-                'usulanBalasan' => self::cut($x['usulanBalasan'] ?? '', 1200)];
+                'usulanBalasan' => self::googleNomorResmi(self::cut($x['usulanBalasan'] ?? '', 1200))];
         }
         $out['meta'] = ['at' => self::nowMs(), 'oleh' => $by, 'model' => $r['model'],
             'hari' => $hari, 'jumlah' => count($baris), 'tempat' => $tempat];
@@ -2623,12 +2646,12 @@ class CampaignAnalytics
         $r = $this->googleFindReview((string) ($d['id'] ?? ''));
         $profil = $this->setting('profil', self::PROFIL_BAWAAN);
         $system = 'Kamu menulis balasan review Google atas nama bisnis F&B di Indonesia. Bahasa mengikuti bahasa review (default Indonesia), sopan, hangat, personal, '
-            .'tidak defensif, tidak menjanjikan kompensasi yang tidak disebut, maksimal 600 huruf. Balas HANYA dengan JSON {"balasan":"..."}.';
+            .'tidak defensif, tidak menjanjikan kompensasi yang tidak disebut, maksimal 600 huruf. Balas HANYA dengan JSON {"balasan":"..."}.'.self::googleAturanNomor();
         $prompt = "Profil bisnis: $profil\nNama tamu: ".$r->penulis."\nBintang: ".(int) $r->rating."\nReview: ".self::cut((string) $r->teks, 2000)
             .((isset($d['arahan']) && trim($d['arahan']) !== '') ? "\nArahan dari tim: ".self::cut($d['arahan'], 500) : '');
         $x = $this->aiAsk($system, $prompt, 1500);
 
-        return ['balasan' => self::cut($x['hasil']['balasan'] ?? '', self::GR_MAKS_BALAS)];
+        return ['balasan' => self::googleNomorResmi(self::cut($x['hasil']['balasan'] ?? '', self::GR_MAKS_BALAS))];
     }
 
     public function googleDisconnect(string $by): array
