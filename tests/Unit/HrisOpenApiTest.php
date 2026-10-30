@@ -100,6 +100,59 @@ it('matches shape() keys to the HrisRequest component properties in order', func
     }
 });
 
+it('pins the payroll components to the service structures', function () {
+    // Mirrors HrisLemburService::shape() / HrisKlaimService::shape() key
+    // order, HrisPayrollStrukturService::DEFAULT_PENGATURAN (+ versi) and
+    // ::petakan(), plus HrisPayrollRunService::potret()/bentuk*/rapel and
+    // HrisSlipService::laporan() keys. Static pins (same pattern as the
+    // balance pins): the shapes need the ledger/run tables, so the test
+    // locks the required lists and key order they document.
+    $schemas = openapiDocument()['components']['schemas'];
+
+    expect($schemas['HrisLembur']['required'])->toBe(
+        ['id', 'user_id', 'nama', 'tanggal', 'mulai', 'selesai', 'jam',
+            'tarif_per_jam', 'nominal', 'alasan', 'pra_setuju', 'status',
+            'bulan_run', 'disetujui_kepala_oleh', 'disetujui_hr_oleh',
+            'diajukan_at', 'berubah'])
+        ->and(array_keys($schemas['HrisLembur']['properties']))
+        ->toBe($schemas['HrisLembur']['required'])
+        ->and($schemas['HrisKlaim']['required'])->toBe(
+            ['id', 'user_id', 'nama', 'tanggal', 'kategori', 'nominal',
+                'struk_nama', 'status', 'bulan_run', 'plafon', 'diajukan_at',
+                'berubah'])
+        ->and(array_keys($schemas['HrisKlaim']['properties']))
+        ->toBe($schemas['HrisKlaim']['required'])
+        ->and($schemas['HrisPayrollPengaturan']['required'])->toBe(
+            ['versi', 'tarifLemburJam', 'maksLemburJamHari', 'pembagiJam',
+                'overtimeLeaveJam', 'cutOffTanggal', 'pembulatan',
+                'plafonKlaim', 'thrHMinus', 'bankUtama', 'dendaProbation',
+                'jabatanEligible', 'terPerTahun', 'bpjsPerTahun'])
+        ->and($schemas['HrisGajiStruktur']['required'])->toBe(
+            ['user_id', 'pokok', 'tunjangan', 'bank_nama', 'bank_no', 'npwp',
+                'ptkp', 'probation'])
+        ->and($schemas['HrisPayrollRun']['required'])->toBe(
+            ['bulan', 'status', 'sidik_draf', 'disetujui_finance',
+                'disetujui_finance_oleh', 'kunci_oleh'])
+        ->and($schemas['HrisPayrollDraf']['required'])->toBe(
+            ['bulan', 'status', 'sidik_draf', 'disetujui_finance',
+                'disetujui_finance_oleh', 'kunci_oleh', 'baris', 'total_thp',
+                'jumlah_baris', 'hadir_otomatis'])
+        ->and($schemas['HrisPayrollSlip']['required'])->toBe(
+            ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
+                'tunjangan_jabatan', 'transport_makan', 'tunjangan_kehadiran',
+                'lembur_jam', 'lembur', 'thr', 'rapel', 'tunjangan_pajak',
+                'klaim', 'bruto_pajak', 'upah_bpjs', 'pph_ter',
+                'bpjs_karyawan', 'bpjs_perusahaan', 'denda_telat',
+                'denda_alpa', 'thp', 'hadir', 'hari_kerja',
+                'masa_kerja_bulan', 'versi_pengaturan'])
+        ->and(array_keys($schemas['HrisPayrollSlip']['properties']))
+        ->toBe($schemas['HrisPayrollSlip']['required'])
+        ->and($schemas['HrisPayrollRapel']['required'])->toBe(
+            ['bulan_sumber', 'bulan_target', 'user_id', 'selisih', 'id'])
+        ->and($schemas['HrisPayrollLaporan']['required'])->toBe(
+            ['bulan', 'divisi', 'baris', 'jumlah_orang', 'total']);
+});
+
 it('pins the balance summary and mutation components to the service structures', function () {
     // Mirrors HrisBalanceService::ringkas() (PH.saldo/hangus_dekat,
     // CUTI.saldo/jatah_tahunan) and ::riwayat() row keys.

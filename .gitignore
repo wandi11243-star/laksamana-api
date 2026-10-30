@@ -27,3 +27,5 @@ Thumbs.db
 # local scratch / parity
 /storage/parity
 *.local.php
+.worktrees/
+.superpowers/

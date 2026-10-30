@@ -331,6 +331,14 @@ refused either way (`409 periode_terkunci`).
 | 422 | `validation_failed` | Bad arah, missing alasan, bad descriptor/foto/settings/dates |
 | 422 | `rejected` | Other rule rejections (legacy tone) |
 | 422 | `saldo_kurang` | Request/adjustment exceeds the balance (`details.saldo/butuh`) |
+| 409 | `sudah_terkunci` | Locking an already-locked payroll run (`details.bulan`) |
+| 409 | `run_terkunci` | Drafting/approving a locked payroll run, or rapel into a locked target month |
+| 409 | `run_belum_terkunci` | Bank file, export or laporan before the owner locks the month |
+| 422 | `antrean_belum_kosong` | Locking payroll while overtime/claims await decision (`details.antrean`) |
+| 422 | `belum_disetujui` | Locking a draft finance has not approved yet |
+| 422 | `sidik_berubah` | Locking after inputs changed post-approval (re-draft, then re-approve) |
+| 422 | `plafon_terlampaui` | Claim over the monthly `plafonKlaim` (`details.terpakai/plafon`) |
+| 422 | `jabatan_tidak_eligible` | Overtime filed from an ineligible role |
 | 422 | `jadwal_tulis_ditolak` | Approved request whose Jadwal cells the approver may not write (HRD needs jadwal-admin rights or a heading Kepala Divisi) |
 | 422 | `cuti_tak_bisa_manual` | Roster save stamping a leave code (`CUTI`/`IZIN`/`LAIN`) by hand — leave cells are born only from approved requests (`details` lists the offending cells) |
 | 422 | `cuti_terkunci` | Roster save overwriting or deleting a leave-backed cell (a `CUTI`/`IZIN` cell, or an `OFF` cell with a `PH …` note, overlapping a DISETUJUI request) — cancel through the request flow instead |
@@ -462,6 +470,68 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 | GET | `/hris/skor/formula` | all | Active formula + version history |
 | POST | `/hris/skor/formula` | HR | `{komponen: {key: bobot}, berlaku_dari}` — new version, old snapshots keep theirs |
 | POST | `/hris/penilaian` | head/HR | `{user, bulan, aspek: {name: 1..5}}` — never self |
+
+### Payroll P4 — lembur & klaim (backend baru, phase b)
+
+| Method | Path | Lingkup | Notes |
+|---|---|---|---|
+| POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan` |
+| POST | `/hris/lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
+| POST | `/hris/lembur/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — settles; deciding again is `409 already_decided` |
+| POST | `/hris/klaim` | kru | `{tanggal, kategori: BBM\|parkir\|ATK\|medis\|dinas, nominal, struk_nama, idempotency_key?}`. `struk_nama` is the receipt FILE NAME (no upload) and mandatory server-side (missing → `422 validation_failed`); monthly `plafonKlaim` counts pending rows (`422 plafon_terlampaui`); cut-off maps the date to `bulan_run` |
+| POST | `/hris/klaim/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
+| POST | `/hris/klaim/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — re-checks the plafon at settlement; deciding again is `409 already_decided` |
+
+Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
+`404` (SegeraHadir).
+
+### Payroll P4 — struktur, run, slip & laporan (backend baru, phase c)
+
+| Method | Path | Lingkup | Notes |
+|---|---|---|---|
+| GET | `/hris/payroll/pengaturan` | HR | Versioned settings (`versi` + engine knobs); stored rows win over defaults |
+| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, …}` — every key optional, unknown keys are `422`; writes a new `versi` |
+| GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
+| PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows |
+| GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
+| POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` |
+| POST | `/hris/payroll/run/{bulan}/setuju` | HR | Approve the draft, binding `sidik_draf`; missing draft is `404` |
+| POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
+| POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
+| GET | `/hris/payroll/run/{bulan}/bank` | HR | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
+| GET | `/hris/payroll/run/{bulan}/export` | HR | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
+| GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; asking for another user is `403` |
+| GET | `/hris/payroll/laporan?bulan&divisi?` | HR | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
+
+### Slip item (contoh Rp 3jt)
+
+```json
+{
+  "bulan": "2026-10", "user_id": "u-dwipa", "nama": "Dwipa",
+  "bank_nama": "BCA", "bank_no": "1234567890",
+  "pokok": 3000000, "tunjangan_jabatan": 500000,
+  "transport_makan": 300000, "tunjangan_kehadiran": 200000,
+  "lembur_jam": 4, "lembur": 40000, "thr": 0, "rapel": 0,
+  "tunjangan_pajak": 0, "klaim": 50000,
+  "bruto_pajak": 4090000, "upah_bpjs": 3500000,
+  "pph_ter": 0, "bpjs_karyawan": {"jht": 70000, "total": 70000},
+  "bpjs_perusahaan": {"total": 140000},
+  "denda_telat": 0, "denda_alpa": 0, "thp": 4020000,
+  "hadir": 26, "hari_kerja": 26, "masa_kerja_bulan": 14,
+  "versi_pengaturan": 3
+}
+```
+
+- `slip` reads the frozen snapshot only — never a live preview. ESS shows
+  exactly what the owner locked; other users' rows are `403`.
+- `laporan.total` is the employer cost: take-home (`thp`, already carrying
+  signed rapel) plus the company BPJS share, plus a bonus when the slip
+  carries one. Opening either is audited with ids only, never nominals.
+- `bank`/`export` columns follow the slip order
+  (`bulan,user_id,nama,bank_nama,bank_no,pokok,…,thp`); multi-bank runs split
+  per `bank_nama`.
+- Attendance lines into `susun` are manual input (defaults 26/26); no
+  punch auto-pull.
 
 ### Meal recap item
 

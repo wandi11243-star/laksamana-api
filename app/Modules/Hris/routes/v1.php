@@ -7,11 +7,15 @@ use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
+use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
+use App\Modules\Hris\Http\V1\HrisLemburController as L;
 use App\Modules\Hris\Http\V1\HrisMealController as E;
 use App\Modules\Hris\Http\V1\HrisMeController as M;
 use App\Modules\Hris\Http\V1\HrisOfficeController as O;
 use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
+use App\Modules\Hris\Http\V1\HrisPayrollRunController as PR;
+use App\Modules\Hris\Http\V1\HrisPayrollStrukturController as PS;
 use App\Modules\Hris\Http\V1\HrisPelamarController as A;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
@@ -22,6 +26,7 @@ use App\Modules\Hris\Http\V1\HrisRekapAbsensiController as RA;
 use App\Modules\Hris\Http\V1\HrisRequestController as R;
 use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
+use App\Modules\Hris\Http\V1\HrisSlipController as SL;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
 use Illuminate\Support\Facades\Route;
 
@@ -125,6 +130,40 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('skor/formula', [S::class, 'formula']);
     Route::post('skor/formula', [S::class, 'saveFormula']);
     Route::post('penilaian', [S::class, 'nilai']);
+
+    // Payroll structures + versioned settings (Task 2): HR-only writes via
+    // HrisLingkup::assertHr; crew read their own structure via `saya`.
+    Route::get('payroll/pengaturan', [PS::class, 'pengaturan']);
+    Route::put('payroll/pengaturan', [PS::class, 'simpanPengaturan']);
+    Route::get('payroll/struktur/saya', [PS::class, 'strukturSaya']);
+    Route::get('payroll/struktur', [PS::class, 'struktur']);
+    Route::put('payroll/struktur/{user_id}', [PS::class, 'simpanStruktur'])->where('user_id', '[A-Za-z0-9._-]+');
+
+    // Overtime (Task 3): crew file, Kepala Divisi decides first, HR settles.
+    Route::post('lembur', [L::class, 'store']);
+    Route::post('lembur/{id}/kepala', [L::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lembur/{id}/hr', [L::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
+
+    // Claims (Task 4): crew file with mandatory receipt name, Kepala Divisi
+    // decides first, HR settles. Kasbon/bonus are NOT built (404 SegeraHadir).
+    Route::post('klaim', [KM::class, 'store']);
+    Route::post('klaim/{id}/kepala', [KM::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('klaim/{id}/hr', [KM::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
+
+    // Payslip ESS + month report (Task 6): frozen-snapshot readers with a
+    // strict self gate on the slip and an HR-only division-filtered report.
+    Route::get('slip', [SL::class, 'slip']);
+    Route::get('payroll/laporan', [SL::class, 'laporan']);
+
+    // Payroll runs (Task 5): HR drafts + approves bound to sidik_draf, the
+    // owner locks with an immutable snapshot; bank + export read the freeze.
+    $runBulan = '\\d{4}-(0[1-9]|1[0-2])';
+    Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/kunci', [PR::class, 'kunci'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/rapel', [PR::class, 'rapel'])->where('bulan', $runBulan);
+    Route::get('payroll/run/{bulan}/bank', [PR::class, 'bank'])->where('bulan', $runBulan);
+    Route::get('payroll/run/{bulan}/export', [PR::class, 'export'])->where('bulan', $runBulan);
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);

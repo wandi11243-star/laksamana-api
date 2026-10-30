@@ -305,6 +305,7 @@ class Invoices
     public function list(): array
     {
         $this->ensureColumns();
+
         return array_map([self::class, 'row'], $this->db()->select(self::reqSelect().' ORDER BY `minta_at` DESC'));
     }
 

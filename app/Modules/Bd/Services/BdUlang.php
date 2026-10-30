@@ -27,6 +27,7 @@ class BdUlang
     ];
 
     private const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
     private const HARI3 = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
     /** Parse a pattern; null = not recurring. */
