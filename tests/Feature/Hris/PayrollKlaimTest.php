@@ -6,6 +6,8 @@ use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 require_once __DIR__.'/helpers.php';
 
@@ -165,6 +167,24 @@ it('run terkunci memblokir pengajuan baru', function () {
 
     test()->postJson('/api/v1/hris/klaim', klaimBadan(), $h)
         ->assertStatus(409)->assertJsonPath('error.code', 'run_terkunci');
+});
+
+it('galat DB saat cek run propagate, bukan lolos diam-diam', function () {
+    klaimSiap();
+    $cek = new ReflectionMethod(app(HrisKlaimService::class), 'pastikanRunTerbuka');
+    $cek->setAccessible(true);
+
+    $conn = (new HrisPayrollRun)->getConnectionName() ?? 'core';
+    $asli = config("database.connections.{$conn}.database");
+    config(["database.connections.{$conn}.database" => 'db_tidak_ada_uji_propagate']);
+    DB::purge($conn);
+    try {
+        expect(fn () => $cek->invoke(app(HrisKlaimService::class), '2026-11-05', '2026-11'))
+            ->toThrow(QueryException::class);
+    } finally {
+        config(["database.connections.{$conn}.database" => $asli]);
+        DB::purge($conn);
+    }
 });
 
 it('kasbon dan bonus belum ada: 404 SegeraHadir', function () {

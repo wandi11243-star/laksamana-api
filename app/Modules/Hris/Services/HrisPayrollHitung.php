@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use InvalidArgumentException;
+
 /**
  * Pure payroll engine (port of hitung.ts + ter.ts + bpjs.ts).
  *
@@ -258,7 +260,18 @@ final class HrisPayrollHitung
             $kategori = 'A';
         }
         $bulan = (string) ($struktur['bulan'] ?? $hadir['bulan'] ?? '');
-        $tahun = (int) ($struktur['tahun'] ?? $hadir['tahun'] ?? (substr($bulan, 0, 4) !== '' ? substr($bulan, 0, 4) : date('Y')));
+        // No clock fallback on purpose: guessing the current year would pin
+        // the wrong TER/BPJS table, so a missing year is a caller bug (500),
+        // never silent payroll math.
+        $tahunMentah = $struktur['tahun'] ?? $hadir['tahun'] ?? null;
+        if ($tahunMentah === null) {
+            $awalan = substr($bulan, 0, 4);
+            $tahunMentah = ($awalan !== '' && ctype_digit($awalan)) ? (int) $awalan : null;
+        }
+        if ($tahunMentah === null) {
+            throw new InvalidArgumentException('Tahun payroll wajib diisi (tahun atau bulan).');
+        }
+        $tahun = (int) $tahunMentah;
 
         $brutoPajak = $pokok + $brutoTunjangan + $lembur + $thr + $rapel;
         $barisTer = HrisPayrollTabel::tabelTer($pengaturan, $tahun)['baris'] ?? [];

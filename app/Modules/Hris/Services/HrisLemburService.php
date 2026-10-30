@@ -299,11 +299,9 @@ final class HrisLemburService
     private function pastikanRunTerbuka(string $tanggal, string $bulan): void
     {
         $this->periode->pastikanTerbuka($tanggal);
-        try {
-            $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
-        } catch (\Throwable) {
-            return;
-        }
+        // No try/catch on purpose: a DB read failure must propagate (500),
+        // never silently pass as an unlocked run (fallback-open).
+        $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
         if ($run && strtoupper((string) $run->status) === 'TERKUNCI') {
             throw new HrisError('run_terkunci',
                 "Run {$bulan} sudah dikunci. Lembur tanggal {$tanggal} ikut run berikutnya.", 409,

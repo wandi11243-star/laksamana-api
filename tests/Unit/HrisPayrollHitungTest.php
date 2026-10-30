@@ -186,3 +186,14 @@ it('picks the newest table at or before the year, else the earliest', function (
 it('rejects an empty table set instead of guessing rates', function () {
     expect(fn () => T::pilihTahun([], 2026))->toThrow(InvalidArgumentException::class, 'Tabel payroll belum diatur.');
 });
+
+it('menolak hitung tanpa tahun: tidak menebak tahun berjalan', function () {
+    expect(fn () => H::hitung(
+        strukturPokok3jt(['bulan' => '', 'tahun' => null]),
+        hadirPenuh(), pengaturanUji()
+    ))->toThrow(InvalidArgumentException::class, 'Tahun payroll wajib diisi');
+
+    // Bulan valid masih menurunkan tahun seperti dulu.
+    $slip = H::hitung(strukturPokok3jt(['tahun' => null]), hadirPenuh(), pengaturanUji());
+    expect($slip['pokok'])->toBe(3000000);
+});

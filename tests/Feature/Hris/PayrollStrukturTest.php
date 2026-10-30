@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Hris\Models\HrisAudit;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
 
 require_once __DIR__.'/helpers.php';
@@ -36,6 +37,12 @@ it('HR simpan dan baca struktur rinci', function () {
         ->assertOk()->json('data');
     expect($row)->toMatchArray(['user_id' => 'u-dwipa', 'pokok' => 3000000, 'ptkp' => 'TK/0']);
     expect($row['tunjangan'])->toHaveCount(2);
+
+    // Audit carries field names only — nominals never enter the audit log.
+    $audit = HrisAudit::query()->where('aksi', 'struktur_gaji_disimpan')->where('ref_id', 'u-dwipa')
+        ->orderByDesc('id')->firstOrFail();
+    expect(array_keys($audit->data))->toBe(['user_id', 'berubah'])
+        ->and(json_encode($audit->data))->not->toMatch('/3000000|500000|1234567890/');
 });
 
 it('kru ditolak menyentuh struktur orang lain', function () {

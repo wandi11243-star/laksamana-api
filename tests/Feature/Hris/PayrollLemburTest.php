@@ -8,6 +8,8 @@ use App\Modules\Hris\Services\HrisJabatanService;
 use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLemburService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 require_once __DIR__.'/helpers.php';
 
@@ -171,4 +173,22 @@ it('run terkunci memblokir pengajuan baru', function () {
         ['tanggal' => '2026-11-05', 'mulai' => '18:00', 'selesai' => '20:00',
             'alasan' => 'Kebut event malam', 'pra_setuju' => true], $h)
         ->assertStatus(409)->assertJsonPath('error.code', 'run_terkunci');
+});
+
+it('galat DB saat cek run propagate, bukan lolos diam-diam', function () {
+    lemburSiap();
+    $cek = new ReflectionMethod(app(HrisLemburService::class), 'pastikanRunTerbuka');
+    $cek->setAccessible(true);
+
+    $conn = (new HrisPayrollRun)->getConnectionName() ?? 'core';
+    $asli = config("database.connections.{$conn}.database");
+    config(["database.connections.{$conn}.database" => 'db_tidak_ada_uji_propagate']);
+    DB::purge($conn);
+    try {
+        expect(fn () => $cek->invoke(app(HrisLemburService::class), '2026-11-05', '2026-11'))
+            ->toThrow(QueryException::class);
+    } finally {
+        config(["database.connections.{$conn}.database" => $asli]);
+        DB::purge($conn);
+    }
 });
