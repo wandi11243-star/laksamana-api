@@ -13,6 +13,7 @@ use App\Modules\Hris\Http\V1\HrisMeController as M;
 use App\Modules\Hris\Http\V1\HrisOfficeController as O;
 use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
 use App\Modules\Hris\Http\V1\HrisPelamarController as A;
+use App\Modules\Hris\Http\V1\HrisPayrollStrukturController as PS;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
 use App\Modules\Hris\Http\V1\HrisPolicyController as Z;
@@ -125,6 +126,14 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('skor/formula', [S::class, 'formula']);
     Route::post('skor/formula', [S::class, 'saveFormula']);
     Route::post('penilaian', [S::class, 'nilai']);
+
+    // Payroll structures + versioned settings (Task 2): HR-only writes via
+    // HrisLingkup::assertHr; crew read their own structure via `saya`.
+    Route::get('payroll/pengaturan', [PS::class, 'pengaturan']);
+    Route::put('payroll/pengaturan', [PS::class, 'simpanPengaturan']);
+    Route::get('payroll/struktur/saya', [PS::class, 'strukturSaya']);
+    Route::get('payroll/struktur', [PS::class, 'struktur']);
+    Route::put('payroll/struktur/{user_id}', [PS::class, 'simpanStruktur'])->where('user_id', '[A-Za-z0-9._-]+');
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);
