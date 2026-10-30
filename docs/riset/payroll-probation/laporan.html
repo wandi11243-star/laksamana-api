@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Laporan Payroll &amp; Probation — Talenta, Office Lama, API, HRIS</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.65; max-width: 880px; margin: 0 auto; padding: 24px 18px 80px; }
+  h1 { font-size: 1.6rem; line-height: 1.3; }
+  h2 { margin-top: 2.2em; border-bottom: 2px solid currentColor; padding-bottom: .3em; font-size: 1.2rem; }
+  h3 { margin-top: 1.6em; font-size: 1.02rem; }
+  .meta { opacity: .75; font-size: .9rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: .92rem; }
+  th, td { border: 1px solid #888; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { font-weight: 700; }
+  code, .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .88em; }
+  code { background: rgba(127,127,127,.15); padding: 1px 5px; border-radius: 4px; }
+  pre { background: rgba(127,127,127,.12); padding: 14px; border-radius: 8px; overflow-x: auto; font-size: .85rem; }
+  .jawab { border-left: 4px solid #2e9e5b; padding: 8px 14px; margin: 1em 0; background: rgba(46,158,91,.08); }
+  .kurang { border-left: 4px solid #c8871a; padding: 8px 14px; margin: 1em 0; background: rgba(200,135,26,.08); }
+  .bukti { font-size: .85rem; opacity: .8; }
+  ul { padding-left: 1.3em; }
+  li { margin: .35em 0; }
+  .toc a { text-decoration: none; }
+  .toc li { margin: .2em 0; }
+  footer { margin-top: 3em; font-size: .85rem; opacity: .7; }
+  @media print { body { max-width: 100%; } }
+</style>
+</head>
+<body>
+
+<h1>Laporan Menyeluruh: Sistem Biaya Payroll &amp; Kaitan Masa Probation</h1>
+<p class="meta">Tanggal: 30 Okt 2026 &middot; Cakupan: APK Talenta 2.124.2 (RE) + docs resmi Mekari + laksamana-office (read-only) + laksamana-api + laksamana-hris &middot; Keputusan Anda: basis <strong>hari kerja</strong>, <strong>hanya pokok yang beda</strong></p>
+
+<ol class="toc">
+  <li><a href="#s0">0. Jawaban singkat — keraguan Anda benar</a></li>
+  <li><a href="#s1">1. Talenta: hasil RE APK + docs resmi</a></li>
+  <li><a href="#s2">2. Office lama: tidak punya payroll</a></li>
+  <li><a href="#s3">3. laksamana-api saat ini</a></li>
+  <li><a href="#s4">4. laksamana-hris saat ini</a></li>
+  <li><a href="#s5">5. Perbandingan: harapan vs kenyataan</a></li>
+  <li><a href="#s6">6. Rancangan usulan (sesuai pilihan Anda)</a></li>
+  <li><a href="#s7">7. Rencana implementasi api + hris</a></li>
+  <li><a href="#s8">8. Yang masih perlu Anda putuskan</a></li>
+</ol>
+
+<h2 id="s0">0. Jawaban singkat — keraguan Anda benar</h2>
+<div class="jawab">
+  <strong>Ya, sistem kita sekarang belum bisa seperti yang Anda bayangkan.</strong>
+  Hari ini satu karyawan hanya punya <strong>satu angka gaji pokok</strong> + satu flag boolean <code>probation</code> yang efeknya <strong>hanya menyalakan denda telat/alpa</strong>, bukan memilih tarif gaji.
+  Tidak ada setting "gaji probation sekian, gaji tetap sekian", dan tidak ada prorata otomatis di bulan transisi.
+  Workaround hari ini hanya manual: timpa angka pokok saat lulus, atau koreksi lewat <code>rapel</code> bulan berikut.
+</div>
+<div class="jawab">
+  <strong>Talenta menyelesaikan ini dengan pola yang mirip keinginan Anda:</strong> gaji probation diisi sebagai nominal komponen, saat lulus HR menginput <em>Update Payroll Component</em> dengan <em>effective date</em> = tanggal pengangkatan, lalu <em>Run Payroll</em> menghitung prorata otomatis sesuai setting Prorate perusahaan.
+</div>
+
+<h2 id="s1">1. Talenta: hasil RE APK + docs resmi</h2>
+
+<h3>1.1 RE statis APK (bukti dari client)</h3>
+<ul>
+  <li>File: <code>Talenta_2.124.2_APKPure.xapk</code> (103 MB) → <code>co.talenta.apk</code> base 45 MB + 4 split + <code>manifest.json</code>. Package <code>co.talenta</code>, v2.124.2 (21930), native Kotlin — bukan Flutter/RN.</li>
+  <li><strong>Mobile hanya viewer slip gaji (client tipis).</strong> Modul <code>com.brickwrap.module.payslip</code>, route WebView <code>/payslip/new</code>, <code>/payslip/page/index</code>, <code>/my-info/payroll-info</code>, flag <code>use_daily_payslip</code>, field <code>net_salary</code>.</li>
+  <li><strong>Tidak ada rumus di client.</strong> String <code>prorat*</code> = NOL di semua 10 dex. Tidak ada <code>probation_salary</code> / pasangan gaji ganda.</li>
+  <li><strong>Probation hanya data karyawan:</strong> <code>EMPLOYEE_STATUS_PROBATION / CONTRACT / PERMANENT</code>, <code>end_probation_date</code>, <code>basicSalary</code>.</li>
+  <li>Backend di dex: <code>api.mekari.com/internal/talenta-mobile/v1/</code>, <code>api-mobile.talenta.co/api/v1/</code>, web <code>hr.talenta.co</code>. Artinya logika payroll hidup di server/web, bukan di APK.</li>
+</ul>
+
+<h3>1.2 Docs resmi Mekari (logika ada di web)</h3>
+<table>
+  <tr><th>Mekanisme</th><th>Isi</th><th>Sumber</th></tr>
+  <tr><td><strong>Prorate</strong> (setting perusahaan)</td><td>4 mode: Based on Calendar Day / Based on Working Day / Custom on Calendar Day / Custom on Working Day + opsi libur nasional + shift-based. Berlaku untuk join tengah periode (dan THR).</td><td class="mono">help-center.talenta.co/.../11604310788633</td></tr>
+  <tr><td><strong>Update Payroll Component</strong></td><td>Ubah gaji tengah bulan: Type (Adjustment/Expired), <strong>Effective date</strong>, Applicable/End date, Backpay, pilih karyawan + komponen + New amount + approval.</td><td class="mono">.../9133584187161</td></tr>
+  <tr><td><strong>Run Payroll</strong></td><td>Hitung per periode. Kalau komponen diubah setelah run, <strong>wajib run ulang</strong> agar slip berubah.</td><td class="mono">.../11195611838873</td></tr>
+  <tr><td><strong>Change Employee Status</strong></td><td>Dashboard tab <em>Contract &amp; Probation</em> → Effective Date, Transfer Type, Status Employee, Notes. <strong>Form ini tidak ada kolom gaji</strong> — gaji diubah lewat mekanisme di atas.</td><td class="mono">.../9190035441689</td></tr>
+</table>
+
+<h3>1.3 Jawaban eksplisit untuk Talenta</h3>
+<div class="jawab">
+  <strong>(a) Gaji probation ≠ tetap? Ya, didukung</strong> — tapi bukan dua kolom khusus. Polanya: saat probation, <code>basic salary</code> diisi nominal probation; saat lulus, HR input Update Payroll Component (Adjustment, effective date = tanggal pengangkatan) dengan nominal baru.<br>
+  <strong>(b) Transisi tengah bulan prorata otomatis? Ya, jika prorata dikonfigurasi.</strong> Rumus umum: <code>gaji_periode = Σ (nominal_berlaku × hari_berlaku / pembagi)</code>, pembagi = calendar day / working day / angka custom sesuai mode.<br>
+  <strong>(c) Istilah:</strong> <code>employee_status</code>, <code>end_probation_date</code>, <code>basicSalary</code>, <code>net_salary</code>, Payroll Components → Update components (Adjustment/Expired, Effective date, Backpay, New amount), Prorate, Run Payroll, Contract &amp; Probation → Change Employee Status.
+</div>
+<p class="bukti">Batasan: rumus eksak per komponen (pembulatan, cut-off, interaksi lembur/pajak/BPJS) dan otomasi gaji-vs-status tidak terlihat dari APK — hanya ada di web <code>hr.talenta.co</code>. Laporan RE lengkap: <code>/tmp/opencode/talenta-payroll-probation.md</code>.</p>
+
+<h2 id="s2">2. Office lama: tidak punya payroll</h2>
+<ul>
+  <li><strong>Tidak ada konsep gaji sama sekali.</strong> <code>hr-mysql/schema.sql</code> (18 tabel): <code>employees</code> hanya id/nama/jabatan/divisi/level/role/join_date/status + JSON. <code>finance-mysql</code>: grep gaji/payroll/probation/prorata = nol.</li>
+  <li>Aturan eksplisit <code>deploy/hr/index.html:2478</code>: <em>"payroll tetap di Talenta. Jangan duplikasi data sensitif di sini."</em></li>
+  <li>Probation = <strong>1 field tanggal + 1 item kalender</strong> (<code>probationEnd</code> → <code>Probation selesai: &lt;nama&gt;</code>, kind <code>Probation</code>, <code>:2574</code>). Tidak menyentuh uang. Grep <code>prorata</code> di seluruh <code>laksamana-office/</code> = nol.</li>
+  <li>Label yang layak diwarisi (ejaan persis, sudah dikenal HR &amp; Talenta): <code>Probation selesai</code>, <code>Kontrak berakhir</code>, <code>Bergabung</code>, <code>Employment Status</code> = <code>Contract</code> / <code>Probation</code> / <code>Permanent</code> (case persis, <code>deploy/index.html:806</code>), key <code>probationEnd / contractEnd / employmentStatus</code>.</li>
+</ul>
+<p class="bukti">Detail: <code>/tmp/opencode/legacy-payroll-probation.md</code>. Catatan: tabel <code>payrollprobation</code> yang sempat disebut adalah konsep baru, bukan warisan.</p>
+
+<h2 id="s3">3. laksamana-api saat ini</h2>
+<ul>
+  <li>Payroll = modul <code>Hris</code> greenfield, hanya <code>/api/v1/hris/...</code>, <strong>tanpa legacy compat</strong> (<code>app/Modules/Hris/routes/v1.php:136-166</code>).</li>
+  <li><code>hris_gaji_struktur</code> (<code>migrations/2026_10_30_100000:51-62</code>): 1 baris per user — <code>pokok</code>, <code>tunjangan[]</code>, <code>bank_nama/no</code>, <code>npwp</code>, <code>ptkp</code>, <strong><code>probation</code> boolean</strong>. Tidak ada kolom gaji kedua (<code>HrisPayrollStrukturService.php:277-316</code>).</li>
+  <li><code>hris_karyawan</code> (<code>migrations/2026_10_20_090000:87-112</code>): sudah punya <code>status_kerja</code> (PROBATION|KONTRAK|TETAP|MAGANG), <code>tanggal_gabung</code>, <strong><code>akhir_percobaan</code></strong> — tapi <strong>tidak dibaca engine payroll</strong>.</li>
+  <li>Engine <code>HrisPayrollHitung.php:236-247,310-322</code>: prorata = <code>min(prorata_hari ?? hadir, hariKerja)/hariKerja</code>, diskala linear ke pokok + semua tunjangan. Efek probation <strong>hanya denda</strong> telat/alpa. <code>statusKaryawan</code> dari flag boolean (<code>HrisPayrollRunService.php:309</code>), bukan dari tanggal.</li>
+  <li>Endpoint: <code>PUT /hris/payroll/struktur/{user_id}</code>, <code>POST /hris/payroll/run/{bulan}/susun</code> (terima <code>baris[].prorata_hari</code> manual), <code>.../setuju|kunci|rapel</code>, <code>GET /hris/slip</code>, <code>GET /hris/payroll/laporan</code>. Kontrak: <code>docs/api/hris.md:488-504</code>.</li>
+</ul>
+<p class="bukti">Detail: <code>/tmp/opencode/api-payroll-probation.md</code>.</p>
+
+<h2 id="s4">4. laksamana-hris saat ini</h2>
+<ul>
+  <li>Form <code>PayrollStruktur.tsx:360-458</code>: 1 field <code>Gaji pokok</code> + 4 tunjangan + TER + toggle <code>Probation (denda aktif)</code> vs <code>Lulus (tetap)</code> (<code>:412-423</code>). Toggle hanya menyalakan denda (<code>hitung.ts:183-185</code>).</li>
+  <li><code>hitung.ts:139-148</code>: hanya prorata kehadiran umum, bukan prorata status. <code>PayrollRun.tsx:63-89,762-816</code>: tabel hanya edit hadir/hariKerja/alpa/sakit/telat — tidak ada tanggal lulus / blend dua tarif.</li>
+  <li>Mode server mendukung <code>baris[].prorata_hari</code> di tipe (<code>payroll-api.ts:644-665</code>) tapi UI hanya kirim <code>{hari_raya}</code> (<code>PayrollRun.tsx:356-360</code>) — override tidak terpakai.</li>
+</ul>
+<p class="bukti">Detail: <code>/tmp/opencode/hris-payroll-probation.md</code>.</p>
+
+<h2 id="s5">5. Perbandingan: harapan vs kenyataan</h2>
+<table>
+  <tr><th>Harapan Anda</th><th>Kenyataan sekarang</th></tr>
+  <tr><td>Setting gaji probation berapa, gaji tetap berapa</td><td>Tidak bisa — 1 kolom <code>pokok</code> + flag <code>probation</code> boolean</td></tr>
+  <tr><td>Bulan transisi ada prorata otomatis</td><td>Tidak ada — hanya prorata kehadiran manual satu tarif</td></tr>
+  <tr><td>Berbasis tanggal habis probation</td><td>Engine tidak baca <code>akhir_percobaan</code> sama sekali</td></tr>
+</table>
+<div class="kurang">
+  Yang hilang: (1) kolom/setting gaji probation, (2) kolom gaji post-probation, (3) rule split-bulan otomatis berbasis <code>akhir_percobaan</code>.
+  Workaround kini: edit <code>pokok</code> + flag manual sebelum run, atau koreksi via <code>rapel</code> bulan berikut.
+</div>
+
+<h2 id="s6">6. Rancangan usulan (sesuai pilihan Anda)</h2>
+<p>Pilihan Anda: <strong>basis hari kerja</strong>, <strong>hanya pokok yang beda</strong> (tunjangan sama).</p>
+
+<h3>6.1 Data (api)</h3>
+<ul>
+  <li>Tambah di <code>hris_gaji_struktur</code>: <code>pokok_probation</code> (nullable) + perlakukan <code>pokok</code> sebagai <code>pokok_tetap</code> (atau dua kolom eksplisit agar tidak ambigu), plus <code>tanggal_efektif_tetap</code> default = <code>hris_karyawan.akhir_percobaan</code>.</li>
+  <li>Alternatif ala Talenta (riwayat efektif-tanggal per komponen) lebih fleksibel tapi overkill untuk sekarang — ditunda sampai butuh tunjangan ganda / backpay multi-periode.</li>
+</ul>
+
+<h3>6.2 Rumus bulan transisi</h3>
+<pre>pokok_terhitung = (hari_probation × pokok_probation
+                 + hari_tetap     × pokok_tetap) / hariKerja_sebulan
+tunjangan       = seperti sekarang (full × faktor kehadiran)
+denda probation = hanya untuk kejadian di periode probation
+                  (atau full jika awal bulan masih probation — perlu diputus, lihat §8)</pre>
+<p><strong>Contoh:</strong> <code>pokok_probation</code> Rp3,0jt, <code>pokok_tetap</code> Rp3,5jt, lulus tgl 11, hariKerja 22 (7 hari probation + 15 hari tetap) → <code>(7×3,0 + 15×3,5)/22 = Rp3,34jt</code>, lalu dikali faktor kehadiran seperti biasa.</p>
+
+<h2 id="s7">7. Rencana implementasi api + hris</h2>
+<table>
+  <tr><th>Repo</th><th>Langkah</th></tr>
+  <tr><td><code>laksamana-api</code></td><td>1) Migrasi tambah kolom gaji ganda + tanggal efektif. 2) Validasi di struktur service. 3) <code>HrisPayrollHitung</code>: split dua tarif berbasis tanggal. 4) Baca <code>akhir_percobaan</code> saat susun run. 5) Test <code>tests/Feature/Hris</code> + update <code>docs/api/hris.md</code>.</td></tr>
+  <tr><td><code>laksamana-hris</code></td><td>1) Form 2 field gaji + datepicker tanggal lulus. 2) Preview split di <code>PayrollStruktur</code>. 3) Kolom info prorata di <code>PayrollRun</code>. 4) Kirim <code>baris[]</code> (hadir/prorata) yang selama ini tidak dikirim.</td></tr>
+</table>
+<p>Perilaku ala Talenta yang ikut diadopsi: ubah komponen/gaji setelah run → <strong>wajib susun/run ulang</strong>; perubahan tercatat di audit.</p>
+
+<h2 id="s8">8. Yang masih perlu Anda putuskan</h2>
+<ul>
+  <li><strong>Denda probation di bulan transisi:</strong> prorata juga, atau full jika awal bulan masih probation?</li>
+  <li><strong>Lulus tepat di hari libur / cut-off:</strong> ikut tanggal persis atau hari kerja berikutnya?</li>
+  <li><strong>Perpanjangan probation</strong> (ubah <code>akhir_percobaan</code> setelah run dikunci): boleh buka kunci + susun ulang, atau hanya via rapel?</li>
+  <li><strong>Pajak/TER/BPJS</strong> dihitung dari hasil blend atau dari tarif tetap? Usulan: dari hasil blend.</li>
+  <li>Konfirmasi <strong>tunjangan tidak ikut split</strong> (hanya pokok) — sudah Anda pilih, tinggal final.</li>
+</ul>
+
+<p>Kabari saya "lanjut implementasi" + jawaban 5 poin di atas, saya kerjakan api + hris.</p>
+
+<footer>Laporan ini hasil 4 jalur riset paralel (RE Talenta, Office lama, api, hris). File mentah tiap jalur ada di <code>/tmp/opencode/*.md</code>.</footer>
+
+</body>
+</html>
