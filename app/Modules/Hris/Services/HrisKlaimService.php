@@ -90,8 +90,10 @@ final class HrisKlaimService
 
         $atur = $this->pengaturan->pengaturan();
         $bulan = self::bulanRun($tanggal, (int) ($atur['cutOffTanggal'] ?? 25));
-        $this->pastikanPlafon($uid, $bulan, $nominal, (int) ($atur['plafonKlaim'] ?? 0));
+        // Precedence: the run lock first (a locked month refuses everything),
+        // then the plafon check against what the month already promises.
         $this->pastikanRunTerbuka($tanggal, $bulan);
+        $this->pastikanPlafon($uid, $bulan, $nominal, (int) ($atur['plafonKlaim'] ?? 0));
 
         $row = HrisKlaim::query()->getConnection()->transaction(function () use (
             $uid, $tanggal, $kategori, $nominal, $struk, $kunci) {
@@ -254,18 +256,12 @@ final class HrisKlaimService
     {
         $cutOff = (int) ($this->pengaturan->pengaturan()['cutOffTanggal'] ?? 25);
         $pakai = 0;
-        try {
-            $rows = HrisKlaim::query()->where('user_id', $uid)
-                ->whereIn('status', [self::MENUNGGU_KEPALA, self::MENUNGGU_HR, self::DISETUJUI])->get();
-        } catch (\Throwable) {
-            $rows = collect();
-        }
+        // No try/catch on purpose: a DB read failure must propagate (500),
+        // never silently pass as an empty queue (fallback-open).
+        $rows = HrisKlaim::query()->where('user_id', $uid)
+            ->whereIn('status', [self::MENUNGGU_KEPALA, self::MENUNGGU_HR, self::DISETUJUI])->get();
         foreach ($rows as $r) {
-            try {
-                $tgl = (string) $r->tanggal->format('Y-m-d');
-            } catch (\Throwable) {
-                continue;
-            }
+            $tgl = (string) $r->tanggal->format('Y-m-d');
             if (self::bulanRun($tgl, $cutOff) === $bulan) {
                 $pakai += (int) $r->nominal;
             }
@@ -280,11 +276,9 @@ final class HrisKlaimService
     private function pastikanRunTerbuka(string $tanggal, string $bulan): void
     {
         $this->periode->pastikanTerbuka($tanggal);
-        try {
-            $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
-        } catch (\Throwable) {
-            return;
-        }
+        // No try/catch on purpose: a DB read failure must propagate (500),
+        // never silently pass as an unlocked run (fallback-open).
+        $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
         if ($run && strtoupper((string) $run->status) === 'TERKUNCI') {
             throw new HrisError('run_terkunci',
                 "Run {$bulan} sudah dikunci. Klaim tanggal {$tanggal} ikut run berikutnya.", 409,

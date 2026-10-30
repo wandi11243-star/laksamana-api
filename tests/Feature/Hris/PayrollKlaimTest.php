@@ -1,6 +1,8 @@
 <?php
 
+use App\Modules\Hris\Models\HrisKlaim;
 use App\Modules\Hris\Models\HrisPayrollRun;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
@@ -110,6 +112,16 @@ it('memutar idempotency key: tayang ulang 200, bentrok 409', function () {
     test()->postJson('/api/v1/hris/klaim',
         array_merge($badan, ['nominal' => 300000]), $h)
         ->assertStatus(409)->assertJsonPath('error.code', 'idempotency_bentrok');
+
+    // Settled rows never replay: the same key + same payload on a DISETUJUI
+    // row is a clash (409 idempotency_bentrok), not a 200 replay — only
+    // still-waiting rows replay.
+    $settled = HrisKlaim::query()->findOrFail($satu['id']);
+    app(HrisKlaimService::class)->putuskanKepala(hrisMe('u-arif'), $settled, 'DISETUJUI', 'ok');
+    hrisMakeHr('u-admin');
+    app(HrisKlaimService::class)->putuskanHr(hrisMe('u-admin'), $settled, 'DISETUJUI', 'acc');
+    test()->postJson('/api/v1/hris/klaim', $badan, $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'idempotency_bentrok');
 });
 
 it('kategori di luar daftar ditolak', function () {
@@ -161,4 +173,91 @@ it('kasbon dan bonus belum ada: 404 SegeraHadir', function () {
 
     test()->postJson('/api/v1/hris/kasbon', klaimBadan(), $h)->assertNotFound();
     test()->postJson('/api/v1/hris/bonus', klaimBadan(), $h)->assertNotFound();
+});
+
+it('kepala dan HR tidak bisa memutus klaim sendiri 403', function () {
+    klaimSiap();
+    // The head files as crew would: deciding their own row at the head
+    // step is forbidden even though they lead the division.
+    $milikKepala = klaimAjukan('u-arif');
+    test()->postJson("/api/v1/hris/klaim/{$milikKepala->id}/kepala",
+        ['status' => 'DISETUJUI', 'nota' => 'ok'], klaimHead())
+        ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+
+    // Same at settlement: the filer, now HR, cannot sign their own payout.
+    $crew = hrisBarCrew();
+    $milikHr = klaimAjukan($crew);
+    app(HrisKlaimService::class)->putuskanKepala(hrisMe('u-arif'), $milikHr, 'DISETUJUI', 'ok');
+    hrisMakeHr($crew);
+    test()->postJson("/api/v1/hris/klaim/{$milikHr->id}/hr",
+        ['status' => 'DISETUJUI', 'nota' => 'acc'], klaimCrew($crew))
+        ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+});
+
+it('penolakan tanpa nota ditolak 422', function () {
+    $crew = klaimSiap();
+    $satu = klaimAjukan($crew);
+    test()->postJson("/api/v1/hris/klaim/{$satu->id}/kepala",
+        ['status' => 'DITOLAK'], klaimHead())
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+
+    $dua = klaimAjukan($crew);
+    app(HrisKlaimService::class)->putuskanKepala(hrisMe('u-arif'), $dua, 'DISETUJUI', 'ok');
+    // Second half runs service-level: this test's single HTTP identity is
+    // already the head (the guard caches its user per test).
+    hrisMakeHr('u-admin');
+    try {
+        app(HrisKlaimService::class)->putuskanHr(hrisMe('u-admin'), $dua, 'DITOLAK', '');
+        test()->fail('HR boleh menolak tanpa nota');
+    } catch (HrisError $e) {
+        expect($e->errorCode)->toBe('validation_failed');
+        expect($e->status)->toBe(422);
+    }
+});
+
+it('HR tidak bisa mendahului kepala 409', function () {
+    $crew = klaimSiap();
+    $row = klaimAjukan($crew);
+
+    test()->postJson("/api/v1/hris/klaim/{$row->id}/hr",
+        ['status' => 'DISETUJUI', 'nota' => 'acc'], klaimHr())
+        ->assertStatus(409)->assertJsonPath('error.code', 'already_decided');
+});
+
+it('run terkunci memblokir keputusan kepala dan HR 409', function () {
+    $crew = klaimSiap();
+    $tungguKepala = klaimAjukan($crew);
+    $tungguHr = klaimAjukan($crew, ['nominal' => 300000]);
+    app(HrisKlaimService::class)->putuskanKepala(hrisMe('u-arif'), $tungguHr, 'DISETUJUI', 'ok');
+    HrisPayrollRun::query()->create(['bulan' => '2026-11', 'status' => 'TERKUNCI']);
+
+    test()->postJson("/api/v1/hris/klaim/{$tungguKepala->id}/kepala",
+        ['status' => 'DISETUJUI', 'nota' => 'ok'], klaimHead())
+        ->assertStatus(409)->assertJsonPath('error.code', 'run_terkunci');
+    // HR half runs service-level: this test's single HTTP identity is
+    // already the head (the guard caches its user per test).
+    hrisMakeHr('u-admin');
+    try {
+        app(HrisKlaimService::class)->putuskanHr(hrisMe('u-admin'), $tungguHr, 'DISETUJUI', 'acc');
+        test()->fail('HR boleh mengesahkan saat run terkunci');
+    } catch (HrisError $e) {
+        expect($e->errorCode)->toBe('run_terkunci');
+        expect($e->status)->toBe(409);
+    }
+});
+
+it('plafon turun ditolak saat settlement HR, tolak tetap bisa', function () {
+    $crew = klaimSiap();
+    $row = klaimAjukan($crew, ['nominal' => 2500000]);
+    app(HrisKlaimService::class)->putuskanKepala(hrisMe('u-arif'), $row, 'DISETUJUI', 'ok');
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(['plafonKlaim' => 2000000], 'test');
+
+    test()->postJson("/api/v1/hris/klaim/{$row->id}/hr",
+        ['status' => 'DISETUJUI', 'nota' => 'acc'], klaimHr())
+        ->assertStatus(422)->assertJsonPath('error.code', 'plafon_terlampaui');
+
+    // Rejecting pays nothing, so the lowered plafon does not block it.
+    test()->postJson("/api/v1/hris/klaim/{$row->id}/hr",
+        ['status' => 'DITOLAK', 'nota' => 'hemat'], klaimHr())
+        ->assertOk()->assertJsonPath('data.status', 'DITOLAK');
 });
