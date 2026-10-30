@@ -26,6 +26,7 @@ use App\Modules\Hris\Http\V1\HrisRekapAbsensiController as RA;
 use App\Modules\Hris\Http\V1\HrisRequestController as R;
 use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
+use App\Modules\Hris\Http\V1\HrisSlipController as SL;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
 use Illuminate\Support\Facades\Route;
 
@@ -148,6 +149,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('klaim', [KM::class, 'store']);
     Route::post('klaim/{id}/kepala', [KM::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
     Route::post('klaim/{id}/hr', [KM::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
+
+    // Payslip ESS + month report (Task 6): frozen-snapshot readers with a
+    // strict self gate on the slip and an HR-only division-filtered report.
+    Route::get('slip', [SL::class, 'slip']);
+    Route::get('payroll/laporan', [SL::class, 'laporan']);
 
     // Payroll runs (Task 5): HR drafts + approves bound to sidik_draf, the
     // owner locks with an immutable snapshot; bank + export read the freeze.

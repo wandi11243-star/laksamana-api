@@ -674,6 +674,64 @@ final class HrisPayrollRunService
         return $slips;
     }
 
+    /**
+     * Frozen snapshot of one user, or null when the month has no locked
+     * slip for them. Reads the stored row only — never a live preview, and
+     * never another user's row (the caller enforces the self gate).
+     */
+    public function slipBeku(string $bulan, string $uid): ?array
+    {
+        $bulan = self::bulanValid($bulan);
+        $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
+        if (! $run || strtoupper((string) $run->status) !== 'TERKUNCI') {
+            return null;
+        }
+        $slip = HrisPayrollSlip::query()->where('run_id', $run->id)->where('user_id', $uid)->first();
+
+        return is_array($slip?->isi) ? $slip->isi : null;
+    }
+
+    /**
+     * Every frozen slip of a locked month, oldest user first.
+     * Refuses unlocked months: reports read what the owner froze.
+     *
+     * @return array<int,array{user_id:string, isi:array<string,mixed>}>
+     */
+    public function daftarSlipBeku(string $bulan): array
+    {
+        $bulan = self::bulanValid($bulan);
+        $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
+        if (! $run) {
+            throw new HrisError('not_found', "Run payroll bulan {$bulan} belum disusun.", 404,
+                ['bulan' => $bulan]);
+        }
+        if (strtoupper((string) $run->status) !== 'TERKUNCI') {
+            throw new HrisError('run_belum_terkunci',
+                "Run {$bulan} belum dikunci. Laporan hanya dari snapshot terkunci.", 409,
+                ['bulan' => $bulan]);
+        }
+        $out = [];
+        foreach (HrisPayrollSlip::query()->where('run_id', $run->id)->orderBy('user_id')->get() as $s) {
+            $out[] = ['user_id' => (string) $s->user_id, 'isi' => is_array($s->isi) ? $s->isi : []];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Employer-cost total of a frozen slip: take-home (which already
+     * carries the signed rapel) plus the company BPJS share, plus a bonus
+     * when the slip carries one. Reads the stored snapshot untouched — the
+     * key owner stays potret(), this only sums what is there.
+     */
+    public static function totalLaporan(array $isi): int
+    {
+        $bpjs = $isi['bpjs_perusahaan'] ?? null;
+        $perusahaan = is_array($bpjs) ? (int) ($bpjs['total'] ?? 0) : 0;
+
+        return (int) ($isi['thp'] ?? 0) + $perusahaan + (int) ($isi['bonus'] ?? 0);
+    }
+
     /** @return array<string,string> user_id → display name (best-effort) */
     private function namaSemua(array $uids): array
     {
