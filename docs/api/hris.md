@@ -463,6 +463,20 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 | POST | `/hris/skor/formula` | HR | `{komponen: {key: bobot}, berlaku_dari}` — new version, old snapshots keep theirs |
 | POST | `/hris/penilaian` | head/HR | `{user, bulan, aspek: {name: 1..5}}` — never self |
 
+### Payroll P4 — lembur & klaim (backend baru, phase b)
+
+| Method | Path | Lingkup | Notes |
+|---|---|---|---|
+| POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan` |
+| POST | `/hris/lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
+| POST | `/hris/lembur/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — settles; deciding again is `409 already_decided` |
+| POST | `/hris/klaim` | kru | `{tanggal, kategori: BBM\|parkir\|ATK\|medis\|dinas, nominal, struk_nama, idempotency_key?}`. `struk_nama` is the receipt FILE NAME (no upload) and mandatory server-side (missing → `422 validation_failed`); monthly `plafonKlaim` counts pending rows (`422 plafon_terlampaui`); cut-off maps the date to `bulan_run` |
+| POST | `/hris/klaim/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
+| POST | `/hris/klaim/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — re-checks the plafon at settlement; deciding again is `409 already_decided` |
+
+Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
+`404` (SegeraHadir).
+
 ### Meal recap item
 
 ```json

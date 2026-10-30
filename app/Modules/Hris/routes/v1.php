@@ -7,6 +7,7 @@ use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
+use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
 use App\Modules\Hris\Http\V1\HrisLemburController as L;
 use App\Modules\Hris\Http\V1\HrisMealController as E;
@@ -140,6 +141,12 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('lembur', [L::class, 'store']);
     Route::post('lembur/{id}/kepala', [L::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lembur/{id}/hr', [L::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
+
+    // Claims (Task 4): crew file with mandatory receipt name, Kepala Divisi
+    // decides first, HR settles. Kasbon/bonus are NOT built (404 SegeraHadir).
+    Route::post('klaim', [KM::class, 'store']);
+    Route::post('klaim/{id}/kepala', [KM::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('klaim/{id}/hr', [KM::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);
