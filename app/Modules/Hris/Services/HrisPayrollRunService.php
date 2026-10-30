@@ -1,0 +1,810 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Hris\Services;
+
+use App\Auth\AccountRepository;
+use App\Modules\Hris\Models\HrisGajiStruktur;
+use App\Modules\Hris\Models\HrisKaryawan;
+use App\Modules\Hris\Models\HrisKlaim;
+use App\Modules\Hris\Models\HrisLembur;
+use App\Modules\Hris\Models\HrisPayrollRapel;
+use App\Modules\Hris\Models\HrisPayrollRun;
+use App\Modules\Hris\Models\HrisPayrollSlip;
+use App\Support\Teks;
+use Illuminate\Support\Carbon;
+
+/**
+ * Monthly payroll runs (Task 5): HR drafts, HR approves, the owner locks.
+ *
+ *   susun  HR drafts from structures + approved overtime/claims + per-line
+ *          attendance (manual defaults 26/26; auto-pull from punches is NOT
+ *          built — TODO: pull hadir from HrisKetukan once the rekap shape
+ *          is stable) + stored rapel + THR window, and fingerprints the
+ *          inputs as sidik_draf.
+ *   setuju HR approves the draft; the approval binds the current sidik_draf.
+ *          Any later susun with different inputs voids the approval and
+ *          writes a persetujuan_gugur audit row.
+ *   kunci  the owner freezes the month: refused while the overtime/claim
+ *          queue is non-empty (422) or without approval, transactional with
+ *          lockForUpdate, writing ONE immutable snapshot row per (run, user).
+ *   rapel  a signed correction for month N that pays out in month N+1; a
+ *          locked target month refuses it (history is never edited).
+ *   bank / export read the frozen snapshot only — never a live preview.
+ *
+ * Money math lives in the Task 1 engine; every rate comes from pengaturan
+ * (Task 2 owns the document) and is passed explicitly — no hard-coded
+ * rupiah, rates, or day counts here. Audit rows carry ids and codes only,
+ * never rupiah nominals.
+ */
+final class HrisPayrollRunService
+{
+    /** Manual attendance default: a full work month (overridable per line). */
+    private const HADIR_DEFAULT = 26;
+
+    public function __construct(
+        private readonly HrisPayrollStrukturService $pengaturan,
+        private readonly HrisLingkup $lingkup,
+        private readonly HrisAuditService $audit,
+        private readonly AccountRepository $users,
+    ) {}
+
+    // ------------------------------------------------------------------ susun
+
+    /**
+     * Draft (or re-draft) a month. HR only. Locked months refuse (409).
+     * A changed fingerprint voids a stored approval + audits the fall.
+     */
+    public function susun(array $me, string $bulan, array $in): array
+    {
+        $this->lingkup->assertHr($me, 'Menyusun draf payroll');
+        $bulan = self::bulanValid($bulan);
+        $atur = $this->pengaturan->pengaturan();
+        $masukan = $this->bersihMasukan($in);
+        $draf = $this->hitungDraf($bulan, $masukan, $atur);
+
+        $run = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $masukan, $draf, $me) {
+            HrisPayrollRun::query()->firstOrCreate(['bulan' => $bulan], ['status' => 'DRAF']);
+            $row = HrisPayrollRun::query()->where('bulan', $bulan)->lockForUpdate()->firstOrFail();
+            if (strtoupper((string) $row->status) === 'TERKUNCI') {
+                throw new HrisError('run_terkunci',
+                    "Run {$bulan} sudah dikunci. Selisih ikut bulan berikut via rapel.", 409,
+                    ['bulan' => $bulan]);
+            }
+            $sidikLama = (string) $row->sidik_draf;
+            $row->fill(['masukan' => $masukan, 'sidik_draf' => $draf['sidik']]);
+            if ($sidikLama !== '' && $sidikLama !== $draf['sidik'] && (bool) $row->setuju_finance) {
+                $row->fill(['status' => 'DRAF', 'setuju_finance' => false, 'disetujui_finance_oleh' => '']);
+                $row->save();
+                $this->audit->record(Teks::s($me['name'] ?? ''), 'persetujuan_gugur',
+                    'hris_payroll_run', $bulan, ['sidik_lama' => $sidikLama, 'sidik_baru' => $draf['sidik']]);
+            } else {
+                $row->save();
+            }
+            $this->audit->record(Teks::s($me['name'] ?? ''), 'draf_disusun',
+                'hris_payroll_run', $bulan, ['sidik' => $draf['sidik'], 'baris' => count($draf['baris'])]);
+
+            return $row->fresh();
+        });
+
+        return $this->bentukDraf($run, $draf);
+    }
+
+    // ------------------------------------------------------------------ setuju
+
+    /** Approve the current draft. HR only; binds the current sidik_draf. */
+    public function setuju(array $me, string $bulan): array
+    {
+        $this->lingkup->assertHr($me, 'Menyetujui draf payroll');
+        $bulan = self::bulanValid($bulan);
+        $nama = Teks::s($me['name'] ?? '');
+
+        $run = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $nama) {
+            $row = HrisPayrollRun::query()->where('bulan', $bulan)->lockForUpdate()->first();
+            if (! $row) {
+                throw new HrisError('not_found', "Draf payroll bulan {$bulan} belum disusun.", 404,
+                    ['bulan' => $bulan]);
+            }
+            if (strtoupper((string) $row->status) === 'TERKUNCI') {
+                throw new HrisError('run_terkunci', "Run {$bulan} sudah dikunci.", 409, ['bulan' => $bulan]);
+            }
+            if (! (bool) $row->setuju_finance) {
+                $row->fill(['status' => 'REVIEW', 'setuju_finance' => true,
+                    'disetujui_finance_oleh' => mb_substr($nama, 0, 120)])->save();
+                $this->audit->record($nama, 'draf_disetujui', 'hris_payroll_run', $bulan,
+                    ['sidik' => (string) $row->sidik_draf]);
+            }
+
+            return $row->fresh();
+        });
+
+        return $this->bentukRun($run);
+    }
+
+    // ------------------------------------------------------------------- kunci
+
+    /**
+     * Freeze the month. Owner only. Refused without approval (422) or while
+     * the overtime/claim queue is non-empty (422). One transaction: the run
+     * flips to TERKUNCI and every draft line becomes an immutable snapshot.
+     */
+    public function kunci(array $me, string $bulan): array
+    {
+        $this->lingkup->assertPemilik($me, 'Mengunci run payroll');
+        $bulan = self::bulanValid($bulan);
+        $nama = Teks::s($me['name'] ?? '');
+        $atur = $this->pengaturan->pengaturan();
+
+        $hasil = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $nama, $atur) {
+            $row = HrisPayrollRun::query()->where('bulan', $bulan)->lockForUpdate()->first();
+            if (! $row) {
+                throw new HrisError('not_found', "Draf payroll bulan {$bulan} belum disusun.", 404,
+                    ['bulan' => $bulan]);
+            }
+            if (strtoupper((string) $row->status) === 'TERKUNCI') {
+                throw new HrisError('sudah_terkunci', "Run {$bulan} sudah dikunci.", 409, ['bulan' => $bulan]);
+            }
+            if (! (bool) $row->setuju_finance) {
+                throw new HrisError('belum_disetujui',
+                    "Draf {$bulan} belum disetujui. Setujui dulu sebelum mengunci.", 422,
+                    ['bulan' => $bulan]);
+            }
+            $antrean = $this->hitungAntrean($bulan, (int) ($atur['cutOffTanggal'] ?? 25));
+            if ($antrean > 0) {
+                throw new HrisError('antrean_belum_kosong',
+                    "Masih ada {$antrean} lembur/klaim menunggu di bulan {$bulan}. Putuskan dulu sebelum mengunci.", 422,
+                    ['bulan' => $bulan, 'antrean' => $antrean]);
+            }
+            // Recompute from the STORED inputs so the frozen snapshot is
+            // exactly what was approved; a sidik drift refuses instead of
+            // freezing the wrong numbers.
+            $masukan = is_array($row->masukan) ? $row->masukan : [];
+            $draf = $this->hitungDraf($bulan, $masukan, $atur);
+            if ($draf['sidik'] !== (string) $row->sidik_draf) {
+                throw new HrisError('sidik_berubah',
+                    "Input {$bulan} berubah setelah persetujuan. Susun ulang lalu setujui lagi.", 422,
+                    ['bulan' => $bulan]);
+            }
+            foreach ($draf['baris'] as $b) {
+                HrisPayrollSlip::query()->updateOrCreate(
+                    ['run_id' => $row->id, 'user_id' => $b['user_id']],
+                    ['isi' => $this->potret($bulan, $b, $atur)]);
+            }
+            $row->fill(['status' => 'TERKUNCI', 'kunci_oleh' => mb_substr($nama, 0, 120)])->save();
+            $this->audit->record($nama, 'run_dikunci', 'hris_payroll_run', $bulan,
+                ['sidik' => (string) $row->sidik_draf, 'baris' => count($draf['baris'])]);
+
+            return [$row->fresh(), $draf];
+        });
+
+        return $this->bentukKunci($hasil[0], $hasil[1]);
+    }
+
+    // ------------------------------------------------------------------- rapel
+
+    /**
+     * Record a signed correction for month N, paid out in month N+1. HR only.
+     * A locked target month refuses (409): history is never edited.
+     */
+    public function rapel(array $me, string $bulan, array $in): array
+    {
+        $this->lingkup->assertHr($me, 'Mencatat rapel payroll');
+        $bulan = self::bulanValid($bulan);
+        $uid = Teks::s($in['user_id'] ?? '');
+        if ($uid === '' || strlen($uid) > 64) {
+            throw new HrisError('validation_failed', 'User id rapel tidak valid.', 422);
+        }
+        $selisih = $in['selisih'] ?? null;
+        if (! is_numeric($selisih) || (int) $selisih == 0) {
+            throw new HrisError('validation_failed', 'Selisih rapel harus rupiah bukan nol.', 422);
+        }
+        $target = Carbon::parse($bulan.'-01', 'Asia/Jakarta')->addMonthNoOverflow()->format('Y-m');
+        $kunci = HrisPayrollRun::query()->where('bulan', $target)->first();
+        if ($kunci && strtoupper((string) $kunci->status) === 'TERKUNCI') {
+            throw new HrisError('run_terkunci',
+                "Run {$target} sudah dikunci. Rapel tidak bisa masuk bulan terkunci.", 409,
+                ['bulan' => $target]);
+        }
+        $row = HrisPayrollRapel::query()->create([
+            'bulan' => $target, 'user_id' => $uid,
+            'selisih' => (int) $selisih,
+            'alasan' => mb_substr(Teks::s($in['alasan'] ?? ''), 0, 255),
+        ]);
+        $this->audit->record(Teks::s($me['name'] ?? ''), 'rapel_dicatat',
+            'hris_payroll_run', $bulan, ['bulan_target' => $target, 'user_id' => $uid]);
+
+        return ['bulan_sumber' => $bulan, 'bulan_target' => $target,
+            'user_id' => $uid, 'selisih' => (int) $row->selisih, 'id' => $row->id];
+    }
+
+    // ------------------------------------------------------------ bank/export
+
+    /**
+     * Transfer file from the frozen snapshot. Locked months only: there is
+     * deliberately no live preview — the file the bank executes must be the
+     * numbers the owner froze. Sorted by bank so multi-bank runs split it
+     * per bank_nama.
+     */
+    public function bankCsv(array $me, string $bulan): string
+    {
+        $this->lingkup->assertHr($me, 'Mengunduh berkas bank payroll');
+        $slips = $this->slipTerkunci(self::bulanValid($bulan));
+        $baris = ["bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,thp"];
+        foreach ($slips as $s) {
+            $i = $s->isi;
+            $baris[] = implode(',', [
+                $s->bulan ?? $bulan, self::csv($i['user_id'] ?? ''), self::csv($i['nama'] ?? ''),
+                self::csv($i['bank_nama'] ?? ''), self::csv($i['bank_no'] ?? ''),
+                (int) ($i['pokok'] ?? 0), (int) ($i['tunjangan_jabatan'] ?? 0),
+                (int) ($i['transport_makan'] ?? 0), (int) ($i['tunjangan_kehadiran'] ?? 0),
+                (int) ($i['lembur'] ?? 0), (int) ($i['thr'] ?? 0), (int) ($i['rapel'] ?? 0),
+                (int) ($i['tunjangan_pajak'] ?? 0), (int) ($i['klaim'] ?? 0),
+                (int) ($i['thp'] ?? 0),
+            ]);
+        }
+
+        return implode("\n", $baris)."\n";
+    }
+
+    /** Snapshot workbook (minimal stored-zip XLSX, no extra dependency). */
+    public function exportXlsx(array $me, string $bulan): string
+    {
+        $this->lingkup->assertHr($me, 'Mengekspor snapshot payroll');
+        $slips = $this->slipTerkunci(self::bulanValid($bulan));
+        $kepala = ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
+            'tunjangan_jabatan', 'transport_makan', 'tunjangan_kehadiran', 'lembur',
+            'thr', 'rapel', 'tunjangan_pajak', 'klaim', 'thp'];
+        $rows = [$kepala];
+        foreach ($slips as $s) {
+            $i = $s->isi;
+            $rows[] = [$s->bulan ?? $bulan, (string) ($i['user_id'] ?? ''), (string) ($i['nama'] ?? ''),
+                (string) ($i['bank_nama'] ?? ''), (string) ($i['bank_no'] ?? ''),
+                (int) ($i['pokok'] ?? 0), (int) ($i['tunjangan_jabatan'] ?? 0),
+                (int) ($i['transport_makan'] ?? 0), (int) ($i['tunjangan_kehadiran'] ?? 0),
+                (int) ($i['lembur'] ?? 0), (int) ($i['thr'] ?? 0), (int) ($i['rapel'] ?? 0),
+                (int) ($i['tunjangan_pajak'] ?? 0), (int) ($i['klaim'] ?? 0),
+                (int) ($i['thp'] ?? 0)];
+        }
+
+        return self::xlsxMinimal($rows);
+    }
+
+    // ------------------------------------------------------------- computation
+
+    /**
+     * The single draft computation: susun and kunci share it, so the frozen
+     * snapshot is always exactly what the draft previewed.
+     *
+     * @return array{sidik:string, baris:array<int,array<string,mixed>>, total_thp:int}
+     */
+    private function hitungDraf(string $bulan, array $masukan, array $atur): array
+    {
+        $cutOff = (int) ($atur['cutOffTanggal'] ?? 25);
+        $tahun = (int) substr($bulan, 0, 4);
+        $hariRaya = $masukan['hari_raya'] ?? '';
+        $thrAktif = self::thrAktif($bulan, $hariRaya, (int) ($atur['thrHMinus'] ?? 0));
+        $perBaris = $masukan['baris'] ?? [];
+
+        $uids = HrisGajiStruktur::query()->pluck('user_id')->all();
+        foreach ($perBaris as $b) {
+            $uids[] = $b['user_id'];
+        }
+        $uids = array_values(array_unique(array_filter(array_map(
+            fn ($u) => is_array($u) || is_object($u) ? '' : trim((string) $u), $uids))));
+
+        $nama = $this->namaSemua($uids);
+        $baris = [];
+        foreach ($uids as $uid) {
+            $m = $perBaris[$uid] ?? [];
+            $struktur = $this->pengaturan->struktur($uid);
+            $hadir = [
+                'hadir' => (float) ($m['hadir'] ?? self::HADIR_DEFAULT),
+                'hariKerja' => (float) ($m['hari_kerja'] ?? self::HADIR_DEFAULT),
+                'lemburJam' => $this->jamLemburDisetujui($uid, $bulan, $cutOff),
+                'klaimDisetujui' => $this->klaimDisetujui($uid, $bulan, $cutOff),
+                'telatKali' => (int) ($m['telat_kali'] ?? 0),
+                'alpaHari' => (int) ($m['alpa_hari'] ?? 0),
+                'prorataHari' => $m['prorata_hari'] ?? null,
+                'statusKaryawan' => ((bool) ($struktur['probation'] ?? false)) ? 'probation' : 'tetap',
+                'rapel' => $this->rapelBulan($uid, $bulan),
+            ];
+            $masa = isset($m['masa_kerja_bulan'])
+                ? min(12, max(0, (int) $m['masa_kerja_bulan']))
+                : $this->masaKerja($uid, $bulan);
+            $slip = HrisPayrollHitung::hitung(
+                $this->strukturEngine($struktur, $bulan, $tahun, $thrAktif ? $masa : null),
+                $hadir, $atur);
+            $manual = $m['thr_manual'] ?? null;
+            if ($manual !== null) {
+                $slip = $this->terapkanThrManual($slip, (int) $manual, $atur, $tahun);
+            }
+            $baris[] = [
+                'user_id' => $uid, 'nama' => $nama[$uid] ?? $uid,
+                'bank_nama' => (string) ($struktur['bank_nama'] ?? ''),
+                'bank_no' => (string) ($struktur['bank_no'] ?? ''),
+                'hadir' => $hadir['hadir'], 'hari_kerja' => $hadir['hariKerja'],
+                'masa_kerja_bulan' => $masa,
+                'pokok' => $slip['pokok'], 'tunjangan_jabatan' => $slip['tunjanganJabatan'],
+                'transport_makan' => $slip['transportMakan'],
+                'tunjangan_kehadiran' => $slip['tunjanganKehadiran'],
+                'lembur_jam' => $hadir['lemburJam'], 'lembur' => $slip['lembur'],
+                'thr' => $slip['thr'], 'rapel' => $slip['rapel'],
+                'tunjangan_pajak' => $slip['tunjanganPajak'], 'klaim' => $slip['klaim'],
+                'bruto_pajak' => $slip['brutoPajak'], 'upah_bpjs' => $slip['upahBpjs'],
+                'pph_ter' => $slip['pphTer'], 'bpjs_karyawan' => $slip['bpjsKaryawan'],
+                'bpjs_perusahaan' => $slip['bpjsPerusahaan'],
+                'denda_telat' => $slip['dendaTelat'], 'denda_alpa' => $slip['dendaAlpa'],
+                'thp' => $slip['thp'],
+            ];
+        }
+        usort($baris, fn ($a, $b) => strcmp((string) $a['user_id'], (string) $b['user_id']));
+
+        $kanonik = ['bulan' => $bulan, 'versi_pengaturan' => (int) ($atur['versi'] ?? 0),
+            'hari_raya' => $hariRaya, 'baris' => array_map(fn ($b) => [
+                $b['user_id'], $b['hadir'], $b['hari_kerja'], $b['masa_kerja_bulan'],
+                $perBaris[$b['user_id']]['thr_manual'] ?? null,
+                $perBaris[$b['user_id']]['prorata_hari'] ?? null,
+                $b['lembur_jam'], $b['klaim'], $b['rapel'],
+                $b['pokok'], $b['tunjangan_jabatan'] + $b['transport_makan'] + $b['tunjangan_kehadiran'],
+            ], $baris)];
+
+        $total = 0;
+        foreach ($baris as $b) {
+            $total += (int) $b['thp'];
+        }
+
+        return ['sidik' => hash('sha256', json_encode($kanonik) ?: ''), 'baris' => $baris, 'total_thp' => $total];
+    }
+
+    /**
+     * THE snapshot builder: the only place that maps a computed line to the
+     * frozen row. kunci writes it, bank/export read it back untouched.
+     */
+    private function potret(string $bulan, array $b, array $atur): array
+    {
+        return [
+            'bulan' => $bulan, 'user_id' => $b['user_id'], 'nama' => $b['nama'],
+            'bank_nama' => $b['bank_nama'], 'bank_no' => $b['bank_no'],
+            'pokok' => $b['pokok'], 'tunjangan_jabatan' => $b['tunjangan_jabatan'],
+            'transport_makan' => $b['transport_makan'],
+            'tunjangan_kehadiran' => $b['tunjangan_kehadiran'],
+            'lembur_jam' => $b['lembur_jam'], 'lembur' => $b['lembur'],
+            'thr' => $b['thr'], 'rapel' => $b['rapel'],
+            'tunjangan_pajak' => $b['tunjangan_pajak'], 'klaim' => $b['klaim'],
+            'bruto_pajak' => $b['bruto_pajak'], 'upah_bpjs' => $b['upah_bpjs'],
+            'pph_ter' => $b['pph_ter'], 'bpjs_karyawan' => $b['bpjs_karyawan'],
+            'bpjs_perusahaan' => $b['bpjs_perusahaan'],
+            'denda_telat' => $b['denda_telat'], 'denda_alpa' => $b['denda_alpa'],
+            'thp' => $b['thp'],
+            'hadir' => $b['hadir'], 'hari_kerja' => $b['hari_kerja'],
+            'masa_kerja_bulan' => $b['masa_kerja_bulan'],
+            'versi_pengaturan' => (int) ($atur['versi'] ?? 0),
+        ];
+    }
+
+    // ----------------------------------------------------------------- helpers
+
+    /** @return array{baris:array<string,array<string,mixed>>, hari_raya:string} */
+    private function bersihMasukan(array $in): array
+    {
+        $hariRaya = PunchRules::tglValid($in['hari_raya'] ?? '');
+        $baris = [];
+        foreach (array_values(is_array($in['baris'] ?? null) ? $in['baris'] : []) as $b) {
+            if (! is_array($b)) {
+                throw new HrisError('validation_failed', 'Baris kehadiran harus objek.', 422);
+            }
+            $uid = Teks::s($b['user_id'] ?? '');
+            if ($uid === '' || strlen($uid) > 64) {
+                throw new HrisError('validation_failed', 'user_id baris kehadiran tidak valid.', 422);
+            }
+            $baris[$uid] = [
+                'user_id' => $uid,
+                'hadir' => self::desimal($b, 'hadir'),
+                'hari_kerja' => self::desimal($b, 'hari_kerja'),
+                'prorata_hari' => array_key_exists('prorata_hari', $b) && $b['prorata_hari'] !== null
+                    ? self::desimal($b, 'prorata_hari') : null,
+                'telat_kali' => self::bulat($b, 'telat_kali'),
+                'alpa_hari' => self::bulat($b, 'alpa_hari'),
+                'masa_kerja_bulan' => array_key_exists('masa_kerja_bulan', $b) && $b['masa_kerja_bulan'] !== null
+                    ? self::desimal($b, 'masa_kerja_bulan') : null,
+                'thr_manual' => array_key_exists('thr_manual', $b) && $b['thr_manual'] !== null
+                    ? self::rupiah($b['thr_manual']) : null,
+            ];
+            foreach (['hadir', 'hari_kerja'] as $k) {
+                if ($baris[$uid][$k] === null) {
+                    $baris[$uid][$k] = self::HADIR_DEFAULT;
+                }
+            }
+        }
+
+        return ['baris' => $baris, 'hari_raya' => $hariRaya];
+    }
+
+    private static function desimal(array $b, string $k): float|int|null
+    {
+        if (! array_key_exists($k, $b) || $b[$k] === null) {
+            return null;
+        }
+        if (! is_numeric($b[$k]) || $b[$k] < 0) {
+            throw new HrisError('validation_failed', "{$k} harus angka ≥ 0.", 422);
+        }
+
+        return $b[$k] + 0;
+    }
+
+    private static function bulat(array $b, string $k): int
+    {
+        $v = $b[$k] ?? 0;
+        if (! is_numeric($v) || (int) $v != $v || $v < 0) {
+            throw new HrisError('validation_failed', "{$k} harus bilangan bulat ≥ 0.", 422);
+        }
+
+        return (int) $v;
+    }
+
+    private static function rupiah(mixed $v): int
+    {
+        if (! is_numeric($v) || $v < 0) {
+            throw new HrisError('validation_failed', 'thr_manual harus rupiah ≥ 0.', 422);
+        }
+
+        return (int) $v;
+    }
+
+    public static function bulanValid(mixed $v): string
+    {
+        $v = trim((string) $v);
+        if (! preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $v)) {
+            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+        }
+
+        return $v;
+    }
+
+    /**
+     * THR is paid when the feast day falls inside the run month, or up to
+     * thrHMinus days after the month ends (the H-7 March run for an early
+     * April feast). Explicit window from pengaturan — no hard-coded month.
+     */
+    private static function thrAktif(string $bulan, string $hariRaya, int $hMinus): bool
+    {
+        if ($hariRaya === '') {
+            return false;
+        }
+        if (substr($hariRaya, 0, 7) === $bulan) {
+            return true;
+        }
+        $akhir = strtotime($bulan.'-01 +1 month -1 day');
+        $raya = strtotime($hariRaya);
+        if ($akhir === false || $raya === false) {
+            return false;
+        }
+        $selisihHari = (int) floor(($raya - $akhir) / 86400);
+
+        return $selisihHari >= 0 && $selisihHari <= max(0, $hMinus);
+    }
+
+    /** Months of service at the run month, capped at 12; unknown join = 12. */
+    private function masaKerja(string $uid, string $bulan): int
+    {
+        try {
+            $tgl = HrisKaryawan::query()->where('user_id', $uid)->first()?->tanggal_gabung;
+            if ($tgl === null) {
+                return 12;
+            }
+            $s = $tgl instanceof \DateTimeInterface ? $tgl->format('Y-m') : substr((string) $tgl, 0, 7);
+            $beda = ((int) substr($bulan, 0, 4) * 12 + (int) substr($bulan, 5, 2))
+                - ((int) substr($s, 0, 4) * 12 + (int) substr($s, 5, 2));
+
+            return min(12, max(0, $beda));
+        } catch (\Throwable) {
+            return 12;
+        }
+    }
+
+    /**
+     * Named allowance rows → the four engine buckets. Unknown names ride the
+     * jabatan bucket (display only — every bucket sums into the same gross).
+     * Multiple rows in one bucket sum up; a taxable/liable row taints the
+     * bucket (err toward compliance, documented).
+     */
+    private function strukturEngine(array $struktur, string $bulan, int $tahun, ?int $thrBulanKerja): array
+    {
+        $ember = [
+            'tunjanganJabatan' => ['nilai' => 0, 'kenaPajak' => false, 'kenaBpjs' => false],
+            'tunjanganTransport' => ['nilai' => 0, 'kenaPajak' => false, 'kenaBpjs' => false],
+            'tunjanganMakan' => ['nilai' => 0, 'kenaPajak' => false, 'kenaBpjs' => false],
+            'tunjanganKehadiran' => ['nilai' => 0, 'kenaPajak' => false, 'kenaBpjs' => false],
+        ];
+        $ada = false;
+        foreach (is_array($struktur['tunjangan'] ?? null) ? $struktur['tunjangan'] : [] as $t) {
+            if (! is_array($t)) {
+                continue;
+            }
+            $ada = true;
+            $ember[self::emberUntuk((string) ($t['nama'] ?? ''))]['nilai'] += max(0, (int) ($t['nominal'] ?? 0));
+            $k = self::emberUntuk((string) ($t['nama'] ?? ''));
+            $ember[$k]['kenaPajak'] = $ember[$k]['kenaPajak'] || (bool) ($t['kena_pajak'] ?? true);
+            $ember[$k]['kenaBpjs'] = $ember[$k]['kenaBpjs'] || (bool) ($t['kena_bpjs'] ?? true);
+        }
+        // No allowance rows: buckets stay zero and untaxed (nothing to tax).
+        if (! $ada) {
+            foreach ($ember as $k => $v) {
+                $ember[$k] = ['nilai' => 0, 'kenaPajak' => true, 'kenaBpjs' => true];
+            }
+        }
+
+        return [
+            'pokok' => (int) ($struktur['pokok'] ?? 0),
+            'tunjanganJabatan' => $ember['tunjanganJabatan'],
+            'tunjanganTransport' => $ember['tunjanganTransport'],
+            'tunjanganMakan' => $ember['tunjanganMakan'],
+            'tunjanganKehadiran' => $ember['tunjanganKehadiran'],
+            'kategoriTer' => 'A', 'bulan' => $bulan, 'tahun' => $tahun,
+            'thrBulanKerja' => $thrBulanKerja,
+        ];
+    }
+
+    private static function emberUntuk(string $nama): string
+    {
+        $n = mb_strtolower($nama);
+        if (str_contains($n, 'jabat')) {
+            return 'tunjanganJabatan';
+        }
+        if (str_contains($n, 'makan') || str_contains($n, 'meal') || str_contains($n, 'konsumsi')) {
+            return 'tunjanganMakan';
+        }
+        if (str_contains($n, 'hadir')) {
+            return 'tunjanganKehadiran';
+        }
+        if (str_contains($n, 'transport') || str_contains($n, 'bbm')
+            || str_contains($n, 'bensin') || str_contains($n, 'parkir') || str_contains($n, 'dinas')) {
+            return 'tunjanganTransport';
+        }
+
+        return 'tunjanganJabatan';
+    }
+
+    /**
+     * A manual THR override keeps the slip consistent: the gross moves by the
+     * delta and the TER gross-up re-converges through the engine (the BPJS
+     * wage never contains THR, so only tax + take-home move).
+     */
+    private function terapkanThrManual(array $slip, int $manual, array $atur, int $tahun): array
+    {
+        $manual = max(0, $manual);
+        $delta = $manual - (int) ($slip['thr'] ?? 0);
+        if ($delta === 0) {
+            return $slip;
+        }
+        $slip['thr'] = $manual;
+        $slip['brutoPajak'] = (int) $slip['brutoPajak'] + $delta;
+        $barisTer = [];
+        try {
+            $barisTer = HrisPayrollTabel::tabelTer($atur, $tahun)['baris'] ?? [];
+        } catch (\Throwable) {
+            $barisTer = [];
+        }
+        $tunjangan = 0;
+        for ($i = 0; $i < 3; $i++) {
+            $pph = HrisPayrollHitung::hitungPphTer($slip['brutoPajak'] + $tunjangan, 'A', $barisTer);
+            if ($pph === $tunjangan) {
+                break;
+            }
+            $tunjangan = $pph;
+        }
+        $slip['tunjanganPajak'] = $tunjangan;
+        $slip['pphTer'] = $tunjangan;
+        $total = (int) $slip['pokok'] + (int) $slip['tunjanganJabatan'] + (int) $slip['transportMakan']
+            + (int) $slip['tunjanganKehadiran'] + (int) $slip['lembur'] + $manual
+            + (int) $slip['rapel'] + $tunjangan + (int) $slip['klaim']
+            - (int) ($slip['bpjsKaryawan']['total'] ?? 0)
+            - (int) ($slip['dendaTelat'] ?? 0) - (int) ($slip['dendaAlpa'] ?? 0);
+        $slip['thp'] = HrisPayrollHitung::bulatkan($total, (string) ($atur['pembulatan'] ?? 'ratusan'));
+
+        return $slip;
+    }
+
+    private function jamLemburDisetujui(string $uid, string $bulan, int $cutOff): float
+    {
+        $jam = 0.0;
+        foreach (HrisLembur::query()->where('user_id', $uid)->where('status', 'DISETUJUI')->get() as $r) {
+            $tgl = (string) $r->tanggal->format('Y-m-d');
+            if (HrisLemburService::bulanRun($tgl, $cutOff) === $bulan) {
+                $jam += (float) $r->jam;
+            }
+        }
+
+        return $jam;
+    }
+
+    private function klaimDisetujui(string $uid, string $bulan, int $cutOff): int
+    {
+        $nominal = 0;
+        foreach (HrisKlaim::query()->where('user_id', $uid)->where('status', 'DISETUJUI')->get() as $r) {
+            $tgl = (string) $r->tanggal->format('Y-m-d');
+            if (HrisKlaimService::bulanRun($tgl, $cutOff) === $bulan) {
+                $nominal += (int) $r->nominal;
+            }
+        }
+
+        return $nominal;
+    }
+
+    private function rapelBulan(string $uid, string $bulan): int
+    {
+        return (int) (HrisPayrollRapel::query()->where('bulan', $bulan)->where('user_id', $uid)->sum('selisih') ?? 0);
+    }
+
+    /** Waiting overtime + claims mapped to the month (the lock gate). */
+    private function hitungAntrean(string $bulan, int $cutOff): int
+    {
+        $n = 0;
+        foreach (HrisLembur::query()
+            ->whereIn('status', [HrisLemburService::MENUNGGU_KEPALA, HrisLemburService::MENUNGGU_HR])->get() as $r) {
+            if (HrisLemburService::bulanRun((string) $r->tanggal->format('Y-m-d'), $cutOff) === $bulan) {
+                $n++;
+            }
+        }
+        foreach (HrisKlaim::query()
+            ->whereIn('status', [HrisKlaimService::MENUNGGU_KEPALA, HrisKlaimService::MENUNGGU_HR])->get() as $r) {
+            if (HrisKlaimService::bulanRun((string) $r->tanggal->format('Y-m-d'), $cutOff) === $bulan) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
+    /** @return array<int,object> snapshot slips, oldest user first */
+    private function slipTerkunci(string $bulan): array
+    {
+        $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
+        if (! $run || strtoupper((string) $run->status) !== 'TERKUNCI') {
+            throw new HrisError('run_belum_terkunci',
+                "Run {$bulan} belum dikunci. Berkas bank dan export hanya dari snapshot terkunci.", 409,
+                ['bulan' => $bulan]);
+        }
+        $slips = HrisPayrollSlip::query()->where('run_id', $run->id)->orderBy('user_id')->get()->all();
+        foreach ($slips as $s) {
+            $s->bulan = $bulan;
+        }
+
+        return $slips;
+    }
+
+    /** @return array<string,string> user_id → display name (best-effort) */
+    private function namaSemua(array $uids): array
+    {
+        $out = [];
+        try {
+            foreach ($this->users->namesByIds($uids) as $id => $nama) {
+                $nama = trim((string) $nama);
+                $out[(string) $id] = $nama !== '' ? $nama : (string) $id;
+            }
+        } catch (\Throwable) {
+            // Best-effort: unknown names fall back per row.
+        }
+        foreach ($uids as $u) {
+            $out[$u] ??= $u;
+        }
+
+        return $out;
+    }
+
+    // ------------------------------------------------------------------ shapes
+
+    private function bentukRun(HrisPayrollRun $run): array
+    {
+        return ['bulan' => (string) $run->bulan, 'status' => strtoupper((string) $run->status),
+            'sidik_draf' => (string) $run->sidik_draf,
+            'disetujui_finance' => (bool) $run->setuju_finance,
+            'disetujui_finance_oleh' => (string) $run->disetujui_finance_oleh,
+            'kunci_oleh' => (string) $run->kunci_oleh];
+    }
+
+    private function bentukDraf(HrisPayrollRun $run, array $draf): array
+    {
+        // Attendance is manual input (defaults 26/26); no punch auto-pull.
+        // TODO: auto-pull hadir from HrisKetukan once the rekap shape settles.
+        return $this->bentukRun($run) + [
+            'baris' => $draf['baris'], 'total_thp' => $draf['total_thp'],
+            'jumlah_baris' => count($draf['baris']), 'hadir_otomatis' => false,
+        ];
+    }
+
+    private function bentukKunci(HrisPayrollRun $run, array $draf): array
+    {
+        return $this->bentukRun($run) + [
+            'baris' => count($draf['baris']), 'total_thp' => $draf['total_thp'],
+        ];
+    }
+
+    private static function csv(mixed $v): string
+    {
+        $s = is_array($v) || is_object($v) ? '' : (string) $v;
+        if (str_contains($s, ',') || str_contains($s, '"') || str_contains($s, "\n")) {
+            return '"'.str_replace('"', '""', $s).'"';
+        }
+
+        return $s;
+    }
+
+    // ------------------------------------------------------------- minimal xlsx
+
+    /**
+     * A dependency-free workbook: stored (uncompressed) ZIP entries need no
+     * zlib, and inline strings need no shared-string table. Enough for the
+     * frozen snapshot export; not a general spreadsheet writer.
+     *
+     * @param  array<int,array<int,string|int>>  $rows
+     */
+    private static function xlsxMinimal(array $rows): string
+    {
+        $huruf = function (int $i): string {
+            $s = '';
+            do {
+                $s = chr(65 + ($i % 26)).$s;
+                $i = intdiv($i, 26) - 1;
+            } while ($i >= 0);
+
+            return $s;
+        };
+        $sel = '';
+        foreach ($rows as $r => $kolom) {
+            $sel .= '<row r="'.($r + 1).'">';
+            foreach (array_values($kolom) as $c => $v) {
+                $ref = $huruf($c).($r + 1);
+                if (is_int($v)) {
+                    $sel .= '<c r="'.$ref.'"><v>'.$v.'</v></c>';
+                } else {
+                    $sel .= '<c r="'.$ref.'" t="inlineStr"><is><t>'
+                        .htmlspecialchars((string) $v, ENT_XML1 | ENT_COMPAT, 'UTF-8')
+                        .'</t></is></c>';
+                }
+            }
+            $sel .= '</row>';
+        }
+        $berkas = [
+            '[Content_Types].xml' => '<?xml version="1.0" encoding="UTF-8"?>'
+                .'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                .'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                .'<Default Extension="xml" ContentType="application/xml"/>'
+                .'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                .'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                .'</Types>',
+            '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8"?>'
+                .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                .'</Relationships>',
+            'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?>'
+                .'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                .'<sheets><sheet name="snapshot" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?>'
+                .'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                .'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+                .'</Relationships>',
+            'xl/worksheets/sheet1.xml' => '<?xml version="1.0" encoding="UTF-8"?>'
+                .'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                .'<sheetData>'.$sel.'</sheetData></worksheet>',
+        ];
+
+        $tubuh = '';
+        $pusat = '';
+        $geser = 0;
+        foreach ($berkas as $nama => $isi) {
+            $crc = crc32($isi) & 0xFFFFFFFF;
+            $len = strlen($isi);
+            $tubuh .= pack('VvvvvvVVVvv', 0x04034B50, 10, 0, 0, 0, 0, $crc, $len, $len, strlen($nama), 0)
+                .$nama.$isi;
+            $pusat .= pack('VvvvvvvVVVvvvvvVV', 0x02014B50, 63, 10, 0, 0, 0, 0, $crc, $len, $len,
+                    strlen($nama), 0, 0, 0, 0, 0, $geser).$nama;
+            $geser += 30 + strlen($nama) + $len;
+        }
+        $akhir = pack('VvvvvVVv', 0x06054B50, 0, 0, count($berkas), count($berkas),
+            strlen($pusat), $geser, 0);
+
+        return $tubuh.$pusat.$akhir;
+    }
+}

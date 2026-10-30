@@ -18,6 +18,6 @@ final class HrisPayrollRun extends CoreRecord
 
     protected function casts(): array
     {
-        return parent::casts() + ['setuju_finance' => 'boolean'];
+        return parent::casts() + ['setuju_finance' => 'boolean', 'masukan' => 'array'];
     }
 }

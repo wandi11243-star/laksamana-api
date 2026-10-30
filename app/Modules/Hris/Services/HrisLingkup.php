@@ -183,6 +183,17 @@ final class HrisLingkup
         }
     }
 
+    /**
+     * The payroll owner (superadmin) alone locks a run. HR drafts and
+     * approves; the lock that freezes money movement needs the owner key.
+     */
+    public function assertPemilik(array $me, string $apa): void
+    {
+        if (! $this->access->isSuperadmin(self::id($me))) {
+            throw new HrisError('forbidden', $apa.' hanya bisa dilakukan pemilik.', 403);
+        }
+    }
+
     /** @var array<string,array<int,string>> me id → division members + self (per request) */
     private array $anggotaCache = [];
 

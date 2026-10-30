@@ -1,0 +1,105 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Hris\Http\V1;
+
+use App\Auth\OfficeAccess;
+use App\Modules\Hris\Services\HrisPayrollRunService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+/**
+ * /api/v1/hris/payroll/run — monthly payroll runs: HR drafts from
+ * structures + approved overtime/claims + per-line attendance + rapel + THR
+ * window, HR approves bound to sidik_draf, the owner locks with an immutable
+ * per-(run,user) snapshot, and the bank file + xlsx export read that frozen
+ * snapshot only. Controllers validate shapes; the service owns the rules.
+ */
+final class HrisPayrollRunController extends HrisBaseController
+{
+    public function __construct(
+        OfficeAccess $access,
+        private readonly HrisPayrollRunService $payroll,
+    ) {
+        parent::__construct($access);
+    }
+
+    public function susun(Request $r, string $bulan): JsonResponse
+    {
+        $d = $r->validate([
+            'hari_raya' => ['nullable', 'date_format:Y-m-d'],
+            'baris' => ['nullable', 'array', 'max:500'],
+            'baris.*.user_id' => ['required', 'string', 'max:64'],
+            'baris.*.hadir' => ['nullable', 'numeric', 'min:0', 'max:31'],
+            'baris.*.hari_kerja' => ['nullable', 'numeric', 'min:0', 'max:31'],
+            'baris.*.prorata_hari' => ['nullable', 'numeric', 'min:0', 'max:31'],
+            'baris.*.telat_kali' => ['nullable', 'integer', 'min:0', 'max:31'],
+            'baris.*.alpa_hari' => ['nullable', 'integer', 'min:0', 'max:31'],
+            'baris.*.masa_kerja_bulan' => ['nullable', 'numeric', 'min:0', 'max:600'],
+            'baris.*.thr_manual' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+        ]);
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->payroll->susun($me, $bulan, $d));
+    }
+
+    public function setuju(Request $r, string $bulan): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->payroll->setuju($me, $bulan));
+    }
+
+    public function kunci(Request $r, string $bulan): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->payroll->kunci($me, $bulan));
+    }
+
+    public function rapel(Request $r, string $bulan): JsonResponse
+    {
+        $d = $r->validate([
+            'user_id' => ['required', 'string', 'max:64'],
+            'selisih' => ['required', 'numeric'],
+            'alasan' => ['nullable', 'string', 'max:255'],
+        ]);
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->payroll->rapel($me, $bulan, $d));
+    }
+
+    public function bank(Request $r, string $bulan): JsonResponse|StreamedResponse|\Illuminate\Http\Response
+    {
+        $me = $this->me($r);
+
+        try {
+            $csv = $this->payroll->bankCsv($me, $bulan);
+
+            return response($csv, 200, [
+                'Content-Type' => 'text/csv; charset=utf-8',
+                'Content-Disposition' => "attachment; filename=\"bank-{$bulan}.csv\"",
+            ]);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+    }
+
+    public function export(Request $r, string $bulan): JsonResponse|StreamedResponse|\Illuminate\Http\Response
+    {
+        $me = $this->me($r);
+
+        try {
+            $xlsx = $this->payroll->exportXlsx($me, $bulan);
+
+            return response($xlsx, 200, [
+                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'Content-Disposition' => "attachment; filename=\"payroll-{$bulan}.xlsx\"",
+            ]);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+    }
+}

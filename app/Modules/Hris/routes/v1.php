@@ -16,6 +16,7 @@ use App\Modules\Hris\Http\V1\HrisOfficeController as O;
 use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
 use App\Modules\Hris\Http\V1\HrisPelamarController as A;
 use App\Modules\Hris\Http\V1\HrisPayrollStrukturController as PS;
+use App\Modules\Hris\Http\V1\HrisPayrollRunController as PR;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
 use App\Modules\Hris\Http\V1\HrisPolicyController as Z;
@@ -147,6 +148,16 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('klaim', [KM::class, 'store']);
     Route::post('klaim/{id}/kepala', [KM::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
     Route::post('klaim/{id}/hr', [KM::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
+
+    // Payroll runs (Task 5): HR drafts + approves bound to sidik_draf, the
+    // owner locks with an immutable snapshot; bank + export read the freeze.
+    $runBulan = '\\d{4}-(0[1-9]|1[0-2])';
+    Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/kunci', [PR::class, 'kunci'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/rapel', [PR::class, 'rapel'])->where('bulan', $runBulan);
+    Route::get('payroll/run/{bulan}/bank', [PR::class, 'bank'])->where('bulan', $runBulan);
+    Route::get('payroll/run/{bulan}/export', [PR::class, 'export'])->where('bulan', $runBulan);
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);
