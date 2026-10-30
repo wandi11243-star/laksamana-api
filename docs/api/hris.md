@@ -498,8 +498,8 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | POST | `/hris/payroll/run/{bulan}/setuju` | HR | Approve the draft, binding `sidik_draf`; missing draft is `404` |
 | POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/bank` | HR | Transfer file (CSV) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/export` | HR | Snapshot workbook (XLSX) from the frozen snapshot; same lock gate as bank |
+| GET | `/hris/payroll/run/{bulan}/bank` | HR | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
+| GET | `/hris/payroll/run/{bulan}/export` | HR | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; asking for another user is `403` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
