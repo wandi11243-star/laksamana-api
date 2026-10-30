@@ -2,6 +2,7 @@
 
 use App\Modules\Hris\Models\HrisAudit;
 use App\Modules\Hris\Models\HrisPayrollRun;
+use App\Modules\Hris\Models\HrisPayrollSlip;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisLemburService;
@@ -271,6 +272,48 @@ it('bank dan export dari snapshot; sebelum kunci ditolak', function () {
     expect($x->headers->get('Content-Type'))->toContain('spreadsheetml.sheet');
     expect(substr($x->getContent(), 0, 2))->toBe('PK');
 });
+
+it('export xlsx unzips to header + one row per frozen slip (no LibreOffice)', function () {
+    ['h' => $h] = runSiap();
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)->assertOk();
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk();
+
+    $bytes = test()->get('/api/v1/hris/payroll/run/2026-11/export', $h)->assertOk()->getContent();
+    $xml = xlsxLembar($bytes, 'xl/worksheets/sheet1.xml');
+
+    expect(substr_count($xml, '<row '))->toBe(HrisPayrollSlip::query()->count() + 1)
+        ->and($xml)->toContain('thp');
+});
+
+/**
+ * Stored-only ZIP reader: xlsxMinimal writes method-0 (uncompressed)
+ * entries, so sheet1.xml is reachable with string ops alone — no
+ * zip extension, no LibreOffice.
+ */
+function xlsxLembar(string $bytes, string $nama): string
+{
+    $pos = 0;
+    $len = strlen($bytes);
+    while ($pos + 30 <= $len) {
+        if (substr($bytes, $pos, 4) !== "PK\x03\x04") {
+            break;
+        }
+        $metode = unpack('v', $bytes, $pos + 8)[1];
+        $ukuran = unpack('V', $bytes, $pos + 18)[1];
+        $namaLen = unpack('v', $bytes, $pos + 26)[1];
+        $ekstraLen = unpack('v', $bytes, $pos + 28)[1];
+        $namaBerkas = substr($bytes, $pos + 30, $namaLen);
+        $awal = $pos + 30 + $namaLen + $ekstraLen;
+        if ($metode === 0 && $namaBerkas === $nama) {
+            return substr($bytes, $awal, $ukuran);
+        }
+        $pos = $awal + $ukuran;
+    }
+    test()->fail("{$nama} tidak ada di xlsx");
+
+    return '';
+}
 
 it('setuju tanpa draf 404', function () {
     ['h' => $h] = runSiap();

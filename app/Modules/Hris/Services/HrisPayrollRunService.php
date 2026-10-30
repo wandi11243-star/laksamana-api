@@ -223,8 +223,8 @@ final class HrisPayrollRunService
     /**
      * Transfer file from the frozen snapshot. Locked months only: there is
      * deliberately no live preview — the file the bank executes must be the
-     * numbers the owner froze. Sorted by bank so multi-bank runs split it
-     * per bank_nama.
+     * numbers the owner froze. Rows come out in deterministic user_id order
+     * (see slipTerkunci); split them per bank_nama downstream.
      */
     public function bankCsv(array $me, string $bulan): string
     {
@@ -317,7 +317,8 @@ final class HrisPayrollRunService
                 $hadir, $atur);
             $manual = $m['thr_manual'] ?? null;
             if ($manual !== null) {
-                $slip = $this->terapkanThrManual($slip, (int) $manual, $atur, $tahun);
+                $slip = $this->terapkanThrManual($slip, (int) $manual, $atur, $tahun,
+                    HrisPayrollHitung::kategoriTerDariPtkp((string) ($struktur['ptkp'] ?? 'TK/0')));
             }
             $baris[] = [
                 'user_id' => $uid, 'nama' => $nama[$uid] ?? $uid,
@@ -541,7 +542,8 @@ final class HrisPayrollRunService
             'tunjanganTransport' => $ember['tunjanganTransport'],
             'tunjanganMakan' => $ember['tunjanganMakan'],
             'tunjanganKehadiran' => $ember['tunjanganKehadiran'],
-            'kategoriTer' => 'A', 'bulan' => $bulan, 'tahun' => $tahun,
+            'kategoriTer' => HrisPayrollHitung::kategoriTerDariPtkp(
+                (string) ($struktur['ptkp'] ?? 'TK/0')), 'bulan' => $bulan, 'tahun' => $tahun,
             'thrBulanKerja' => $thrBulanKerja,
         ];
     }
@@ -571,7 +573,7 @@ final class HrisPayrollRunService
      * delta and the TER gross-up re-converges through the engine (the BPJS
      * wage never contains THR, so only tax + take-home move).
      */
-    private function terapkanThrManual(array $slip, int $manual, array $atur, int $tahun): array
+    private function terapkanThrManual(array $slip, int $manual, array $atur, int $tahun, string $kategori = 'A'): array
     {
         $manual = max(0, $manual);
         $delta = $manual - (int) ($slip['thr'] ?? 0);
@@ -588,7 +590,7 @@ final class HrisPayrollRunService
         }
         $tunjangan = 0;
         for ($i = 0; $i < 3; $i++) {
-            $pph = HrisPayrollHitung::hitungPphTer($slip['brutoPajak'] + $tunjangan, 'A', $barisTer);
+            $pph = HrisPayrollHitung::hitungPphTer($slip['brutoPajak'] + $tunjangan, $kategori, $barisTer);
             if ($pph === $tunjangan) {
                 break;
             }

@@ -150,6 +150,21 @@ final class HrisPayrollHitung
     }
 
     /**
+     * DJP TER category from the salary-structure PTKP (PP 58/2023 buckets):
+     * A = TK/0, TK/1, K/0; B = TK/2, TK/3, K/1, K/2; C = K/3.
+     * KI/* (combined income) mirrors K by dependent count; anything
+     * unrecognized falls back to A (the engine validates anyway).
+     */
+    public static function kategoriTerDariPtkp(string $ptkp): string
+    {
+        return match (strtoupper(trim($ptkp))) {
+            'TK/2', 'TK/3', 'K/1', 'K/2', 'KI/1', 'KI/2' => 'B',
+            'K/3', 'KI/3' => 'C',
+            default => 'A',
+        };
+    }
+
+    /**
      * Employer-borne PPh under the net method (A2): computed on the gross
      * before the tax allowance, then returned to gross it up.
      */

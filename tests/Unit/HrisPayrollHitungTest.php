@@ -187,6 +187,33 @@ it('rejects an empty table set instead of guessing rates', function () {
     expect(fn () => T::pilihTahun([], 2026))->toThrow(InvalidArgumentException::class, 'Tabel payroll belum diatur.');
 });
 
+it('maps PTKP to DJP TER buckets; dummy Rp 3jt PPh differs A vs B vs C', function () {
+    expect(H::kategoriTerDariPtkp('TK/0'))->toBe('A')
+        ->and(H::kategoriTerDariPtkp('TK/1'))->toBe('A')
+        ->and(H::kategoriTerDariPtkp('K/0'))->toBe('A')
+        ->and(H::kategoriTerDariPtkp('TK/2'))->toBe('B')
+        ->and(H::kategoriTerDariPtkp('TK/3'))->toBe('B')
+        ->and(H::kategoriTerDariPtkp('K/1'))->toBe('B')
+        ->and(H::kategoriTerDariPtkp('K/2'))->toBe('B')
+        ->and(H::kategoriTerDariPtkp('K/3'))->toBe('C')
+        ->and(H::kategoriTerDariPtkp('tak-dikenal'))->toBe('A');
+
+    $pengaturan = pengaturanUji(['terPerTahun' => [[
+        'tahun' => 2026,
+        'baris' => [
+            ['kategori' => 'A', 'penghasilanSampai' => 100000000, 'tarifPersen' => 1],
+            ['kategori' => 'B', 'penghasilanSampai' => 100000000, 'tarifPersen' => 2],
+            ['kategori' => 'C', 'penghasilanSampai' => 100000000, 'tarifPersen' => 3],
+        ],
+    ]]]);
+    $pph = fn (string $kat): int => H::hitung(
+        strukturPokok3jt(['kategoriTer' => $kat]), hadirPenuh(), $pengaturan)['pphTer'];
+
+    expect($pph('A'))->toBeGreaterThan(0)
+        ->and($pph('B'))->toBeGreaterThan($pph('A'))
+        ->and($pph('C'))->toBeGreaterThan($pph('B'));
+});
+
 it('menolak hitung tanpa tahun: tidak menebak tahun berjalan', function () {
     expect(fn () => H::hitung(
         strukturPokok3jt(['bulan' => '', 'tahun' => null]),

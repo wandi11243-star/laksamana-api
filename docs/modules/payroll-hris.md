@@ -37,6 +37,8 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 18 | `GET slip?bulan=&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row; another user `403` |
 | 19 | `GET payroll/laporan?bulan=&divisi?` | HR | Month report over the frozen snapshot (`baris[]`, `jumlah_orang`, employer-cost `total`); exact division filter |
 
+Gate berkas: HR menyiapkan bank/export dari snapshot; yang membekukan angka adalah pemilik via `kunci`.
+
 Not built (intentional `404 SegeraHadir`): `POST kasbon`, `POST bonus`.
 
 ## Adapter: store lokal → endpoint baru

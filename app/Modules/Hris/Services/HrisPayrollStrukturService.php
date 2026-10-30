@@ -22,7 +22,7 @@ final class HrisPayrollStrukturService
     /** Documented fallbacks; stored rows always win (same rule as HrisSettingsService). */
     public const DEFAULT_PENGATURAN = [
         'tarifLemburJam' => 10000,
-        'maksLemburJamHari' => 3,
+        'maksLemburJamHari' => 4,
         'pembagiJam' => 173,
         'overtimeLeaveJam' => 10,
         'cutOffTanggal' => 25,
