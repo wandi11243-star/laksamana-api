@@ -8,6 +8,7 @@ use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
+use App\Modules\Hris\Http\V1\HrisLemburController as L;
 use App\Modules\Hris\Http\V1\HrisMealController as E;
 use App\Modules\Hris\Http\V1\HrisMeController as M;
 use App\Modules\Hris\Http\V1\HrisOfficeController as O;
@@ -134,6 +135,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('payroll/struktur/saya', [PS::class, 'strukturSaya']);
     Route::get('payroll/struktur', [PS::class, 'struktur']);
     Route::put('payroll/struktur/{user_id}', [PS::class, 'simpanStruktur'])->where('user_id', '[A-Za-z0-9._-]+');
+
+    // Overtime (Task 3): crew file, Kepala Divisi decides first, HR settles.
+    Route::post('lembur', [L::class, 'store']);
+    Route::post('lembur/{id}/kepala', [L::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lembur/{id}/hr', [L::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);
