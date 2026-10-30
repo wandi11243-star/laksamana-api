@@ -8,6 +8,7 @@ use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -71,7 +72,7 @@ final class HrisPayrollRunController extends HrisBaseController
         return $this->run(fn () => $this->payroll->rapel($me, $bulan, $d));
     }
 
-    public function bank(Request $r, string $bulan): JsonResponse|StreamedResponse|\Illuminate\Http\Response
+    public function bank(Request $r, string $bulan): JsonResponse|StreamedResponse|Response
     {
         $me = $this->me($r);
 
@@ -87,7 +88,7 @@ final class HrisPayrollRunController extends HrisBaseController
         }
     }
 
-    public function export(Request $r, string $bulan): JsonResponse|StreamedResponse|\Illuminate\Http\Response
+    public function export(Request $r, string $bulan): JsonResponse|StreamedResponse|Response
     {
         $me = $this->me($r);
 

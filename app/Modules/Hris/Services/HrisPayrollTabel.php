@@ -29,7 +29,7 @@ final class HrisPayrollTabel
      * all stored tables, the earliest table applies so old runs stay
      * reproducible.
      *
-     * @param array<int, array{tahun: int}> $semua
+     * @param  array<int, array{tahun: int}>  $semua
      */
     public static function pilihTahun(array $semua, int $tahun): array
     {

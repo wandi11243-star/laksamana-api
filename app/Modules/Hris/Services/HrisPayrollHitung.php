@@ -53,7 +53,7 @@ final class HrisPayrollHitung
      */
     public static function dasarPerJam(int|float $gajiSebulan, int|float $pembagi = 173): float
     {
-        if (!($pembagi > 0)) {
+        if (! ($pembagi > 0)) {
             return 0.0;
         }
 
@@ -67,7 +67,7 @@ final class HrisPayrollHitung
      */
     public static function overtimeLeave(int|float $jamAkumulasi, int|float $ambangJam = 10): int
     {
-        if (!($ambangJam > 0)) {
+        if (! ($ambangJam > 0)) {
             return 0;
         }
 
@@ -110,7 +110,7 @@ final class HrisPayrollHitung
         $bagian = explode('-', $bulan);
         $tahun = (int) ($bagian[0] ?? 0);
         $mon = (int) ($bagian[1] ?? 0);
-        if (!$tahun || !$mon) {
+        if (! $tahun || ! $mon) {
             return false;
         }
 
@@ -271,7 +271,7 @@ final class HrisPayrollHitung
         // taxable, so re-apply TER on (gross + allowance) up to 3 passes until
         // the allowance converges.
         $kategori = (string) ($struktur['kategoriTer'] ?? $hadir['kategoriTer'] ?? 'A');
-        if (!in_array($kategori, ['A', 'B', 'C'], true)) {
+        if (! in_array($kategori, ['A', 'B', 'C'], true)) {
             $kategori = 'A';
         }
         $bulan = (string) ($struktur['bulan'] ?? $hadir['bulan'] ?? '');

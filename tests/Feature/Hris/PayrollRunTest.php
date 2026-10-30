@@ -1,11 +1,14 @@
 <?php
 
+use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisAudit;
+use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisLemburService;
+use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
 
 require_once __DIR__.'/helpers.php';
@@ -51,7 +54,7 @@ function runSiap(): array
         test()->markTestSkipped('no bar crew in the restored roster');
     }
     hrisMakeHr('u-admin');
-    app(App\Auth\AccountRepository::class)->grantAdmin('u-admin', '*');
+    app(AccountRepository::class)->grantAdmin('u-admin', '*');
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
         'tarifLemburJam' => 10000, 'cutOffTanggal' => 25, 'plafonKlaim' => 3000000,
         'thrHMinus' => 7, 'pembulatan' => 'ratusan',
@@ -147,7 +150,7 @@ it('kunci tolak antrean non-kosong 422; bank dari snapshot', function () {
     // Settle the queue, then re-draft + re-approve: the settled overtime
     // changed the numbers, so the old approval is stale by design.
     hrisMakeHr('u-admin');
-    foreach (App\Modules\Hris\Models\HrisLembur::query()
+    foreach (HrisLembur::query()
         ->where('user_id', $crew)->where('status', 'MENUNGGU_KEPALA')->get() as $w) {
         $w = app(HrisLemburService::class)->putuskanKepala(hrisMe('u-arif'), $w, 'DISETUJUI', 'ok');
         app(HrisLemburService::class)->putuskanHr(hrisMe('u-admin'), $w, 'DISETUJUI', 'acc');
@@ -197,9 +200,9 @@ it('HR tanpa kunci pemilik ditolak mengunci 403', function () {
     // Draft + approval run service-level as plain HR; the single HTTP
     // identity of this test is the non-owner HR.
     hrisMakeHr('u-admin');
-    app(App\Modules\Hris\Services\HrisPayrollRunService::class)
+    app(HrisPayrollRunService::class)
         ->susun(hrisMe('u-admin'), '2026-09', []);
-    app(App\Modules\Hris\Services\HrisPayrollRunService::class)
+    app(HrisPayrollRunService::class)
         ->setuju(hrisMe('u-admin'), '2026-09');
 
     $hrBiasa = 'u-arif';

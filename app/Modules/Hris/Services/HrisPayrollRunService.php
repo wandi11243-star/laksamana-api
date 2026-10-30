@@ -230,7 +230,7 @@ final class HrisPayrollRunService
     {
         $this->lingkup->assertHr($me, 'Mengunduh berkas bank payroll');
         $slips = $this->slipTerkunci(self::bulanValid($bulan));
-        $baris = ["bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,thp"];
+        $baris = ['bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,thp'];
         foreach ($slips as $s) {
             $i = $s->isi;
             $baris[] = implode(',', [
@@ -859,7 +859,7 @@ final class HrisPayrollRunService
             $tubuh .= pack('VvvvvvVVVvv', 0x04034B50, 10, 0, 0, 0, 0, $crc, $len, $len, strlen($nama), 0)
                 .$nama.$isi;
             $pusat .= pack('VvvvvvvVVVvvvvvVV', 0x02014B50, 63, 10, 0, 0, 0, 0, $crc, $len, $len,
-                    strlen($nama), 0, 0, 0, 0, 0, $geser).$nama;
+                strlen($nama), 0, 0, 0, 0, 0, $geser).$nama;
             $geser += 30 + strlen($nama) + $len;
         }
         $akhir = pack('VvvvvVVv', 0x06054B50, 0, 0, count($berkas), count($berkas),

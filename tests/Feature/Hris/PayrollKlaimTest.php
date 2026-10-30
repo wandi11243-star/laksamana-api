@@ -56,7 +56,7 @@ function klaimBadan(array $over = []): array
         'struk_nama' => 'struk-bbm.png'], $over);
 }
 
-function klaimAjukan(string $uid, array $over = []): \App\Modules\Hris\Models\HrisKlaim
+function klaimAjukan(string $uid, array $over = []): HrisKlaim
 {
     return app(HrisKlaimService::class)->create(hrisMe($uid), klaimBadan($over));
 }
