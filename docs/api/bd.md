@@ -59,11 +59,11 @@ The indexed columns are extracted exactly as legacy does. `div` goes to `divisi`
 
 ## Settings documents
 
-Keys: `focus` (object), `approverSets` (list), `promos` (list). A missing row reads as the legacy default.
+Keys: `focus` (object), `approverSets` (list), `promos` (list), `tagWarna` (object, `{tagLowercase: '#rrggbb'}` task tag colors, missing row reads as `{}`). A missing row reads as the legacy default.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/settings` | All three. `meta.versions` |
+| GET | `/settings` | All four. `meta.versions` |
 | GET | `/settings/{key}` | One document. `meta.version` + `ETag` |
 | PUT | `/settings/{key}` | `{"value": …}` replaces the whole document. Needs a version. |
 

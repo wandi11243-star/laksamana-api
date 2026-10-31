@@ -63,6 +63,21 @@ it('edits the promos document with its version', function () {
     expect(Modules::db('bd')->selectOne(bdSql("SELECT v FROM settings WHERE k='promos'"))->v)->toBe('[{"id":"pm1","nama":"Promo"}]');
 });
 
+/* G-25 (#364): tagWarna task-tag colors round-trip through the settings document. */
+it('edits the tagWarna document with its version', function () {
+    $token = loginAs(officeUser('u-novi'));
+    $res = $this->withToken($token)->getJson('/api/v1/bd/settings')->assertOk();
+    expect($res->json('data'))->toHaveKey('tagWarna');
+    $v = $res->json('meta.versions.tagWarna');
+    $this->withToken($token)->withHeader('If-Match', 'stale')->putJson('/api/v1/bd/settings/tagWarna', ['value' => []])->assertStatus(409);
+    $this->flushHeaders();
+    $this->withToken($token)->withHeader('If-Match', $v)->putJson('/api/v1/bd/settings/tagWarna', ['value' => ['penting' => '#ff0000', 'santai' => '#00ff00']])
+        ->assertOk()->assertJsonPath('data.penting', '#ff0000')->assertJsonPath('data.santai', '#00ff00');
+    expect(Modules::db('bd')->selectOne(bdSql("SELECT v FROM settings WHERE k='tagWarna'"))->v)->toBe('{"penting":"#ff0000","santai":"#00ff00"}');
+    $this->withToken($token)->getJson('/api/v1/bd/settings/tagWarna')->assertOk()->assertJsonPath('data.penting', '#ff0000');
+    $this->withToken($token)->getJson('/api/v1/bd/state')->assertOk()->assertJsonPath('data.tagWarna.penting', '#ff0000');
+});
+
 /* G-24 (#279): marketing reads its POs and files its own batch; realisasi stays bd-only. */
 it('opens purchase-orders reads and batch to marketing, realisasi stays bd', function () {
     $mkt = loginAs(officeUser('u-aurel'));
