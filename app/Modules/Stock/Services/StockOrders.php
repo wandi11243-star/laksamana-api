@@ -320,8 +320,11 @@ class StockOrders
         $db = StockSupport::db();
         if ($ids) {
             $ph = implode(',', array_fill(0, count($ids), '?'));
+            $ids = array_map(fn ($x) => StockSupport::str($x), $ids);
             $n = $db->update('UPDATE `'.StockSupport::table('orders')."` SET `status` = ? WHERE `nomor_order` IN ($ph)",
-                array_merge([$status], array_map(fn ($x) => StockSupport::str($x), $ids)));
+                array_merge([$status], $ids));
+            // Keep `data` in step with the column, scoped to the same rows.
+            $db->update(StockSupport::q("UPDATE {orders} SET `data` = JSON_SET(`data`, '$.status', `status`) WHERE `nomor_order` IN ($ph) AND JSON_VALID(`data`)"), $ids);
         } elseif ($rows) {
             $rows = array_values(array_filter(array_map(fn ($x) => is_array($x) ? (int) (bool) $x : (int) $x, $rows), fn ($x) => $x > 0));
             if (! $rows) {
@@ -329,11 +332,10 @@ class StockOrders
             }
             $ph = implode(',', array_fill(0, count($rows), '?'));
             $n = $db->update('UPDATE `'.StockSupport::table('orders')."` SET `status` = ? WHERE `row_index` IN ($ph)", array_merge([$status], $rows));
+            $db->update(StockSupport::q("UPDATE {orders} SET `data` = JSON_SET(`data`, '$.status', `status`) WHERE `row_index` IN ($ph) AND JSON_VALID(`data`)"), $rows);
         } else {
             return ['status' => 'error', 'message' => 'tidak ada order yang ditunjuk'];
         }
-        // keep `data` in step with the column (legacy rewrites every valid row)
-        $db->update(StockSupport::q("UPDATE {orders} SET `data` = JSON_SET(`data`, '$.status', `status`) WHERE JSON_VALID(`data`)"));
 
         return ['status' => 'success', 'updated' => $n];
     }

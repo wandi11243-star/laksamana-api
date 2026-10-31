@@ -119,12 +119,34 @@ class StockController
 
     // ─────────────────────────── orders ──
 
+    public const ORDERS_PER_PAGE = 50;
+
+    public const MAX_ORDERS_PER_PAGE = 100;
+
     public function orderIndex(Request $r): JsonResponse
     {
-        $rows = $this->records->orderList($r->query());
+        $q = $r->query();
+        if (! array_key_exists('page', $q) && ! array_key_exists('per_page', $q)) {
+            $rows = $this->records->orderList($q);
+
+            return ApiResponse::ok(array_column($rows, 'record'), [
+                'total' => count($rows),
+                'versions' => (object) array_combine(array_map(fn ($x) => $x['record']->nomorOrder, $rows), array_column($rows, 'version')),
+            ]);
+        }
+        $v = $r->validate([
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:'.self::MAX_ORDERS_PER_PAGE],
+        ]);
+        $page = (int) ($v['page'] ?? 1);
+        $perPage = (int) ($v['per_page'] ?? self::ORDERS_PER_PAGE);
+        $out = $this->records->orderPage($q, $page, $perPage);
+        $rows = $out['rows'];
 
         return ApiResponse::ok(array_column($rows, 'record'), [
-            'total' => count($rows),
+            'total' => $out['total'],
+            'page' => $page,
+            'per_page' => $perPage,
             'versions' => (object) array_combine(array_map(fn ($x) => $x['record']->nomorOrder, $rows), array_column($rows, 'version')),
         ]);
     }
