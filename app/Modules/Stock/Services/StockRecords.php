@@ -142,28 +142,62 @@ class StockRecords
      */
     public function orderList(array $f): array
     {
-        $map = ['status' => 'status', 'tim' => 'tim', 'batchId' => 'batch_id', 'tglDatang' => 'tgl_datang', 'kedatangan' => 'kedatangan', 'item' => 'item'];
-        $sql = StockSupport::q('SELECT {*orders} FROM {orders} WHERE 1=1');
-        $par = [];
-        foreach ($map as $k => $col) {
-            if (isset($f[$k]) && is_string($f[$k])) {
-                $sql .= " AND `$col` = ?";
-                $par[] = $f[$k];
-            }
-        }
-        foreach (['from' => '>=', 'to' => '<='] as $k => $op) {
-            if (isset($f[$k]) && is_string($f[$k]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $f[$k])) {
-                $sql .= " AND `tgl_datang` $op ?";
-                $par[] = $f[$k];
-            }
-        }
+        [$where, $par] = self::orderWhere($f);
         $out = [];
-        foreach (StockSupport::db()->select($sql.' ORDER BY `row_index`', $par) as $r) {
+        foreach (StockSupport::db()->select(StockSupport::q('SELECT {*orders} FROM {orders}').$where.' ORDER BY `row_index`', $par) as $r) {
             $o = StockOrders::fromRow((array) $r);
             $out[] = ['record' => $o, 'version' => self::orderVersion($o)];
         }
 
         return $out;
+    }
+
+    /**
+     * One page of the order monitor, newest position last (ORDER BY row_index).
+     * Filters are the same as orderList and apply to the COUNT too.
+     *
+     * @return array{rows:list<array{record:stdClass, version:string}>, total:int}
+     */
+    public function orderPage(array $f, int $page, int $perPage): array
+    {
+        $page = max(1, $page);
+        $perPage = min(100, max(1, $perPage));
+        [$where, $par] = self::orderWhere($f);
+        $db = StockSupport::db();
+        $total = (int) $db->selectOne(StockSupport::q('SELECT COUNT(*) AS c FROM {orders}').$where, $par)->c;
+        $offset = ($page - 1) * $perPage;
+        $out = [];
+        foreach ($db->select(
+            StockSupport::q('SELECT {*orders} FROM {orders}').$where." ORDER BY `row_index` LIMIT $perPage OFFSET $offset",
+            $par
+        ) as $r) {
+            $o = StockOrders::fromRow((array) $r);
+            $out[] = ['record' => $o, 'version' => self::orderVersion($o)];
+        }
+
+        return ['rows' => $out, 'total' => $total];
+    }
+
+    /** Shared WHERE clause (with bindings) for the order monitor filters. @return array{string, list<mixed>} */
+    private static function orderWhere(array $f): array
+    {
+        $map = ['status' => 'status', 'tim' => 'tim', 'batchId' => 'batch_id', 'tglDatang' => 'tgl_datang', 'kedatangan' => 'kedatangan', 'item' => 'item'];
+        $where = ' WHERE 1=1';
+        $par = [];
+        foreach ($map as $k => $col) {
+            if (isset($f[$k]) && is_string($f[$k])) {
+                $where .= " AND `$col` = ?";
+                $par[] = $f[$k];
+            }
+        }
+        foreach (['from' => '>=', 'to' => '<='] as $k => $op) {
+            if (isset($f[$k]) && is_string($f[$k]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $f[$k])) {
+                $where .= " AND `tgl_datang` $op ?";
+                $par[] = $f[$k];
+            }
+        }
+
+        return [$where, $par];
     }
 
     /** @return array{record:stdClass, version:string}|null */
