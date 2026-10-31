@@ -19,8 +19,8 @@ Route::middleware(['auth:sanctum', 'module:bd'])->prefix('bd')->group(function (
     Route::get('state', [C::class, 'state']);
     Route::get('stats', [C::class, 'stats']);
 
-    // settings documents: focus (daily focus per person), approverSets (PR signers), promos
-    $docs = 'focus|approverSets|promos';
+    // settings documents: focus (daily focus per person), approverSets (PR signers), promos, tagWarna (task tag colors)
+    $docs = 'focus|approverSets|promos|tagWarna';
     Route::get('settings', [C::class, 'documents']);
     Route::get('settings/{key}', [C::class, 'document'])->where('key', $docs);
     Route::put('settings/{key}', [C::class, 'putDocument'])->where('key', $docs);

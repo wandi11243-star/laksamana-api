@@ -18,7 +18,7 @@ use InvalidArgumentException;
  *   - a write stamps max(now, stored+1) into the column and data.updatedAt, so
  *     an old laksamana-office tab never overwrites it with an older copy, and
  *     its sinceTs-bounded delete never removes a row created after it loaded
- *   - settings documents (focus, approverSets, promos) are hash-versioned
+ *   - settings documents (focus, approverSets, promos, tagWarna) are hash-versioned
  */
 class BdRecords
 {
@@ -35,7 +35,7 @@ class BdRecords
     ];
 
     /** settings key => default (same as legacy getAll) */
-    public const DOCUMENTS = ['focus' => 'object', 'approverSets' => 'list', 'promos' => 'list'];
+    public const DOCUMENTS = ['focus' => 'object', 'approverSets' => 'list', 'promos' => 'list', 'tagWarna' => 'object'];
 
     public function __construct(private readonly BdState $state) {}
 

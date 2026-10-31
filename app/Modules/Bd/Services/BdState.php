@@ -153,6 +153,7 @@ class BdState
         $out['focus'] = $this->setting('focus', new stdClass);      // {peopleId: {teks, tgl}}
         $out['approverSets'] = $this->setting('approverSets', []);  // PR signers
         $out['promos'] = $this->setting('promos', []);              // also read by radar & kompas
+        $out['tagWarna'] = $this->setting('tagWarna', new stdClass); // {tagLowercase: '#rrggbb'} task tag colors
         $out['_serverTs'] = self::nowMs();
 
         return $out;
@@ -239,6 +240,9 @@ class BdState
             }
             if (isset($state['focus'])) {
                 $this->putSetting('focus', $state['focus']);
+            }
+            if (isset($state['tagWarna'])) {
+                $this->putSetting('tagWarna', $state['tagWarna']);
             }
             // array_key_exists: an emptied list must be stored empty, not ignored.
             foreach (['approverSets', 'promos'] as $k) {
