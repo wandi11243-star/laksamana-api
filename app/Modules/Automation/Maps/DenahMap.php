@@ -64,18 +64,18 @@ final class DenahMap
     public function render(string $date, string $time, int $expiresAt, string $current = ''): string
     {
         $dow = (int) (new \DateTimeImmutable($date.'T00:00:00'))->format('w');
-        $weekend = $dow === 0 || $dow === 5 || $dow === 6;
         $booked = $this->bookedFor($date, $time);
         $title = self::HARI[$dow].', '.((int) substr($date, 8, 2)).' '.self::BULAN[((int) substr($date, 5, 2)) - 1].' '.substr($date, 0, 4);
         $exp = (new \DateTimeImmutable('@'.$expiresAt))->setTimezone(new \DateTimeZone('Asia/Jakarta'))->format('H:i');
+        $plans = VenueMaster::plansFor($date);
 
         $body = '<div class="wrap">'
             .'<h1>Denah Meja • '.e($title).' jam '.e(str_replace(':', '.', $time)).' WIB</h1>'
             .'<p class="legend"><span class="sw free"></span>Tersedia<span class="sw busy"></span>Terisi '
             .($current !== '' ? '<span class="sw cur"></span>Meja awal Kakak ' : '')
             .'<span class="exp">Link berlaku hingga '.e($exp).' WIB</span></p>'
-            .$this->canvas($weekend ? 'weekend' : 'weekday', 'Lantai 1', $booked, $current)
-            .$this->canvas($weekend ? 'lantai2_weekend' : 'lantai2', 'Lantai 2', $booked, $current)
+            .$this->canvas($plans['lt1'], 'Lantai 1', $booked, $current)
+            .$this->canvas($plans['lt2'], 'Lantai 2', $booked, $current)
             .'<p class="foot">Laksamana Muda • denah standar, tanpa nama tamu</p></div>';
 
         return '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">'
@@ -106,13 +106,8 @@ final class DenahMap
     }
 
     /** @param array<string, true> $booked */
-    private function canvas(string $key, string $label, array $booked, string $current = ''): string
+    private function canvas(array $plan, string $label, array $booked, string $current = ''): string
     {
-        $plans = VenueLayouts::all();
-        $plan = $plans[$key] ?? null;
-        if ($plan === null) {
-            return '';
-        }
         $w = VenueLayouts::W;
         $h = VenueLayouts::H;
         $pct = fn ($v, $base): string => rtrim(rtrim(number_format($v / $base * 100, 3, '.', ''), '0'), '.').'%';
