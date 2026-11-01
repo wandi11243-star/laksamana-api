@@ -43,7 +43,7 @@ final class DenahLink
     private const SECONDS_PER_DAY = 86400;
 
     /** @return array{token:string,expiresAt:int}|null null when the payload is invalid */
-    public static function mint(string $date, string $time, int $now, string $current = ''): ?array
+    public static function mint(string $date, string $time, int $now, string $current = '', int $pax = 0): ?array
     {
         if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
             return null;
@@ -51,11 +51,17 @@ final class DenahLink
         if (! preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) {
             return null;
         }
-        // A highlighted "current" table does not fit the 8-byte compact
-        // payload, so those links keep the v1 JSON format (with `cur`).
-        if ($current !== '') {
+        // A highlighted "current" table or a pax recommendation does not fit
+        // the 8-byte compact payload, so those links keep the v1 JSON format
+        // (with `cur` / `pax`). Plain links without either always mint v2.
+        if ($current !== '' || $pax > 0) {
             $payloadArr = ['v' => 1, 'date' => $date, 'time' => $time, 'exp' => $now + self::TTL_SECONDS];
-            $payloadArr['cur'] = substr($current, 0, 24);
+            if ($current !== '') {
+                $payloadArr['cur'] = substr($current, 0, 24);
+            }
+            if ($pax > 0 && $pax < 1000) {
+                $payloadArr['pax'] = $pax;
+            }
             $payload = json_encode($payloadArr);
             if (! is_string($payload)) {
                 return null;
@@ -81,7 +87,7 @@ final class DenahLink
     }
 
     /**
-     * @return array{ok:true,date:string,time:string,exp:int}|array{ok:false,error:'invalid'|'expired'}
+     * @return array{ok:true,date:string,time:string,exp:int,current:string,pax:int}|array{ok:false,error:'invalid'|'expired'}
      */
     public static function verify(string $token, int $now): array
     {
@@ -131,7 +137,7 @@ final class DenahLink
             return ['ok' => false, 'error' => 'expired'];
         }
 
-        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => ''];
+        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => '', 'pax' => 0];
     }
 
     /**
@@ -154,8 +160,12 @@ final class DenahLink
         if ($exp <= $now) {
             return ['ok' => false, 'error' => 'expired'];
         }
+        $pax = isset($payload['pax']) ? (int) $payload['pax'] : 0;
+        if ($pax < 0 || $pax >= 1000) {
+            $pax = 0;
+        }
 
-        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => isset($payload['cur']) ? (string) $payload['cur'] : ''];
+        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => isset($payload['cur']) ? (string) $payload['cur'] : '', 'pax' => $pax];
     }
 
     /** Truncated HMAC tag over the encoded body. */
