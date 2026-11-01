@@ -126,7 +126,7 @@ final class DenahMap
             $cur = ($current !== '' && $id === $current);
             $busy = isset($booked[$id]) && ! $cur;
             $cap = (string) ($t['cap'] ?? '');
-            $rec = ! $busy && $pax > 0 && self::capMax($cap) >= $pax;
+            $rec = ! $busy && self::cocokUntuk($cap, $pax);
             $paxTeks = $cap !== '' ? $cap.' pax' : '';
             $x = (float) $t['x'];
             $y = (float) $t['y'];
@@ -170,6 +170,20 @@ final class DenahMap
         }
 
         return true;
+    }
+
+    /** True when a free table fits the party without wasting big tables. */
+    private static function cocokUntuk(string $cap, int $pax): bool
+    {
+        if ($pax <= 0 || ! preg_match_all('/\d+/', $cap, $m) || empty($m[0])) {
+            return false;
+        }
+        $nums = array_map('intval', $m[0]);
+        $max = max($nums);
+
+        // Must seat everyone, but at most 2 spare seats (a 10-12 table for
+        // 4 guests wastes the big table).
+        return $max >= $pax && ($max - $pax) <= 2;
     }
 
     /** Max seats from a capacity label ("4", "4-5", "10-12" → 4/5/12). */
