@@ -102,6 +102,25 @@ class FeedController
     }
 
     /**
+     * GET /api/v1/automation/talent-jadwal?nama=&from=&days=
+     * Dates one talent plays inside a range (event DB only, no marketing).
+     */
+    public function talentJadwal(Request $request): JsonResponse
+    {
+        $v = $request->validate([
+            'nama' => ['required', 'string', 'max:80'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'days' => ['nullable', 'integer', 'min:1', 'max:60'],
+        ]);
+
+        $from = (string) ($v['from'] ?? EventPublik::today());
+        $days = (int) ($v['days'] ?? 30);
+        $out = $this->eventPublik->talentJadwal(trim((string) $v['nama']), $from, $days);
+
+        return ApiResponse::ok($out['data'], $this->meta('talent-jadwal', $from, $out['errors']));
+    }
+
+    /**
      * POST /api/v1/automation/denah-link — mint a temporary public denah URL
      * for one date + time (n8n attaches it to the draft/confirm message).
      */
@@ -111,9 +130,10 @@ class FeedController
             'date' => ['required', 'date_format:Y-m-d'],
             'time' => ['required', 'date_format:H:i'],
             'current' => ['nullable', 'string', 'max:24'],
+            'pax' => ['nullable', 'integer', 'min:0', 'max:999'],
         ]);
 
-        $minted = DenahLink::mint((string) $v['date'], (string) $v['time'], time(), (string) ($v['current'] ?? ''));
+        $minted = DenahLink::mint((string) $v['date'], (string) $v['time'], time(), (string) ($v['current'] ?? ''), (int) ($v['pax'] ?? 0));
         if ($minted === null) {
             return ApiResponse::error('invalid_request', 'date must be YYYY-MM-DD and time HH:MM.', 422);
         }
@@ -145,7 +165,7 @@ class FeedController
         }
 
         try {
-            $html = $this->denah->render($checked['date'], $checked['time'], $checked['exp'], $checked['current'] ?? '');
+            $html = $this->denah->render($checked['date'], $checked['time'], $checked['exp'], $checked['current'] ?? '', (int) ($checked['pax'] ?? 0));
         } catch (\Throwable $e) {
             report($e);
 
