@@ -72,7 +72,7 @@ final class VenueMaster
     /**
      * Pure resolution (no IO) so tests can cover it with fixture masters.
      *
-     * @param array{layouts?:mixed,layoutTanggal?:mixed,layoutOverrides?:mixed,layoutOverrides2?:mixed} $master
+     * @param  array{layouts?:mixed,layoutTanggal?:mixed,layoutOverrides?:mixed,layoutOverrides2?:mixed}  $master
      */
     public static function resolve(array $master, string $date, array $built): array
     {
