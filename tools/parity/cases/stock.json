@@ -3,7 +3,7 @@
   "legacyPath": "stock-api-mysql",
   "dbEnv": "STOCK",
   "db": "lakk5493_db_stock",
-  "ignore": ["time", "db"],
+  "ignore": ["time", "db", "*.satuanTampil", "*.diubahOleh", "*.diubahAt", "*.nUbah"],
   "setupSql": [
     "INSERT INTO products (nama, data) VALUES ('Parity CK Saja', '{\"utama\":\"\",\"cadangan\":[],\"satuan\":[\"Pack\"],\"sumber\":\"ck\",\"packIsi\":0,\"packSatuan\":\"\",\"diOutlet\":false}')",
     "INSERT INTO ck_stock (id,tanggal,item,arah,qty,qty_input,unit_input,sebab,status,ref,tim,pic,waktu,data) VALUES ('CK-PARITY-1','2026-09-10','Ayam Katsu','masuk',500,500,'Gram','produksi','',NULL,'','Kru','2026-09-10 08:00:00','{\"catatan\":\"awal\",\"packIsi\":1000,\"packSatuan\":\"Gram\"}'), ('CK-PARITY-2','2026-09-11','Parity Hilang','masuk',3,3,'Pcs','produksi','pending',NULL,'','Kru','2026-09-11 08:00:00','rusak')",

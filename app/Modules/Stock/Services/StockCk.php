@@ -15,7 +15,7 @@ use stdClass;
  */
 class StockCk
 {
-    /** pur_ck_produk(): name => {sumber, packIsi, packSatuan, kategori, satuan, diOutlet}. */
+    /** pur_ck_produk(): name => {sumber, packIsi, packSatuan, kategori, satuan, diOutlet, satuanDasar, isi, satuanTampil}. */
     public function products(): array
     {
         $out = [];
@@ -35,22 +35,67 @@ class StockCk
                 'kategori' => isset($d->kategori) ? StockSupport::str($d->kategori) : '',
                 'satuan' => isset($d->satuan) && is_array($d->satuan) ? $d->satuan : [],
                 'diOutlet' => ($sumber === 'both') || ! empty($d->diOutlet),
+                'satuanDasar' => isset($d->satuanDasar) ? StockSupport::str($d->satuanDasar) : '',
+                'isi' => StockCatalog::isi($d->isi ?? null),
+                'satuanTampil' => isset($d->satuanTampil) ? StockSupport::str($d->satuanTampil) : '',
             ];
         }
 
         return $out;
     }
 
-    /** pur_ck_ke_dasar(): a Pack becomes packIsi base units; unknown units are taken as-is. */
-    public static function keDasar(mixed $qty, mixed $unit, mixed $packIsi, mixed $packSatuan): float
+    /**
+     * Unit family table: unit (lowercase) => [family, factor in the family's
+     * smallest unit]. Weight (Kg<->Gram) and volume (Liter<->ML) have fixed
+     * ratios, so they convert without per-product data; anything else needs
+     * the product's own Ukuran Satuan. Families must match: Kg and Liter both
+     * have factor 1, so comparing factors alone would wrongly allow Kg->Liter.
+     */
+    private const FAMILY = [
+        'kg' => ['berat', 1000], 'gram' => ['berat', 1], 'gr' => ['berat', 1], 'g' => ['berat', 1],
+        'liter' => ['volume', 1000], 'l' => ['volume', 1000], 'ltr' => ['volume', 1000], 'ml' => ['volume', 1],
+    ];
+
+    /**
+     * pur_ck_ke_dasar(), extended: a Pack becomes packIsi base units; a unit
+     * the product measures (satuanDasar itself or an isi-sized unit) converts
+     * through the master; Kg<->Gram and Liter<->ML convert both ways when both
+     * sides sit in one family. Returns null when the unit cannot be converted —
+     * callers refuse instead of writing a wrong stock number. Without a
+     * satuanDasar there is nothing to convert against, so (as legacy did)
+     * anything but Pack passes through untouched.
+     */
+    public static function keDasar(mixed $qty, mixed $unit, mixed $packIsi, mixed $packSatuan, mixed $satuanDasar = null, mixed $isi = null): ?float
     {
         $qty = (float) $qty;
-        $unit = trim(StockSupport::str($unit));
-        if (strcasecmp($unit, 'Pack') === 0 && (float) $packIsi > 0) {
+        $u = StockSupport::lower(trim(StockSupport::str($unit)));
+        if ($u === 'pack' && (float) $packIsi > 0) {
             return $qty * (float) $packIsi;
         }
+        $dasar = StockSupport::lower(trim(StockSupport::str($satuanDasar ?? '')));
+        if ($dasar === '') {
+            return $qty;
+        }
+        if ($u === $dasar) {
+            return $qty;
+        }
+        $ukuran = [];
+        foreach ((array) (is_object($isi) ? (array) $isi : (is_array($isi) ? $isi : [])) as $k => $v) {
+            $k = StockSupport::lower(trim((string) $k));
+            if ($k !== '') {
+                $ukuran[$k] = (float) $v;
+            }
+        }
+        if (($ukuran[$u] ?? 0) > 0) {
+            return $qty * $ukuran[$u];
+        }
+        $a = self::FAMILY[$u] ?? null;
+        $b = self::FAMILY[$dasar] ?? null;
+        if ($a && $b && $a[0] === $b[0]) {
+            return $qty * $a[1] / $b[1];
+        }
 
-        return $qty;
+        return null;
     }
 
     /**
@@ -98,7 +143,10 @@ class StockCk
             }
             $qtyInput = (float) $o->qty;
             $unit = (string) $o->unit;
-            $qty = self::keDasar($qtyInput, $unit, $p->packIsi, $p->packSatuan);
+            $qty = self::keDasar($qtyInput, $unit, $p->packIsi, $p->packSatuan, $p->satuanDasar ?? '', $p->isi ?? null);
+            if ($qty === null) {
+                continue; // an unconvertible order unit writes no stock rather than a wrong number
+            }
             $rec = (object) ['catatan' => 'Pengajuan '.$ref, 'packIsi' => $p->packIsi, 'packSatuan' => $p->packSatuan];
             $db->statement(
                 StockSupport::q("INSERT INTO {ck_stock}
@@ -150,6 +198,7 @@ class StockCk
                 'packIsi' => $p->packIsi,
                 'packSatuan' => $p->packSatuan,
                 'kategori' => $p->kategori,
+                'satuanTampil' => $p->satuanTampil ?? '',
                 'masuk' => $masuk,
                 'keluar' => $keluar,
                 'saldo' => $masuk - $keluar,
@@ -191,6 +240,8 @@ class StockCk
         $out = [];
         foreach (StockSupport::db()->select($sql.' ORDER BY `tanggal` DESC, `waktu` DESC', $par) as $r) {
             $d = StockSupport::obj($r->data);
+            $diubah = isset($d->diubah) && is_array($d->diubah) ? array_values($d->diubah) : [];
+            $akhir = $diubah ? $diubah[count($diubah) - 1] : null;
             $out[] = [
                 'id' => $r->id,
                 'tanggal' => $r->tanggal,
@@ -209,6 +260,10 @@ class StockCk
                 // pack size AT THE TIME of the movement, not today's master
                 'packIsi' => isset($d->packIsi) ? (float) $d->packIsi : 0,
                 'packSatuan' => isset($d->packSatuan) ? StockSupport::str($d->packSatuan) : '',
+                // delivery-edit audit: who last changed it, when, how many times
+                'diubahOleh' => $akhir ? StockSupport::str($akhir->oleh ?? '') : '',
+                'diubahAt' => $akhir ? StockSupport::str($akhir->at ?? '') : '',
+                'nUbah' => count($diubah),
             ];
         }
 
@@ -250,7 +305,10 @@ class StockCk
         if ($unitInput === '') {
             $unitInput = $p->packSatuan !== '' ? $p->packSatuan : 'Pcs';
         }
-        $qty = self::keDasar($qtyInput, $unitInput, $p->packIsi, $p->packSatuan);
+        $qty = self::keDasar($qtyInput, $unitInput, $p->packIsi, $p->packSatuan, $p->satuanDasar ?? '', $p->isi ?? null);
+        if ($qty === null) {
+            return ['status' => 'error', 'message' => 'satuan '.$unitInput.' tidak bisa dikonversi ke '.($p->satuanDasar !== '' ? $p->satuanDasar : 'satuan dasar').' untuk '.$item];
+        }
         if (! in_array($sebab, ['produksi', 'penyesuaian', 'rusak', 'pengajuan'], true)) {
             $sebab = $arah === 'masuk' ? 'produksi' : 'penyesuaian';
         }
@@ -305,6 +363,98 @@ class StockCk
     }
 
     /**
+     * pur_ck_kiriman_ubah() (new: the old office has no delivery edit — a wrong
+     * delivery could only be offset by another movement): change an outlet
+     * delivery's date, qty or unit. The stock is recomputed from the new
+     * numbers with today's master, never edited in place.
+     *
+     * Guards: only a `kiriman` row, never an order-sync row (a `ref` belongs
+     * to the check-in), and the item is fixed — a wrong item is corrected
+     * through a penyesuaian, not by rewriting this row into another product.
+     * (There is no gudang column on this backend's ck_stock, so "same
+     * warehouse" is vacuous here; legacy kept the column but this port
+     * dropped it.)
+     *
+     * Audit: the previous values join `data.diubah` (last 20: who + when), and
+     * movements() exposes diubahOleh/diubahAt/nUbah for the history line
+     * ("diubah <nama>").
+     *
+     * Stale-master rule: an edit that types back the identical numbers is
+     * still saved — when the product's units changed after the delivery, the
+     * recomputed qty legitimately differs from the stored one, so "no change"
+     * is never a refusal.
+     */
+    public function updateDelivery(string $id, stdClass $b, string $actor): array
+    {
+        $id = trim(StockSupport::str($id));
+        if ($id === '') {
+            return ['status' => 'error', 'message' => 'id kosong'];
+        }
+        $db = StockSupport::db();
+        $row = $db->selectOne(StockSupport::q('SELECT * FROM {ck_stock} WHERE {id} = ?'), [$id]);
+        if (! $row) {
+            return ['status' => 'error', 'message' => 'kiriman tidak ditemukan'];
+        }
+        if ((string) $row->sebab !== 'kiriman') {
+            return ['status' => 'error', 'message' => 'hanya kiriman outlet yang bisa diubah di sini'];
+        }
+        if ((string) ($row->ref ?? '') !== '') {
+            return ['status' => 'error', 'message' => 'mutasi dari pengajuan hanya berubah lewat check-in'];
+        }
+        $itemBaru = trim(StockSupport::str($b->item ?? $row->item));
+        if ($itemBaru !== '' && $itemBaru !== (string) $row->item) {
+            return ['status' => 'error', 'message' => 'barang kiriman tidak bisa diganti — salah barang dicatat lewat penyesuaian'];
+        }
+        $item = (string) $row->item;
+        $p = $this->products()[$item] ?? null;
+        if (! $p) {
+            return ['status' => 'error', 'message' => 'barang bukan barang Central Kitchen: '.$item];
+        }
+        $qtyInput = (float) ($b->qtyInput ?? $row->qty_input);
+        if ($qtyInput <= 0) {
+            return ['status' => 'error', 'message' => 'jumlah harus lebih dari 0'];
+        }
+        $unitInput = StockSupport::fit('ck_stock', 'unit_input', trim(StockSupport::str($b->unitInput ?? $row->unit_input)));
+        if ($unitInput === '') {
+            $unitInput = $p->packSatuan !== '' ? $p->packSatuan : 'Pcs';
+        }
+        $qty = self::keDasar($qtyInput, $unitInput, $p->packIsi, $p->packSatuan, $p->satuanDasar ?? '', $p->isi ?? null);
+        if ($qty === null) {
+            return ['status' => 'error', 'message' => 'satuan '.$unitInput.' tidak bisa dikonversi ke '.($p->satuanDasar !== '' ? $p->satuanDasar : 'satuan dasar').' untuk '.$item];
+        }
+        $lama = StockSupport::obj($row->data);
+        $catatanLama = isset($lama->catatan) ? StockSupport::str($lama->catatan) : '';
+        $diubah = isset($lama->diubah) && is_array($lama->diubah) ? array_values($lama->diubah) : [];
+        $diubah[] = (object) [
+            'oleh' => $actor,
+            'at' => StockSupport::now(),
+            'tanggal' => (string) $row->tanggal,
+            'qtyInput' => (float) $row->qty_input,
+            'unitInput' => (string) $row->unit_input,
+            'qty' => (float) $row->qty,
+            'catatan' => $catatanLama,
+        ];
+        $diubah = array_slice($diubah, -20);
+        $rec = (object) [
+            'catatan' => trim(StockSupport::str($b->catatan ?? $catatanLama)),
+            'packIsi' => $p->packIsi,
+            'packSatuan' => $p->packSatuan,
+            'diubah' => $diubah,
+        ];
+        $db->update(StockSupport::q('UPDATE {ck_stock} SET `tanggal`=?,`qty`=?,`qty_input`=?,
+                         `unit_input`=?,`tim`=?,`pic`=?,`data`=? WHERE {id}=?'),
+            [
+                StockSupport::fit('ck_stock', 'tanggal', trim(StockSupport::str($b->tanggal ?? $row->tanggal)) ?: (string) $row->tanggal),
+                $qty, $qtyInput, $unitInput,
+                StockSupport::fit('ck_stock', 'tim', trim(StockSupport::str($b->tim ?? $row->tim))),
+                StockSupport::fit('ck_stock', 'pic', $actor),
+                StockSupport::enc($rec), $id,
+            ]);
+
+        return ['status' => 'success', 'id' => $id];
+    }
+
+    /**
      * pur_ck_kiriman_simpan(): an outlet sends goods back to CK; the balance rises at
      * once (one step since 31 July 2026). Only for goods kept at the outlet (diOutlet).
      */
@@ -329,7 +479,10 @@ class StockCk
         if ($unitInput === '') {
             $unitInput = $p->packSatuan !== '' ? $p->packSatuan : 'Pcs';
         }
-        $qty = self::keDasar($qtyInput, $unitInput, $p->packIsi, $p->packSatuan);
+        $qty = self::keDasar($qtyInput, $unitInput, $p->packIsi, $p->packSatuan, $p->satuanDasar ?? '', $p->isi ?? null);
+        if ($qty === null) {
+            return ['status' => 'error', 'message' => 'satuan '.$unitInput.' tidak bisa dikonversi ke '.($p->satuanDasar !== '' ? $p->satuanDasar : 'satuan dasar').' untuk '.$item];
+        }
         $rec = (object) ['catatan' => trim(StockSupport::str($b->catatan ?? '')), 'packIsi' => $p->packIsi, 'packSatuan' => $p->packSatuan];
 
         $id = StockSupport::uid('CKK');

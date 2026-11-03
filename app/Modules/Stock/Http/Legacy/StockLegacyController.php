@@ -68,7 +68,7 @@ class StockLegacyController
                     $b->packIsi ?? null, $b->packSatuan ?? null,
                     $b->diOutlet ?? null,
                     $b->satuanDasar ?? null, $b->isi ?? null,
-                    $b->aktif ?? null),
+                    $b->aktif ?? null, $b->satuanTampil ?? null),
                 'importProducts' => $this->catalog->importProducts($b->rows ?? null),
                 'deleteProduct' => $this->catalog->deleteProduct($b->productName ?? ''),
                 default => null,

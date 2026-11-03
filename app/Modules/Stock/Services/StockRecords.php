@@ -103,7 +103,7 @@ class StockRecords
             if ($kind === 'products') {
                 $res = $this->catalog->saveProduct($target, $g('utama') ?? ($old['utama'] ?? ''), $g('cadangan') ?? ($old['cadangan'] ?? []), $lama,
                     $g('satuan'), $g('kategori'), $g('area'), $g('caraBeli'), $g('sumber'), $g('packIsi'),
-                    $g('packSatuan'), $g('diOutlet'), $g('satuanDasar'), $g('isi'), $g('aktif'));
+                    $g('packSatuan'), $g('diOutlet'), $g('satuanDasar'), $g('isi'), $g('aktif'), $g('satuanTampil'));
             } else {
                 $res = $this->catalog->saveVendor($target, $g('whatsapp') ?? ($old['whatsapp'] ?? ''), $lama,
                     $g('perluJadwalJemput'), $g('tutupHari'), $g('penerima'), $g('bank'), $g('norek'));

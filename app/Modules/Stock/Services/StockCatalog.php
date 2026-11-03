@@ -242,6 +242,9 @@ class StockCatalog
             $p->packSatuan = '';
         }
         $p->diOutlet = ! empty($p->diOutlet);
+        // satuanTampil: how a CK good's stock is named on screen (e.g. "Dus");
+        // only CK goods keep it, anything else normalises to ''.
+        $p->satuanTampil = isset($p->satuanTampil) && is_string($p->satuanTampil) ? trim($p->satuanTampil) : '';
 
         return $p;
     }
@@ -252,7 +255,8 @@ class StockCatalog
      */
     public function saveProduct(mixed $nama, mixed $utama, mixed $cadangan, mixed $namaLama = '', mixed $satuan = null,
         mixed $kategori = null, mixed $area = null, mixed $caraBeli = null, mixed $sumber = null, mixed $packIsi = null,
-        mixed $packSatuan = null, mixed $diOutlet = null, mixed $satuanDasar = null, mixed $isi = null, mixed $aktif = null): array
+        mixed $packSatuan = null, mixed $diOutlet = null, mixed $satuanDasar = null, mixed $isi = null, mixed $aktif = null,
+        mixed $satuanTampil = null): array
     {
         $nama = trim(StockSupport::str($nama));
         if ($nama === '') {
@@ -277,10 +281,11 @@ class StockCatalog
         $diOutletLama = false;
         $satuanDasarLama = '';
         $aktifLama = true;
+        $satuanTampilLama = '';
         $isiLama = new stdClass;
         if ($satuan === null || $kategori === null || $area === null || $caraBeli === null || $sumber === null
             || $packIsi === null || $packSatuan === null || $diOutlet === null || $satuanDasar === null
-            || $isi === null || $aktif === null) {
+            || $isi === null || $aktif === null || $satuanTampil === null) {
             $row = $db->selectOne(StockSupport::q('SELECT `data` FROM {products} WHERE `nama` = ?'), [$namaLama !== '' ? $namaLama : $nama]);
             $lama = $row ? json_decode((string) $row->data) : null;
             if (is_object($lama)) {
@@ -317,6 +322,9 @@ class StockCatalog
                 if (isset($lama->aktif)) {
                     $aktifLama = (bool) $lama->aktif;
                 }
+                if (isset($lama->satuanTampil) && is_string($lama->satuanTampil)) {
+                    $satuanTampilLama = $lama->satuanTampil;
+                }
             }
         }
         $satuan ??= $satuanLama;
@@ -330,6 +338,7 @@ class StockCatalog
         $satuanDasar ??= $satuanDasarLama;
         $isi ??= $isiLama;
         $aktif ??= $aktifLama;
+        $satuanTampil ??= $satuanTampilLama;
 
         if (is_string($satuan)) {
             $satuan = array_values(array_filter(array_map('trim', explode(',', $satuan)), fn ($s) => $s !== ''));
@@ -378,6 +387,10 @@ class StockCatalog
         }
 
         $satuanDasar = trim(StockSupport::str($satuanDasar));
+        $satuanTampil = trim(StockSupport::str($satuanTampil));
+        if (! $adaDiCK) {
+            $satuanTampil = '';
+        }
         $isi = self::isi($isi);
         if ($satuanDasar !== '') {
             foreach ((array) $isi as $k => $_) {
@@ -407,7 +420,7 @@ class StockCatalog
             'kategori' => $kategori, 'area' => $area, 'caraBeli' => $caraBeli,
             'sumber' => $sumber, 'packIsi' => $packIsi, 'packSatuan' => $packSatuan,
             'diOutlet' => $diOutlet, 'satuanDasar' => $satuanDasar, 'isi' => $isi,
-            'aktif' => (bool) $aktif];
+            'satuanTampil' => $satuanTampil, 'aktif' => (bool) $aktif];
 
         $db->beginTransaction();
         try {
@@ -484,7 +497,7 @@ class StockCatalog
         return $this->import('products', $rows, fn ($nm, $r) => $this->saveProduct($nm, $r->utama ?? '', $r->cadangan ?? [], '',
             $r->satuan ?? null, $r->kategori ?? null, $r->area ?? null, $r->caraBeli ?? null, $r->sumber ?? null,
             $r->packIsi ?? null, $r->packSatuan ?? null, $r->diOutlet ?? null, $r->satuanDasar ?? null,
-            $r->isi ?? null, $r->aktif ?? null));
+            $r->isi ?? null, $r->aktif ?? null, $r->satuanTampil ?? null));
     }
 
     private function import(string $table, array $rows, \Closure $save): array

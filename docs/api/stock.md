@@ -46,7 +46,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 
 | Method | Path | Modul | Notes |
 |---|---|---|---|
-| GET | `/products`, `/vendors` | any | All, sorted by name. `meta.versions` = `{nama: version}`. Every optional field is normalised (products: `cadangan`, `satuan`, `kategori`, `area` (list), `aktif` (default true), `satuanDasar`, `isi`, `sumber`, `packIsi`, `packSatuan`, `diOutlet`; vendors: `whatsapp`, `perluJadwalJemput`, `tutupHari` (0 Sunday … 6 Saturday), `penerima`, `bank`, `norek`). |
+| GET | `/products`, `/vendors` | any | All, sorted by name. `meta.versions` = `{nama: version}`. Every optional field is normalised (products: `cadangan`, `satuan`, `kategori`, `area` (list), `aktif` (default true), `satuanDasar`, `isi`, `sumber`, `packIsi`, `packSatuan`, `diOutlet`, `satuanTampil` (CK goods only, else `''`); vendors: `whatsapp`, `perluJadwalJemput`, `tutupHari` (0 Sunday … 6 Saturday), `penerima`, `bank`, `norek`). |
 | GET | `/products/{nama}`, `/vendors/{nama}` | any | One record + version. |
 | GET | `/vendors`, `/vendors/{nama}` | any, plus `bd`, `brankas`, `finance` | The SAME vendor records through wider-gated literal routes (BD's PO Vendor column, Brankas' and Kas Kecil's payee name + account number — as against the ungated legacy `vendors.php`). Nothing else opens: products and every other stock read stay stock-only, all vendor writes stay `purchasing`. |
 | POST | `/products` | purchasing, hpp | Body = the record with `nama`. `201`, `meta.report` may carry `hppBaru: true` (a zero-priced HPP ingredient was created). `409 already_exists` when the name is taken (case-insensitive). |
@@ -55,7 +55,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 | POST | `/products-import` | purchasing, hpp | `{rows:[{nama, …}]}` upsert by name, nothing deleted, never renames. → `{baru, diubah, dilewati, galat}`. |
 | POST / PATCH / DELETE | `/vendors…`, `/vendors-import` | purchasing | Same rules. Renaming a vendor does not touch products that name it (free text, as legacy). |
 
-The server keeps the product rules of the old backend: Central Kitchen goods (`sumber: 'ck'`) get their units forced to `[Pack, packSatuan]`; `both` goods get them added; `isi` keeps positive numbers only and needs `satuanDasar`; units that have a size join the unit list; `caraBeli` is `''`, `online` or `jemput`.
+The server keeps the product rules of the old backend: Central Kitchen goods (`sumber: 'ck'`) get their units forced to `[Pack, packSatuan]`; `both` goods get them added; `isi` keeps positive numbers only and needs `satuanDasar`; units that have a size join the unit list; `caraBeli` is `''`, `online` or `jemput`. `satuanTampil` names the good's stock on screen and only lives on Central Kitchen goods (`ck`/`both`): saving it on any other good stores `''`, and leaving it out of a PATCH keeps the old value (the preserve-if-null rule).
 
 ## Orders
 
@@ -80,17 +80,18 @@ The server keeps the product rules of the old backend: Central Kitchen goods (`s
 
 ## Central Kitchen
 
-The balance is never stored: it is always SUM(masuk) − SUM(keluar) of the movements, and every quantity is stored in the item's base unit (a `Pack` is converted with the product master's `packIsi` when written, never when read).
+The balance is never stored: it is always SUM(masuk) − SUM(keluar) of the movements, and every quantity is stored in the item's base unit, converted once when written. Conversion understands `Pack` (× `packIsi`), the product's own `satuanDasar` + `isi` sizes (so `25 Botol` of a good stocked per `Dus` with `1 Dus = 50 Botol` stores `0.5`), and Kg↔Gram / Liter↔ML both ways. A unit that converts to nothing is refused (`422`) instead of stored wrong. Without a `satuanDasar` anything but `Pack` passes through, as the old backend did.
 
 | Method | Path | Modul | Notes |
 |---|---|---|---|
-| GET | `/ck/balance` | any | One row per CK product (`sumber` `ck`/`both`), 0 when it has no movement yet: `{item, sumber, packIsi, packSatuan, kategori, masuk, keluar, saldo, terakhir}`. Movements of items that are no longer CK products stay, flagged `hilang: true`. Not date-filtered (a balance is "now"). |
-| GET | `/ck/movements?from=&to=` | any | Newest first: `{id, tanggal, item, arah, qty (base unit), qtyInput, unitInput, sebab, status, ref, tim, pic, waktu, catatan, packIsi, packSatuan}` (pack size at the time). `meta.versions` = `{id: version}`. |
+| GET | `/ck/balance` | any | One row per CK product (`sumber` `ck`/`both`), 0 when it has no movement yet: `{item, sumber, packIsi, packSatuan, kategori, satuanTampil, masuk, keluar, saldo, terakhir}`. Movements of items that are no longer CK products stay, flagged `hilang: true`. Not date-filtered (a balance is "now"). |
+| GET | `/ck/movements?from=&to=` | any | Newest first: `{id, tanggal, item, arah, qty (base unit), qtyInput, unitInput, sebab, status, ref, tim, pic, waktu, catatan, packIsi, packSatuan, diubahOleh, diubahAt, nUbah}` (pack size at the time; `diubah*` trace delivery edits, last one wins). `meta.versions` = `{id: version}`. |
 | GET | `/ck/movements/{id}` | any | One movement + version. |
 | POST | `/ck/movements` | purchasing | Manual movement `{item, arah: masuk\|keluar, qtyInput, unitInput?, sebab? (produksi\|penyesuaian\|rusak), tanggal?, tim?, catatan?}`. The item must be a CK product. `pic` = the acting user. `201`. |
 | PATCH | `/ck/movements/{id}` | purchasing | Same fields, any subset. Version required. A movement written by an order check-in (`ref` set) is refused (`422`, "mutasi dari pengajuan hanya berubah lewat check-in"). |
 | DELETE | `/ck/movements/{id}` | purchasing | Version required. Check-in rows are refused (`422`). |
 | POST | `/ck/deliveries` | ordering, purchasing | Outlet → CK `{item, qtyInput, unitInput?, tanggal?, tim?, catatan?}`: a `masuk` row with `sebab: kiriman`, counted at once. Only goods also kept at the outlet (`diOutlet`). `201`. |
+| PATCH | `/ck/deliveries/{id}` | ordering, purchasing | Change a delivery's `tanggal`, `qtyInput`, `unitInput`, `tim`, `catatan` (any subset; the item is fixed — a wrong item is corrected through a penyesuaian). The stock is recomputed with today's master, so typing back identical numbers still saves (a unit change after the delivery legitimately moves the stored qty). Only `sebab: kiriman` rows without a `ref`. The previous values join `data.diubah` (last 20: who + when); the row answers `diubahOleh`/`diubahAt`/`nUbah` for the "diubah \<nama\>" history line. Version required. |
 
 Order check-ins write and remove the `keluar` rows of Central Kitchen orders by themselves (`PATCH /orders/{nomor}` with `kedatangan`).
 

@@ -6,6 +6,7 @@ use App\Modules\Stock\Services\StockCk;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockEntryRecords;
 use App\Modules\Stock\Services\StockLog;
+use App\Modules\Stock\Services\StockSupport;
 use App\Modules\Stock\Services\StockTeamScope;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -116,6 +117,56 @@ class StockEntriesController
         }
 
         return self::withVersion($this->records->find('ck', $res['id'], null), 201);
+    }
+
+    /**
+     * Change an outlet delivery (date, qty, unit — never the item). The stock
+     * is recomputed from the new numbers; the previous values join
+     * `data.diubah` (last 20) and the row answers diubahOleh/diubahAt/nUbah.
+     * A separate route from PATCH /ck/movements/{id} on purpose: deliveries
+     * have their own guards (kiriman-only, no item change, audit trail) while
+     * manual movements allow item/arah/sebab changes with no audit.
+     */
+    public function ckDeliverUpdate(Request $r, string $id): JsonResponse
+    {
+        if (($b = self::body($r)) === null) {
+            return self::badBody();
+        }
+        if (($v = self::version($r)) === null) {
+            return self::versionRequired();
+        }
+        $name = (string) $r->user()->name;
+        try {
+            $row = StockSupport::db()->transaction(function () use ($id, $b, $v, $name) {
+                $cur = $this->records->find('ck', $id, null, true);
+                if (! $cur) {
+                    throw new StockConflict('not_found');
+                }
+                if (! hash_equals($cur['version'], $v)) {
+                    throw new StockConflict('stale', $cur['record']);
+                }
+                $res = $this->ck->updateDelivery($id, $b, $name);
+                if ($res['status'] !== 'success') {
+                    throw new StockConflict('invalid', $res['message']);
+                }
+
+                return $this->records->find('ck', $id, null);
+            });
+        } catch (StockConflict $e) {
+            return self::conflict($e);
+        }
+
+        return self::withVersion($row, 200);
+    }
+
+    private static function conflict(StockConflict $e): JsonResponse
+    {
+        return match ($e->getMessage()) {
+            'not_found' => self::notFound(),
+            'invalid' => ApiResponse::error('validation_failed', (string) $e->current, 422),
+            default => ApiResponse::error('version_conflict', 'The record was changed elsewhere. Reload it and apply your change again.', 409,
+                ['current' => $e->current]),
+        };
     }
 
     // ─────────────────────────── activity log ──

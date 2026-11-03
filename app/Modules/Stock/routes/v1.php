@@ -82,6 +82,7 @@ Route::middleware(['auth:sanctum', 'module:purchasing'])->prefix('stock/ck')->gr
 });
 Route::middleware(['auth:sanctum', 'module:ordering|purchasing'])->prefix('stock')->group(function () {
     Route::post('ck/deliveries', [E::class, 'ckDeliver']);
+    Route::patch('ck/deliveries/{id}', [E::class, 'ckDeliverUpdate']);
     Route::post('logs', [E::class, 'logStore']);
 });
 // Log Aktivitas is an admin page of Purchasing (it names people and what they changed).
