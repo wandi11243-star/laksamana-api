@@ -67,6 +67,11 @@ Route::middleware(['auth:sanctum', 'module:konten|campaign'])->prefix('konten/an
 
     Route::post('research', [CA::class, 'runResearch']);
 
+    // Meta Ads langsung: kartu Jalan (live Graph) + info objek. Ubah butuh
+    // campaign admin (grup di bawah).
+    Route::get('ads/jalan', [CA::class, 'adsJalan']);
+    Route::get('ads/objek', [CA::class, 'adsObject']);
+
     Route::post('bank', [CA::class, 'saveBank']);
     Route::patch('bank/{id}', [CA::class, 'saveBank']);
     Route::post('bank/{id}/arsip', [CA::class, 'archiveBank']);
@@ -94,6 +99,8 @@ Route::middleware(['auth:sanctum', 'module:konten|campaign'])->prefix('konten/an
 
 Route::middleware(['auth:sanctum', 'module:campaign,admin'])->prefix('konten/analytics')->group(function () {
     Route::put('settings', [CA::class, 'saveSettings']);
+    // Kelola iklan Meta (jeda/lanjutkan, budget): admin modul campaign saja.
+    Route::post('ads/ubah', [CA::class, 'adsUbah']);
     // Campaign admin only, like legacy campaignGoogleCari / campaignGooglePutus.
     Route::post('google/search', [CA::class, 'googleSearch']);
     Route::post('google/disconnect', [CA::class, 'googleDisconnect']);

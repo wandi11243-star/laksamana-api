@@ -232,6 +232,7 @@ return [
             'GOOGLE_CLIENT_ID' => (string) env('GOOGLE_CLIENT_ID', ''),
             'GOOGLE_CLIENT_SECRET' => (string) env('GOOGLE_CLIENT_SECRET', ''),
             'GOOGLE_PLACES_KEY' => (string) env('GOOGLE_PLACES_KEY', ''),
+            'META_ADS_TOKEN' => (string) env('META_ADS_TOKEN', ''),
         ],
         // Public base of this API (OAuth redirect URIs). Empty = https:// + SERVER_NAME.
         'api_public_url' => (string) env('API_PUBLIC_URL', ''),

@@ -58,12 +58,12 @@ it('runs the cg_* DDL once, not on every read (#304)', function () {
     $svc->ensureTables();
     $this->withToken(cgToken())->getJson('/api/v1/konten/analytics/state')->assertOk();
     $this->getJson('/api/v1/konten/analytics/state')->assertOk();
-    expect($sekali)->toBe(10)->and($ddl())->toBe(10);
+    expect($sekali)->toBe(11)->and($ddl())->toBe(11);
 
     // another process (static reset) with the flag cached: no DDL at all
     (new ReflectionProperty(CampaignAnalytics::class, 'tablesReady'))->setValue(null, []);
     $svc->ensureTables();
-    expect($ddl())->toBe(10);
+    expect($ddl())->toBe(11);
     $db->disableQueryLog();
 });
 

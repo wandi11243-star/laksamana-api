@@ -50,6 +50,11 @@ class CampaignAnalytics
 
     public const AI_MODELS = ['muse-spark-1.3-contributor', 'muse-spark-1.3', 'muse-spark-1.2-contributor', 'muse-spark-1.2'];
 
+    public const ADS_GRAPH = 'https://graph.facebook.com/v23.0';
+
+    /** Budget baru ditolak kalau lebih dari 5× budget sekarang (salah ketik). */
+    public const ADS_BUDGET_MAKS_KALI = 5;
+
     public const AI_URL = 'https://api.meta.ai/v1/messages';
 
     public const KATEGORI_MAKS = 20;
@@ -136,7 +141,7 @@ class CampaignAnalytics
     // ─────────────────────────── tables ──
 
     /** Bump when createTables() changes: the cross-request flag is keyed by it. */
-    private const TABLES_VERSION = '2026-10-20';
+    private const TABLES_VERSION = '2026-11-03';
 
     /** Databases whose cg_* tables were ensured in this process. */
     private static array $tablesReady = [];
@@ -239,6 +244,14 @@ class CampaignAnalytics
             tangani_at BIGINT NOT NULL DEFAULT 0, pertama_at BIGINT NOT NULL DEFAULT 0,
             sync_at BIGINT NOT NULL DEFAULT 0,
             KEY idx_gr_tempat (tempat_id), KEY idx_gr_waktu (waktu_ms))');
+        /* Audit perubahan iklan Meta lewat Kelola (jeda/lanjutkan, budget):
+           siapa mengubah objek apa, dari apa ke apa. Append-only. */
+        $db->statement("CREATE TABLE IF NOT EXISTS cg_ads_log (id VARCHAR(40) NOT NULL PRIMARY KEY,
+            jenis VARCHAR(20) NOT NULL DEFAULT '', objek_id VARCHAR(80) NOT NULL DEFAULT '',
+            nama VARCHAR(255) NOT NULL DEFAULT '', aksi VARCHAR(40) NOT NULL DEFAULT '',
+            sebelum VARCHAR(255) NOT NULL DEFAULT '', sesudah VARCHAR(255) NOT NULL DEFAULT '',
+            oleh VARCHAR(120) NOT NULL DEFAULT '', at BIGINT NOT NULL DEFAULT 0,
+            KEY idx_ads_log_objek (objek_id))");
     }
 
     // ─────────────────────────── settings ──
@@ -345,7 +358,7 @@ class CampaignAnalytics
             'igSiap' => $this->secret('INSTAGRAM_APP_ID', 'ig_id') !== '' && $this->secret('INSTAGRAM_APP_SECRET', 'ig_secret') !== '',
             'igDariConfig' => $this->secretFromConfig('INSTAGRAM_APP_ID'),
             'igRedirectUri' => $this->igRedirectUri(),
-        ] + $this->googleSettingSummary();
+        ] + $this->adsSettingSummary() + $this->googleSettingSummary();
     }
 
     /**
@@ -1069,23 +1082,88 @@ class CampaignAnalytics
         return ['hasil' => $j, 'model' => $model];
     }
 
-    private function buktiPosts(int $n = 25): array
+    private function buktiPosts(int $n = 25, ?string $dari = null, ?string $sampai = null): array
     {
         $baris = [];
         foreach ($this->db()->select('SELECT platform, judul, url, tayang_at, views, likes, comments, shares FROM cg_post WHERE hilang=0 ORDER BY views DESC LIMIT '.(int) $n) as $p) {
+            $tgl = (int) $p->tayang_at > 0 ? gmdate('Y-m-d', (int) ($p->tayang_at / 1000) + 7 * 3600) : '';
+            if ($tgl !== '' && (($dari !== null && $tgl < $dari) || ($sampai !== null && $tgl > $sampai))) {
+                continue;
+            }
             $baris[] = ['platform' => $p->platform, 'judul' => self::cut((string) $p->judul, 220), 'url' => (string) $p->url,
-                'tanggal' => (int) $p->tayang_at > 0 ? gmdate('Y-m-d', (int) ($p->tayang_at / 1000) + 7 * 3600) : '',
+                'tanggal' => $tgl,
                 'views' => (int) $p->views, 'likes' => (int) $p->likes, 'comments' => (int) $p->comments, 'shares' => (int) $p->shares];
         }
         foreach ($this->kontenPerf() as $k) {
             if (count($baris) >= $n * 2) {
                 break;
             }
+            if ($k['tanggal'] !== '' && (($dari !== null && $k['tanggal'] < $dari) || ($sampai !== null && $k['tanggal'] > $sampai))) {
+                continue;
+            }
             $baris[] = ['platform' => $k['platform'], 'judul' => self::cut($k['judul'], 220), 'url' => $k['url'], 'tanggal' => $k['tanggal'],
                 'views' => (int) $k['views'], 'likes' => (int) $k['likes'], 'comments' => (int) $k['comments'], 'shares' => (int) $k['shares']];
         }
 
         return $baris;
+    }
+
+    /**
+     * Periode riset/saran → [dari, sampai] (tanggal tayang, hari WIB).
+     * `7`/`30`/`90` = N hari terakhir s.d. hari ini; `rentang` = dari/sampai
+     * wajib; `semua`/kosong = tanpa saringan (dari/sampai eksplisit tetap
+     * dipakai bila diisi).
+     *
+     * @throws RuntimeException
+     */
+    private function resolvePeriod(array $d): array
+    {
+        $p = strtolower(trim((string) ($d['periode'] ?? '')));
+        if (in_array($p, ['7', '30', '90'], true)) {
+            $n = (int) $p;
+            $sampai = self::wibToday();
+            $dari = gmdate('Y-m-d', time() + 7 * 3600 - ($n - 1) * 86400);
+
+            return [$dari, $sampai];
+        }
+        if ($p !== '' && $p !== 'rentang' && $p !== 'semua') {
+            throw new RuntimeException('Periode tidak dikenal. Pakai 7, 30, 90, rentang, atau semua.');
+        }
+        $adaDari = isset($d['dari']) && trim((string) $d['dari']) !== '';
+        $adaSampai = isset($d['sampai']) && trim((string) $d['sampai']) !== '';
+        if ($p === 'rentang' || $adaDari || $adaSampai) {
+            $dari = self::validDate($d['dari'] ?? '');
+            $sampai = self::validDate($d['sampai'] ?? '');
+            if ($dari === null || $sampai === null) {
+                throw new RuntimeException('Rentang tanggal wajib diisi (dari & sampai, YYYY-MM-DD).');
+            }
+            if ($sampai < $dari) {
+                throw new RuntimeException('Tanggal akhir tidak boleh sebelum tanggal awal.');
+            }
+
+            return [$dari, $sampai];
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * Fokus pilar: harus ada di daftar pilar tim (kategori Pengaturan);
+     * di luar daftar DIBUANG (dikosongkan), bukan ditebak.
+     */
+    private function cleanFokus(mixed $fokus): string
+    {
+        $fokus = self::cut($fokus ?? '', 80);
+        if ($fokus === '') {
+            return '';
+        }
+        foreach ($this->kategori() as $k) {
+            if (mb_strtolower($k) === mb_strtolower($fokus)) {
+                return $k;
+            }
+        }
+
+        return '';
     }
 
     /** @throws RuntimeException */
@@ -1098,8 +1176,10 @@ class CampaignAnalytics
         }
         $platform = self::cut($d['platform'] ?? 'TikTok, Instagram', 40);
         $catatan = self::cut($d['catatan'] ?? '', 1500);
+        [$dari, $sampai] = $this->resolvePeriod($d);
+        $fokus = $this->cleanFokus($d['fokus'] ?? '');
         $profil = $this->setting('profil', self::PROFIL_BAWAAN);
-        $bukti = $this->buktiPosts(20);
+        $bukti = $this->buktiPosts(20, $dari, $sampai);
         $hariIni = self::wibToday();
 
         $system = 'Kamu ahli strategi konten media sosial untuk bisnis F&B di Indonesia. Jawab dalam Bahasa Indonesia. '
@@ -1107,6 +1187,8 @@ class CampaignAnalytics
             .'jadi jangan mengarang angka statistik, nama akun, atau tautan. Kalau tidak yakin, katakan. '
             .'Balas HANYA dengan satu objek JSON, tanpa teks lain.';
         $prompt = "Tanggal hari ini: $hariIni.\nProfil brand: $profil\nTopik riset: $topik\nPlatform: $platform\n"
+            .($dari !== null ? "Periode data: $dari s.d. $sampai (tanggal tayang)\n" : '')
+            .($fokus !== '' ? "Fokus pilar: $fokus\n" : '')
             .($catatan !== '' ? "Catatan tambahan: $catatan\n" : '')
             ."\nData postingan brand ini (diurut dari views terbanyak):\n".json_encode($bukti, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             ."\n\nBuat riset dengan bentuk JSON persis berikut:\n"
@@ -1127,10 +1209,12 @@ class CampaignAnalytics
     }
 
     /** Insight suggestions (never stored — the saver picks from a form). */
-    public function suggestInsights(): array
+    public function suggestInsights(array $d = []): array
     {
         $this->ensureTables();
-        $bukti = $this->buktiPosts(30);
+        [$dari, $sampai] = $this->resolvePeriod($d);
+        $fokus = $this->cleanFokus($d['fokus'] ?? '');
+        $bukti = $this->buktiPosts(30, $dari, $sampai);
         if (! $bukti) {
             throw new RuntimeException('Belum ada postingan yang bisa dianalisa. Hubungkan & sinkronkan akun TikTok, atau isi Input Performa di modul Konten.');
         }
@@ -1138,7 +1222,9 @@ class CampaignAnalytics
         $kategori = $this->kategori();
         $system = 'Kamu analis konten media sosial. Jawab dalam Bahasa Indonesia. Analisa HANYA dari data yang diberikan; '
             .'jangan mengarang angka atau tautan. Balas HANYA dengan satu objek JSON.';
-        $prompt = "Profil brand: $profil\nPostingan (diurut views):\n".json_encode($bukti, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+        $prompt = "Profil brand: $profil\nPostingan (diurut views)"
+            .($dari !== null ? " pada $dari s.d. $sampai" : '').":\n".json_encode($bukti, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            .($fokus !== '' ? "\nFokus pada kategori: $fokus." : '')
             ."\n\nTemukan 4-6 pola yang membuat postingan teratas lebih berhasil daripada yang bawah (hook, topik, format, waktu tayang, ajakan). Bentuk JSON:\n"
             .'{"insight":[{"platform":"TikTok|Instagram|YouTube","kategori":"'.implode('|', $kategori).'",'
             .'"temuan":"","url":"tautan PERSIS dari data di atas yang paling mewakili","tglTayang":"YYYY-MM-DD dari data","metrik":"angka dari data","aksi":""}]}';
@@ -1166,47 +1252,62 @@ class CampaignAnalytics
         return ['usulan' => $out, 'model' => $r['model']];
     }
 
-    /** @throws RuntimeException */
+    /**
+     * Bank generate: AI menyusun content planning dari profil brand, insight
+     * aktif, dan postingan yang paling jalan. `dataDari`/`dataSampai`
+     * membatasi RENTANG DATA BUKTI (bukan periode jadwal — tanggal ide hasil
+     * AI dibiarkan apa adanya bila sah, dikosongkan bila tidak). `pilar[]`
+     * memfilter ide: pilar ide adalah pilar konten (daftar pilar tim), bukan
+     * kategori insight; ide dengan pilar di luar saringan dibuang. Kontrak
+     * lama (`dari`/`sampai` ≤ 62 hari + `fokus`) dicabut.
+     *
+     * @throws RuntimeException
+     */
     public function generateBank(array $d, string $by): array
     {
         $this->ensureTables();
-        $dari = self::validDate($d['dari'] ?? '');
-        $sampai = self::validDate($d['sampai'] ?? '');
-        if ($dari === null || $sampai === null) {
-            throw new RuntimeException('Rentang tanggal wajib diisi.');
+        $dataDari = isset($d['dataDari']) && trim((string) $d['dataDari']) !== '' ? self::validDate($d['dataDari']) : null;
+        $dataSampai = isset($d['dataSampai']) && trim((string) $d['dataSampai']) !== '' ? self::validDate($d['dataSampai']) : null;
+        if (($dataDari === null) !== ($dataSampai === null)) {
+            throw new RuntimeException('Rentang data bukti wajib sepasang (dataDari & dataSampai).');
         }
-        if ($sampai < $dari) {
+        if ($dataDari !== null && $dataSampai !== null && $dataSampai < $dataDari) {
             throw new RuntimeException('Tanggal akhir tidak boleh sebelum tanggal awal.');
-        }
-        if ((strtotime($sampai) - strtotime($dari)) / 86400 > 62) {
-            throw new RuntimeException('Rentang maksimal 2 bulan.');
         }
         $jumlah = max(3, min(20, (int) ($d['jumlah'] ?? 10)));
         $platform = self::cut($d['platform'] ?? 'TikTok, Instagram', 40);
-        $fokus = self::cut($d['fokus'] ?? '', 1500);
         $profil = $this->setting('profil', self::PROFIL_BAWAAN);
         $kategori = $this->kategori();
+        $saring = [];
+        $mentah = $d['pilar'] ?? [];
+        $mentah = is_array($mentah) ? $mentah : preg_split('/[,;]+/', (string) $mentah);
+        foreach ($mentah as $p) {
+            $p = self::cut($p ?? '', 80);
+            if ($p !== '' && in_array($p, $kategori, true) && ! in_array($p, $saring, true)) {
+                $saring[] = $p;
+            }
+        }
         $insight = [];
         foreach ($this->db()->select('SELECT platform, kategori, temuan, aksi FROM cg_insight WHERE arsip=0 ORDER BY dibuat_at DESC LIMIT 30') as $i) {
             $insight[] = ['platform' => $i->platform, 'kategori' => $i->kategori,
                 'temuan' => self::cut((string) $i->temuan, 300), 'aksi' => self::cut((string) $i->aksi, 300)];
         }
-        $bukti = $this->buktiPosts(20);
+        $bukti = $this->buktiPosts(20, $dataDari, $dataSampai);
         $platPilih = self::platBank($platform, 'TikTok');
 
         $system = 'Kamu ahli strategi konten media sosial untuk bisnis F&B di Indonesia. Jawab dalam Bahasa Indonesia. '
             .'Susun rencana konten yang realistis dikerjakan tim kecil. Jangan mengarang angka statistik, nama akun, atau tautan. '
             .'Balas HANYA dengan satu objek JSON, tanpa teks lain.';
-        $prompt = "Profil brand: $profil\nRentang tanggal: $dari sampai $sampai\nPlatform: $platform\nJumlah konten: $jumlah\n"
-            .($fokus !== '' ? "Fokus / catatan: $fokus\n" : '')
-            .'Pilar konten yang dipakai tim: '.implode(', ', $kategori)."\n"
+        $prompt = "Profil brand: $profil\nPlatform: $platform\nJumlah konten: $jumlah\n"
+            .($dataDari !== null ? "Berdasarkan data postingan pada $dataDari s.d. $dataSampai.\n" : '')
+            .($saring !== [] ? 'Pilar yang dipakai: '.implode(', ', $saring)."\n" : 'Pilar konten yang dipakai tim: '.implode(', ', $kategori)."\n")
             ."\nInsight tim yang masih berlaku (pakai sebagai dasar):\n".json_encode($insight, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             ."\n\nPostingan brand yang paling jalan (diurut views):\n".json_encode($bukti, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
             ."\n\nBuat content planning berbentuk JSON persis:\n"
             .'{"ringkasan":"1-2 kalimat strategi","ide":[{"judul":"","platform":"TikTok|Instagram|YouTube","format":"misal Reels/Video pendek/Carousel/Story",'
-            .'"pilar":"salah satu pilar di atas","tanggal":"YYYY-MM-DD di dalam rentang","jam":"HH:MM WIB","hook":"kalimat 3 detik pertama",'
+            .'"pilar":"salah satu pilar di atas","tanggal":"YYYY-MM-DD","jam":"HH:MM WIB","hook":"kalimat 3 detik pertama",'
             .'"caption":"caption siap pakai dengan hashtag","alasan":"kenapa konten ini, sebut insight/postingan yang jadi dasarnya"}]}'
-            ."\nBuat tepat $jumlah ide, sebar merata di rentang tanggal, variasikan pilar dan format.";
+            ."\nBuat tepat $jumlah ide, variasikan pilar dan format.";
 
         $r = $this->aiAsk($system, $prompt, 7000);
         $db = $this->freshDb();
@@ -1215,15 +1316,22 @@ class CampaignAnalytics
         $now = self::nowMs();
         $ids = [];
         $svc = $this;
-        NamedLock::run('konten', 'konten_save', function () use ($daftar, $dari, $sampai, $kategori, $platPilih, $batch, $by, $now, &$ids, $svc) {
+        NamedLock::run('konten', 'konten_save', function () use ($daftar, $kategori, $saring, $platPilih, $batch, $by, $now, &$ids, $svc) {
             foreach ($daftar as $ide) {
                 if (! is_array($ide)) {
                     continue;
                 }
+                /* Tanggal AI di luar kalender dikosongkan, bukan ditebak:
+                   yang menjadwalkan memilih sendiri. Pilar di luar daftar
+                   juga dikosongkan; bila ada saringan pilar, ide yang
+                   pilarnya tidak masuk saringan dibuang. */
                 $tg = self::validDate($ide['tanggal'] ?? '');
-                $ide['tanggal'] = ($tg !== null && $tg >= $dari && $tg <= $sampai) ? $tg : '';
+                $ide['tanggal'] = $tg ?? '';
                 if (! isset($ide['pilar']) || ! in_array((string) $ide['pilar'], $kategori, true)) {
                     $ide['pilar'] = '';
+                }
+                if ($saring !== [] && ! in_array($ide['pilar'], $saring, true)) {
+                    continue;
                 }
                 $ide['platform'] = self::platBank($ide['platform'] ?? '', $platPilih);
                 $nilai = self::bankValues($ide);
@@ -1239,7 +1347,7 @@ class CampaignAnalytics
         if (! $ids) {
             throw new RuntimeException('AI tidak menghasilkan satu pun ide yang bisa disimpan. Coba jalankan lagi.');
         }
-        $this->log('Content planning', "$dari s.d. $sampai", 'dibuat ('.count($ids).' ide)', $by);
+        $this->log('Content planning', 'batch '.$batch, 'dibuat ('.count($ids).' ide)', $by);
 
         return ['batch' => $batch, 'jumlah' => count($ids),
             'ringkasan' => isset($r['hasil']['ringkasan']) ? self::cut((string) $r['hasil']['ringkasan'], 600) : '', 'model' => $r['model']];
@@ -1253,6 +1361,340 @@ class CampaignAnalytics
             [$id, $nilai['judul'], $nilai['platform'], $nilai['format'], $nilai['pilar'], $nilai['hook'], $nilai['caption'], $nilai['tanggal'], $nilai['jam'], $nilai['alasan'], $sumber, $batch, $by, $now]);
 
         return $id;
+    }
+
+    // ─────────────────────────── Meta Ads langsung (kartu Jalan + Kelola) ──
+    //
+    // Beda dari menu Iklan lama (cg_iklan + sinkron 7/30/max): kartu "Jalan"
+    // membaca LIVE dari Graph API tiap dibuka — kampanye yang sedang
+    // berjalan, budget & belanjanya hari ini/bulan ini/sejak mulai, tombol
+    // Kelola untuk jeda/lanjutkan/ubah budget. Saldo prabayar sengaja TIDAK
+    // ditebak: yang ditampilkan cuma `balance` (tagihan) apa adanya.
+
+    /**
+     * Token iklan: konstanta/env META_ADS_TOKEN menang atas setting
+     * `ads_token` (diisi di Pengaturan → Meta Ads; butuh izin
+     * ads_management + ads_read).
+     */
+    public function adsToken(): string
+    {
+        return $this->secret('META_ADS_TOKEN', 'ads_token');
+    }
+
+    /** ID akun iklan dari setting `ads_akun` (boleh ditulis `act_123…`). */
+    public function adsAccounts(): array
+    {
+        $out = [];
+        foreach (preg_split('/[\s,;]+/', $this->setting('ads_akun')) as $a) {
+            $a = preg_replace('/^act_/i', '', trim((string) $a));
+            if ($a !== '' && ctype_digit($a)) {
+                $out[] = $a;
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /** Ringkasan untuk layar — tanpa isi token. */
+    public function adsSettingSummary(): array
+    {
+        return [
+            'adsSiap' => $this->adsToken() !== '' && $this->adsAccounts() !== [],
+            'adsTokenAda' => $this->adsToken() !== '',
+            'adsDariConfig' => $this->secretFromConfig('META_ADS_TOKEN'),
+            'adsAkun' => implode(', ', $this->adsAccounts()),
+        ];
+    }
+
+    /** @throws RuntimeException */
+    private function adsGet(string $path): array
+    {
+        $url = str_starts_with($path, 'https://') ? $path : self::ADS_GRAPH.$path;
+        $r = $this->http('GET', $url, [], null, 40);
+        if ($r['kode'] !== 200 || ! $r['data'] || isset($r['data']['error'])) {
+            $p = $r['data']['error']['message'] ?? $r['mentah'];
+
+            throw new RuntimeException('Meta Ads menolak: '.(is_string($p) ? $p : json_encode($p)));
+        }
+
+        return $r['data'];
+    }
+
+    /** Semua halaman `data` dari satu ujung Graph (ikut `paging.next`). */
+    private function adsAll(string $path): array
+    {
+        $out = [];
+        $url = $path;
+        for ($h = 0; $url !== '' && $h < 10; $h++) {
+            $d = $this->adsGet($url);
+            foreach ((isset($d['data']) && is_array($d['data']) ? $d['data'] : []) as $x) {
+                $out[] = $x;
+            }
+            $url = ! empty($d['paging']['next']) ? (string) $d['paging']['next'] : '';
+        }
+
+        return $out;
+    }
+
+    /** Uang Meta (budget akun, tagihan, spend_cap) dalam sen → satuan utama. */
+    private static function adsSen(mixed $v): ?float
+    {
+        if ($v === null || $v === '') {
+            return null;
+        }
+
+        return ((float) $v) / 100;
+    }
+
+    private static function adsTgl(mixed $t): string
+    {
+        $t = trim((string) $t);
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $t, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return $m[1].'-'.$m[2].'-'.$m[3];
+        }
+
+        return '';
+    }
+
+    /**
+     * Kartu "Jalan": per akun (nama, mata uang, total belanja, tagihan,
+     * spend_cap + sisa) + per kampanye AKTIF & PAUSED (budget harian/total +
+     * sumbernya, belanja hariIni/bulanIni/sejakMulai, iklanAktif, adId
+     * pertama, mulai/selesai, jalanTerus).
+     *
+     * `maximum` = terpakai sejak kampanye mulai. `mulai` = tanggal mulai
+     * paling awal (kampanye + set), `selesai` = paling akhir — kecuali ada
+     * set aktif tanpa akhir, maka `jalanTerus` dan selesai null.
+     * Filter & urut dikerjakan server (`status`, `urut`); layar boleh
+     * memfilter lagi dari `status` tiap baris.
+     *
+     * @throws RuntimeException
+     */
+    public function adsJalan(string $status = 'semua', string $urut = 'belanja'): array
+    {
+        $tok = $this->adsToken();
+        $akunList = $this->adsAccounts();
+        if ($tok === '' || ! $akunList) {
+            throw new RuntimeException('Token iklan & ID akun iklan belum diisi di Pengaturan.');
+        }
+        $akunOut = [];
+        $semua = [];
+        foreach ($akunList as $akun) {
+            $info = $this->adsGet('/act_'.$akun.'?'.http_build_query([
+                'fields' => 'name,currency,amount_spent,balance,spend_cap', 'access_token' => $tok,
+            ]));
+            $spendCap = self::adsSen($info['spend_cap'] ?? null);
+            $terpakai = self::adsSen($info['amount_spent'] ?? 0) ?? 0;
+            $akunOut[] = [
+                'id' => $akun,
+                'nama' => (string) ($info['name'] ?? ''),
+                'mataUang' => (string) ($info['currency'] ?? ''),
+                'totalBelanja' => $terpakai,
+                'tagihan' => self::adsSen($info['balance'] ?? null),
+                'spendCap' => $spendCap,
+                'sisaSpendCap' => $spendCap !== null ? $spendCap - $terpakai : null,
+            ];
+            $cmps = $this->adsAll('/act_'.$akun.'/campaigns?'.http_build_query([
+                'fields' => 'id,name,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time,'
+                    .'adsets{id,name,status,effective_status,start_time,end_time,ads{id,name,status,effective_status}}',
+                'limit' => 200, 'access_token' => $tok,
+            ]));
+            $belanja = [];
+            foreach (['today' => 'hariIni', 'this_month' => 'bulanIni', 'maximum' => 'sejakMulai'] as $preset => $kunci) {
+                foreach ($this->adsAll('/act_'.$akun.'/insights?'.http_build_query([
+                    'level' => 'campaign', 'date_preset' => $preset,
+                    'fields' => 'campaign_id,spend', 'limit' => 200, 'access_token' => $tok,
+                ])) as $x) {
+                    $id = (string) ($x['campaign_id'] ?? '');
+                    if ($id !== '') {
+                        $belanja[$id][$kunci] = (float) ($x['spend'] ?? 0);
+                    }
+                }
+            }
+            foreach ($cmps as $c) {
+                $cid = (string) ($c['id'] ?? '');
+                if ($cid === '') {
+                    continue;
+                }
+                $eff = (string) ($c['effective_status'] ?? '');
+                if ($status === 'aktif' && $eff !== 'ACTIVE') {
+                    continue;
+                }
+                if ($status === 'berhenti' && $eff === 'ACTIVE') {
+                    continue;
+                }
+                $harian = self::adsSen($c['daily_budget'] ?? null);
+                $total = self::adsSen($c['lifetime_budget'] ?? null);
+                $mulai = [$c['start_time'] ?? ''];
+                $selesai = [$c['stop_time'] ?? ''];
+                $iklanAktif = 0;
+                $adPertama = '';
+                $setAktifTanpaAkhir = false;
+                foreach ((isset($c['adsets']['data']) && is_array($c['adsets']['data']) ? $c['adsets']['data'] : []) as $set) {
+                    $mulai[] = $set['start_time'] ?? '';
+                    $selesai[] = $set['end_time'] ?? '';
+                    $setAktif = strtoupper((string) ($set['effective_status'] ?? '')) === 'ACTIVE'
+                        || strtoupper((string) ($set['status'] ?? '')) === 'ACTIVE';
+                    if ($setAktif && trim((string) ($set['end_time'] ?? '')) === '') {
+                        $setAktifTanpaAkhir = true;
+                    }
+                    foreach ((isset($set['ads']['data']) && is_array($set['ads']['data']) ? $set['ads']['data'] : []) as $ad) {
+                        if ($adPertama === '') {
+                            $adPertama = (string) ($ad['id'] ?? '');
+                        }
+                        if (strtoupper((string) ($ad['effective_status'] ?? '')) === 'ACTIVE') {
+                            $iklanAktif++;
+                        }
+                    }
+                }
+                $mulai = array_values(array_filter(array_map([self::class, 'adsTgl'], $mulai)));
+                $akhir = array_values(array_filter(array_map([self::class, 'adsTgl'], $selesai)));
+                sort($mulai);
+                sort($akhir);
+                $jalanTerus = $eff === 'ACTIVE' && ($setAktifTanpaAkhir || trim((string) ($c['stop_time'] ?? '')) === '');
+                $semua[] = [
+                    'akun' => $akun,
+                    'id' => $cid,
+                    'nama' => (string) ($c['name'] ?? ''),
+                    'status' => $eff !== '' ? $eff : strtoupper((string) ($c['status'] ?? '')),
+                    'budgetHarian' => ($harian ?? 0) > 0 ? $harian : null,
+                    'budgetTotal' => ($total ?? 0) > 0 ? $total : null,
+                    'sumberBudget' => ($harian ?? 0) > 0 ? 'harian' : ((($total ?? 0) > 0) ? 'total' : ''),
+                    'belanjaHariIni' => $belanja[$cid]['hariIni'] ?? 0,
+                    'belanjaBulanIni' => $belanja[$cid]['bulanIni'] ?? 0,
+                    'sejakMulai' => $belanja[$cid]['sejakMulai'] ?? 0,
+                    'mulai' => $mulai ? $mulai[0] : '',
+                    'selesai' => $jalanTerus ? null : ($akhir ? end($akhir) : null),
+                    'jalanTerus' => $jalanTerus,
+                    'iklanAktif' => $iklanAktif,
+                    'adIdPertama' => $adPertama,
+                ];
+            }
+        }
+        usort($semua, fn ($a, $b) => $urut === 'nama'
+            ? strcmp((string) $a['nama'], (string) $b['nama'])
+            : (($b['belanjaBulanIni'] <=> $a['belanjaBulanIni']) ?: strcmp((string) $a['nama'], (string) $b['nama'])));
+
+        return ['akun' => $akunOut, 'kampanye' => $semua];
+    }
+
+    /** @throws RuntimeException */
+    public function adsObject(string $jenis, string $id): array
+    {
+        $tok = $this->adsToken();
+        if ($tok === '' || $this->adsAccounts() === []) {
+            throw new RuntimeException('Token iklan & ID akun iklan belum diisi di Pengaturan.');
+        }
+        if (! in_array($jenis, ['campaign', 'adset', 'ad'], true)) {
+            throw new RuntimeException('Jenis objek tidak dikenal. Pakai campaign, adset, atau ad.');
+        }
+        if ($id === '' || ! preg_match('/^\d+$/', $id)) {
+            throw new RuntimeException('ID objek iklan harus angka.');
+        }
+        $d = $this->adsGet('/'.$id.'?'.http_build_query([
+            'fields' => 'id,name,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time',
+            'access_token' => $tok,
+        ]));
+        $harian = self::adsSen($d['daily_budget'] ?? null);
+        $total = self::adsSen($d['lifetime_budget'] ?? null);
+
+        return [
+            'id' => (string) ($d['id'] ?? $id),
+            'jenis' => $jenis,
+            'nama' => (string) ($d['name'] ?? ''),
+            'status' => strtoupper((string) ($d['effective_status'] ?? $d['status'] ?? '')),
+            'budgetHarian' => ($harian ?? 0) > 0 ? $harian : null,
+            'budgetTotal' => ($total ?? 0) > 0 ? $total : null,
+            'sumberBudget' => ($harian ?? 0) > 0 ? 'harian' : ((($total ?? 0) > 0) ? 'total' : ''),
+            'mulai' => self::adsTgl($d['start_time'] ?? ''),
+            'selesai' => self::adsTgl($d['stop_time'] ?? ''),
+        ];
+    }
+
+    /**
+     * Kelola: jeda/lanjutkan di 3 tingkat (campaign, adset, ad) atau ubah
+     * budget di tingkat yang punya daily/lifetime. Budget satuan utama
+     * (Rupiah), bilangan bulat > 0; ditolak kalau > 5× budget sekarang.
+     * Tiap perubahan dicatat ke cg_ads_log + jejak audit modul.
+     *
+     * @throws RuntimeException
+     */
+    public function adsUbah(array $d, string $by): array
+    {
+        return NamedLock::run('konten', 'konten_save', function () use ($d, $by) {
+            $this->ensureTables();
+            $tok = $this->adsToken();
+            if ($tok === '' || $this->adsAccounts() === []) {
+                throw new RuntimeException('Token iklan & ID akun iklan belum diisi di Pengaturan.');
+            }
+            $jenis = strtolower(trim((string) ($d['jenis'] ?? '')));
+            $id = trim((string) ($d['id'] ?? ''));
+            if (! in_array($jenis, ['campaign', 'adset', 'ad'], true)) {
+                throw new RuntimeException('Jenis objek tidak dikenal. Pakai campaign, adset, atau ad.');
+            }
+            if ($id === '' || ! preg_match('/^\d+$/', $id)) {
+                throw new RuntimeException('ID objek iklan harus angka.');
+            }
+            $punyaAksi = isset($d['aksi']) && trim((string) $d['aksi']) !== '';
+            $punyaBudget = isset($d['budget']) && trim((string) $d['budget']) !== '';
+            if ($punyaAksi === $punyaBudget) {
+                throw new RuntimeException('Isi salah satu: aksi (jeda/lanjutkan) atau budget.');
+            }
+            $obj = $this->adsObject($jenis, $id);
+            if ($punyaAksi) {
+                $aksi = strtolower(trim((string) $d['aksi']));
+                if (! in_array($aksi, ['jeda', 'lanjutkan'], true)) {
+                    throw new RuntimeException('Aksi tidak dikenal. Pakai jeda atau lanjutkan.');
+                }
+                $ke = $aksi === 'jeda' ? 'PAUSED' : 'ACTIVE';
+                $sebelum = $obj['status'];
+                $this->adsPost($id, ['status' => $ke], $tok);
+                $this->adsCatat($jenis, $id, $obj['nama'], $aksi, $sebelum, $ke, $by);
+
+                return ['id' => $id, 'jenis' => $jenis, 'aksi' => $aksi, 'status' => $ke];
+            }
+            $mentah = trim((string) $d['budget']);
+            if (! preg_match('/^\d+$/', $mentah) || (int) $mentah <= 0) {
+                throw new RuntimeException('Budget harus bilangan bulat lebih dari 0 (satuan Rupiah).');
+            }
+            $baru = (int) $mentah;
+            $kolom = $obj['sumberBudget'] === 'total' ? 'lifetime_budget' : 'daily_budget';
+            $sekarang = $kolom === 'lifetime_budget' ? $obj['budgetTotal'] : $obj['budgetHarian'];
+            if ($sekarang === null) {
+                throw new RuntimeException('Tingkat ini tidak punya budget harian maupun total — budget hanya bisa diubah di tingkat yang memilikinya.');
+            }
+            if ($baru > $sekarang * self::ADS_BUDGET_MAKS_KALI) {
+                throw new RuntimeException('Budget baru lebih dari 5× budget sekarang ('.number_format($sekarang, 0, ',', '.').') — periksa lagi angkanya.');
+            }
+            $this->adsPost($id, [$kolom => $baru * 100], $tok);
+            $label = $kolom === 'lifetime_budget' ? 'budget total' : 'budget harian';
+            $this->adsCatat($jenis, $id, $obj['nama'], $label, (string) $sekarang, (string) $baru, $by);
+
+            return ['id' => $id, 'jenis' => $jenis, $kolom === 'lifetime_budget' ? 'budgetTotal' : 'budgetHarian' => $baru];
+        });
+    }
+
+    /** @throws RuntimeException */
+    private function adsPost(string $id, array $params, string $tok): void
+    {
+        try {
+            $res = Http::asForm()->timeout(40)->post(self::ADS_GRAPH.'/'.$id, $params + ['access_token' => $tok]);
+        } catch (\Throwable $e) {
+            throw new RuntimeException('Gagal menghubungi Meta Ads: '.$e->getMessage());
+        }
+        $data = json_decode((string) $res->body(), true);
+        if ($res->status() !== 200 || ! is_array($data) || isset($data['error'])) {
+            $p = (is_array($data) && isset($data['error']['message'])) ? $data['error']['message'] : (string) $res->body();
+
+            throw new RuntimeException('Meta Ads menolak: '.mb_substr(is_string($p) ? $p : json_encode($p), 0, 400));
+        }
+    }
+
+    private function adsCatat(string $jenis, string $id, string $nama, string $aksi, string $sebelum, string $sesudah, string $by): void
+    {
+        $this->db()->insert('INSERT INTO cg_ads_log (id, jenis, objek_id, nama, aksi, sebelum, sesudah, oleh, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [self::uid('adx'), $jenis, $id, self::cut($nama, 255), $aksi, self::cut($sebelum, 255), self::cut($sesudah, 255), $by, self::nowMs()]);
+        $this->log('Iklan '.$jenis.' '.$nama, $aksi.' ('.$sebelum.' → '.$sesudah.')', 'diubah', $by);
     }
 
     // ─────────────────────────── TikTok OAuth ──
@@ -1798,7 +2240,8 @@ class CampaignAnalytics
     {
         $this->ensureTables();
         foreach (['aiKeyMeta' => 'ai_key_meta', 'tiktokKey' => 'tiktok_key', 'tiktokSecret' => 'tiktok_secret', 'igId' => 'ig_id', 'igSecret' => 'ig_secret',
-            'googleClientId' => 'google_client_id', 'googleClientSecret' => 'google_client_secret', 'placesKey' => 'google_places_key'] as $f => $k) {
+            'googleClientId' => 'google_client_id', 'googleClientSecret' => 'google_client_secret', 'placesKey' => 'google_places_key',
+            'adsToken' => 'ads_token'] as $f => $k) {
             if (! isset($d[$f])) {
                 continue;
             }
@@ -1843,6 +2286,23 @@ class CampaignAnalytics
         if (isset($d['profil'])) {
             $this->saveSetting('profil', self::cut((string) $d['profil'], 1500));
         }
+        /* ID akun iklan bukan rahasia; yang bukan angka ditolak supaya salah
+           tempel (mis. token ke kotak ini) tidak tersimpan diam-diam. */
+        if (isset($d['adsAkun'])) {
+            $akun = [];
+            foreach (preg_split('/[\s,;]+/', (string) $d['adsAkun']) as $a) {
+                $a = preg_replace('/^act_/i', '', trim($a));
+                if ($a === '') {
+                    continue;
+                }
+                if (! ctype_digit($a) || strlen($a) > 25) {
+                    throw new RuntimeException('ID akun iklan harus angka (contoh: act_1234567890 atau 1234567890).');
+                }
+                $akun[] = $a;
+            }
+            $this->saveSetting('ads_akun', implode(',', array_unique($akun)));
+        }
+
         /* Place IDs are not secret. Anything that is not Place-ID shaped is
            REJECTED — a pasted Maps link must not sit there silently pulling
            nothing. */

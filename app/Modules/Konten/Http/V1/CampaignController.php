@@ -190,9 +190,39 @@ class CampaignController
         return $this->safe(fn () => $this->analytics->archiveInsight($id, (bool) $v['arsip'], $this->actor($r)));
     }
 
-    public function suggestInsights(): JsonResponse
+    // ─────────────────────────── Meta Ads langsung (kartu Jalan + Kelola) ──
+
+    public function adsJalan(Request $r): JsonResponse
     {
-        return $this->safe(fn () => $this->analytics->suggestInsights());
+        $v = $r->validate([
+            'status' => 'nullable|in:aktif,berhenti,semua',
+            'urut' => 'nullable|in:belanja,nama',
+        ]);
+
+        return $this->safe(fn () => $this->analytics->adsJalan($v['status'] ?? 'semua', $v['urut'] ?? 'belanja'));
+    }
+
+    public function adsObject(Request $r): JsonResponse
+    {
+        $v = $r->validate([
+            'jenis' => 'required|in:campaign,adset,ad',
+            'id' => 'required|string|max:80',
+        ]);
+
+        return $this->safe(fn () => $this->analytics->adsObject($v['jenis'], $v['id']));
+    }
+
+    /** Campaign admin only (route gate `module:campaign,admin`). */
+    public function adsUbah(Request $r): JsonResponse
+    {
+        $v = $r->validate([
+            'jenis' => 'required|in:campaign,adset,ad',
+            'id' => 'required|string|max:80',
+            'aksi' => 'nullable|in:jeda,lanjutkan',
+            'budget' => 'nullable|string|max:20',
+        ]);
+
+        return $this->safe(fn () => $this->analytics->adsUbah($v, $this->actor($r)));
     }
 
     // ─────────────────────────── jadwal ──
@@ -236,9 +266,25 @@ class CampaignController
             'topik' => 'nullable|string',
             'platform' => 'nullable|string|max:40',
             'catatan' => 'nullable|string',
+            'periode' => 'nullable|string|max:10',
+            'dari' => 'nullable|string|max:10',
+            'sampai' => 'nullable|string|max:10',
+            'fokus' => 'nullable|string|max:80',
         ]);
 
         return $this->safe(fn () => $this->analytics->runResearch($v, $this->actor($r)));
+    }
+
+    public function suggestInsights(Request $r): JsonResponse
+    {
+        $v = $r->validate([
+            'periode' => 'nullable|string|max:10',
+            'dari' => 'nullable|string|max:10',
+            'sampai' => 'nullable|string|max:10',
+            'fokus' => 'nullable|string|max:80',
+        ]);
+
+        return $this->safe(fn () => $this->analytics->suggestInsights($v));
     }
 
     // ─────────────────────────── bank ──
@@ -297,11 +343,11 @@ class CampaignController
     public function generateBank(Request $r): JsonResponse
     {
         $v = $r->validate([
-            'dari' => 'nullable|string|max:10',
-            'sampai' => 'nullable|string|max:10',
+            'dataDari' => 'nullable|string|max:10',
+            'dataSampai' => 'nullable|string|max:10',
             'platform' => 'nullable|string|max:40',
             'jumlah' => 'nullable|integer|min:1|max:50',
-            'fokus' => 'nullable|string',
+            'pilar' => 'nullable',
         ]);
 
         return $this->safe(fn () => $this->analytics->generateBank($v, $this->actor($r)));
@@ -473,6 +519,8 @@ class CampaignController
             'tiktokSecret' => 'nullable|string',
             'igId' => 'nullable|string',
             'igSecret' => 'nullable|string',
+            'adsToken' => 'nullable|string',
+            'adsAkun' => 'nullable|string',
             'googleClientId' => 'nullable|string',
             'googleClientSecret' => 'nullable|string',
             'placesKey' => 'nullable|string',

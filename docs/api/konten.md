@@ -133,16 +133,19 @@ success. Validation messages are the legacy Indonesian strings verbatim.
 | GET | `/analytics/accounts` | Connected accounts (no tokens), each with `terhubung`. |
 | GET | `/analytics/bank?status=IDE\|TERJADWAL\|ARSIP&platform` | Bank Konten ideas (≤1000). |
 | GET | `/analytics/settings` | Setting summary (no secrets): aiSiap/aiModel/ai, kategori, profil, tiktokSiap, redirectUri, igSiap, igRedirectUri. |
-| PUT | `/analytics/settings` | **Campaign admin.** Secrets: empty = keep, `HAPUS` = clear. `aiModelMeta` from the closed list; `kategori` non-empty (≤20×60); `profil` ≤1500. |
+| PUT | `/analytics/settings` | **Campaign admin.** Secrets: empty = keep, `HAPUS` = clear. `aiModelMeta` from the closed list; `kategori` non-empty (≤20×60); `profil` ≤1500; `adsToken` (system-user token, env `META_ADS_TOKEN` wins) + `adsAkun` (digits/`act_…`, comma-separated, non-numeric rejected). The summary gains `adsSiap`, `adsTokenAda`, `adsDariConfig`, `adsAkun`. |
 | POST/PATCH | `/analytics/insights[/{id}]` | `{platform, kategori, temuan*, url* (https), tglTayang*, metrik, aksi, sumber}`. |
 | POST | `/analytics/insights/{id}/arsip` | `{arsip: bool}`. |
-| POST | `/analytics/insights/suggest` | AI suggestions (never stored): invented urls dropped, off-list categories emptied. |
+| POST | `/analytics/insights/suggest` | AI suggestions (never stored): invented urls dropped, off-list categories emptied. Optional `periode` (7/30/90/rentang/semua) + `dari`/`sampai` (evidence window on tayang date, WIB) + `fokus` (must be a team pilar, else emptied). |
 | POST/PATCH | `/analytics/schedules[/{id}]` | `{platform, judul*, tanggal*, jam (JJ:MM), status (DRAF/TERJADWAL/TAYANG/BATAL), insightId, pic, tautan (https, required for TAYANG), catatan, bankId}` — `bankId` marks the idea TERJADWAL. |
-| POST | `/analytics/research` | `{topik*, platform, catatan}` → AI tren research, stored in `cg_riset`. 1–2 min; the failure stays readable (not a toast). |
+| POST | `/analytics/research` | `{topik*, platform, catatan}` + optional `periode` (7/30/90/rentang/semua) with `dari`/`sampai` (evidence window on tayang date, WIB day; `rentang` requires both) + `fokus` (team pilar, off-list discarded) → AI tren research, stored in `cg_riset`. 1–2 min; the failure stays readable (not a toast). |
+| GET | `/analytics/ads/jalan?status=aktif\|berhenti\|semua&urut=belanja\|nama` | **Kartu Jalan (live Meta Graph, no sync table).** Per account: `{id, nama, mataUang, totalBelanja, tagihan, spendCap, sisaSpendCap}` (money in main units; Meta cents ÷ 100; `tagihan` = `balance` as-is — prepaid balance is deliberately NOT guessed). Per campaign (ACTIVE + PAUSED, each with `status`): `{akun, id, nama, status, budgetHarian, budgetTotal, sumberBudget (harian\|total), belanjaHariIni (preset today), belanjaBulanIni (this_month), sejakMulai (maximum = spent since start), mulai (earliest start), selesai (latest end, null when jalanTerus), jalanTerus (active set without end), iklanAktif, adIdPertama}`. Sorted server-side (`belanja` = by month spend desc); the screen may filter further by `status`. |
 | POST/PATCH | `/analytics/bank[/{id}]` | `{judul*, platform, format, pilar, hook, caption, tanggal, jam, alasan, sumber (manual/riset), batch}`. Status/jadwal_id untouched (see arsip/schedules). |
 | POST | `/analytics/bank/{id}/arsip` | `{arsip: bool}` — restore returns to TERJADWAL when it has a jadwal. |
 | DELETE | `/analytics/bank/{id}` | ARSIP only (enforced in SQL); schedules born from the idea stay. |
-| POST | `/analytics/bank/generate` | `{dari*, sampai* (≤62 days), platform, jumlah (3–20), fokus}` → AI planning stored as IDE ideas (≤20). Out-of-range dates and off-list pilars emptied. |
+| POST | `/analytics/bank/generate` | `{platform, jumlah (3–20), dataDari?, dataSampai? (evidence window, must be a pair), pilar[]? (idea filter — the idea pilar is the content pilar, not the insight category; off-list entries discarded, non-matching ideas dropped)}` → AI planning stored as IDE ideas (≤20). AI dates kept when valid, emptied when not (the scheduler picks). The old contract (`dari`/`sampai` ≤ 62 days + `fokus`) is removed. |
+| GET | `/analytics/ads/objek?jenis=campaign\|adset\|ad&id=` | One ad object for the Kelola form: `{id, jenis, nama, status, budgetHarian, budgetTotal, sumberBudget, mulai, selesai}` (budgets in main units). |
+| POST | `/analytics/ads/ubah` | **Campaign admin.** `{jenis, id, aksi: jeda\|lanjutkan}` or `{jenis, id, budget}` (main units, integer > 0; only on the level that owns a daily/lifetime budget; rejected when > 5× the current budget). Exactly one of `aksi`/`budget`. Proxied to `POST /{id}` on Graph; every change is audited to `cg_ads_log` + the module trail. |
 | POST | `/analytics/oauth/tiktok/start` | → `{url}` (state, 15 min). Needs client key+secret. |
 | GET | `/analytics/oauth/tiktok/callback?code&state` | Public. Exchanges and saves the token, redirects to Vue `?tiktok=ok\|gagal&pesan=…#insight`. **No sync inside the redirect** (#304): it could run past the PHP/proxy limit; the screen pulls with `POST …/sync`. |
 | POST | `/analytics/oauth/tiktok/sync` | Profile + 2 newest pages + 5 history pages + 40 oldest refresh (≤9 TikTok calls). Missing videos → `hilang=1`. Errors stored in `sync_galat`. → `{jumlah, total, riwayatSelesai}`. |
@@ -153,8 +156,11 @@ success. Validation messages are the legacy Indonesian strings verbatim.
 | POST | `/analytics/oauth/instagram/disconnect` | Clears tokens (posts stay). |
 
 Secrets precedence: `META_MODEL_API_KEY`, `TIKTOK_CLIENT_KEY/SECRET`,
-`INSTAGRAM_APP_ID/SECRET` from the environment win over the settings table
-(like `config.php` constants won in legacy). OAuth redirect URIs are
+`INSTAGRAM_APP_ID/SECRET`, `META_ADS_TOKEN` from the environment win over the
+settings table (like `config.php` constants won in legacy). What to fill on the
+server: `META_ADS_TOKEN` (or type the system-user token in Pengaturan → Meta
+Ads card — env wins; needs `ads_management` + `ads_read`) and the `ads_akun`
+setting (account IDs, `act_…` or digits, same card). OAuth redirect URIs are
 `{API_PUBLIC_URL}/api/v1/konten/analytics/oauth/{tiktok,instagram}/callback`
 (both must be registered in the TikTok/Meta apps, dev and production).
 `OFFICE_VUE_URL` tells the callbacks where the Vue app lives.
