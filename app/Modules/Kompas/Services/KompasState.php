@@ -45,11 +45,11 @@ class KompasState
 
     /** "Input POS" groups (closed list; the last three are legacy keys kept readable). */
     public const GRUP = ['cash', 'qr_order', 'edc_bri', 'qris_bri', 'edc_mandiri', 'qris_mandiri', 'edc_bca', 'qris_bca',
-        'transfer', 'gofood', 'grabfood', 'tiktokgo', 'error', 'bri', 'mandiri', 'bca'];
+        'transfer', 'gofood', 'grabfood', 'tiktokgo', 'xendit', 'error', 'bri', 'mandiri', 'bca'];
 
     /** Groups that carry an MDR (closed list: unknown keys are dropped). */
     public const BANK = ['qr_order', 'edc_bri', 'qris_bri', 'edc_mandiri', 'qris_mandiri', 'edc_bca', 'qris_bca',
-        'gofood', 'grabfood', 'tiktokgo', 'bri', 'mandiri', 'bca'];
+        'gofood', 'grabfood', 'tiktokgo', 'xendit', 'bri', 'mandiri', 'bca'];
 
     public function db(): ConnectionInterface
     {
