@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Route;
 // over the module:event `{resource}` route below).
 Route::middleware(['auth:sanctum', 'module:event|marketing'])->get('event/events', [C::class, 'index'])->defaults('resource', 'events');
 
+// The BD calendar's Event band (read-only, calendar fields only, no money).
+Route::middleware(['auth:sanctum', 'module:event|marketing|bd'])->get('event/events-range', [C::class, 'eventsRange']);
+
 Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
     Route::get('state', [C::class, 'state']);
     Route::get('stats', [C::class, 'stats']);

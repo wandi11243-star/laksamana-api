@@ -56,6 +56,17 @@ class EventController
         return ApiResponse::ok($this->state->eventsHari($date)['events']);
     }
 
+    /** agendaRentang: the events of a date range, calendar fields only (BD calendar). */
+    public function eventsRange(Request $r): JsonResponse
+    {
+        $d = $r->validate(['dari' => ['required', 'date_format:Y-m-d'], 'sampai' => ['required', 'date_format:Y-m-d']]);
+        try {
+            return ApiResponse::ok($this->state->eventsRentang($d['dari'], $d['sampai']));
+        } catch (RuntimeException $e) {
+            return ApiResponse::error('invalid_request', $e->getMessage(), 422);
+        }
+    }
+
     // ─────────────────────────── records ──
 
     public function index(Request $r, string $resource): JsonResponse

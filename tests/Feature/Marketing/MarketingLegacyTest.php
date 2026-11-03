@@ -107,3 +107,23 @@ it('answers eventsHari without a session (called by finance)', function () {
 it('reports the library version CI checks in ping', function () {
     $this->get('/marketing-api-mysql/api.php?action=ping')->assertJsonPath('data.versi', '2026-08-11');
 });
+
+it('answers agendaRentang with Deal acara + Assisted VIP, calendar fields only', function () {
+    mktSave(['events' => [
+        ['id' => 'ag_m1', 'nama' => 'Deal A', 'tanggal' => '2031-06-05', 'status' => 'Deal', 'updatedAt' => 1000],
+        ['id' => 'ag_m2', 'nama' => 'Lead B', 'tanggal' => '2031-06-06', 'status' => 'Lead', 'updatedAt' => 1000],
+        ['id' => 'ag_m3', 'nama' => 'Lama C', 'tanggal' => '2031-05-01', 'status' => 'Deal', 'updatedAt' => 1000],
+    ], 'vip' => [
+        ['id' => 'ag_v1', 'nama' => 'VIP X', 'tanggal' => '2031-06-07', 'jenis' => 'Assisted', 'updatedAt' => 1000],
+        ['id' => 'ag_v2', 'nama' => 'Walk-in Y', 'tanggal' => '2031-06-08', 'jenis' => 'Walk-in', 'updatedAt' => 1000],
+    ]]);
+
+    $d = $this->get('/marketing-api-mysql/api.php?action=agendaRentang&dari=2031-06-01&sampai=2031-06-30')
+        ->assertOk()->assertJsonPath('ok', true)->json('data');
+    expect($d['items'])->toBe([
+        ['id' => 'ag_m1', 'judul' => 'Deal A', 'tanggal' => '2031-06-05', 'selesai' => '2031-06-05', 'jenis' => 'acara'],
+        ['id' => 'ag_v1', 'judul' => 'VIP X', 'tanggal' => '2031-06-07', 'selesai' => '2031-06-07', 'jenis' => 'vip'],
+    ])->and($d['dari'])->toBe('2031-06-01')->and($d['sampai'])->toBe('2031-06-30');
+    $this->get('/marketing-api-mysql/api.php?action=agendaRentang&dari=x&sampai=2031-06-30')
+        ->assertExactJson(['ok' => false, 'error' => 'rentang tanggal tidak sah (pakai YYYY-MM-DD)']);
+});

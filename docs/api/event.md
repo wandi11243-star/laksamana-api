@@ -40,6 +40,7 @@ The Panel's menu (`TITLES` in `deploy/event/index.html`):
 | GET | `/state` | The full state, the same as legacy `getAll`: the twelve collections, `checkins` (newest 2000), `eventDetails` (map `eventId → detail`), `entertainmentRules`, `role`, `layoutTemplates` |
 | GET | `/stats` | Row count per table, `blobChars`/`blobMB` (size of the state), `env`, `db`, `versi` |
 | GET | `/events-on/{date}` | `date` = `YYYY-MM-DD`. The events of that day that actually happen: status NOT Planning/Draft/Cancelled (a drop list on purpose; old rows still say `Today`/`Finished`). Items: `{id, nama, status, venue, picName, inputOleh, inputOlehId, mulai}`, `mulai` in WIB (`Y-m-d H:i:s`). `422` on a bad date. |
+| GET | `/events-range?dari=&sampai=` | The events of a date range that actually happen (same drop list), for the BD calendar. **Open to `event`, `marketing` and `bd`**. Calendar fields only, no money: `{items: [{id, judul, tanggal, jenis: 'event', status}], dari, sampai}`. |
 
 ## Records
 

@@ -23,6 +23,13 @@ Route::middleware(['auth:sanctum', 'module:marketing|konten'])->prefix('marketin
     Route::put('design-options', [C::class, 'designOptions']);
 });
 
+// Agenda range: the BD calendar's Marketing band (read-only, calendar fields
+// only, no money). The old backend was open to every holder, so this opens to
+// both modules, like the Event side (event/events-range).
+Route::middleware(['auth:sanctum', 'module:marketing|bd'])->prefix('marketing')->group(function () {
+    Route::get('agenda-range', [C::class, 'agendaRange']);
+});
+
 Route::middleware(['auth:sanctum', 'module:marketing'])->prefix('marketing')->group(function () {
     // bootstrap + read models
     Route::get('state', [C::class, 'state']);

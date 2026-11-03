@@ -41,6 +41,8 @@ class MarketingLegacyController extends LegacyController
             'stats' => Envelope::okData($this->queries->stats()),
             'ping' => Envelope::okData(array_merge(['pong' => true, 'backend' => 'laravel'], $this->queries->identity(), ['ts' => gmdate('c')])),
             'eventsHari' => Envelope::okData($this->queries->eventsOn($q('tgl'))),
+            // The BD calendar's Marketing band: a date range, calendar fields only (no money).
+            'agendaRentang' => Envelope::okData($this->queries->agendaRentang($q('dari'), $q('sampai'))),
             'dpMasuk' => Envelope::okData($this->queries->dpIn($q('dari'), $q('sampai'))),
             'designReqs' => Envelope::okData($this->queries->designRequests($q('aktif') === '1')),
             'designReq' => Envelope::okData($this->queries->designRequest($q('id'))),

@@ -102,6 +102,14 @@ class MarketingController
         return $this->safe(fn () => $this->queries->eventsOn($date));
     }
 
+    /** agendaRentang: Deal acara + Assisted VIP of a range, calendar fields only (BD calendar). */
+    public function agendaRange(Request $r): JsonResponse
+    {
+        $d = $r->validate(['dari' => ['required', 'date_format:Y-m-d'], 'sampai' => ['required', 'date_format:Y-m-d']]);
+
+        return $this->safe(fn () => $this->queries->agendaRentang($d['dari'], $d['sampai']));
+    }
+
     public function dp(Request $r): JsonResponse
     {
         $d = $r->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d']]);

@@ -42,6 +42,8 @@ class EventLegacyController extends LegacyController
             'saveAll' => Envelope::okData($this->state->saveAll($req->body['data'] ?? null,
                 isset($req->body['dikenal']) && is_array($req->body['dikenal']) ? $req->body['dikenal'] : null)),
             'eventsHari' => Envelope::okData($this->state->eventsHari($q('tgl'))),
+            // The BD calendar's Event band: a date range, calendar fields only (no money).
+            'agendaRentang' => Envelope::okData($this->state->eventsRentang($q('dari'), $q('sampai'))),
             'file' => $this->files->stream($q('key')),
             'upload' => Envelope::okData($this->files->save($req->body)),
             default => Envelope::error('Aksi tidak dikenal: '.$action),

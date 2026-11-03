@@ -187,3 +187,18 @@ it('answers stats with the per-table counts and the blob size', function () {
     expect($d['seats'])->toBe((int) evDb()->selectOne(evSql('SELECT COUNT(*) c FROM seats'))->c)
         ->and($d['blobChars'])->toBeGreaterThan(1000)->and($d)->toHaveKeys(['env', 'db', 'versi', 'blobMB', 'ts']);
 });
+
+it('answers agendaRentang with a date range, calendar fields only', function () {
+    evPost(['action' => 'saveAll', 'data' => ['events' => [
+        ['id' => 'ag1', 'title' => 'Show A', 'status' => 'Upcoming', 'start_datetime' => '2031-06-02T05:00:00Z', 'updatedAt' => 1790100000000],
+        ['id' => 'ag2', 'title' => 'Draft B', 'status' => 'Planning', 'start_datetime' => '2031-06-03T05:00:00Z', 'updatedAt' => 1790100000000],
+        ['id' => 'ag3', 'title' => 'Far C', 'status' => 'Upcoming', 'start_datetime' => '2031-07-01T05:00:00Z', 'updatedAt' => 1790100000000],
+    ]]])->assertOk();
+
+    $this->get('/event-api-mysql/api.php?action=agendaRentang&dari=2031-06-01&sampai=2031-06-30')
+        ->assertExactJson(['ok' => true, 'data' => ['items' => [
+            ['id' => 'ag1', 'judul' => 'Show A', 'tanggal' => '2031-06-02', 'jenis' => 'event', 'status' => 'Upcoming'],
+        ], 'dari' => '2031-06-01', 'sampai' => '2031-06-30']]);
+    $this->get('/event-api-mysql/api.php?action=agendaRentang&dari=x&sampai=2031-06-30')
+        ->assertExactJson(['ok' => false, 'error' => 'rentang tanggal tidak sah (pakai YYYY-MM-DD)']);
+});

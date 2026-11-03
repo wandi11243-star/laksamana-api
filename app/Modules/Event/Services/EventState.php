@@ -391,6 +391,43 @@ class EventState
         return ['events' => $out];
     }
 
+    /**
+     * agenda_rentang(): the events of a date RANGE that actually happen, for
+     * the BD calendar. Same DROP list as eventsHari (old rows still carry
+     * pre-migration statuses); only the fields a calendar needs (no money).
+     *
+     * @return array{items: list<array{id:mixed,judul:string,tanggal:string,jenis:string,status:mixed}>}
+     */
+    public function eventsRentang(mixed $dari, mixed $sampai): array
+    {
+        $dari = $dari === '' || $dari === null ? null : RowSync::tanggal($dari);
+        $sampai = $sampai === '' || $sampai === null ? null : RowSync::tanggal($sampai);
+        if ($dari === null || $sampai === null) {
+            throw new RuntimeException('rentang tanggal tidak sah (pakai YYYY-MM-DD)');
+        }
+        if (strcmp($dari, $sampai) > 0) {
+            [$dari, $sampai] = [$sampai, $dari];
+        }
+        $out = [];
+        foreach ($this->db()->select(
+            'SELECT `'.EventSchema::idCol().'` AS id, title, status, start_datetime
+               FROM `'.EventSchema::table('events')."`
+              WHERE DATE(start_datetime) BETWEEN ? AND ?
+                AND status NOT IN ('Planning', 'Draft', 'Cancelled')
+              ORDER BY start_datetime, title", [$dari, $sampai]) as $r) {
+            $tgl = substr((string) $r->start_datetime, 0, 10);
+            $out[] = [
+                'id' => $r->id,
+                'judul' => (string) $r->title,
+                'tanggal' => $tgl,
+                'jenis' => 'event',
+                'status' => $r->status,
+            ];
+        }
+
+        return ['items' => $out, 'dari' => $dari, 'sampai' => $sampai];
+    }
+
     public function identity(): array
     {
         return ['env' => Modules::envLabel(), 'db' => Modules::databaseName('event'), 'versi' => EventSchema::LIB_VERSI];

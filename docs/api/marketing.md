@@ -66,6 +66,7 @@ Documents: `settings`, `baseline`, `rolePerms`, `roleNav`, `menuDb`, `katalog`, 
 |---|---|---|
 | GET | `/state` | The full state in one call (same as the old `getAll`), **except design-request photos**: each `designreqs[].refs[]` with `t:"img"` comes as a stub `{t, n, dipangkas: true}` without `v` (#341 — three requests were 77% of the answer). Fetch the photos with `GET /design-requests/{id}`. `meta.version` = `_versi`. |
 | GET | `/events-on/{YYYY-MM-DD}` | Deal/Event Done events that day (multi-day events included, with `hari`/`totalHari`), plus Assisted VIP rows, plus `settings{serviceCharge, pb1}`. |
+| GET | `/agenda-range?dari=&sampai=` | Deal/Event Done acara + Assisted VIP in a date range, for the BD calendar. **Open to `marketing` and `bd`**. Calendar fields only, no money: `{items: [{id, judul, tanggal, selesai, jenis: 'acara'\|'vip'}], dari, sampai}`. |
 | GET | `/dp?from=&to=` | Event payments and VIP DP proofs, **filtered by event date**, plus `vipTerkunci` and the `luar` (outside-range) summary. **Open to `marketing`, `reservasi`, `cashier` and `finance`** (G-15): it feeds the DP Event tab of the Dana Masuk page. It returns payments only — no CRM, pipeline or invoice — which is why it may be wider than the rest of this contract. |
 
 ## Design queue (shared with Konten)

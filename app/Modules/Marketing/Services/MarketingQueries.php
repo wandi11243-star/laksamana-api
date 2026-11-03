@@ -188,6 +188,68 @@ class MarketingQueries
         return $out;
     }
 
+    /**
+     * agenda_rentang(): Deal / Event Done acara + Assisted VIP of a date RANGE,
+     * for the BD calendar. Read-only, calendar fields only (no nominal/money —
+     * unlike eventsHari/dpMasuk, which the Finance screens need).
+     *
+     * @return array{items: list<array{id:string,judul:string,tanggal:string,selesai:string,jenis:string}>, dari:string, sampai:string}
+     */
+    public function agendaRentang(mixed $dari, mixed $sampai): array
+    {
+        $dari = RowSync::tanggal($dari);
+        $sampai = RowSync::tanggal($sampai);
+        if ($dari === null || $sampai === null) {
+            throw new RuntimeException('rentang tanggal tidak sah (pakai YYYY-MM-DD)');
+        }
+        if ($dari > $sampai) {
+            [$dari, $sampai] = [$sampai, $dari];
+        }
+        $out = [];
+        $ev = $this->phys('events');
+        $id = $this->idCol();
+        // Multi-day acara included (same 60-day lookback as eventsOn), then overlapped.
+        $batas = date('Y-m-d', strtotime($sampai.' 00:00:00 -60 days'));
+        $rows = $this->db()->select(
+            "SELECT `$id` AS id, nama, tanggal, data
+               FROM `$ev`
+              WHERE status IN ('Deal', 'Event Done') AND tanggal <= ? AND tanggal >= ?
+              ORDER BY nama", [$sampai, $batas]);
+        foreach ($rows as $r) {
+            $d = json_decode((string) ($r->data ?? ''), true);
+            if (! is_array($d)) {
+                $d = [];
+            }
+            $mulai = (string) $r->tanggal;
+            $selesai = isset($d['tanggalSelesai']) ? (string) $d['tanggalSelesai'] : '';
+            $akhir = ($selesai !== '' && $selesai > $mulai) ? $selesai : $mulai;
+            if ($mulai > $sampai || $akhir < $dari) {
+                continue;
+            }
+            $out[] = [
+                'id' => $r->id, 'judul' => (string) $r->nama, 'tanggal' => $mulai,
+                'selesai' => $akhir, 'jenis' => 'acara',
+            ];
+        }
+        foreach ($this->listedRows('vip') as $v) {
+            if (! is_array($v) || RowSync::tanggal($v['tanggal'] ?? '') === null || ! empty($v['batalAt'])
+                || ($v['jenis'] ?? '') !== 'Assisted') {
+                continue;
+            }
+            $tgl = (string) $v['tanggal'];
+            if ($tgl < $dari || $tgl > $sampai) {
+                continue;
+            }
+            $out[] = [
+                'id' => isset($v['id']) ? (string) $v['id'] : '', 'judul' => isset($v['nama']) ? (string) $v['nama'] : '',
+                'tanggal' => $tgl, 'selesai' => $tgl, 'jenis' => 'vip',
+            ];
+        }
+        usort($out, fn ($a, $b) => [$a['tanggal'], $a['judul']] <=> [$b['tanggal'], $b['judul']]);
+
+        return ['items' => $out, 'dari' => $dari, 'sampai' => $sampai];
+    }
+
     private function column(string $table, string $col, array $ids): array
     {
         if (! $ids) {

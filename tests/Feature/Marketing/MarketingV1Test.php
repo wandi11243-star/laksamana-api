@@ -132,3 +132,13 @@ it('pages SQL results identically to the whole list', function () {
     $this->getJson('/api/v1/marketing/events?status=Deal&perPage=4&page=2', $h)->assertOk()
         ->assertJsonPath('meta.total', $saring->json('meta.total'));
 });
+
+it('answers agenda-range with calendar fields only (no money)', function () {
+    $token = loginAs(officeUser('u-aurel'));
+    $res = $this->withToken($token)->getJson('/api/v1/marketing/agenda-range?dari=2026-09-01&sampai=2026-09-30')->assertOk();
+    expect($res->json('data'))->toHaveKeys(['items', 'dari', 'sampai']);
+    foreach ($res->json('data.items') as $it) {
+        expect(array_keys($it))->toBe(['id', 'judul', 'tanggal', 'selesai', 'jenis']);
+    }
+    $this->withToken($token)->getJson('/api/v1/marketing/agenda-range?dari=x&sampai=2026-09-30')->assertStatus(422);
+});

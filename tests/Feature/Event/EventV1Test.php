@@ -237,3 +237,13 @@ it('filters tickets by event_id through their order', function () {
     $all = $this->withToken($token)->getJson('/api/v1/event/tickets')->assertOk();
     expect($ids($all))->toContain($t1, $t2, $t3, $tOrphan);
 });
+
+it('answers events-range with calendar fields only (no money)', function () {
+    $token = loginAs(officeUser('u-andry'));
+    $res = $this->withToken($token)->getJson('/api/v1/event/events-range?dari=2026-09-01&sampai=2026-09-30')->assertOk();
+    expect($res->json('data'))->toHaveKeys(['items', 'dari', 'sampai']);
+    foreach ($res->json('data.items') as $it) {
+        expect(array_keys($it))->toBe(['id', 'judul', 'tanggal', 'jenis', 'status']);
+    }
+    $this->withToken($token)->getJson('/api/v1/event/events-range?dari=x&sampai=2026-09-30')->assertStatus(422);
+});
