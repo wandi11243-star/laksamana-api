@@ -38,6 +38,14 @@ class ReservasiState
 {
     public const FILE_TAG = '@f:';
 
+    /**
+     * Max decoded bytes for one v1 file write (15 MiB). Same budget as the
+     * plan-004 row-write photo cap (2026-11-04): real fixtures are bytes,
+     * phone photos are single-digit MiB. Bump this one constant if camera
+     * upgrades push photo sizes up.
+     */
+    private const MAX_FILE_BYTES = 15728640;
+
     public function db(): ConnectionInterface
     {
         return Modules::db('reservasi');
@@ -161,6 +169,7 @@ class ReservasiState
 
             return ['key' => $key, 'len' => 0, 'deleted' => true];
         }
+        self::assertFileDataAllowed($data);
         if (@file_put_contents($p, $data) === false) {
             throw new RuntimeException('Gagal menulis foto (cek izin folder files)');
         }
@@ -171,6 +180,33 @@ class ReservasiState
     public function putFile(mixed $payload): array
     {
         return $this->locked(fn () => $this->writeFile($payload));
+    }
+
+    /**
+     * Guard for direct file writes: data: URLs must be base64 images of a
+     * phone-camera type (JPEG/PNG/WebP/GIF) decoding to at most
+     * MAX_FILE_BYTES; opaque payloads are capped at the same byte budget on
+     * their raw length. Empty-means-delete is handled by the caller.
+     */
+    private static function assertFileDataAllowed(string $data): void
+    {
+        if (str_starts_with($data, 'data:')) {
+            if (! preg_match('#^data:image/(jpeg|png|webp|gif);base64,#', $data)) {
+                throw new RuntimeException('Foto harus berupa gambar JPEG, PNG, WebP, atau GIF.');
+            }
+            $bin = base64_decode(substr($data, strpos($data, ',') + 1), true);
+            if ($bin === false) {
+                throw new RuntimeException('Foto harus berupa gambar JPEG, PNG, WebP, atau GIF.');
+            }
+            if (strlen($bin) > self::MAX_FILE_BYTES) {
+                throw new RuntimeException('Ukuran foto maksimal 15 MB.');
+            }
+
+            return;
+        }
+        if (strlen($data) > self::MAX_FILE_BYTES) {
+            throw new RuntimeException('Ukuran foto maksimal 15 MB.');
+        }
     }
 
     /** v1 file writes advance the same global version every other v1 write does. */
