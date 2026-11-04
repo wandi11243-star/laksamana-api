@@ -106,6 +106,28 @@ class ReservasiController
         ]);
     }
 
+    /**
+     * Cheap poll guard for the dashboard map tab: the global `_ver`
+     * counter, one indexed settings read, never a blob scan. The client
+     * GETs this every tick and skips its window pull while `ver` is
+     * unchanged; any failure falls back to the full pull. The window
+     * params are validated (422 on bad dates, like the list) so the
+     * client can pass its current filter straight through — but the
+     * counter is GLOBAL: a write outside the window costs one redundant
+     * fetch, never a stale screen (no window-scoped counter exists;
+     * reservations only index `tanggal`, `status`, `phone`, `updated_at`
+     * separately). READ-ONLY.
+     */
+    public function ver(Request $r): JsonResponse
+    {
+        $r->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d'],
+            'q' => ['nullable', 'string', 'max:200'], 'status' => ['nullable', 'string', 'max:32'],
+        ]);
+
+        return ApiResponse::ok(['ver' => $this->state->ver()]);
+    }
+
     public function show(string $id): JsonResponse
     {
         $row = $this->records->find($id);
