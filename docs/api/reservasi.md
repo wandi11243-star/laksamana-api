@@ -151,6 +151,7 @@ Photos never stay inline. A `data:` URI in a photo field is written to `<RESERVA
 | GET | `/analytics?mode&date` | Period performance + whole-range summary for the Analitik screen (api#311) — see *Analytics* |
 | GET | `/dps?tfFrom&tfTo` | DP instalments in range, flattened like `muatDp` for KompasBri (api#311) — see *DP instalments* |
 | GET | `/reservations/export?from&to&q&status` | The same filter as the list as CSV (the Recap columns); paging ignored, every match exported |
+| GET | `/ver?from&to&q&status` | Poll guard for the dashboard map tab: the global `_ver` counter (`data.ver`), one indexed settings read. Window params are validated but the counter is global — a write outside the window costs one redundant fetch, never a stale screen. Any failure → full pull |
 | GET | `/reservations/{id}` | One reservation + `meta.version` / `ETag` |
 | POST | `/reservations` | Body = the reservation; `id` optional, `_audit` optional. `updatedAt` is stamped and kept increasing; `createdAt` defaults to the server clock. `201`, or `409 already_exists` |
 | PUT | `/reservations/{id}` | Replace (`createdAt` kept) |
