@@ -11,7 +11,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    foreach (['rv_rvtest-review.txt', 'rv2_rvtest-review.txt', 'fb_fbtest-feedback.txt', 'vtest.txt'] as $name) {
+    foreach (['rv_rvtest-review.txt', 'rv2_rvtest-review.txt', 'fb_fbtest-feedback.txt', 'vtest.txt', 'bigtest.txt', 'htmltest.txt', 'deltest.txt', 'jpegtest.txt'] as $name) {
         @unlink(storage_path('framework/testing/reservasi-db/files/'.$name));
     }
 });
@@ -175,4 +175,58 @@ it('v1: a file write bumps _ver and an empty write deletes the file', function (
     $this->withToken($token)->putJson('/api/v1/reservasi/files/vtest', ['data' => ''])->assertOk()->assertJsonPath('data.deleted', true);
     expect(is_file(storage_path('framework/testing/reservasi-db/files/vtest.txt')))->toBeFalse()
         ->and(rsScreensVer())->toBe($ver + 2);
+});
+
+it('v1: a file write over 15 MB is rejected without bumping _ver', function () {
+    // The 16 MiB payload plus its base64/JSON copies needs headroom above
+    // the container php default of 128 M; restore afterwards.
+    $prevLimit = ini_get('memory_limit');
+    ini_set('memory_limit', '512M');
+    try {
+        $token = loginAs(officeUser('u-andry'));
+        $ver = rsScreensVer();
+
+        $big = 'data:image/png;base64,'.base64_encode(str_repeat('x', 16 * 1024 * 1024));
+        $this->withToken($token)->putJson('/api/v1/reservasi/files/bigtest', ['data' => $big])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'invalid_request')
+            ->assertJsonPath('error.message', 'Ukuran foto maksimal 15 MB.');
+        expect(is_file(storage_path('framework/testing/reservasi-db/files/bigtest.txt')))->toBeFalse()
+            ->and(rsScreensVer())->toBe($ver);
+    } finally {
+        unset($big);
+        gc_collect_cycles();
+        ini_set('memory_limit', $prevLimit);
+    }
+});
+
+it('v1: a file write with a non-image MIME is rejected', function () {
+    $token = loginAs(officeUser('u-andry'));
+    $ver = rsScreensVer();
+
+    $this->withToken($token)->putJson('/api/v1/reservasi/files/htmltest', ['data' => 'data:text/html;base64,'.base64_encode('<p>hi</p>')])
+        ->assertStatus(422)
+        ->assertJsonPath('error.code', 'invalid_request')
+        ->assertJsonPath('error.message', 'Foto harus berupa gambar JPEG, PNG, WebP, atau GIF.');
+    expect(is_file(storage_path('framework/testing/reservasi-db/files/htmltest.txt')))->toBeFalse()
+        ->and(rsScreensVer())->toBe($ver);
+});
+
+it('v1: an empty file write still deletes the file', function () {
+    $token = loginAs(officeUser('u-andry'));
+
+    $this->withToken($token)->putJson('/api/v1/reservasi/files/deltest', ['data' => 'data:image/png;base64,QUJD'])->assertOk();
+    expect(is_file(storage_path('framework/testing/reservasi-db/files/deltest.txt')))->toBeTrue();
+
+    $this->withToken($token)->putJson('/api/v1/reservasi/files/deltest', ['data' => ''])
+        ->assertOk()->assertJsonPath('data.deleted', true);
+    expect(is_file(storage_path('framework/testing/reservasi-db/files/deltest.txt')))->toBeFalse();
+});
+
+it('v1: a small JPEG data-URL file write still works', function () {
+    $token = loginAs(officeUser('u-andry'));
+
+    $this->withToken($token)->putJson('/api/v1/reservasi/files/jpegtest', ['data' => 'data:image/jpeg;base64,'.base64_encode('tiny-jpeg')])
+        ->assertOk()->assertJsonPath('data.key', 'jpegtest');
+    expect(is_file(storage_path('framework/testing/reservasi-db/files/jpegtest.txt')))->toBeTrue();
 });
