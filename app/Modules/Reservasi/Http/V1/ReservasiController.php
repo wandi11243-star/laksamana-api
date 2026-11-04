@@ -121,6 +121,10 @@ class ReservasiController
         if ($row === [] || array_is_list($row)) {
             return ApiResponse::error('validation_failed', 'The body must be a JSON object.', 422);
         }
+        $row = self::scrubRow($row);
+        if ($bad = self::rowError($row)) {
+            return $bad;
+        }
         $row['id'] = isset($row['id']) && is_string($row['id']) && $row['id'] !== '' ? substr($row['id'], 0, 64) : 'r'.base_convert((string) (int) (microtime(true) * 1000), 10, 36).bin2hex(random_bytes(3));
 
         return $this->write(fn () => $this->records->put($row, null, false, $this->reservationAudit($r, $row['id'])), 201);
@@ -149,6 +153,10 @@ class ReservasiController
         $cur = $this->records->find($id);
         if (! $cur) {
             return self::notFound();
+        }
+        $body = self::scrubRow($body);
+        if ($bad = self::rowError($body)) {
+            return $bad;
         }
         if ($merge && $this->danaMasukOnly($r) && ($bad = DanaMasukGate::rejectedFields($body, $cur['row'])) !== []) {
             return ApiResponse::error('forbidden',
@@ -380,6 +388,148 @@ class ReservasiController
         $out = $this->state->putFileV1(['key' => $key, 'data' => (string) $r->json('data', '')]);
 
         return ApiResponse::ok($out, ['ver' => $this->state->ver()]);
+    }
+
+    // ───────────────────────────── row validation ──
+
+    /**
+     * Reservation row allowlist for V1 writes (store + PUT/PATCH).
+     *
+     * The complete legal key set, taken as the union of keys over all
+     * 2.773 stored rows of lakk5493_db_reservasi.reservations on
+     * 2026-11-04 (the `data` column is schemaless JSON, so this list IS
+     * the schema): identity/schedule (id, name, phone, date, time),
+     * seating (table, sharing, category, pax, actualPax), requests
+     * (foodReq, drinkReq, docReqData, docReqName), money (dps[] plus the
+     * flat dp* mirrors and the flat tf* transfer mirrors the Dana Masuk
+     * screen writes), presence (arrivals[], checkinAt/leftAt),
+     * followups[], the status flow (status, cancelReason, autoClosed,
+     * datangDiasumsikan, izinTumpang, lunas), provenance (source,
+     * picType, picName, member, memberNo, notes, vip, createdBy) and the
+     * server-managed echo (createdAt, updatedAt, log — put() recomputes
+     * the stamps and prepends the audit entry, so an echoed value never
+     * sticks).
+     *
+     * Unknown top-level keys are STRIPPED, not 422: V1 writers echo back
+     * the rows they read (the old Office round-trips the whole row,
+     * including spoofable `user`/`role` that the token actor already
+     * overrides — ReservasiScreensV1Test pins that 201), so a hard
+     * error would turn every foreign key into a write outage while the
+     * strip already guarantees only known keys persist. Wrong scalar
+     * types and oversized inline photos ARE 422: they corrupt the shared
+     * row every reader parses.
+     */
+    private const ROW_KEYS = [
+        'id', 'name', 'phone', 'date', 'time', 'table', 'sharing', 'category',
+        'pax', 'actualPax', 'foodReq', 'drinkReq', 'docReqData', 'docReqName',
+        'dps', 'dpStatus', 'dpMethod', 'dpAmount', 'dpProofData', 'dpProofName',
+        'tfAmount', 'tfAt', 'tfBank', 'tfBy', 'tfDate', 'tfName', 'tfNote',
+        'tfOcrAt', 'tfOcrText', 'tfSource', 'tfStatus', 'tfTime',
+        'arrivals', 'checkinAt', 'leftAt', 'followups', 'status', 'cancelReason',
+        'autoClosed', 'datangDiasumsikan', 'izinTumpang', 'lunas',
+        'source', 'picType', 'picName', 'member', 'memberNo', 'notes', 'vip',
+        'createdBy', 'createdAt', 'updatedAt', 'log',
+    ];
+
+    /** Must be int (legacy rows and tests also carry 0/1 ints for these). */
+    private const ROW_INT_KEYS = [
+        'pax', 'actualPax', 'checkinAt', 'leftAt', 'createdAt', 'updatedAt',
+        'dpAmount', 'tfAmount', 'tfAt', 'tfOcrAt',
+    ];
+
+    /** bool, with the 0/1 ints the legacy rows and tests carry accepted. */
+    private const ROW_BOOL_KEYS = [
+        'sharing', 'member', 'vip', 'autoClosed', 'lunas',
+        'datangDiasumsikan', 'izinTumpang',
+    ];
+
+    /** Must be JSON lists whose items are objects (rows, instalments, …). */
+    private const ROW_LIST_KEYS = ['dps', 'arrivals', 'followups', 'log'];
+
+    /** Inline `data:` photos live only in these fields (row + dps items). */
+    private const ROW_PHOTO_KEYS = ['dpProofData', 'docReqData'];
+
+    /**
+     * Largest inline photo a V1 write may carry: 15 MiB of data-URL. No
+     * stored row carries an inline photo (all are externalised to @f:
+     * files — the longest photo-ish string in the fixtures is a 47-char
+     *
+     * @f: ref), so the 15 MB default stands; fixtures-max + 25% does
+     * not apply.
+     */
+    private const MAX_PHOTO_BYTES = 15728640;
+
+    /** Drop every key outside ROW_KEYS. */
+    private static function scrubRow(array $row): array
+    {
+        return array_intersect_key($row, array_flip(self::ROW_KEYS));
+    }
+
+    /** 422 validation_failed for wrong types or oversized photos, else null. */
+    private static function rowError(array $row): ?JsonResponse
+    {
+        foreach ($row as $key => $value) {
+            if ($value === null) {
+                continue; // legacy rows carry null tf*/checkinAt/izinTumpang/…
+            }
+            if (in_array($key, self::ROW_INT_KEYS, true)) {
+                if (! is_int($value)) {
+                    return self::rowTypeError($key, 'an integer');
+                }
+
+                continue;
+            }
+            if (in_array($key, self::ROW_BOOL_KEYS, true)) {
+                if (! is_bool($value) && ! is_int($value)) {
+                    return self::rowTypeError($key, 'a boolean');
+                }
+
+                continue;
+            }
+            if (in_array($key, self::ROW_LIST_KEYS, true)) {
+                if (! is_array($value) || ($value !== [] && ! array_is_list($value))) {
+                    return self::rowTypeError($key, 'a list');
+                }
+                foreach ($value as $item) {
+                    if (! is_array($item) || array_is_list($item)) {
+                        return self::rowTypeError($key, 'a list of objects');
+                    }
+                }
+
+                continue;
+            }
+            if (! is_string($value)) {
+                return self::rowTypeError($key, 'a string');
+            }
+        }
+        foreach (self::ROW_PHOTO_KEYS as $key) {
+            if (isset($row[$key]) && is_string($row[$key]) && strlen($row[$key]) > self::MAX_PHOTO_BYTES) {
+                return self::rowTooLarge($key);
+            }
+        }
+        foreach ($row['dps'] ?? [] as $item) {
+            if (! is_array($item)) {
+                continue; // reported as a list-of-objects error above
+            }
+            if (array_key_exists('proofData', $item) && ! is_string($item['proofData'])) {
+                return self::rowTypeError('dps[].proofData', 'a string');
+            }
+            if (isset($item['proofData']) && is_string($item['proofData']) && strlen($item['proofData']) > self::MAX_PHOTO_BYTES) {
+                return self::rowTooLarge('dps[].proofData');
+            }
+        }
+
+        return null;
+    }
+
+    private static function rowTypeError(string $key, string $want): JsonResponse
+    {
+        return ApiResponse::error('validation_failed', "The field `$key` must be $want.", 422, ['field' => $key]);
+    }
+
+    private static function rowTooLarge(string $key): JsonResponse
+    {
+        return ApiResponse::error('validation_failed', "The photo in `$key` must be at most 15 MiB.", 422, ['field' => $key]);
     }
 
     // ─────────────────────────── helpers ──
