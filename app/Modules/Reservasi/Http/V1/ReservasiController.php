@@ -407,7 +407,11 @@ class ReservasiController
     /** Body {data: "data:…"} — empty deletes the file. */
     public function putFile(Request $r, string $key): JsonResponse
     {
-        $out = $this->state->putFileV1(['key' => $key, 'data' => (string) $r->json('data', '')]);
+        try {
+            $out = $this->state->putFileV1(['key' => $key, 'data' => (string) $r->json('data', '')]);
+        } catch (RuntimeException $e) {
+            return ApiResponse::error('invalid_request', $e->getMessage(), 422);
+        }
 
         return ApiResponse::ok($out, ['ver' => $this->state->ver()]);
     }
