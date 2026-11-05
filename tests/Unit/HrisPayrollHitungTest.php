@@ -6,7 +6,7 @@ use App\Modules\Hris\Services\HrisPayrollTabel as T;
 /*
  * Pure payroll engine (port of hitung.ts): flat overtime, proportional THR,
  * nearest-hundred rounding, fixed-point TER gross-up, BPJS wage base, single
- * workday proration, probation fines, cut-off gate, versioned tables.
+ * workday proration, probation fines, calendar-month period, versioned tables.
  * No DB, no clock — runs in CI. Dummy salary Rp 3jt throughout.
  */
 
@@ -162,11 +162,11 @@ it('pays THR in-run, caps it at one salary, and flags December', function () {
     expect($desember['adalahDesember'])->toBeTrue();
 });
 
-it('gates dates on the cut-off and converts overtime to leave days', function () {
-    expect(H::dalamPeriodeCutOff('2026-10-01', '2026-10', 25))->toBeTrue()
-        ->and(H::dalamPeriodeCutOff('2026-09-26', '2026-10', 25))->toBeTrue()
-        ->and(H::dalamPeriodeCutOff('2026-10-26', '2026-10', 25))->toBeFalse()
-        ->and(H::dalamPeriodeCutOff('2026-09-25', '2026-10', 25))->toBeFalse()
+it('maps dates to their calendar month and converts overtime to leave days', function () {
+    expect(H::bulanRun('2026-10-31'))->toBe('2026-10')
+        ->and(H::rentangBulan('2026-11'))->toBe(['2026-11-01', '2026-11-30'])
+        ->and(H::rentangBulan('2028-02'))->toBe(['2028-02-01', '2028-02-29'])
+        ->and(H::rentangBulan('2026-12'))->toBe(['2026-12-01', '2026-12-31'])
         ->and(H::overtimeLeave(25))->toBe(2)
         ->and(H::dasarPerJam(173000))->toBe(1000.0);
 });

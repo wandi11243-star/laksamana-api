@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Hris\Models\HrisKlaim;
+use App\Modules\Hris\Models\HrisPayrollPengaturan;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
@@ -15,7 +16,7 @@ require_once __DIR__.'/helpers.php';
  * Reimbursement claims (Task 4): crew file with a mandatory receipt file
  * NAME (no upload — struk_nama only), exact category, monthly plafon from
  * pengaturan counting pending rows, kepala decides first, HR settles.
- * Cut-off maps the date to its run month; a locked run blocks filing. One
+ * The date's calendar month is its run month; a locked run blocks filing. One
  * Sanctum identity per test (the guard caches its user).
  */
 
@@ -27,7 +28,7 @@ function klaimSiap(array $atur = []): string
         test()->markTestSkipped('no bar crew in the restored roster');
     }
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
-        'plafonKlaim' => 3000000, 'cutOffTanggal' => 25,
+        'plafonKlaim' => 3000000,
     ] + $atur, 'test');
 
     return $crew;
@@ -151,13 +152,19 @@ it('pending makan plafon', function () {
         ->assertCreated();
 });
 
-it('cut-off menggeser bulan run', function () {
+it('bulan run mengikuti bulan kalender tanggalnya', function () {
     $crew = klaimSiap();
     $h = klaimCrew($crew);
 
     $r = test()->postJson('/api/v1/hris/klaim',
-        klaimBadan(['tanggal' => '2026-11-27']), $h)->assertCreated()->json('data');
-    expect($r['bulan_run'])->toBe('2026-12');
+        klaimBadan(['tanggal' => '2026-11-30']), $h)->assertCreated()->json('data');
+    expect($r['bulan_run'])->toBe('2026-11');
+});
+
+it('versi pengaturan lama dengan cutOffTanggal tidak lagi terbaca', function () {
+    HrisPayrollPengaturan::query()->create(['versi' => 9000, 'isi' => ['cutOffTanggal' => 25, 'plafonKlaim' => 1]]);
+
+    expect(app(HrisPayrollStrukturService::class)->pengaturan())->not->toHaveKey('cutOffTanggal');
 });
 
 it('run terkunci memblokir pengajuan baru', function () {
@@ -280,4 +287,64 @@ it('plafon turun ditolak saat settlement HR, tolak tetap bisa', function () {
     test()->postJson("/api/v1/hris/klaim/{$row->id}/hr",
         ['status' => 'DITOLAK', 'nota' => 'hemat'], klaimHr())
         ->assertOk()->assertJsonPath('data.status', 'DITOLAK');
+});
+
+// ------------------------------------------------------------- list reads
+
+it('lists own claims under saya and one run month for HR', function () {
+    $crew = klaimSiap();
+    klaimAjukan($crew, ['tanggal' => '2026-11-05']);
+    klaimAjukan($crew, ['tanggal' => '2026-12-01', 'idempotency_key' => 'k-des']);
+
+    expect(array_column($this->getJson('/api/v1/hris/klaim/saya', klaimCrew($crew))->assertOk()->json('data'), 'tanggal'))
+        ->toBe(['2026-12-01', '2026-11-05']);
+    $this->getJson('/api/v1/hris/klaim?bulan=2026-11', klaimCrew($crew))->assertStatus(403);
+    $this->app['auth']->forgetGuards();
+
+    expect(array_column($this->getJson('/api/v1/hris/klaim?bulan=2026-11', klaimHr())->assertOk()->json('data'), 'tanggal'))
+        ->toBe(['2026-11-05']);
+});
+
+it('scopes the claim list to the divisions a Kepala Divisi heads', function () {
+    $crew = klaimSiap();
+    klaimAjukan($crew);
+
+    $data = $this->getJson('/api/v1/hris/klaim?bulan=2026-11', klaimHead())->assertOk()->json('data');
+    expect(array_column($data, 'user_id'))->toBe([$crew]);
+});
+
+// ------------------------------------------------------- per-kategori plafon
+
+it('checks the plafon per kategori when settings hold a map', function () {
+    $crew = klaimSiap();
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(['plafonKlaim' => ['BBM' => 300000, 'parkir' => 100000]], 'test');
+
+    klaimAjukan($crew, ['nominal' => 250000]);
+    // Parkir has its own budget: the BBM filing does not eat it.
+    klaimAjukan($crew, ['kategori' => 'parkir', 'nominal' => 100000]);
+
+    $this->postJson('/api/v1/hris/klaim', klaimBadan(['nominal' => 60000]), klaimCrew($crew))
+        ->assertStatus(422)->assertJsonPath('error.code', 'plafon_terlampaui');
+});
+
+it('refuses a kategori without a plafon in the map and an unknown map key', function () {
+    $crew = klaimSiap();
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(['plafonKlaim' => ['BBM' => 300000]], 'test');
+
+    $this->postJson('/api/v1/hris/klaim', klaimBadan(['kategori' => 'medis', 'nominal' => 1000]), klaimCrew($crew))
+        ->assertStatus(422)->assertJsonPath('error.code', 'plafon_terlampaui');
+
+    expect(fn () => app(HrisPayrollStrukturService::class)->simpanPengaturan(['plafonKlaim' => ['bensin' => 1]], 'test'))
+        ->toThrow(HrisError::class);
+});
+
+it('serves crew forms their settings subset without tax tables', function () {
+    $crew = klaimSiap();
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(['plafonKlaim' => ['BBM' => 300000]], 'test');
+
+    $d = $this->getJson('/api/v1/hris/payroll/pengaturan/kru', klaimCrew($crew))->assertOk()->json('data');
+
+    expect($d['plafonKlaim'])->toBe(['BBM' => 300000]);
+    expect($d)->toHaveKey('overtimeLeaveBerlakuBulan');
+    expect($d)->not->toHaveKeys(['terPerTahun', 'bpjsPerTahun', 'dendaProbation']);
 });

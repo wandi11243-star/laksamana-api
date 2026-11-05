@@ -38,6 +38,11 @@ final class HrisPayrollStrukturController extends HrisBaseController
         });
     }
 
+    public function pengaturanKru(): JsonResponse
+    {
+        return $this->run(fn () => $this->struktur->pengaturanKru());
+    }
+
     public function simpanPengaturan(Request $r): JsonResponse
     {
         $me = $this->me($r);
@@ -47,9 +52,9 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'maksLemburJamHari' => ['nullable', 'numeric', 'min:0'],
             'pembagiJam' => ['nullable', 'integer'],
             'overtimeLeaveJam' => ['nullable', 'numeric', 'min:0'],
-            'cutOffTanggal' => ['nullable', 'integer'],
             'pembulatan' => ['nullable', 'string', 'max:16'],
-            'plafonKlaim' => ['nullable', 'integer', 'min:0'],
+            'plafonKlaim' => ['nullable'],
+            'overtimeLeaveBerlakuBulan' => ['nullable', 'integer'],
             'thrHMinus' => ['nullable', 'integer', 'min:0'],
             'bankUtama' => ['nullable', 'string', 'max:64'],
             'dendaProbation' => ['nullable', 'array'],

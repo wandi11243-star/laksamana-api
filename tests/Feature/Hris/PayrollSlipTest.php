@@ -54,7 +54,7 @@ function slipSiap(): array
     hrisMakeHr('u-admin');
     app(AccountRepository::class)->grantAdmin('u-admin', '*');
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
-        'tarifLemburJam' => 10000, 'cutOffTanggal' => 25, 'plafonKlaim' => 3000000,
+        'tarifLemburJam' => 10000, 'plafonKlaim' => 3000000,
         'thrHMinus' => 7, 'pembulatan' => 'ratusan',
         'terPerTahun' => slipTerUji(), 'bpjsPerTahun' => slipBpjsUji(),
     ], 'test');

@@ -11,14 +11,13 @@ use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 use App\Support\Teks;
-use Illuminate\Support\Carbon;
 
 /**
  * Overtime filings (Task 3): crew file with mandatory pra-setuju, then a
  * 2-step approval (Kepala Divisi → HR). Every business number comes from
  * pengaturan (Task 2 owns the document): the per-day cap, the hourly rate
  * (via the Task 1 engine) and the eligible-jabatan list. The filing date
- * maps to its run month through cutOffTanggal; a locked run blocks both
+ * belongs to the run of its calendar month; a locked run blocks both
  * filing and decisions. Settled rows leave the queue.
  */
 final class HrisLemburService
@@ -30,6 +29,9 @@ final class HrisLemburService
     public const DISETUJUI = 'DISETUJUI';
 
     public const DITOLAK = 'DITOLAK';
+
+    /** Crew history cap: enough for the screen, never an unbounded read. */
+    private const BATAS_DAFTAR = 200;
 
     public function __construct(
         private readonly HrisPayrollStrukturService $pengaturan,
@@ -96,7 +98,7 @@ final class HrisLemburService
             throw new HrisError('validation_failed',
                 'Tanggal merah butuh dispensasi. Minta dispensasi dulu lalu ajukan ulang.', 422);
         }
-        $bulan = self::bulanRun($tanggal, (int) ($atur['cutOffTanggal'] ?? 25));
+        $bulan = HrisPayrollHitung::bulanRun($tanggal);
         $this->pastikanRunTerbuka($tanggal, $bulan);
 
         $row = HrisLembur::query()->getConnection()->transaction(function () use (
@@ -160,8 +162,7 @@ final class HrisLemburService
         }
         $this->pastikanKepala($me, $row->user_id);
         $this->pastikanRunTerbuka((string) $row->tanggal->format('Y-m-d'),
-            self::bulanRun((string) $row->tanggal->format('Y-m-d'),
-                (int) ($this->pengaturan->pengaturan()['cutOffTanggal'] ?? 25)));
+            HrisPayrollHitung::bulanRun((string) $row->tanggal->format('Y-m-d')));
         $nota = mb_substr(trim($nota), 0, 255);
         if ($status === self::DITOLAK && $nota === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
@@ -192,8 +193,7 @@ final class HrisLemburService
             throw new HrisError('already_decided', 'Lembur ini sudah diputus.', 409);
         }
         $this->pastikanRunTerbuka((string) $row->tanggal->format('Y-m-d'),
-            self::bulanRun((string) $row->tanggal->format('Y-m-d'),
-                (int) ($this->pengaturan->pengaturan()['cutOffTanggal'] ?? 25)));
+            HrisPayrollHitung::bulanRun((string) $row->tanggal->format('Y-m-d')));
         $nota = mb_substr(trim($nota), 0, 255);
         if ($status === self::DITOLAK && $nota === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
@@ -207,6 +207,72 @@ final class HrisLemburService
             ['status' => $status]);
 
         return $row->fresh();
+    }
+
+    // ------------------------------------------------------------------ list
+
+    /**
+     * The caller's own filings, newest first; bulan narrows to one run month.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @return array<int,array<string,mixed>>
+     */
+    public function saya(array $me, string $bulan = ''): array
+    {
+        $uid = Teks::s($me['id'] ?? '');
+        if ($uid === '') {
+            throw new HrisError('unauthenticated', 'Login required.', 401);
+        }
+
+        return array_map(fn (HrisLembur $r) => $this->shape($r),
+            $this->barisBulan($bulan, self::BATAS_DAFTAR, $uid));
+    }
+
+    /**
+     * One run month for the deciders: HR sees everyone, a Kepala Divisi the
+     * divisions they head, anyone else is refused.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @return array<int,array<string,mixed>>
+     */
+    public function daftar(array $me, string $bulan): array
+    {
+        $hr = $this->lingkup->isHr($me);
+        $kepala = $this->lingkup->isHead($me) ? $this->lingkup->headDivisi($me) : [];
+        if (! $hr && $kepala === []) {
+            throw new HrisError('forbidden', 'Daftar lembur hanya untuk HR dan Kepala Divisi.', 403);
+        }
+        if (trim($bulan) === '') {
+            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+        }
+        $rows = $this->barisBulan($bulan, null, null);
+        if (! $hr) {
+            $rows = array_filter($rows,
+                fn (HrisLembur $r) => in_array($this->requesterDivisi($r->user_id), $kepala, true));
+        }
+
+        return array_values(array_map(fn (HrisLembur $r) => $this->shape($r), $rows));
+    }
+
+    /** @return array<int,HrisLembur> */
+    private function barisBulan(string $bulan, ?int $batas, ?string $uid): array
+    {
+        $q = HrisLembur::query()->orderByDesc('tanggal')->orderByDesc('created_at');
+        if ($uid !== null) {
+            $q->where('user_id', $uid);
+        }
+        if ($batas !== null) {
+            $q->limit($batas);
+        }
+        if (trim($bulan) === '') {
+            return $q->get()->all();
+        }
+        if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $bulan)) {
+            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+        }
+        $q->whereBetween('tanggal', HrisPayrollHitung::rentangBulan($bulan));
+
+        return $q->get()->all();
     }
 
     // ------------------------------------------------------------------ read
@@ -227,7 +293,7 @@ final class HrisLemburService
             'nominal' => HrisPayrollHitung::tarifLemburFlat($jam, $tarif),
             'alasan' => (string) $row->alasan, 'pra_setuju' => (bool) $row->pra_setuju,
             'status' => $row->status,
-            'bulan_run' => self::bulanRun($tanggal, (int) ($atur['cutOffTanggal'] ?? 25)),
+            'bulan_run' => HrisPayrollHitung::bulanRun($tanggal),
             'disetujui_kepala_oleh' => (string) $row->disetujui_kepala_oleh,
             'disetujui_hr_oleh' => (string) $row->disetujui_hr_oleh,
             'diajukan_at' => $row->created_at === null ? null : (int) $row->created_at->timestamp * 1000,
@@ -261,21 +327,6 @@ final class HrisLemburService
         }
 
         return round($beda / 60, 2);
-    }
-
-    /**
-     * Run month for a work date through the Task 1 cut-off gate: dates up
-     * to cutOffTanggal belong to their own month, later dates roll into the
-     * next run.
-     */
-    public static function bulanRun(string $tanggal, int $cutOff): string
-    {
-        $bulan = substr($tanggal, 0, 7);
-        if (HrisPayrollHitung::dalamPeriodeCutOff($tanggal, $bulan, $cutOff)) {
-            return $bulan;
-        }
-
-        return Carbon::parse($tanggal, 'Asia/Jakarta')->addMonthNoOverflow()->format('Y-m');
     }
 
     /** Empty list = every jabatan may file; otherwise the name must match. */

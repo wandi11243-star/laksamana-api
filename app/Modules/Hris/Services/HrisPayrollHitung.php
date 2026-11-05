@@ -101,24 +101,23 @@ final class HrisPayrollHitung
         return (int) round((max(0, $gaji) * $bulan) / 12);
     }
 
-    /**
-     * Cut-off gate (E1): period YYYY-MM runs from the 26th of the previous
-     * month through cutOffTanggal; later dates belong to the next run.
-     */
-    public static function dalamPeriodeCutOff(string $tanggalISO, string $bulan, int $cutOffTanggal): bool
+    /** Pay period: a work date belongs to the run of its own calendar month. */
+    public static function bulanRun(string $tanggal): string
     {
-        $bagian = explode('-', $bulan);
-        $tahun = (int) ($bagian[0] ?? 0);
-        $mon = (int) ($bagian[1] ?? 0);
-        if (! $tahun || ! $mon) {
-            return false;
-        }
+        return substr($tanggal, 0, 7);
+    }
 
-        $awal = gmmktime(0, 0, 0, $mon - 1, $cutOffTanggal + 1, $tahun);
-        $akhir = gmmktime(0, 0, 0, $mon, $cutOffTanggal + 1, $tahun);
-        $t = strtotime($tanggalISO.'T00:00:00Z');
+    /**
+     * Inclusive YYYY-MM-DD bounds of a run month, for querying rows by date.
+     *
+     * @return array{0:string,1:string}
+     */
+    public static function rentangBulan(string $bulan): array
+    {
+        $tahun = (int) substr($bulan, 0, 4);
+        $mon = (int) substr($bulan, 5, 2);
 
-        return $t !== false && $t >= $awal && $t < $akhir;
+        return [gmdate('Y-m-d', gmmktime(0, 0, 0, $mon, 1, $tahun)), gmdate('Y-m-d', gmmktime(0, 0, 0, $mon + 1, 0, $tahun))];
     }
 
     /**

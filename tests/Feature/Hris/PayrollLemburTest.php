@@ -16,8 +16,8 @@ require_once __DIR__.'/helpers.php';
 /*
  * Overtime (Task 3): crew file with mandatory pra-setuju, jabatan
  * eligibility, per-day cap and red-date dispensation from pengaturan
- * (Task 2 owns the numbers); kepala decides first, HR second. Cut-off
- * maps the date to its run month; a locked run blocks filing. One
+ * (Task 2 owns the numbers); kepala decides first, HR second. The
+ * calendar month is the run month; a locked run blocks filing. One
  * Sanctum identity per test (the guard caches its user).
  */
 
@@ -29,7 +29,7 @@ function lemburSiap(array $atur = []): string
         test()->markTestSkipped('no bar crew in the restored roster');
     }
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
-        'tarifLemburJam' => 15000, 'maksLemburJamHari' => 4, 'cutOffTanggal' => 25,
+        'tarifLemburJam' => 15000, 'maksLemburJamHari' => 4,
         'jabatanEligible' => [],
     ] + $atur, 'test');
 
@@ -191,4 +191,52 @@ it('galat DB saat cek run propagate, bukan lolos diam-diam', function () {
         config(["database.connections.{$conn}.database" => $asli]);
         DB::purge($conn);
     }
+});
+
+// ------------------------------------------------------------- list reads
+
+function lemburPada(string $uid, string $tanggal): HrisLembur
+{
+    return app(HrisLemburService::class)->create(hrisMe($uid), [
+        'tanggal' => $tanggal, 'mulai' => '18:00', 'selesai' => '20:00',
+        'alasan' => 'Kebut event malam', 'pra_setuju' => true,
+    ]);
+}
+
+it('lists own overtime under saya, newest first, narrowed by run month', function () {
+    $crew = lemburSiap();
+    lemburPada($crew, '2026-11-05');
+    lemburPada($crew, '2026-11-27');
+
+    $semua = $this->getJson('/api/v1/hris/lembur/saya', lemburCrew($crew))->assertOk()->json('data');
+    expect(array_column($semua, 'tanggal'))->toBe(['2026-11-27', '2026-11-05']);
+
+    $nov = $this->getJson('/api/v1/hris/lembur/saya?bulan=2026-11', lemburCrew($crew))->assertOk()->json('data');
+    expect($nov)->toHaveCount(2);
+    expect($this->getJson('/api/v1/hris/lembur/saya?bulan=2026-12', lemburCrew($crew))->assertOk()->json('data'))->toBe([]);
+});
+
+it('lists one run month for HR and refuses plain crew', function () {
+    $crew = lemburSiap();
+    lemburPada($crew, '2026-11-05');
+    lemburPada($crew, '2026-11-30');
+    lemburPada($crew, '2026-12-01');
+
+    $this->getJson('/api/v1/hris/lembur?bulan=2026-11', lemburCrew($crew))->assertStatus(403);
+    $this->app['auth']->forgetGuards();
+
+    $h = lemburHr();
+    expect(array_column($this->getJson('/api/v1/hris/lembur?bulan=2026-11', $h)->assertOk()->json('data'), 'tanggal'))
+        ->toBe(['2026-11-30', '2026-11-05']);
+    expect(array_column($this->getJson('/api/v1/hris/lembur?bulan=2026-12', $h)->assertOk()->json('data'), 'tanggal'))
+        ->toBe(['2026-12-01']);
+    $this->getJson('/api/v1/hris/lembur', $h)->assertStatus(422);
+});
+
+it('scopes the list to the divisions a Kepala Divisi heads', function () {
+    $crew = lemburSiap();
+    lemburPada($crew, '2026-11-05');
+
+    $data = $this->getJson('/api/v1/hris/lembur?bulan=2026-11', lemburHead())->assertOk()->json('data');
+    expect(array_column($data, 'user_id'))->toBe([$crew]);
 });

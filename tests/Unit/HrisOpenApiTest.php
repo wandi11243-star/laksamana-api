@@ -124,7 +124,7 @@ it('pins the payroll components to the service structures', function () {
         ->toBe($schemas['HrisKlaim']['required'])
         ->and($schemas['HrisPayrollPengaturan']['required'])->toBe(
             ['versi', 'tarifLemburJam', 'maksLemburJamHari', 'pembagiJam',
-                'overtimeLeaveJam', 'cutOffTanggal', 'pembulatan',
+                'overtimeLeaveJam', 'pembulatan',
                 'plafonKlaim', 'thrHMinus', 'bankUtama', 'dendaProbation',
                 'jabatanEligible', 'terPerTahun', 'bpjsPerTahun'])
         ->and($schemas['HrisGajiStruktur']['required'])->toBe(

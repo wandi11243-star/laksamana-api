@@ -56,7 +56,7 @@ function runSiap(): array
     hrisMakeHr('u-admin');
     app(AccountRepository::class)->grantAdmin('u-admin', '*');
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
-        'tarifLemburJam' => 10000, 'cutOffTanggal' => 25, 'plafonKlaim' => 3000000,
+        'tarifLemburJam' => 10000, 'plafonKlaim' => 3000000,
         'thrHMinus' => 7, 'pembulatan' => 'ratusan',
         'terPerTahun' => runTerUji(), 'bpjsPerTahun' => runBpjsUji(),
     ], 'test');
@@ -323,4 +323,80 @@ it('setuju tanpa draf 404', function () {
 
     test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)
         ->assertStatus(404)->assertJsonPath('error.code', 'not_found');
+});
+
+// ---------------------------------------------------------------- baca
+
+it('reads a month with no run as BELUM and writes nothing', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+
+    $d = $this->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+
+    expect($d['status'])->toBe('BELUM');
+    expect(array_column($d['baris'], 'user_id'))->toContain($crew);
+    expect(HrisPayrollRun::query()->where('bulan', '2026-11')->exists())->toBeFalse();
+});
+
+it('keeps stored attendance when reading and when a later susun omits baris', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [
+        'baris' => [['user_id' => $crew, 'hadir' => 20, 'hari_kerja' => 26, 'alpa_hari' => 2]],
+    ], $h)->assertOk();
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)->assertOk();
+
+    $d = $this->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+    $baris = collect($d['baris'])->firstWhere('user_id', $crew);
+    expect((float) $baris['hadir'])->toBe(20.0);
+    expect($d['disetujui_finance'])->toBeTrue();
+    expect($d['draf_berubah'])->toBeFalse();
+    expect((float) $d['masukan']['baris'][0]['hadir'])->toBe(20.0);
+
+    // Only the feast date is sent: the stored attendance must stay.
+    $d2 = $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', ['hari_raya' => '2027-03-20'], $h)
+        ->assertOk()->json('data');
+    expect((float) collect($d2['baris'])->firstWhere('user_id', $crew)['hadir'])->toBe(20.0);
+});
+
+it('flags a stored draft that drifted from its inputs', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
+    app(HrisPayrollStrukturService::class)->simpanStruktur($crew, ['pokok' => 3500000], 'test');
+
+    expect($this->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data.draf_berubah'))->toBeTrue();
+});
+
+it('serves the frozen snapshot for a locked month', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)->assertOk();
+    $thp = (int) collect($this->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk()->json('data'))['total_thp'];
+    app(HrisPayrollStrukturService::class)->simpanStruktur($crew, ['pokok' => 3500000], 'test');
+
+    $d = $this->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+    expect($d['status'])->toBe('TERKUNCI');
+    expect((int) $d['total_thp'])->toBe($thp);
+    expect($d['draf_berubah'])->toBeFalse();
+});
+
+it('refuses plain crew reading a run', function () {
+    ['crew' => $crew] = runSiap();
+
+    $this->getJson('/api/v1/hris/payroll/run/2026-11', ['Authorization' => 'Bearer '.hrisToken($crew)])->assertStatus(403);
+});
+
+it('voids the approval when only a probation fine changes', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(
+        ['dendaProbation' => ['aktif' => true, 'telatPerKejadian' => 10000, 'alpaPerHari' => 50000]], 'test');
+    app(HrisPayrollStrukturService::class)->simpanStruktur($crew, ['probation' => true], 'test');
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [
+        'baris' => [['user_id' => $crew, 'hadir' => 26, 'hari_kerja' => 26]],
+    ], $h)->assertOk();
+    $this->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)->assertOk();
+
+    $d = $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [
+        'baris' => [['user_id' => $crew, 'hadir' => 26, 'hari_kerja' => 26, 'alpa_hari' => 1]],
+    ], $h)->assertOk()->json('data');
+
+    expect($d['disetujui_finance'])->toBeFalse();
 });
