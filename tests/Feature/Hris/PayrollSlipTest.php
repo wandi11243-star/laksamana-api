@@ -61,6 +61,7 @@ function slipSiap(): array
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
         'tarifLemburJam' => 10000, 'plafonKlaim' => 3000000,
         'thrHMinus' => 7, 'pembulatan' => 'ratusan',
+        'pajakAktif' => true, 'bpjsAktif' => true,
         'terPerTahun' => slipTerUji(), 'bpjsPerTahun' => slipBpjsUji(),
     ], 'test');
     app(HrisPayrollStrukturService::class)->simpanStruktur($crew, [

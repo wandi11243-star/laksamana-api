@@ -6,6 +6,7 @@ use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
+use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisLemburService;
@@ -63,6 +64,7 @@ function runSiap(): array
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
         'tarifLemburJam' => 10000, 'plafonKlaim' => 3000000,
         'thrHMinus' => 7, 'pembulatan' => 'ratusan',
+        'pajakAktif' => true, 'bpjsAktif' => true,
         'terPerTahun' => runTerUji(), 'bpjsPerTahun' => runBpjsUji(),
     ], 'test');
     app(HrisPayrollStrukturService::class)->simpanStruktur($crew, [
@@ -404,4 +406,142 @@ it('voids the approval when only a probation fine changes', function () {
     ], $h)->assertOk()->json('data');
 
     expect($d['disetujui_finance'])->toBeFalse();
+});
+
+it('mematikan pajak dan BPJS mengubah sidik draf dan menghapus potongan', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $susun = fn () => test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk()->json('data');
+
+    $aktif = $susun();
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(['pajakAktif' => false, 'bpjsAktif' => false], 'test');
+    $mati = $susun();
+
+    expect($mati['sidik_draf'])->not->toBe($aktif['sidik_draf']);
+    expect(runBaris($aktif, $crew)['bpjs_karyawan']['total'])->toBeGreaterThan(0);
+    $b = runBaris($mati, $crew);
+    expect($b['pph_ter'])->toBe(0)
+        ->and($b['tunjangan_pajak'])->toBe(0)
+        ->and($b['bpjs_karyawan']['total'])->toBe(0)
+        ->and($b['bpjs_perusahaan']['total'])->toBe(0);
+});
+
+it('bonus dan potongan masuk draf dan bertahan saat menyusun ulang', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $body = ['baris' => [['user_id' => $crew, 'tambahan' => [['nama' => 'Bonus event', 'nominal' => 500000]],
+        'potongan_lain' => [['nama' => 'Ganti seragam', 'nominal' => 100000]]]]];
+
+    $d = test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', $body, $h)->assertOk()->json('data');
+    $b = runBaris($d, $crew);
+    expect($b['total_tambahan'])->toBe(500000)->and($b['total_potongan_lain'])->toBe(100000)
+        ->and($b['tambahan'][0]['nama'])->toBe('Bonus event');
+
+    // Setting only the feast date keeps the lines.
+    $lagi = test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', ['hari_raya' => null], $h)->assertOk()->json('data');
+    expect(runBaris($lagi, $crew)['total_tambahan'])->toBe(500000);
+});
+
+it('menolak bonus tanpa nama atau nominal nol', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', ['baris' => [['user_id' => $crew,
+        'tambahan' => [['nama' => 'Bonus', 'nominal' => 0]]]]], $h)->assertStatus(422);
+});
+
+it('potongan melebihi gaji menahan kunci', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', ['baris' => [['user_id' => $crew,
+        'potongan_lain' => [['nama' => 'Ganti rugi', 'nominal' => 99000000]]]]], $h)->assertOk();
+
+    $baca = test()->getJson('/api/v1/hris/payroll/run/2026-09', $h)->assertOk()->json('data');
+    expect(array_column($baca['prasyarat'], 'kode'))->toContain('thp_minus');
+});
+
+it('perubahan gaji berlaku mulai bulannya, bulan sebelumnya tetap', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    test()->postJson("/api/v1/hris/payroll/struktur/{$crew}/perubahan",
+        ['berlaku_bulan' => '2026-10', 'pokok' => 4000000, 'alasan' => 'Kenaikan'], $h)->assertOk();
+
+    $susun = fn (string $b) => test()->postJson("/api/v1/hris/payroll/run/{$b}/susun", [], $h)->assertOk()->json('data');
+    expect(runBaris($susun('2026-09'), $crew)['pokok'])->toBeLessThanOrEqual(3000000)
+        ->and(runBaris($susun('2026-10'), $crew)['pokok'])->toBeGreaterThan(3000000);
+    expect(app(HrisPayrollStrukturService::class)->strukturUntukBulan($crew, '2026-09')['pokok'])->toBe(3000000)
+        ->and(app(HrisPayrollStrukturService::class)->strukturUntukBulan($crew, '2027-03')['pokok'])->toBe(4000000);
+});
+
+it('perubahan gaji ditolak bila bulan itu atau sesudahnya sudah terkunci', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    HrisPayrollRun::query()->create(['bulan' => '2026-11', 'status' => 'TERKUNCI']);
+
+    test()->postJson("/api/v1/hris/payroll/struktur/{$crew}/perubahan",
+        ['berlaku_bulan' => '2026-10', 'pokok' => 4000000], $h)->assertStatus(409);
+    test()->postJson("/api/v1/hris/payroll/struktur/{$crew}/perubahan",
+        ['berlaku_bulan' => '2026-12', 'pokok' => 4000000], $h)->assertOk();
+});
+
+it('form struktur mengoreksi perubahan yang sedang berlaku, bukan gaji dasar', function () {
+    ['crew' => $crew] = runSiap();
+    $svc = app(HrisPayrollStrukturService::class);
+    $svc->jadwalkanPerubahan($crew, ['berlaku_bulan' => '2020-01', 'pokok' => 4000000], 'test');
+
+    $svc->simpanStruktur($crew, ['pokok' => 4100000, 'bank_nama' => 'BRI'], 'test');
+
+    expect($svc->struktur($crew))->toMatchArray(['pokok' => 4100000, 'bank_nama' => 'BRI'])
+        ->and($svc->strukturUntukBulan($crew, '2019-12')['pokok'])->toBe(3000000);
+});
+
+it('membatalkan perubahan mengembalikan gaji sebelumnya', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $id = test()->postJson("/api/v1/hris/payroll/struktur/{$crew}/perubahan",
+        ['berlaku_bulan' => '2030-01', 'pokok' => 4000000], $h)->assertOk()->json('data.id');
+
+    test()->deleteJson("/api/v1/hris/payroll/struktur/{$crew}/perubahan/{$id}", [], $h)->assertOk();
+
+    expect(app(HrisPayrollStrukturService::class)->daftarPerubahan($crew))->toBe([]);
+});
+
+it('isi struktur massal semua atau tidak sama sekali', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+
+    test()->postJson('/api/v1/hris/payroll/struktur/massal', ['baris' => [
+        ['user_id' => $crew, 'pokok' => 3500000], ['user_id' => 'u-massal', 'pokok' => 2000000, 'bank_nama' => 'BNI'],
+    ]], $h)->assertOk()->assertJsonPath('data.tersimpan', 2);
+    $svc = app(HrisPayrollStrukturService::class);
+    expect($svc->struktur($crew))->toMatchArray(['pokok' => 3500000, 'bank_nama' => 'BCA'])
+        ->and($svc->struktur('u-massal')['bank_nama'])->toBe('BNI');
+    $semua = test()->getJson('/api/v1/hris/payroll/struktur/semua', $h)->assertOk()->json('data');
+    expect(array_column($semua, 'user_id'))->toContain($crew, 'u-massal');
+
+    test()->postJson('/api/v1/hris/payroll/struktur/massal', ['baris' => [
+        ['user_id' => $crew, 'pokok' => 9000000], ['user_id' => 'id tidak valid!', 'pokok' => 1],
+    ]], $h)->assertStatus(422);
+    expect($svc->struktur($crew)['pokok'])->toBe(3500000);
+});
+
+it('karyawan keluar: usulan kompensasi cuti, dan kunci memotong saldo', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    HrisKaryawan::query()->where('user_id', $crew)->update(['tanggal_keluar' => '2026-09-15', 'alasan_keluar' => 'RESIGN']);
+    $saldo = app(HrisBalanceService::class);
+    $saldo->adjust('test', $crew, 'CUTI', 5 - $saldo->saldo($crew, 'CUTI') ?: 5, 'Saldo uji');
+    $sisa = $saldo->saldo($crew, 'CUTI');
+
+    $baca = test()->getJson('/api/v1/hris/payroll/run/2026-09', $h)->assertOk()->json('data');
+    $orang = collect($baca['keluar_bulan_ini'])->firstWhere('user_id', $crew);
+    expect($orang)->toMatchArray(['tanggal_keluar' => '2026-09-15', 'sisa_cuti' => $sisa, 'kompensasi_ditambahkan' => false]);
+    expect($orang['usulan_kompensasi'])->toBe((int) round($sisa * 3000000 / 26));
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', ['baris' => [['user_id' => $crew, 'tambahan' => [
+        ['nama' => 'Kompensasi sisa cuti', 'nominal' => $orang['usulan_kompensasi'], 'kompensasi_cuti_hari' => $sisa],
+    ]]]], $h)->assertOk();
+    $lagi = test()->getJson('/api/v1/hris/payroll/run/2026-09', $h)->assertOk()->json('data');
+    expect(collect($lagi['keluar_bulan_ini'])->firstWhere('user_id', $crew)['kompensasi_ditambahkan'])->toBeTrue();
+    expect(array_column($lagi['prasyarat'], 'kode'))->toBe([]);
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/setuju', [], $h)->assertOk();
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/kunci', [], $h)->assertOk();
+    expect($saldo->saldo($crew, 'CUTI'))->toBe(0);
+    $slip = HrisPayrollSlip::query()->where('user_id', $crew)->firstOrFail()->isi;
+    expect($slip['total_tambahan'])->toBe($orang['usulan_kompensasi'])
+        ->and($slip['tambahan'][0]['kompensasi_cuti_hari'])->toBe($sisa);
+    $bank = test()->get('/api/v1/hris/payroll/run/2026-09/bank', $h)->assertOk()->getContent();
+    expect($bank)->toContain('klaim,tambahan,potongan_lain,thp');
 });

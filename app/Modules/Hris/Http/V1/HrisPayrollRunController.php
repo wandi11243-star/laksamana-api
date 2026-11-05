@@ -47,6 +47,13 @@ final class HrisPayrollRunController extends HrisBaseController
             'baris.*.alpa_hari' => ['nullable', 'integer', 'min:0', 'max:31'],
             'baris.*.masa_kerja_bulan' => ['nullable', 'numeric', 'min:0', 'max:600'],
             'baris.*.thr_manual' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+            'baris.*.tambahan' => ['nullable', 'array', 'max:10'],
+            'baris.*.tambahan.*.nama' => ['required', 'string', 'max:64'],
+            'baris.*.tambahan.*.nominal' => ['required', 'integer', 'min:1', 'max:1000000000'],
+            'baris.*.tambahan.*.kompensasi_cuti_hari' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'baris.*.potongan_lain' => ['nullable', 'array', 'max:10'],
+            'baris.*.potongan_lain.*.nama' => ['required', 'string', 'max:64'],
+            'baris.*.potongan_lain.*.nominal' => ['required', 'integer', 'min:1', 'max:1000000000'],
         ]);
         $me = $this->me($r);
 

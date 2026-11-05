@@ -498,12 +498,17 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
 | GET | `/hris/payroll/pengaturan` | HR | Versioned settings (`versi` + engine knobs); stored rows win over defaults |
-| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, …}` — every key optional, unknown keys are `422`; writes a new `versi` |
+| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, …}` — every key optional, unknown keys are `422`; writes a new `versi` |
 | GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
+| GET | `/hris/payroll/struktur/semua` | HR | Everyone's structure as it stands this month |
+| POST | `/hris/payroll/struktur/massal` | HR | `{baris[{user_id, pokok?, tunjangan?, bank_nama?, bank_no?}]}`, max 500, all or nothing. Keys left out keep their stored value |
+| GET | `/hris/payroll/struktur/{user_id}/perubahan` | HR | The user's salary changes, newest month first |
+| POST | `/hris/payroll/struktur/{user_id}/perubahan` | HR | `{berlaku_bulan, pokok, tunjangan?, alasan?}`: pay from that month on; same month replaces. A locked run in that month or later is `409 run_terkunci` |
+| DELETE | `/hris/payroll/struktur/{user_id}/perubahan/{id}` | HR | Cancel a change; same lock rule |
 | PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
 | GET | `/hris/payroll/run/{bulan}` | HR | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
-| POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
+| POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?, tambahan?[{nama, nominal, kompensasi_cuti_hari?}], potongan_lain?[{nama, nominal}]}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
 | POST | `/hris/payroll/run/{bulan}/setuju` | HR | Approve the draft, binding `sidik_draf`; missing draft is `404` |
 | POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |

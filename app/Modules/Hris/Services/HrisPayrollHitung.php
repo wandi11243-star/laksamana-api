@@ -275,6 +275,10 @@ final class HrisPayrollHitung
         // Rapel keeps its sign: a negative value lowers this run's payout.
         $rapel = (int) round((float) ($hadir['rapel'] ?? 0));
         $klaim = self::rupiah((float) ($hadir['klaimDisetujui'] ?? 0));
+        // One-off lines HR adds to this month's draft: bonuses count as income,
+        // other deductions only lower the take-home.
+        $tambahan = self::rupiah((float) ($hadir['tambahan'] ?? 0));
+        $potonganLain = self::rupiah((float) ($hadir['potonganLain'] ?? 0));
 
         // Net method (A2): fixed-point gross-up. The tax allowance is itself
         // taxable, so re-apply TER on (gross + allowance) up to 3 passes until
@@ -297,8 +301,11 @@ final class HrisPayrollHitung
         }
         $tahun = (int) $tahunMentah;
 
-        $brutoPajak = $pokok + $brutoTunjangan + $lembur + $thr + $rapel;
-        $barisTer = HrisPayrollTabel::tabelTer($pengaturan, $tahun)['baris'] ?? [];
+        $brutoPajak = $pokok + $brutoTunjangan + $lembur + $thr + $rapel + $tambahan;
+        // Tax and BPJS are off unless HR turns them on; no rows means every rate is 0.
+        $barisTer = ($pengaturan['pajakAktif'] ?? false) === true
+            ? (HrisPayrollTabel::tabelTer($pengaturan, $tahun)['baris'] ?? [])
+            : [];
         $tunjanganPajak = 0;
         for ($pass = 0; $pass < 3; $pass++) {
             $pph = self::hitungPphTer($brutoPajak + $tunjanganPajak, $kategori, $barisTer);
@@ -312,7 +319,9 @@ final class HrisPayrollHitung
         // Ruling: BPJS wage = pokok + BPJS-liable allowances only; overtime,
         // THR, rapel, claims, and the tax allowance are excluded.
         $upahBpjs = $pokok + $upahTunjangan;
-        $tabel = HrisPayrollTabel::tabelBpjs($pengaturan, $tahun);
+        $tabel = ($pengaturan['bpjsAktif'] ?? false) === true
+            ? HrisPayrollTabel::tabelBpjs($pengaturan, $tahun)
+            : [];
         $bpjsKaryawan = self::hitungBpjsKaryawan($upahBpjs, $tabel);
         $bpjsPerusahaan = self::hitungBpjsPerusahaan($upahBpjs, $tabel);
 
@@ -331,8 +340,8 @@ final class HrisPayrollHitung
             : 0;
 
         $total = $pokok + $tunjanganJabatan + $transportMakan + $tunjanganKehadiran
-            + $lembur + $thr + $rapel + $tunjanganPajak + $klaim
-            - $bpjsKaryawan['total'] - $dendaTelat - $dendaAlpa;
+            + $lembur + $thr + $rapel + $tunjanganPajak + $klaim + $tambahan
+            - $bpjsKaryawan['total'] - $dendaTelat - $dendaAlpa - $potonganLain;
 
         return [
             'pokok' => $pokok,
@@ -344,6 +353,8 @@ final class HrisPayrollHitung
             'rapel' => $rapel,
             'tunjanganPajak' => $tunjanganPajak,
             'klaim' => $klaim,
+            'tambahan' => $tambahan,
+            'potonganLain' => $potonganLain,
             'brutoPajak' => $brutoPajak,
             'upahBpjs' => $upahBpjs,
             'pphTer' => $pphTer,

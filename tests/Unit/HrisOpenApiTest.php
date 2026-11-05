@@ -126,7 +126,7 @@ it('pins the payroll components to the service structures', function () {
             ['versi', 'tarifLemburJam', 'maksLemburJamHari', 'pembagiJam',
                 'overtimeLeaveJam', 'overtimeLeaveBerlakuBulan', 'hariKerjaSebulan', 'pembulatan',
                 'plafonKlaim', 'thrHMinus', 'bankUtama', 'daftarBank', 'dendaProbation',
-                'jabatanEligible', 'terPerTahun', 'bpjsPerTahun'])
+                'pajakAktif', 'bpjsAktif', 'jabatanEligible', 'terPerTahun', 'bpjsPerTahun'])
         ->and($schemas['HrisGajiStruktur']['required'])->toBe(
             ['user_id', 'pokok', 'tunjangan', 'bank_nama', 'bank_no', 'npwp',
                 'ptkp', 'probation'])
@@ -145,7 +145,8 @@ it('pins the payroll components to the service structures', function () {
                 'bpjs_karyawan', 'bpjs_perusahaan', 'denda_telat',
                 'denda_alpa', 'thp', 'hadir', 'hari_kerja', 'hari_dibayar',
                 'telat_kali', 'alpa_hari', 'sumber_hadir', 'rincian_hadir',
-                'uang_makan', 'hari_makan', 'masa_kerja_bulan', 'versi_pengaturan'])
+                'uang_makan', 'hari_makan', 'masa_kerja_bulan', 'versi_pengaturan',
+                'tambahan', 'potongan_lain', 'total_tambahan', 'total_potongan_lain'])
         ->and(array_keys($schemas['HrisPayrollSlip']['properties']))
         ->toBe($schemas['HrisPayrollSlip']['required'])
         ->and($schemas['HrisPayrollRapel']['required'])->toBe(
