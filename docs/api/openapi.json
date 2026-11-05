@@ -481,6 +481,7 @@
         "tgl_mulai",
         "tgl_selesai",
         "hari",
+        "hari_saldo",
         "alasan",
         "ada_lampiran",
         "lampiran_nama",
@@ -537,6 +538,10 @@
         },
         "hari": {
           "type": "integer"
+        },
+        "hari_saldo": {
+          "type": "integer",
+          "description": "Calendar days that count against the balance (scheduled days off and office holidays excluded); null on legacy rows means hari."
         },
         "alasan": {
           "type": "string"

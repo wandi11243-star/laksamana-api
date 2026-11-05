@@ -213,10 +213,17 @@ final class HrisRekapAbsensiService
             $defBawaan = null;
             $defBawaanSiap = false;
             foreach ($tanggal as $day) {
+                $sel = $selBulan === null ? null : ($selBulan[$uidKunci.'|'.$day] ?? null);
+                $kodeLibur = strtoupper((string) ($sel['t'] ?? ''));
+                // CUTI/IZIN master shifts are flagged libur, but that cell IS
+                // the leave: only a real day off (OFF or another libur shift)
+                // outranks the request.
+                $liburJadwal = $sel !== null
+                    && ! in_array($kodeLibur, ['CUTI', 'IZIN'], true)
+                    && ($kodeLibur === 'OFF' || ! empty($sel['libur']));
                 if ($selBulan === null) {
                     $def = false;
                 } else {
-                    $sel = $selBulan[$uidKunci.'|'.$day] ?? null;
                     if ($sel !== null) {
                         $m = (string) ($sel['m'] ?? '');
                         $s = (string) ($sel['s'] ?? '');
@@ -261,7 +268,10 @@ final class HrisRekapAbsensiService
                 } elseif (($gabung !== null && $day < $gabung) || ($keluar !== null && $day > $keluar)) {
                     $st = 'LUAR_MASA';
                 } elseif (isset($leave[$uid][$day])) {
-                    $st = $leave[$uid][$day];
+                    $jenis = strtoupper((string) $leave[$uid][$day]);
+                    // A day off in the roster stays LIBUR even when a CUTI
+                    // covers it; PH writes its own OFF cell and stays PH.
+                    $st = $liburJadwal && $jenis !== 'PH' ? 'LIBUR' : $jenis;
                 } elseif (! $nonshift && $def === null) {
                     $st = 'BELUM_DIJADWALKAN';
                 } elseif (! $nonshift && ($code === 'OFF' || ($def['libur'] ?? false))) {

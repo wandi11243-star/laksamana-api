@@ -76,6 +76,7 @@ Owner wording and PWA halves of W1–W8 (map P1–P5 and bottom sheet S1–S3 ar
 | # | Decision | Value |
 |---|---|---|
 | L1 | Requests | **All requests move to HRIS.** Phase 1 covers CUTI, PH and IZIN (with attachment); OFF and TUKAR follow. Approval goes Kepala Divisi → HRD. On approval HRIS writes the Jadwal cell. ~~The Jadwal roster stays in the old Jadwal panel~~ — replaced by J6 (ADR-0012): the roster moves to HRIS |
+| L1a | Days off | A scheduled day off (cell `OFF` or a shift marked libur; office divisions also use the HR holiday calendar) does not charge CUTI/PH and is not written over. `hari` stays the calendar span; `hari_saldo` is the charged days, recomputed at approval. All-off requests are rejected `422 semua_hari_libur`. A date without a roster row counts as a working day |
 | L2 | Balances | One ledger of entries per person (`PH`, `CUTI`): earned, used, expired |
 | L3 | PH earned | A **MASUK VALID** on a holiday in the HRIS calendar gives 1 PH |
 | L4 | PH expiry | 3 months from the holiday date. Used first-to-expire (FIFO). A reminder goes out 14 days before expiry |

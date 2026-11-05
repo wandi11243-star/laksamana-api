@@ -49,6 +49,8 @@ final class HrisRequestService
         private readonly HrisPeriodeKunci $periode,
         private readonly HrisPolicyResolver $kebijakan,
         private readonly HrisIzinJenisService $izinJenis,
+        private readonly HrisAttendanceService $attendance,
+        private readonly HrisCalendarService $kalender,
     ) {}
 
     use HrisRequestGuard;
@@ -143,11 +145,15 @@ final class HrisRequestService
                     return $sama;
                 }
             }
+            $hariSaldo = $hari - count($this->tanggalLibur($uid, $dari, $sampai));
+            if ($jenis !== 'IZIN' && $hariSaldo === 0) {
+                throw new HrisError('semua_hari_libur', 'Semua tanggal yang dipilih adalah hari libur.', 422);
+            }
             if ($jenis !== 'IZIN') {
                 $sisa = $this->saldo->saldo($uid, $jenis);
-                if ($sisa < $hari) {
-                    throw new HrisError('saldo_kurang', "Saldo {$jenis} kurang: sisa {$sisa}, butuh {$hari}.", 422,
-                        ['saldo' => $sisa, 'butuh' => $hari]);
+                if ($sisa < $hariSaldo) {
+                    throw new HrisError('saldo_kurang', "Saldo {$jenis} kurang: sisa {$sisa}, butuh {$hariSaldo}.", 422,
+                        ['saldo' => $sisa, 'butuh' => $hariSaldo]);
                 }
             }
             // Stored only on the create branch, so a replay never orphans a file.
@@ -158,7 +164,8 @@ final class HrisRequestService
             return HrisPengajuan::query()->create([
                 'user_id' => $uid, 'user_ulid' => null, 'jenis' => $jenis,
                 'izin_jenis_id' => $izin?->id, 'izin_jenis_nama' => (string) ($izin?->nama ?? ''),
-                'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'alasan' => $alasan,
+                'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'hari_saldo' => $hariSaldo,
+                'alasan' => $alasan,
                 'lampiran_path' => $lampiran['path'] ?? null,
                 'lampiran_nama' => $lampiran['nama'] ?? null,
                 'lampiran_mime' => $lampiran['mime'] ?? null,
@@ -246,7 +253,7 @@ final class HrisRequestService
             'izin_jenis_id' => $r->izin_jenis_id, 'izin_jenis_nama' => (string) $r->izin_jenis_nama,
             'izin_dibayar' => $r->izin_dibayar === null ? null : (bool) $r->izin_dibayar,
             'tgl_mulai' => $r->tgl_mulai->format('Y-m-d'), 'tgl_selesai' => $r->tgl_selesai->format('Y-m-d'),
-            'hari' => (int) $r->hari, 'alasan' => $r->alasan,
+            'hari' => (int) $r->hari, 'hari_saldo' => (int) ($r->hari_saldo ?? $r->hari), 'alasan' => $r->alasan,
             'ada_lampiran' => $r->lampiran_path ? true : false,
             'lampiran_nama' => $r->lampiran_nama,
             'lampiran_url' => $r->lampiran_path ? "/api/v1/hris/requests/{$r->id}/lampiran" : null,
@@ -529,11 +536,15 @@ final class HrisRequestService
             $row->izin_dibayar = (bool) HrisIzinJenis::query()->whereKey($row->izin_jenis_id)->value('dibayar');
         }
         // Deduct first (saldo_kurang leaves the state untouched), then write
-        // the cells; a cell failure refunds the deduction.
+        // the cells; a cell failure refunds the deduction. Recompute the
+        // charged days now: the roster may have changed since filing.
+        $cells = $this->cellRows($row);
+        $hariSaldo = count($cells);
+        $row->fill(['hari_saldo' => $hariSaldo])->save();
         $pakai = [];
-        if ($row->jenis !== 'IZIN') {
+        if ($row->jenis !== 'IZIN' && $hariSaldo > 0) {
             try {
-                $pakai = $this->saldo->gunakan($row->user_id, $row->jenis, (int) $row->hari,
+                $pakai = $this->saldo->gunakan($row->user_id, $row->jenis, $hariSaldo,
                     'PENGAJUAN', $row->id, $row->jenis.' '.$row->tgl_mulai.' s.d. '.$row->tgl_selesai);
             } catch (HrisError $e) {
                 if ($e->errorCode === 'saldo_kurang') {
@@ -544,7 +555,7 @@ final class HrisRequestService
             }
         }
         try {
-            $this->writeCells($row, $this->cellRows($row), false, $hrdName);
+            $this->writeCells($row, $cells, false, $hrdName);
         } catch (\Throwable $e) {
             if ($pakai !== []) {
                 $this->saldo->kembalikan('PENGAJUAN', $row->id, 'Gagal tulis Jadwal, dikembalikan');
@@ -571,16 +582,101 @@ final class HrisRequestService
         $this->audit->record($by, 'pengajuan_dikembalikan', 'hris_pengajuan', $row->id, []);
     }
 
-    /** @return array<int,array{u:string,d:string,t:string,m:string,s:string,n:string}> */
-    private function cellRows(HrisPengajuan $row): array
+    /**
+     * Dates inside the request that do not charge the balance: the person's
+     * day off (shiftFor says OFF or the shift is marked libur) and, for
+     * office divisions, dates on the HR holiday calendar. A date without a
+     * roster row still counts as a work day — next month's roster is often
+     * not filled yet.
+     *
+     * @return array<int,string>
+     */
+    private function tanggalLibur(string $uid, string $dari, string $sampai): array
+    {
+        $kantor = false;
+        try {
+            $kantor = (string) (HrisKaryawan::query()->with('divisi')
+                ->where('user_id', $uid)->first()?->divisi?->jenis ?? '') === 'kantor';
+        } catch (\Throwable) {
+            $kantor = false;
+        }
+        $kal = [];
+        if ($kantor) {
+            try {
+                foreach ($this->kalender->list($dari, $sampai) as $h) {
+                    $kal[(string) ($h['tanggal'] ?? '')] = true;
+                }
+            } catch (\Throwable) {
+                $kal = [];
+            }
+        }
+        $out = [];
+        $akhir = Carbon::parse($sampai, 'Asia/Jakarta');
+        for ($d = Carbon::parse($dari, 'Asia/Jakarta'); $d->lte($akhir); $d->addDay()) {
+            $ymd = $d->format('Y-m-d');
+            $shift = null;
+            try {
+                $shift = $this->attendance->shiftFor($uid, $ymd);
+            } catch (\Throwable) {
+                $shift = false;
+            }
+            $liburShift = is_array($shift)
+                && ! in_array(strtoupper((string) ($shift['kode'] ?? '')), ['CUTI', 'IZIN'], true)
+                && (strtoupper((string) ($shift['kode'] ?? '')) === 'OFF' || ! empty($shift['libur']));
+            if ($liburShift || ($kantor && isset($kal[$ymd]))) {
+                $out[] = $ymd;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Cells an approved request covers. Writing skips the person's days off
+     * so the roster shows the leave only on working days; deleting keeps only
+     * cells that still carry this request's code (a roster change in between
+     * must not erase someone else's shift).
+     *
+     * @return array<int,array{u:string,d:string,t:string,m:string,s:string,n:string}>
+     */
+    private function cellRows(HrisPengajuan $row, bool $hapus = false): array
     {
         $kode = $row->jenis === 'PH' ? 'OFF' : $row->jenis;
         $mulai = Carbon::parse($row->tgl_mulai, 'Asia/Jakarta');
+        $akhir = Carbon::parse($row->tgl_selesai, 'Asia/Jakarta');
+        $libur = $hapus ? [] : $this->tanggalLibur($row->user_id,
+            $mulai->format('Y-m-d'), $akhir->format('Y-m-d'));
+        $liburSet = array_fill_keys($libur, true);
+        $sekarang = [];
+        if ($hapus) {
+            try {
+                foreach ($this->jadwal->readAll($mulai->format('Y-m-d'), $akhir->format('Y-m-d'))['sel'] ?? [] as $c) {
+                    if ((string) ($c['u'] ?? '') === $row->user_id) {
+                        $sekarang[(string) ($c['d'] ?? '')] = $c;
+                    }
+                }
+            } catch (\Throwable) {
+                $sekarang = [];
+            }
+        }
         $rows = [];
         for ($i = 0; $i < (int) $row->hari; $i++) {
             $d = $mulai->copy()->addDays($i)->format('Y-m-d');
-            $rows[] = ['u' => $row->user_id, 'd' => $d, 't' => $kode, 'm' => '', 's' => '',
-                'n' => $this->cellNote($row, $d)];
+            $n = $this->cellNote($row, $d);
+            if ($hapus) {
+                $c = $sekarang[$d] ?? null;
+                if ($c === null || strtoupper((string) ($c['t'] ?? '')) !== strtoupper($kode)) {
+                    continue;
+                }
+                // PH writes OFF itself; an OFF that was already there carries
+                // another note and must survive the cancellation.
+                if ($row->jenis === 'PH' && trim((string) ($c['n'] ?? '')) !== $n) {
+                    continue;
+                }
+            } elseif (isset($liburSet[$d])) {
+                continue;
+            }
+            $rows[] = ['u' => $row->user_id, 'd' => $d, 't' => $kode, 'm' => '', 's' => '', 'n' => $n];
         }
 
         return $rows;
@@ -621,7 +717,7 @@ final class HrisRequestService
         }
         if ($hapus) {
             $hapusRows = [];
-            foreach ($this->cellRows($row) as $c) {
+            foreach ($this->cellRows($row, true) as $c) {
                 $hapusRows[] = ['u' => $c['u'], 'd' => $c['d']];
                 $kunci[(string) $c['u'].'|'.(string) $c['d']] = $c + ['hapus' => true];
             }

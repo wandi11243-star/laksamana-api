@@ -331,6 +331,7 @@ refused either way (`409 periode_terkunci`).
 | 422 | `validation_failed` | Bad arah, missing alasan, bad descriptor/foto/settings/dates |
 | 422 | `rejected` | Other rule rejections (legacy tone) |
 | 422 | `saldo_kurang` | Request/adjustment exceeds the balance (`details.saldo/butuh`) |
+| 422 | `semua_hari_libur` | A CUTI/PH whose dates are all scheduled days off or office holidays (nothing to charge) |
 | 409 | `sudah_terkunci` | Locking an already-locked payroll run (`details.bulan`) |
 | 409 | `run_terkunci` | Drafting/approving a locked payroll run, or rapel into a locked target month |
 | 409 | `run_belum_terkunci` | Bank file, export or laporan before the owner locks the month |
@@ -379,6 +380,7 @@ drives it (docs/deploy.md).
 {
   "id": "01j…", "user_id": "u-dwipa", "jenis": "CUTI",
   "tgl_mulai": "2026-11-02", "tgl_selesai": "2026-11-04", "hari": 3,
+  "hari_saldo": 3,
   "alasan": "Keluarga", "ada_lampiran": false,
   "status": "MENUNGGU_HRD",
   "tahapan": [
@@ -393,6 +395,11 @@ drives it (docs/deploy.md).
 ```
 
 - `diajukan_at` is the filing time (`created_at`) in ms since epoch.
+- `hari` is the calendar span; `hari_saldo` is the charged days (scheduled
+  days off and office holidays excluded). Legacy rows carry `null` and are
+  read as `hari`. A CUTI/PH whose charged days are 0 is rejected at filing
+  with `422 semua_hari_libur`; approval recomputes it because the roster may
+  have changed. IZIN skips the balance check but still records it.
 - `tahapan` is the frozen policy snapshot for this request (empty for legacy
   rows filed before policies existed). Each step carries `urutan`, `peran`
   (`ATASAN_LANGSUNG`/`KEPALA_DIVISI`/`HR`/`FINANCE`/`ORANG_TERTENTU`),
@@ -412,7 +419,10 @@ drives it (docs/deploy.md).
   endpoint, so the params live here only.)
 - Filing deducts nothing; approval deducts FIFO (oldest PH expiry first)
   and writes Jadwal cells (`CUTI`→`CUTI`, `IZIN`→`IZIN`, `PH`→`OFF` with a
-  note such as `PH 25 Des`). The old Jadwal screens keep working unchanged.
+  note such as `PH 25 Des`). Days off are left untouched, so a CUTI over a
+  Sunday keeps the `OFF` cell and is charged for the working days only.
+  Cancelling an approved request removes only cells that still carry the
+  request's code. The old Jadwal screens keep working unchanged.
 - The head step needs the Kepala Divisi of the requester's division (never
   for their own request). A division with no head — or office staff outside
   every division — is head-approved by HR instead (two decisions stay two).
