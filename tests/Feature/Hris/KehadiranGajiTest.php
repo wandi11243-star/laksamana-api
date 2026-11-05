@@ -2,12 +2,14 @@
 
 use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisIzinJenis;
+use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use App\Modules\Hris\Services\HrisRekapAbsensiService;
 use App\Modules\Hris\Services\HrisRequestService;
 
 require_once __DIR__.'/helpers.php';
@@ -170,4 +172,53 @@ it('reports late attendance after approval as a drifted draft', function () {
 
     expect($svc->baca(hrisMe('u-admin'), '2026-09')['draf_berubah'])->toBeTrue();
     expect(fn () => $svc->kunci(hrisMe('u-admin'), '2026-09'))->toThrow('berubah setelah persetujuan');
+});
+
+it('marks days outside employment and keeps a leaver of that month in the recap', function () {
+    $crew = gajiSiap();
+    HrisKaryawan::query()->where('user_id', $crew)->update(['tanggal_gabung' => '2026-09-10', 'tanggal_keluar' => '2026-09-20', 'alasan_keluar' => 'RESIGN']);
+
+    $line = collect(app(HrisRekapAbsensiService::class)->rekap('2026-09')['baris'])->firstWhere('user_id', $crew);
+
+    expect($line['hari']['2026-09-09']['status'])->toBe('LUAR_MASA')
+        ->and($line['hari']['2026-09-21']['status'])->toBe('LUAR_MASA')
+        ->and($line['hari']['2026-09-10']['status'])->not->toBe('LUAR_MASA')
+        ->and($line['hari_aktif'])->toBe(11)->and($line['hari_bulan'])->toBe(30);
+    expect(collect(app(HrisRekapAbsensiService::class)->rekap('2026-10')['baris'])->firstWhere('user_id', $crew))->toBeNull();
+});
+
+it('leaves someone already gone out of the run unless still owed', function () {
+    $crew = gajiSiap();
+    HrisKaryawan::query()->where('user_id', $crew)->update(['tanggal_gabung' => null, 'tanggal_keluar' => '2026-08-31', 'alasan_keluar' => 'RESIGN']);
+    $svc = app(HrisPayrollRunService::class);
+
+    expect(collect($svc->susun(hrisMe('u-admin'), '2026-09', [])['baris'])->firstWhere('user_id', $crew))->toBeNull();
+
+    $svc->rapel(hrisMe('u-admin'), '2026-08', ['user_id' => $crew, 'selisih' => 50000]);
+    $b = gajiDraf($crew);
+
+    expect($b['sumber_hadir'])->toBe('keluar')->and($b['pokok'])->toBe(0)->and($b['thp'])->toBe(50000);
+});
+
+it('warns about employed people without a structure and paid lines without an account', function () {
+    $crew = gajiSiap();
+    $d = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-09', []);
+
+    expect(array_column($d['peringatan']['tanpa_rekening'], 'user_id'))->toContain($crew)
+        ->and(array_column($d['peringatan']['tanpa_struktur'], 'user_id'))->not->toContain($crew)
+        ->and($d['peringatan']['tanpa_struktur'])->not->toBeEmpty();
+});
+
+it('reads probation from the employee record, not the structure flag', function () {
+    $crew = gajiSiap();
+    app(HrisPayrollStrukturService::class)->simpanPengaturan(
+        ['dendaProbation' => ['aktif' => true, 'telatPerKejadian' => 0, 'alpaPerHari' => 50000]], 'test');
+    app(HrisPayrollStrukturService::class)->simpanStruktur($crew, ['pokok' => 3000000, 'probation' => true], 'test');
+    $baris = ['baris' => [['user_id' => $crew, 'hadir' => 26, 'hari_kerja' => 26, 'alpa_hari' => 1]]];
+
+    HrisKaryawan::query()->where('user_id', $crew)->update(['status_kerja' => 'TETAP']);
+    expect(gajiDraf($crew, $baris)['denda_alpa'])->toBe(0);
+
+    HrisKaryawan::query()->where('user_id', $crew)->update(['status_kerja' => 'PROBATION']);
+    expect(gajiDraf($crew, $baris)['denda_alpa'])->toBe(50000);
 });

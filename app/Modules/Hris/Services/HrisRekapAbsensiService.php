@@ -125,7 +125,11 @@ final class HrisRekapAbsensiService
         for ($d = $awal->copy(); $d->format('Y-m-d') <= $akhir; $d->addDay()) {
             $tanggal[] = $d->format('Y-m-d');
         }
-        $karyawan = HrisKaryawan::query()->with(['divisi', 'jabatan'])->whereNull('tanggal_keluar')->get();
+        // Everyone employed for part of the month: payroll pays leavers and joiners too.
+        $karyawan = HrisKaryawan::query()->with(['divisi', 'jabatan'])
+            ->where(fn ($q) => $q->whereNull('tanggal_keluar')->orWhere('tanggal_keluar', '>=', $bulan.'-01'))
+            ->where(fn ($q) => $q->whereNull('tanggal_gabung')->orWhere('tanggal_gabung', '<=', $akhir))
+            ->get();
         $this->hangatkanNama($karyawan->pluck('user_id')->all());
         $jadwalCrew = $this->jadwal->rosterWithDivisi();
         $jadwalMap = [];
@@ -197,11 +201,13 @@ final class HrisRekapAbsensiService
                 continue;
             }
             $nama = $this->namaUser($uid);
-            if (isset($legacy['active']) && (int) $legacy['active'] !== 1) {
+            if (isset($legacy['active']) && (int) $legacy['active'] !== 1 && $k->tanggal_keluar === null) {
                 continue;
             }
+            $gabung = $k->tanggal_gabung?->format('Y-m-d');
+            $keluar = $k->tanggal_keluar?->format('Y-m-d');
             $hari = [];
-            $total = array_fill_keys(['hadir', 'telat', 'tidak_lengkap', 'alfa', 'cuti', 'ph', 'izin', 'izin_dibayar', 'izin_tak_dibayar', 'libur', 'belum_dijadwalkan', 'akan_datang', 'telat_menit'], 0);
+            $total = array_fill_keys(['hadir', 'telat', 'tidak_lengkap', 'alfa', 'cuti', 'ph', 'izin', 'izin_dibayar', 'izin_tak_dibayar', 'luar_masa', 'libur', 'belum_dijadwalkan', 'akan_datang', 'telat_menit'], 0);
             $nonshift = (string) ($k->divisi?->jenis ?? '') === 'kantor';
             $uidKunci = trim($uid);
             $defBawaan = null;
@@ -252,6 +258,8 @@ final class HrisRekapAbsensiService
                         }
                     }
                     $st = $tidakLengkap ? 'TIDAK_LENGKAP' : 'HADIR';
+                } elseif (($gabung !== null && $day < $gabung) || ($keluar !== null && $day > $keluar)) {
+                    $st = 'LUAR_MASA';
                 } elseif (isset($leave[$uid][$day])) {
                     $st = $leave[$uid][$day];
                 } elseif (! $nonshift && $def === null) {
@@ -280,7 +288,7 @@ final class HrisRekapAbsensiService
                 $namaShift = $namaShiftPeta[$shift] ?? $shift;
                 $hari[$day] = ['status' => $st, 'shift' => $namaShift !== '' ? $namaShift : null, 'masuk' => $time($masuk->first()), 'pulang' => $time($pulang->last()), 'telat_menit' => $late];
                 $key = match ($st) {
-                    'TELAT' => 'telat','TIDAK_LENGKAP' => 'tidak_lengkap','ALFA' => 'alfa','CUTI' => 'cuti','PH' => 'ph','IZIN' => 'izin','LIBUR' => 'libur','BELUM_DIJADWALKAN' => 'belum_dijadwalkan','AKAN_DATANG' => 'akan_datang',default => 'hadir'
+                    'TELAT' => 'telat','TIDAK_LENGKAP' => 'tidak_lengkap','ALFA' => 'alfa','CUTI' => 'cuti','PH' => 'ph','IZIN' => 'izin','LIBUR' => 'libur','LUAR_MASA' => 'luar_masa','BELUM_DIJADWALKAN' => 'belum_dijadwalkan','AKAN_DATANG' => 'akan_datang',default => 'hadir'
                 };
                 $total[$key]++;
                 if ($st === 'IZIN') {
@@ -289,7 +297,8 @@ final class HrisRekapAbsensiService
                 $total['telat_menit'] += $late;
             }
             $total['hadir'] += $total['telat'] + $total['tidak_lengkap'];
-            $rows[] = ['user_id' => $uid, 'nama' => $nama, 'divisi_id' => $divisiId, 'divisi' => $divisi, 'jabatan' => $k->jabatan?->nama, 'hari' => $hari, 'total' => $total];
+            $rows[] = ['user_id' => $uid, 'nama' => $nama, 'divisi_id' => $divisiId, 'divisi' => $divisi, 'jabatan' => $k->jabatan?->nama, 'hari' => $hari, 'total' => $total,
+                'hari_aktif' => count($tanggal) - $total['luar_masa'], 'hari_bulan' => count($tanggal)];
         }
         usort($rows, fn ($a, $b) => strcmp($a['nama'], $b['nama']));
 
@@ -305,7 +314,8 @@ final class HrisRekapAbsensiService
     {
         $out = [];
         foreach ($this->rekap($bulan)['baris'] as $b) {
-            $out[(string) $b['user_id']] = self::ringkasTotal($b['total']);
+            $out[(string) $b['user_id']] = self::ringkasTotal($b['total'])
+                + ['hari_aktif' => (int) $b['hari_aktif'], 'hari_bulan' => (int) $b['hari_bulan']];
         }
 
         return $out;

@@ -47,7 +47,8 @@ Not built (intentional `404 SegeraHadir`): `POST kasbon`, `POST bonus`.
 ## Rules for clients
 
 - Attendance comes from the monthly recap. A `baris` row carries only what HR overrides (`hadir`, `hari_kerja`, `prorata_hari`, `telat_kali`, `alpa_hari`); each draft line reports `sumber_hadir` (`absensi`, `manual`, `bawaan`) and `rincian_hadir`.
-- `bawaan` means no scheduled day in the month: the line falls back to 26/26, so HR must review it.
+- `bawaan` means no scheduled day in the month: the line falls back to 26 days scaled by the days employed, so HR must review it. `keluar` means not employed this month: only overtime, claims and rapel are paid.
+- The draft's `peringatan` lists employed people without a structure (`tanpa_struktur`, left out of the run) and paid lines without an account (`tanpa_rekening`).
 - The meal allowance on a slip (`uang_makan`, `hari_makan`) comes from the recap, not from the structure's Makan row, whose nominal is ignored; its tax/BPJS flags still apply. It is also left out of the THR base.
 - Opening a screen reads with row 6d; `susun` runs only on an explicit HR action. A key left out of the `susun` body keeps its stored value.
 - `plafonKlaim` accepts one figure or a map per kategori (`BBM`, `parkir`, `ATK`, `medis`, `dinas`); a kategori missing from the map has plafon 0.

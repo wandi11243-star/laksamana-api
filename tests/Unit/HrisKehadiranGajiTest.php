@@ -12,7 +12,7 @@ use App\Modules\Hris\Services\HrisRekapAbsensiService as Rekap;
 function totalRekap(array $over = []): array
 {
     return $over + ['hadir' => 0, 'telat' => 0, 'tidak_lengkap' => 0, 'alfa' => 0, 'cuti' => 0, 'ph' => 0,
-        'izin' => 0, 'izin_dibayar' => 0, 'izin_tak_dibayar' => 0, 'libur' => 0, 'belum_dijadwalkan' => 0,
+        'izin' => 0, 'izin_dibayar' => 0, 'izin_tak_dibayar' => 0, 'luar_masa' => 0, 'libur' => 0, 'belum_dijadwalkan' => 0,
         'akan_datang' => 0, 'telat_menit' => 0];
 }
 
@@ -60,6 +60,20 @@ it('lets typed paid days and scheduled days win', function () {
     expect(R::kehadiranEfektif(['prorata_hari' => 24], $auto)['hari_dibayar'])->toBe(24.0)
         ->and(R::kehadiranEfektif(['prorata_hari' => 30], $auto)['hari_dibayar'])->toBe(24.0)
         ->and(R::kehadiranEfektif(['hadir' => 15, 'hari_kerja' => 20], $auto)['hari_dibayar'])->toBe(15.0);
+});
+
+it('pays a joiner or leaver by calendar days employed', function () {
+    $auto = Rekap::ringkasTotal(totalRekap(['hadir' => 13, 'luar_masa' => 15, 'libur' => 2]))
+        + ['hari_aktif' => 15, 'hari_bulan' => 30];
+
+    expect(R::kehadiranEfektif([], $auto))->toMatchArray(['hadir' => 13.0, 'hari_kerja' => 26.0, 'hari_dibayar' => 13.0]);
+});
+
+it('scales the default month too when a joiner has no roster yet', function () {
+    $auto = Rekap::ringkasTotal(totalRekap(['belum_dijadwalkan' => 15, 'luar_masa' => 15]))
+        + ['hari_aktif' => 15, 'hari_bulan' => 30];
+
+    expect(R::kehadiranEfektif([], $auto))->toMatchArray(['hari_kerja' => 26.0, 'hari_dibayar' => 13.0, 'sumber' => 'bawaan']);
 });
 
 it('adds the meal allowance without prorating it and taxes it by the Makan flags', function () {

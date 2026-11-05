@@ -1135,6 +1135,10 @@
             "hadir_otomatis"
           ],
           "properties": {
+            "peringatan": {
+              "type": "object",
+              "description": "tanpa_struktur[] and tanpa_rekening[] as {user_id, nama}: employed people left out of the run, and paid lines without an account."
+            },
             "draf_berubah": {
               "type": "boolean",
               "description": "GET only: the live computation no longer matches sidik_draf."

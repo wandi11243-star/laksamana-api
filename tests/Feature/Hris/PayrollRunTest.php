@@ -2,6 +2,7 @@
 
 use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisAudit;
+use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
@@ -388,7 +389,7 @@ it('voids the approval when only a probation fine changes', function () {
     ['crew' => $crew, 'h' => $h] = runSiap();
     app(HrisPayrollStrukturService::class)->simpanPengaturan(
         ['dendaProbation' => ['aktif' => true, 'telatPerKejadian' => 10000, 'alpaPerHari' => 50000]], 'test');
-    app(HrisPayrollStrukturService::class)->simpanStruktur($crew, ['probation' => true], 'test');
+    HrisKaryawan::query()->where('user_id', $crew)->update(['status_kerja' => 'PROBATION']);
     $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [
         'baris' => [['user_id' => $crew, 'hadir' => 26, 'hari_kerja' => 26]],
     ], $h)->assertOk();
