@@ -60,6 +60,8 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'thrHMinus' => ['nullable', 'integer', 'min:0'],
             'bankUtama' => ['nullable', 'string', 'max:64'],
             'dendaProbation' => ['nullable', 'array'],
+            'pajakAktif' => ['nullable', 'boolean'],
+            'bpjsAktif' => ['nullable', 'boolean'],
             'jabatanEligible' => ['nullable', 'array'],
             'terPerTahun' => ['nullable', 'array'],
             'bpjsPerTahun' => ['nullable', 'array'],
@@ -106,6 +108,78 @@ final class HrisPayrollStrukturController extends HrisBaseController
         return $this->run(function () use ($me, $user_id, $d) {
             return $this->struktur->simpanStruktur($user_id,
                 array_filter($d, fn ($v) => $v !== null), self::s($me['name']));
+        });
+    }
+
+    public function strukturSemua(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(function () use ($me) {
+            $this->lingkup->assertHr($me, 'Melihat struktur gaji');
+
+            return $this->struktur->strukturSemua();
+        });
+    }
+
+    public function simpanMassal(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $this->lingkup->assertHr($me, 'Menyimpan struktur gaji');
+        $d = $r->validate([
+            'baris' => ['required', 'array', 'max:500'],
+            'baris.*.user_id' => ['required', 'string', 'max:64'],
+            'baris.*.pokok' => ['nullable', 'numeric', 'min:0'],
+            'baris.*.tunjangan' => ['nullable', 'array', 'max:20'],
+            'baris.*.tunjangan.*.nama' => ['required', 'string', 'max:64'],
+            'baris.*.tunjangan.*.nominal' => ['required', 'numeric', 'min:0'],
+            'baris.*.tunjangan.*.kena_pajak' => ['nullable', 'boolean'],
+            'baris.*.tunjangan.*.kena_bpjs' => ['nullable', 'boolean'],
+            'baris.*.bank_nama' => ['nullable', 'string', 'max:64'],
+            'baris.*.bank_no' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        return $this->run(fn () => $this->struktur->simpanMassal($d['baris'], self::s($me['name'])));
+    }
+
+    public function daftarPerubahan(Request $r, string $user_id): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(function () use ($me, $user_id) {
+            $this->lingkup->assertHr($me, 'Melihat perubahan gaji');
+
+            return $this->struktur->daftarPerubahan($user_id);
+        });
+    }
+
+    public function jadwalkanPerubahan(Request $r, string $user_id): JsonResponse
+    {
+        $me = $this->me($r);
+        $this->lingkup->assertHr($me, 'Menjadwalkan perubahan gaji');
+        $d = $r->validate([
+            'berlaku_bulan' => ['required', 'string', 'max:7'],
+            'pokok' => ['required', 'numeric', 'min:0'],
+            'tunjangan' => ['nullable', 'array', 'max:20'],
+            'tunjangan.*.nama' => ['required', 'string', 'max:64'],
+            'tunjangan.*.nominal' => ['required', 'numeric', 'min:0'],
+            'tunjangan.*.kena_pajak' => ['nullable', 'boolean'],
+            'tunjangan.*.kena_bpjs' => ['nullable', 'boolean'],
+            'alasan' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        return $this->run(fn () => $this->struktur->jadwalkanPerubahan($user_id, $d, self::s($me['name'])));
+    }
+
+    public function batalPerubahan(Request $r, string $user_id, string $id): JsonResponse
+    {
+        $me = $this->me($r);
+        $this->lingkup->assertHr($me, 'Membatalkan perubahan gaji');
+
+        return $this->run(function () use ($user_id, $id, $me) {
+            $this->struktur->batalPerubahan($user_id, $id, self::s($me['name']));
+
+            return ['dibatalkan' => true];
         });
     }
 

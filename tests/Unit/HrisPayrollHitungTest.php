@@ -43,6 +43,8 @@ function pengaturanUji(array $ubah = []): array
     return array_merge([
         'tarifLemburJam' => 10000,
         'pembulatan' => 'ratusan',
+        'pajakAktif' => true,
+        'bpjsAktif' => true,
         'dendaProbation' => ['aktif' => true, 'telatPerKejadian' => 5000, 'alpaPerHari' => 10000],
         'terPerTahun' => [[
             'tahun' => 2026,
@@ -223,4 +225,35 @@ it('menolak hitung tanpa tahun: tidak menebak tahun berjalan', function () {
     // Bulan valid masih menurunkan tahun seperti dulu.
     $slip = H::hitung(strukturPokok3jt(['tahun' => null]), hadirPenuh(), pengaturanUji());
     expect($slip['pokok'])->toBe(3000000);
+});
+
+it('pajak dan BPJS mati bawaan: THP tanpa tunjangan pajak dan tanpa potongan', function () {
+    $pengaturan = pengaturanUji(['terPerTahun' => [[
+        'tahun' => 2026,
+        'baris' => [['kategori' => 'A', 'penghasilanSampai' => 99000000, 'tarifPersen' => 5]],
+    ]]]);
+    unset($pengaturan['pajakAktif'], $pengaturan['bpjsAktif']);
+
+    $slip = H::hitung(strukturPokok3jt(), hadirPenuh(), $pengaturan);
+
+    expect($slip['tunjanganPajak'])->toBe(0)
+        ->and($slip['pphTer'])->toBe(0)
+        ->and($slip['bpjsKaryawan']['total'])->toBe(0)
+        ->and($slip['bpjsPerusahaan']['total'])->toBe(0)
+        ->and($slip['thp'])->toBe(3000000);
+});
+
+it('pajak dan BPJS mati: tabel kosong tidak menggagalkan hitungan', function () {
+    $pengaturan = pengaturanUji(['pajakAktif' => false, 'bpjsAktif' => false, 'terPerTahun' => [], 'bpjsPerTahun' => []]);
+
+    expect(H::hitung(strukturPokok3jt(), hadirPenuh(), $pengaturan)['thp'])->toBe(3000000);
+});
+
+it('bonus menambah THP dan bruto pajak; potongan lain hanya mengurangi THP', function () {
+    $slip = H::hitung(strukturPokok3jt(), hadirPenuh(['tambahan' => 500000, 'potonganLain' => 200000]), pengaturanUji(['bpjsAktif' => false]));
+
+    expect($slip['tambahan'])->toBe(500000)
+        ->and($slip['potonganLain'])->toBe(200000)
+        ->and($slip['brutoPajak'])->toBe(3500000)
+        ->and($slip['thp'])->toBe(3300000);
 });

@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisGajiPerubahan;
 use App\Modules\Hris\Models\HrisGajiStruktur;
 use App\Modules\Hris\Models\HrisPayrollPengaturan;
+use App\Modules\Hris\Models\HrisPayrollRun;
+use Illuminate\Support\Carbon;
 
 /**
  * Salary structures + payroll settings (Task 2).
@@ -33,6 +36,8 @@ final class HrisPayrollStrukturService
         'bankUtama' => '',
         'daftarBank' => ['BCA', 'BRI', 'Mandiri', 'BNI'],
         'dendaProbation' => ['aktif' => true, 'telatPerKejadian' => 0, 'alpaPerHari' => 0],
+        'pajakAktif' => false,
+        'bpjsAktif' => false,
         'jabatanEligible' => [],
         'terPerTahun' => [],
         'bpjsPerTahun' => [],
@@ -121,6 +126,7 @@ final class HrisPayrollStrukturService
             'daftarBank' => self::bersihSenarai($v, 'Daftar bank harus senarai string.'),
             'hariKerjaSebulan' => self::intMin($v, 1, 'Hari kerja sebulan minimal 1.'),
             'dendaProbation' => self::bersihDenda($v),
+            'pajakAktif', 'bpjsAktif' => (bool) $v,
             'jabatanEligible' => self::bersihSenarai($v, 'Jabatan eligible harus senarai string.'),
             'terPerTahun' => self::bersihTer($v),
             'bpjsPerTahun' => self::bersihBpjs($v),
@@ -283,16 +289,133 @@ final class HrisPayrollStrukturService
 
     // -------------------------------------------------------------- struktur
 
-    /** Salary structure of one user, or zeroed defaults when never set. */
+    /** Salary structure of one user as it stands this month, or zeroed defaults when never set. */
     public function struktur(string $userId): array
     {
         $uid = self::s($userId);
         if (! self::idValid($uid)) {
             throw new HrisError('validation_failed', 'User id tidak valid.', 422);
         }
-        $row = HrisGajiStruktur::query()->where('user_id', $uid)->first();
 
-        return $this->petakan($uid, $row);
+        return $this->strukturUntukBulan($uid, self::bulanIni());
+    }
+
+    /** The structure a run of this month pays: the newest change that has started, else the base row. */
+    public function strukturUntukBulan(string $userId, string $bulan): array
+    {
+        $hasil = $this->petakan($userId, HrisGajiStruktur::query()->where('user_id', $userId)->first());
+        $ubah = $this->perubahanBerlaku($userId, $bulan);
+        if ($ubah !== null) {
+            $hasil['pokok'] = (int) $ubah->pokok;
+            $hasil['tunjangan'] = is_array($ubah->tunjangan) ? array_values($ubah->tunjangan) : [];
+        }
+
+        return $hasil;
+    }
+
+    /** Everyone with a structure, as it stands this month. */
+    public function strukturSemua(): array
+    {
+        return HrisGajiStruktur::query()->orderBy('user_id')->pluck('user_id')
+            ->map(fn ($uid) => $this->strukturUntukBulan((string) $uid, self::bulanIni()))->all();
+    }
+
+    /**
+     * Save many people at once, all or nothing. A key a row leaves out keeps
+     * its stored value.
+     *
+     * @param  array<int,array<string,mixed>>  $baris
+     */
+    public function simpanMassal(array $baris, string $by): array
+    {
+        return HrisGajiStruktur::query()->getConnection()->transaction(function () use ($baris, $by): array {
+            foreach ($baris as $b) {
+                $uid = self::s($b['user_id'] ?? '');
+                $isi = array_filter($b, fn ($v) => $v !== null) + $this->struktur($uid);
+                unset($isi['user_id']);
+                $this->simpanStruktur($uid, $isi, $by);
+            }
+
+            return ['tersimpan' => count($baris)];
+        });
+    }
+
+    /** A user's salary changes, newest month first. */
+    public function daftarPerubahan(string $userId): array
+    {
+        return HrisGajiPerubahan::query()->where('user_id', self::s($userId))->orderByDesc('berlaku_bulan')->get()
+            ->map(fn (HrisGajiPerubahan $p) => $this->bentukPerubahan($p))->all();
+    }
+
+    /**
+     * Set the pay from one month on. Allowances left out stay as they are in
+     * that month. Same month again replaces the earlier entry.
+     */
+    public function jadwalkanPerubahan(string $userId, array $in, string $by): array
+    {
+        $uid = self::s($userId);
+        if (! HrisGajiStruktur::query()->where('user_id', $uid)->exists()) {
+            throw new HrisError('struktur_belum_ada', 'Isi struktur gajinya dulu sebelum menjadwalkan perubahan.', 422);
+        }
+        $bulan = HrisPayrollRunService::bulanValid($in['berlaku_bulan'] ?? '');
+        self::tolakBulanTerkunci($bulan);
+        $pokok = $in['pokok'] ?? null;
+        if (! is_numeric($pokok) || (int) $pokok < 0) {
+            throw new HrisError('validation_failed', 'Gaji pokok harus rupiah ≥ 0.', 422);
+        }
+        $tunjangan = array_key_exists('tunjangan', $in) && $in['tunjangan'] !== null
+            ? $this->bersihTunjangan($in['tunjangan'])
+            : $this->strukturUntukBulan($uid, $bulan)['tunjangan'];
+        $row = HrisGajiPerubahan::query()->updateOrCreate(['user_id' => $uid, 'berlaku_bulan' => $bulan], [
+            'pokok' => (int) $pokok, 'tunjangan' => $tunjangan,
+            'alasan' => mb_substr(self::s($in['alasan'] ?? ''), 0, 255), 'oleh' => mb_substr($by, 0, 120),
+        ]);
+        // Month only: nominals never enter the audit log.
+        $this->audit->record($by, 'perubahan_gaji_dijadwalkan', 'hris_gaji_perubahan', $uid,
+            ['user_id' => $uid, 'berlaku_bulan' => $bulan]);
+
+        return $this->bentukPerubahan($row);
+    }
+
+    public function batalPerubahan(string $userId, string $id, string $by): void
+    {
+        $uid = self::s($userId);
+        $row = HrisGajiPerubahan::query()->where('user_id', $uid)->where('id', $id)->first();
+        if ($row === null) {
+            throw new HrisError('not_found', 'Perubahan gaji tidak ditemukan.', 404);
+        }
+        self::tolakBulanTerkunci((string) $row->berlaku_bulan);
+        $row->delete();
+        $this->audit->record($by, 'perubahan_gaji_dibatalkan', 'hris_gaji_perubahan', $uid,
+            ['user_id' => $uid, 'berlaku_bulan' => (string) $row->berlaku_bulan]);
+    }
+
+    private function perubahanBerlaku(string $userId, string $bulan): ?HrisGajiPerubahan
+    {
+        return HrisGajiPerubahan::query()->where('user_id', $userId)
+            ->where('berlaku_bulan', '<=', $bulan)->orderByDesc('berlaku_bulan')->first();
+    }
+
+    /** A locked month from here on already paid the old figures: fix those with rapel. */
+    private static function tolakBulanTerkunci(string $bulan): void
+    {
+        $kunci = HrisPayrollRun::query()->where('status', 'TERKUNCI')->where('bulan', '>=', $bulan)->min('bulan');
+        if ($kunci !== null) {
+            throw new HrisError('run_terkunci', "Run {$kunci} sudah dikunci. Selisih bulan yang sudah dibayar lewat rapel.", 409,
+                ['bulan' => (string) $kunci]);
+        }
+    }
+
+    private function bentukPerubahan(HrisGajiPerubahan $p): array
+    {
+        return ['id' => (string) $p->id, 'user_id' => (string) $p->user_id, 'berlaku_bulan' => (string) $p->berlaku_bulan,
+            'pokok' => (int) $p->pokok, 'tunjangan' => is_array($p->tunjangan) ? array_values($p->tunjangan) : [],
+            'alasan' => (string) $p->alasan, 'oleh' => (string) $p->oleh];
+    }
+
+    private static function bulanIni(): string
+    {
+        return Carbon::now('Asia/Jakarta')->format('Y-m');
     }
 
     /**
@@ -323,21 +446,27 @@ final class HrisPayrollStrukturService
             'probation' => (bool) ($in['probation'] ?? false),
         ];
 
-        $lama = HrisGajiStruktur::query()->where('user_id', $uid)->first();
-        $row = HrisGajiStruktur::query()->updateOrCreate(['user_id' => $uid], $data);
+        $lama = HrisGajiStruktur::query()->where('user_id', $uid)->exists() ? $this->struktur($uid) : null;
+        // Once a change has started it is the pay in force, so this form corrects
+        // that change. Bank and tax details always live on the base row.
+        $aktif = $this->perubahanBerlaku($uid, self::bulanIni());
+        if ($aktif !== null) {
+            $aktif->fill(['pokok' => $data['pokok'], 'tunjangan' => $data['tunjangan']])->save();
+        }
+        HrisGajiStruktur::query()->updateOrCreate(['user_id' => $uid],
+            $aktif !== null ? array_diff_key($data, ['pokok' => 1, 'tunjangan' => 1]) : $data);
 
         // Names of changed fields only — nominals never enter the audit log.
         $berubah = [];
         foreach ($data as $k => $v) {
-            $dulu = $lama ? $this->nilaiLama($lama, $k) : null;
-            if ($lama === null || $dulu !== $v) {
+            if ($lama === null || $lama[$k] !== $v) {
                 $berubah[] = $k;
             }
         }
         $this->audit->record($by, 'struktur_gaji_disimpan', 'hris_gaji_struktur', $uid,
             ['user_id' => $uid, 'berubah' => $berubah]);
 
-        return $this->petakan($uid, $row);
+        return $this->struktur($uid);
     }
 
     /** @return array<int,array{nama:string,nominal:int,kena_pajak:bool,kena_bpjs:bool}> */
@@ -372,18 +501,6 @@ final class HrisPayrollStrukturService
         }
 
         return $out;
-    }
-
-    private function nilaiLama(HrisGajiStruktur $row, string $kunci): mixed
-    {
-        $v = $row->getAttribute($kunci);
-
-        return match ($kunci) {
-            'pokok' => (int) $v,
-            'tunjangan' => is_array($v) ? array_values($v) : [],
-            'probation' => (bool) $v,
-            default => (string) ($v ?? ''),
-        };
     }
 
     private function petakan(string $userId, ?HrisGajiStruktur $row): array
