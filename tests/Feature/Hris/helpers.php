@@ -52,6 +52,44 @@ function hrisSettings(array $over = []): array
     ]);
 }
 
+/** Add the user to the Finance list without disturbing the other settings. */
+function hrisMakeFinance(string $uid): void
+{
+    $svc = app(HrisSettingsService::class);
+    $ids = $svc->get('finance', []);
+    $ids = is_array($ids) ? array_values(array_filter(array_map(
+        fn ($x) => trim((string) $x), $ids), fn (string $x) => $x !== '')) : [];
+    if (! in_array($uid, $ids, true)) {
+        $ids[] = $uid;
+    }
+    $svc->save(['finance' => $ids]);
+}
+
+/** Run a service call that must fail and return its HrisError. */
+function hrisError(callable $fn): \App\Modules\Hris\Services\HrisError
+{
+    try {
+        $fn();
+    } catch (\App\Modules\Hris\Services\HrisError $e) {
+        return $e;
+    }
+    test()->fail('Panggilan seharusnya gagal dengan HrisError.');
+
+    return new \App\Modules\Hris\Services\HrisError('uji', 'tidak tercapai', 500);
+}
+
+/**
+ * Approve a draft as Finance at service level. HR drafts and Finance
+ * approves, and one test may hold only one Sanctum identity, so cross-role
+ * steps go through the service. Default Finance: u-arif, never the drafter.
+ */
+function hrisSetujuFinance(string $bulan, string $uid = 'u-arif'): array
+{
+    hrisMakeFinance($uid);
+
+    return app(\App\Modules\Hris\Services\HrisPayrollRunService::class)->setuju(hrisMe($uid), $bulan);
+}
+
 /**
  * Deterministic per-user face descriptor. Each user takes the next row of
  * the 16x16 Sylvester-Hadamard matrix (entries repeated 8x to 128 dims):

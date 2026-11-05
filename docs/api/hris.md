@@ -16,6 +16,9 @@ Code: `app/Modules/Hris`.
 - `/kelola` is an HRIS-admin surface in the PWA. `me/today.bolehKelola` is
   true only for `hris` module admins and superadmins. HR settings membership
   and division-head status do not grant entry to `/kelola`.
+- `me/today.bolehFinance` is true for the ids in the HRIS `finance` settings
+  list. Those users see only payroll Run, Laporan and slips in `/kelola`; the
+  screens call the HR-or-Finance reads and never the HR write endpoints.
 - Time: server time rendered as WIB. Money: n/a in B1.
 - No liveness (A4). Defences are face match, the duplicate check, GPS and the
   audit photo.
@@ -314,7 +317,8 @@ refused either way (`409 periode_terkunci`).
 - `hr`: extra HR staff by User id; module admins of `hris` are always HR.
 - `finance`: Finance staff by User id. They examine payroll drafts and open
   any slip, but never draft, lock, or edit salary structures. Being HR does
-  not make someone Finance.
+  not make someone Finance; Finance alone approves or returns a drafted run.
+  An empty list makes `setuju` answer `422 finance_belum_ditunjuk`.
 
 ## Errors
 
@@ -323,6 +327,7 @@ refused either way (`409 periode_terkunci`).
 | 401 | `unauthenticated` | No/bad token |
 | 403 | `module_not_granted` | Token without `hris` |
 | 403 | `forbidden` | Outside Lingkup (foreign rows, crew in queue, non-HR writes) |
+| 403 | `penyusun_tidak_boleh_setuju` | The person who drafted the last version tries to approve it |
 | 404 | `not_found` | Unknown punch/face/photo/request/attachment |
 | 409 | `already_enrolled` | Enrol while AKTIF (needs HR reset first) |
 | 409 | `wajah_lengkap` | Top-up at 3 descriptors (needs HR reset to replace the face) |
@@ -341,6 +346,7 @@ refused either way (`409 periode_terkunci`).
 | 409 | `run_belum_terkunci` | Bank file, export or laporan before the owner locks the month |
 | 422 | `antrean_belum_kosong` | Locking payroll while overtime/claims await decision (`details.antrean`) |
 | 422 | `belum_disetujui` | Locking a draft finance has not approved yet |
+| 422 | `finance_belum_ditunjuk` | Approving while the Finance list in settings is empty |
 | 422 | `sidik_berubah` | Locking after inputs changed post-approval (re-draft, then re-approve) |
 | 422 | `plafon_terlampaui` | Claim over the monthly `plafonKlaim` (`details.terpakai/plafon`) |
 | 422 | `jabatan_tidak_eligible` | Overtime filed from an ineligible role |
@@ -521,15 +527,16 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | DELETE | `/hris/payroll/struktur/{user_id}/perubahan/{id}` | HR | Cancel a change; same lock rule |
 | PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
-| GET | `/hris/payroll/run/{bulan}` | HR | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
+| GET | `/hris/payroll/run/{bulan}` | HR, Finance | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
 | POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?, tambahan?[{nama, nominal, kompensasi_cuti_hari?}], potongan_lain?[{nama, nominal}]}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
-| POST | `/hris/payroll/run/{bulan}/setuju` | HR | Approve the draft, binding `sidik_draf`; missing draft is `404` |
+| POST | `/hris/payroll/run/{bulan}/setuju` | Finance | Approve the draft, binding `sidik_draf`; missing draft is `404`, the last drafter is `403 penyusun_tidak_boleh_setuju`, an empty Finance list is `422 finance_belum_ditunjuk` |
+| POST | `/hris/payroll/run/{bulan}/kembalikan` | Finance | `{catatan}` (required) — returns the draft to HR: `status: DRAF`, approval cleared, `catatan_finance` stored; works on approved drafts too, a locked month is `409 run_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/bank` | HR | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/export` | HR | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
+| GET | `/hris/payroll/run/{bulan}/bank` | HR, Finance | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
+| GET | `/hris/payroll/run/{bulan}/export` | HR, Finance | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
-| GET | `/hris/payroll/laporan?bulan&divisi?` | HR | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
+| GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
 ### Slip item (contoh Rp 3jt)
 

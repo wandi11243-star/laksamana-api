@@ -24,7 +24,7 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 6a | `GET lembur?bulan=`, `GET klaim?bulan=` | HR, Kepala Divisi | One run month; HR all, a Kepala Divisi the divisions they head |
 | 6b | `GET lembur/saya`, `GET klaim/saya` | kru | Own filings, newest first, max 200; `?bulan=` optional |
 | 6c | `GET payroll/pengaturan/kru` | kru | Figures for crew forms, no tax tables or fines |
-| 6d | `GET payroll/run/{bulan}` | HR | Read-only run: snapshot when locked, live computation otherwise, `status: BELUM` without a run, `draf_berubah`, stored `masukan` |
+| 6d | `GET payroll/run/{bulan}` | HR, Finance | Read-only run: snapshot when locked, live computation otherwise, `status: BELUM` without a run, `draf_berubah`, stored `masukan` |
 | 6 | `POST lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}` → `201` (replay `200`) |
 | 7 | `POST lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}`; reject needs `nota` |
 | 8 | `POST lembur/{id}/hr` | HR | Settles; deciding again is `409 already_decided` |
@@ -32,13 +32,14 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 10 | `POST klaim/{id}/kepala` | Kepala Divisi | Same shape as lembur (7) |
 | 11 | `POST klaim/{id}/hr` | HR | Re-checks the plafon at settlement; reject pays nothing so it never blocks |
 | 12 | `POST payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?}]}`; locked month `409 run_terkunci` |
-| 13 | `POST payroll/run/{bulan}/setuju` | HR | Approves the draft, binds `sidik_draf`; missing draft `404` |
+| 13 | `POST payroll/run/{bulan}/setuju` | Finance | Approves the draft, binds `sidik_draf`; missing draft `404`, drafter `403 penyusun_tidak_boleh_setuju`, empty Finance list `422 finance_belum_ditunjuk` |
+| 13b | `POST payroll/run/{bulan}/kembalikan` | Finance | `{catatan}` required; back to `DRAF`, approval cleared, note stored; works after approval too, locked `409 run_terkunci` |
 | 14 | `POST payroll/run/{bulan}/kunci` | owner | Freezes the month into immutable snapshots; refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); twice is `409 sudah_terkunci` |
 | 15 | `POST payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}`; signed correction paid in the next run; locked target `409 run_terkunci` |
-| 16 | `GET payroll/run/{bulan}/bank` | HR | Transfer file, CSV **bytes** (`bank-{bulan}.csv`), frozen snapshot only |
-| 17 | `GET payroll/run/{bulan}/export` | HR | Workbook, XLSX **bytes** (`payroll-{bulan}.xlsx`), frozen snapshot only |
+| 16 | `GET payroll/run/{bulan}/bank` | HR, Finance | Transfer file, CSV **bytes** (`bank-{bulan}.csv`), frozen snapshot only |
+| 17 | `GET payroll/run/{bulan}/export` | HR, Finance | Workbook, XLSX **bytes** (`payroll-{bulan}.xlsx`), frozen snapshot only |
 | 18 | `GET slip?bulan=&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row; HR and Finance may open another user's row |
-| 19 | `GET payroll/laporan?bulan=&divisi?` | HR | Month report over the frozen snapshot (`baris[]`, `jumlah_orang`, employer-cost `total`); exact division filter |
+| 19 | `GET payroll/laporan?bulan=&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[]`, `jumlah_orang`, employer-cost `total`); exact division filter |
 
 Gate berkas: HR menyiapkan bank/export dari snapshot; yang membekukan angka adalah pemilik via `kunci`.
 

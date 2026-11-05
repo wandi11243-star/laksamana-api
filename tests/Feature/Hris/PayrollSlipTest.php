@@ -78,7 +78,7 @@ function slipKunci(string $bulan): void
     hrisMakeHr('u-admin');
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), $bulan, []);
-    $svc->setuju(hrisMe('u-admin'), $bulan);
+    hrisSetujuFinance($bulan);
     $svc->kunci(hrisMe('u-admin'), $bulan);
 }
 

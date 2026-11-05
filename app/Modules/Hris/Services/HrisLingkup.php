@@ -206,6 +206,32 @@ final class HrisLingkup
         }
     }
 
+    /** Finance alone approves or returns a payroll draft. */
+    public function assertFinance(array $me, string $apa): void
+    {
+        if (! $this->isFinance($me)) {
+            throw new HrisError('forbidden', $apa.' hanya bisa dilakukan Finance.', 403);
+        }
+    }
+
+    /** @return array<int,string> the nominated Finance user ids */
+    public function financeIds(): array
+    {
+        $finance = $this->settings->get('finance', []);
+        if (! is_array($finance)) {
+            return [];
+        }
+        $out = [];
+        foreach ($finance as $id) {
+            $id = trim((string) $id);
+            if ($id !== '') {
+                $out[] = $id;
+            }
+        }
+
+        return $out;
+    }
+
     /**
      * The payroll owner (superadmin) alone locks a run. HR drafts and
      * approves; the lock that freezes money movement needs the owner key.

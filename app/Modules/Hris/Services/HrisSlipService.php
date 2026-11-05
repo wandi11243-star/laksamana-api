@@ -54,12 +54,12 @@ final class HrisSlipService
     }
 
     /**
-     * HR-only month report over the frozen snapshot. Exact division filter;
-     * users outside the roster map to "—".
+     * Month report over the frozen snapshot. HR or Finance; exact division
+     * filter, users outside the roster map to "—".
      */
     public function laporan(array $me, string $bulan, ?string $divisi): array
     {
-        $this->lingkup->assertHr($me, 'Laporan payroll');
+        $this->lingkup->assertHrAtauFinance($me, 'Laporan payroll');
         $bulan = HrisPayrollRunService::bulanValid($bulan);
         $filter = ($divisi !== null && trim($divisi) !== '') ? trim($divisi) : null;
         $peta = $this->petaDivisi();

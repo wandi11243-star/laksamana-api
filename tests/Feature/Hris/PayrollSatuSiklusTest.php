@@ -19,9 +19,10 @@ require_once __DIR__.'/helpers.php';
 function siklusSiap(): array
 {
     Carbon::setTestNow(Skenario::SEKARANG);
-    ['hr' => $hr, 'orang' => $orang] = Skenario::pasang();
+    ['hr' => $hr, 'finance' => $finance, 'orang' => $orang] = Skenario::pasang();
 
-    return ['orang' => $orang, 'hr' => $hr, 'h' => ['Authorization' => 'Bearer '.loginAs(officeUser($hr))]];
+    return ['orang' => $orang, 'hr' => $hr, 'finance' => $finance,
+        'h' => ['Authorization' => 'Bearer '.loginAs(officeUser($hr))]];
 }
 
 function siklusUrl(string $akhir = ''): string
@@ -35,7 +36,7 @@ function siklusBaris(array $run, string $uid): array
 }
 
 it('one month matches the hand-worked figures, through lock, slip, bank and ledger', function () {
-    ['orang' => $orang, 'hr' => $hr, 'h' => $h] = siklusSiap();
+    ['orang' => $orang, 'hr' => $hr, 'finance' => $finance, 'h' => $h] = siklusSiap();
 
     $this->postJson(siklusUrl('/susun'), ['baris' => Skenario::barisHr($orang)], $h)->assertOk();
     $baca = $this->getJson(siklusUrl(), $h)->assertOk()->json('data');
@@ -58,7 +59,7 @@ it('one month matches the hand-worked figures, through lock, slip, bank and ledg
     $total = array_sum(array_column(Skenario::HARAPAN, 'thp'));
     expect($run['total_thp'])->toBe($total);
 
-    $this->postJson(siklusUrl('/setuju'), [], $h)->assertOk();
+    hrisSetujuFinance(Skenario::BULAN, $finance);
     $this->postJson(siklusUrl('/kunci'), [], $h)->assertOk()->assertJsonPath('data.status', 'TERKUNCI');
 
     // The frozen month reads the same, and payroll closed the attendance month.
@@ -99,9 +100,9 @@ it('a raise leaves the month before it alone', function () {
 });
 
 it('a stale draft blocks the lock until it is drafted again', function () {
-    ['orang' => $orang, 'h' => $h] = siklusSiap();
+    ['orang' => $orang, 'finance' => $finance, 'h' => $h] = siklusSiap();
     $this->postJson(siklusUrl('/susun'), ['baris' => Skenario::barisHr($orang)], $h)->assertOk();
-    $this->postJson(siklusUrl('/setuju'), [], $h)->assertOk();
+    hrisSetujuFinance(Skenario::BULAN, $finance);
 
     app(HrisPayrollStrukturService::class)->simpanStruktur($orang['Andi Uji'], ['pokok' => 2800000], 'test');
 
@@ -110,10 +111,10 @@ it('a stale draft blocks the lock until it is drafted again', function () {
 });
 
 it('the lock refuses a leave payout the balance no longer covers', function () {
-    ['orang' => $orang, 'h' => $h] = siklusSiap();
+    ['orang' => $orang, 'finance' => $finance, 'h' => $h] = siklusSiap();
     $this->postJson(siklusUrl('/susun'), ['baris' => [['user_id' => $orang['Eka Uji'],
         'tambahan' => [['nama' => 'Kompensasi', 'nominal' => 300000, 'kompensasi_cuti_hari' => 3]]]]], $h)->assertOk();
-    $this->postJson(siklusUrl('/setuju'), [], $h)->assertOk();
+    hrisSetujuFinance(Skenario::BULAN, $finance);
     app(HrisBalanceService::class)->adjust('test', $orang['Eka Uji'], 'CUTI', -2, 'Terpakai');
 
     $this->postJson(siklusUrl('/kunci'), [], $h)->assertStatus(422)->assertJsonPath('error.code', 'saldo_kurang');

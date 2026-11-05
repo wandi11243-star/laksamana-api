@@ -18,6 +18,7 @@ use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisTarifUangMakan;
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use App\Modules\Hris\Services\HrisSettingsService;
 use App\Modules\Jadwal\Services\JadwalService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -54,7 +55,7 @@ final class SkenarioSiklusGaji
         'Gita Uji' => ['pokok' => 2700000, 'transport_makan' => 675000, 'lembur' => 30000, 'klaim' => 150000, 'rapel' => 50000, 'thp' => 3605000],
     ];
 
-    /** @return array{hr:string, orang:array<string,string>} display name → user id */
+    /** @return array{hr:string, finance:string, orang:array<string,string>} display name → user id */
     public static function pasang(): array
     {
         $hr = self::akun('HR Uji');
@@ -62,6 +63,13 @@ final class SkenarioSiklusGaji
         app(AccountRepository::class)->grantAdmin($hr, 'hris');
         app(AccountRepository::class)->grantAdmin($hr, '*');
         app(OfficeAccess::class)->forgetUser($hr);
+
+        // Finance examines the draft: module access, no HR admin, no payroll
+        // write. The list in settings is the only thing that makes them
+        // Finance (K4).
+        $finance = self::akun('Finance Uji');
+        app(AccountService::class)->setModuleAccessCore('test', $finance, 'hris', true);
+        app(HrisSettingsService::class)->save(['finance' => [$finance]]);
 
         $struktur = app(HrisPayrollStrukturService::class);
         $struktur->simpanPengaturan(['tarifLemburJam' => 10000, 'hariKerjaSebulan' => 26, 'pembulatan' => 'ratusan',
@@ -121,7 +129,7 @@ final class SkenarioSiklusGaji
             'tanggal' => '2026-10-21', 'status' => 'DISETUJUI']);
         HrisPayrollRapel::query()->create(['bulan' => self::BULAN, 'user_id' => $gita, 'selisih' => 50000, 'alasan' => 'Kurang bayar September']);
 
-        return ['hr' => $hr, 'orang' => $orang];
+        return ['hr' => $hr, 'finance' => $finance, 'orang' => $orang];
     }
 
     /** What HR types on the draft: Fani's bonus and deduction. */

@@ -40,6 +40,7 @@ final class HrisMeController extends HrisBaseController
             + ['perhatian' => $this->perhatian->untuk($me)]
             + ['lingkup' => $this->lingkup->lingkup($me)]
             + ['bolehKelola' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
+            + ['bolehFinance' => $this->lingkup->isFinance($me)]
             + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]);
     }
 

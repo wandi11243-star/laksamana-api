@@ -8,6 +8,7 @@ use App\Modules\Akademi\Services\AkademiRecords;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisOnboarding;
 use App\Modules\Hris\Models\HrisOnboardingLangkah;
+use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -54,6 +55,7 @@ final class HrisPerhatianService
             $this->belumPulang($uid, $tgl, $menit),
             $this->phSegeraHangus($uid, $tgl),
             $this->pengajuanMenunggu($me),
+            $this->pemeriksaanPayroll($me),
             $this->putusanTerbaru($uid, $now),
             $this->tenggatBelajar($uid, $tgl),
         ] as $item) {
@@ -248,6 +250,35 @@ final class HrisPerhatianService
                 ? "1 PH hangus {$dekat}. Ajukan sebelum hangus."
                 : "{$n} PH hangus sebelum {$dekat}. Ajukan sebelum hangus.",
             'layar' => '/pengajuan', 'tingkat' => 'info'];
+    }
+
+    /**
+     * 4b. Payroll draft waiting on the other side of the HR/Finance handoff:
+     * Finance is nudged while it is unapproved, HR while Finance's note is
+     * still attached. Only the newest run matters — older open drafts are
+     * already superseded.
+     */
+    private function pemeriksaanPayroll(array $me): ?array
+    {
+        $run = HrisPayrollRun::query()->orderByDesc('bulan')->first();
+        if (! $run || strtoupper((string) $run->status) === 'TERKUNCI' || (bool) $run->setuju_finance) {
+            return null;
+        }
+        $bulan = (string) $run->bulan;
+        $nama = self::namaBulan($bulan);
+        $catatan = self::s($run->catatan_finance ?? '');
+        if ($this->lingkup->isFinance($me)) {
+            return ['kode' => 'draf_gaji_menunggu', 'judul' => 'Draf gaji '.$nama.' menunggu pemeriksaan',
+                'pesan' => 'Periksa draf lalu setujui atau kembalikan ke HR.',
+                'layar' => '/kelola/payroll/run?bulan='.$bulan, 'tingkat' => 'penting'];
+        }
+        if ($this->lingkup->isHr($me) && $catatan !== '') {
+            return ['kode' => 'draf_gaji_dikembalikan', 'judul' => 'Draf gaji '.$nama.' dikembalikan Finance',
+                'pesan' => 'Catatan Finance: '.$catatan,
+                'layar' => '/kelola/payroll/run?bulan='.$bulan, 'tingkat' => 'penting'];
+        }
+
+        return null;
     }
 
     /** 4. Requests waiting for your approval (approvers only: heads and HR). */
