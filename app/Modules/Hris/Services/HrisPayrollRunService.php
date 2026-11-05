@@ -362,7 +362,7 @@ final class HrisPayrollRunService
     {
         $this->lingkup->assertHrAtauFinance($me, 'Mengunduh berkas bank payroll');
         $slips = $this->slipTerkunci(self::bulanValid($bulan));
-        $baris = ['bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,tambahan,potongan_lain,thp'];
+        $baris = ['bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,tambahan,potongan_lain,denda,bpjs_karyawan,thp'];
         foreach ($slips as $s) {
             $i = $s->isi;
             $baris[] = implode(',', [
@@ -373,6 +373,8 @@ final class HrisPayrollRunService
                 (int) ($i['lembur'] ?? 0), (int) ($i['thr'] ?? 0), (int) ($i['rapel'] ?? 0),
                 (int) ($i['tunjangan_pajak'] ?? 0), (int) ($i['klaim'] ?? 0),
                 (int) ($i['total_tambahan'] ?? 0), (int) ($i['total_potongan_lain'] ?? 0),
+                (int) ($i['denda_telat'] ?? 0) + (int) ($i['denda_alpa'] ?? 0),
+                (int) ($i['bpjs_karyawan']['total'] ?? 0),
                 (int) ($i['thp'] ?? 0),
             ]);
         }
@@ -387,7 +389,7 @@ final class HrisPayrollRunService
         $slips = $this->slipTerkunci(self::bulanValid($bulan));
         $kepala = ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
             'tunjangan_jabatan', 'transport_makan', 'tunjangan_kehadiran', 'lembur',
-            'thr', 'rapel', 'tunjangan_pajak', 'klaim', 'tambahan', 'potongan_lain', 'thp'];
+            'thr', 'rapel', 'tunjangan_pajak', 'klaim', 'tambahan', 'potongan_lain', 'denda', 'bpjs_karyawan', 'thp'];
         $rows = [$kepala];
         foreach ($slips as $s) {
             $i = $s->isi;
@@ -398,6 +400,8 @@ final class HrisPayrollRunService
                 (int) ($i['lembur'] ?? 0), (int) ($i['thr'] ?? 0), (int) ($i['rapel'] ?? 0),
                 (int) ($i['tunjangan_pajak'] ?? 0), (int) ($i['klaim'] ?? 0),
                 (int) ($i['total_tambahan'] ?? 0), (int) ($i['total_potongan_lain'] ?? 0),
+                (int) ($i['denda_telat'] ?? 0) + (int) ($i['denda_alpa'] ?? 0),
+                (int) ($i['bpjs_karyawan']['total'] ?? 0),
                 (int) ($i['thp'] ?? 0)];
         }
 

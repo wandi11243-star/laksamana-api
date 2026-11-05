@@ -298,6 +298,26 @@ it('export xlsx unzips to header + one row per frozen slip (no LibreOffice)', fu
         ->and($xml)->toContain('thp');
 });
 
+it('kolom bank bisa dijumlahkan menjadi THP sebelum pembulatan', function () {
+    ['h' => $h] = runSiap();
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
+    hrisSetujuFinance('2026-11');
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk();
+
+    $baris = array_values(array_filter(explode("\n", test()->get('/api/v1/hris/payroll/run/2026-11/bank', $h)->assertOk()->getContent())));
+    $kepala = str_getcsv($baris[0]);
+    expect($kepala)->toContain('denda')->toContain('bpjs_karyawan');
+
+    foreach (array_slice($baris, 1) as $teks) {
+        $k = array_combine($kepala, str_getcsv($teks));
+        $masuk = (int) $k['pokok'] + (int) $k['tunjangan_jabatan'] + (int) $k['transport_makan']
+            + (int) $k['tunjangan_kehadiran'] + (int) $k['lembur'] + (int) $k['thr']
+            + (int) $k['rapel'] + (int) $k['tunjangan_pajak'] + (int) $k['klaim'] + (int) $k['tambahan'];
+        $potong = (int) $k['potongan_lain'] + (int) $k['denda'] + (int) $k['bpjs_karyawan'];
+        expect(abs(($masuk - $potong) - (int) $k['thp']))->toBeLessThan(100);
+    }
+});
+
 /**
  * Stored-only ZIP reader: xlsxMinimal writes method-0 (uncompressed)
  * entries, so sheet1.xml is reachable with string ops alone — no
@@ -550,7 +570,7 @@ it('karyawan keluar: usulan kompensasi cuti, dan kunci memotong saldo', function
     expect($slip['total_tambahan'])->toBe($orang['usulan_kompensasi'])
         ->and($slip['tambahan'][0]['kompensasi_cuti_hari'])->toBe($sisa);
     $bank = test()->get('/api/v1/hris/payroll/run/2026-09/bank', $h)->assertOk()->getContent();
-    expect($bank)->toContain('klaim,tambahan,potongan_lain,thp');
+    expect($bank)->toContain('klaim,tambahan,potongan_lain,denda,bpjs_karyawan,thp');
 });
 
 // ------------------------------------------------------- Finance memeriksa (K4)

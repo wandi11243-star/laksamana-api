@@ -565,8 +565,10 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
   signed rapel) plus the company BPJS share, plus a bonus when the slip
   carries one. Opening either is audited with ids only, never nominals.
 - `bank`/`export` columns follow the slip order
-  (`bulan,user_id,nama,bank_nama,bank_no,pokok,…,thp`); multi-bank runs split
-  per `bank_nama`.
+  (`bulan,user_id,nama,bank_nama,bank_no,pokok,…,potongan_lain,denda,bpjs_karyawan,thp`);
+  `denda` is telat + alpa, so income minus `potongan_lain`, `denda` and
+  `bpjs_karyawan` adds up to `thp` up to the rounding step. Multi-bank runs
+  split per `bank_nama`.
 - Attendance lines into `susun` are manual input (defaults 26/26); no
   punch auto-pull.
 
