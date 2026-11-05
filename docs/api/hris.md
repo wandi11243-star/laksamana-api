@@ -285,6 +285,7 @@ Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`):
     "sface-2021dec-int8": {"metric": "cosine", "ambang": 0.637}
   },
   "hr": ["u-admin"],
+  "finance": ["u-finance"],
   "koreksiMaksHari": 7,
   "rosterHariMulai": 20
 }
@@ -311,6 +312,9 @@ refused either way (`409 periode_terkunci`).
   `wajah_dicek` score percentiles next to the on-device different-person
   test to propose a threshold.
 - `hr`: extra HR staff by User id; module admins of `hris` are always HR.
+- `finance`: Finance staff by User id. They examine payroll drafts and open
+  any slip, but never draft, lock, or edit salary structures. Being HR does
+  not make someone Finance.
 
 ## Errors
 
@@ -524,7 +528,7 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
 | GET | `/hris/payroll/run/{bulan}/bank` | HR | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
 | GET | `/hris/payroll/run/{bulan}/export` | HR | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
-| GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; asking for another user is `403` |
+| GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
 ### Slip item (contoh Rp 3jt)
@@ -547,7 +551,9 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 ```
 
 - `slip` reads the frozen snapshot only — never a live preview. ESS shows
-  exactly what the owner locked; other users' rows are `403`.
+  exactly what the owner locked; HR and Finance may open anyone's row (payroll
+  for someone who already left still needs a slip), other users asking for
+  another id are `403`.
 - `laporan.total` is the employer cost: take-home (`thp`, already carrying
   signed rapel) plus the company BPJS share, plus a bonus when the slip
   carries one. Opening either is audited with ids only, never nominals.

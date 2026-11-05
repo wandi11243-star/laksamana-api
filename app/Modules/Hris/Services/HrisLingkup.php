@@ -52,6 +52,22 @@ final class HrisLingkup
         return $this->divisi->isHead(self::id($me));
     }
 
+    /**
+     * Finance is an explicit list in HRIS settings, not a module access —
+     * the Office `finance` module is a different product area. Being HR does
+     * not make someone Finance: Finance's job is to check HR's draft.
+     */
+    public function isFinance(array $me): bool
+    {
+        $id = self::id($me);
+        if ($id === '') {
+            return false;
+        }
+        $finance = $this->settings->get('finance', []);
+
+        return is_array($finance) && in_array($id, $finance, true);
+    }
+
     /** @return array<int,string> divisions the user heads */
     public function headDivisi(array $me): array
     {
@@ -180,6 +196,13 @@ final class HrisLingkup
     {
         if (! $this->isHr($me)) {
             throw new HrisError('forbidden', $apa.' hanya bisa dilakukan HR/admin modul HRIS.', 403);
+        }
+    }
+
+    public function assertHrAtauFinance(array $me, string $apa): void
+    {
+        if (! $this->isHr($me) && ! $this->isFinance($me)) {
+            throw new HrisError('forbidden', $apa.' hanya bisa dilakukan HR atau Finance.', 403);
         }
     }
 

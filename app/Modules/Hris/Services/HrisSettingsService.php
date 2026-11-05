@@ -44,6 +44,9 @@ final class HrisSettingsService
         ],
         // Extra HR staff by legacy User id (module admins of hris are always HR).
         'hr' => [],
+        // Finance staff by legacy User id: they examine a drafted payroll run
+        // and open slips, but never draft, lock, or edit structures.
+        'finance' => [],
         // Annual CUTI quota in days (TODO(mentor): per-contract rule, B7).
         'jatahCuti' => 12,
         // Team KPI input (templates + realisation) stays off until the mentor
@@ -134,6 +137,7 @@ final class HrisSettingsService
             'tanpaShiftBoleh', 'kpiInputAktif' => $this->cleanBool($v, $k),
             'wajahAmbang' => $this->cleanAmbang($v),
             'hr' => $this->cleanHr($v),
+            'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
             'perhatianPulangMenit' => $int($v, 5, 720, $k),
@@ -218,8 +222,14 @@ final class HrisSettingsService
     /** @return array<int,string> */
     private function cleanHr(mixed $v): array
     {
+        return $this->cleanIds($v, 'hr');
+    }
+
+    /** @return array<int,string> */
+    private function cleanIds(mixed $v, string $nama): array
+    {
         if (! is_array($v)) {
-            throw new HrisError('validation_failed', 'Pengaturan hr harus daftar id User.', 422);
+            throw new HrisError('validation_failed', "Pengaturan {$nama} harus daftar id User.", 422);
         }
         $out = [];
         foreach ($v as $id) {

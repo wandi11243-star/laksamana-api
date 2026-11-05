@@ -8,6 +8,7 @@ use App\Modules\Hris\Models\HrisPayrollSlip;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use App\Modules\Hris\Services\HrisSettingsService;
 use Illuminate\Support\Carbon;
 
 require_once __DIR__.'/helpers.php';
@@ -106,16 +107,25 @@ it('slip bulan tanpa snapshot null', function () {
     test()->getJson('/api/v1/hris/slip?bulan=2026-10', $kru)->assertOk()->assertJsonPath('data', null);
 });
 
-it('HR hanya membuka slip milik sendiri', function () {
+it('HR membuka slip siapa pun', function () {
     ['crew' => $crew, 'h' => $h] = slipSiap();
     slipKunci('2026-11');
 
-    // The slip endpoint is strictly self-service: even HR asking for
-    // another user_id is refused instead of leaking the row.
     test()->getJson('/api/v1/hris/slip?bulan=2026-11&user_id='.$crew, $h)
-        ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+        ->assertOk()->assertJsonPath('data.user_id', $crew);
     // HR without a slip row reads null for their own id.
     test()->getJson('/api/v1/hris/slip?bulan=2026-11', $h)->assertOk()->assertJsonPath('data', null);
+});
+
+it('Finance membuka slip siapa pun', function () {
+    ['crew' => $crew] = slipSiap();
+    slipKunci('2026-11');
+    app(HrisSettingsService::class)->save(['finance' => ['u-arif']]);
+    // One Sanctum identity per test: build the Finance token after setup.
+    $finance = ['Authorization' => 'Bearer '.hrisToken('u-arif')];
+
+    test()->getJson('/api/v1/hris/slip?bulan=2026-11&user_id='.$crew, $finance)
+        ->assertOk()->assertJsonPath('data.user_id', $crew);
 });
 
 it('laporan HR total mencakup rapel ± dan bonus; filter divisi exact', function () {

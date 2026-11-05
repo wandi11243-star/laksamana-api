@@ -10790,7 +10790,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Own frozen payslip, or null (crew ESS; bulan)",
+          "summary": "Frozen payslip: own row, or anyone's for HR/Finance (bulan, user_id)",
           "operationId": "getApiV1HrisSlip",
           "security": [
             {

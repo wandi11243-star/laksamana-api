@@ -37,7 +37,7 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 15 | `POST payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}`; signed correction paid in the next run; locked target `409 run_terkunci` |
 | 16 | `GET payroll/run/{bulan}/bank` | HR | Transfer file, CSV **bytes** (`bank-{bulan}.csv`), frozen snapshot only |
 | 17 | `GET payroll/run/{bulan}/export` | HR | Workbook, XLSX **bytes** (`payroll-{bulan}.xlsx`), frozen snapshot only |
-| 18 | `GET slip?bulan=&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row; another user `403` |
+| 18 | `GET slip?bulan=&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row; HR and Finance may open another user's row |
 | 19 | `GET payroll/laporan?bulan=&divisi?` | HR | Month report over the frozen snapshot (`baris[]`, `jumlah_orang`, employer-cost `total`); exact division filter |
 
 Gate berkas: HR menyiapkan bank/export dari snapshot; yang membekukan angka adalah pemilik via `kunci`.
