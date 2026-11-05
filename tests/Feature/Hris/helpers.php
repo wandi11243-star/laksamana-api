@@ -6,6 +6,8 @@ use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisCalendarService;
+use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisSettingsService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -66,16 +68,16 @@ function hrisMakeFinance(string $uid): void
 }
 
 /** Run a service call that must fail and return its HrisError. */
-function hrisError(callable $fn): \App\Modules\Hris\Services\HrisError
+function hrisError(callable $fn): HrisError
 {
     try {
         $fn();
-    } catch (\App\Modules\Hris\Services\HrisError $e) {
+    } catch (HrisError $e) {
         return $e;
     }
     test()->fail('Panggilan seharusnya gagal dengan HrisError.');
 
-    return new \App\Modules\Hris\Services\HrisError('uji', 'tidak tercapai', 500);
+    return new HrisError('uji', 'tidak tercapai', 500);
 }
 
 /**
@@ -87,7 +89,7 @@ function hrisSetujuFinance(string $bulan, string $uid = 'u-arif'): array
 {
     hrisMakeFinance($uid);
 
-    return app(\App\Modules\Hris\Services\HrisPayrollRunService::class)->setuju(hrisMe($uid), $bulan);
+    return app(HrisPayrollRunService::class)->setuju(hrisMe($uid), $bulan);
 }
 
 /**

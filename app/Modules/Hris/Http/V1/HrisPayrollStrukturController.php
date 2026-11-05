@@ -32,7 +32,8 @@ final class HrisPayrollStrukturController extends HrisBaseController
         $me = $this->me($r);
 
         return $this->run(function () use ($me) {
-            $this->lingkup->assertHr($me, 'Melihat pengaturan payroll');
+            // Finance reads the same figures the draft it checks was computed from.
+            $this->lingkup->assertHrAtauFinance($me, 'Melihat pengaturan payroll');
 
             return $this->struktur->pengaturan();
         });

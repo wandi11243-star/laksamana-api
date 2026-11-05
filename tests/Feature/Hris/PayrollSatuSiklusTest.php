@@ -156,3 +156,12 @@ it('leaving one day before month end pays nearly the full month', function () {
     // 2,700,000 × 30/31: the person's own 22-day pattern, stretched to October.
     expect($keluar['pokok'])->toBe(2612903);
 });
+
+it('finance reads the settings behind the draft but cannot change them', function () {
+    Carbon::setTestNow(Skenario::SEKARANG);
+    ['finance' => $finance] = Skenario::pasang();
+    $h = ['Authorization' => 'Bearer '.loginAs(officeUser($finance))];
+
+    $this->getJson('/api/v1/hris/payroll/pengaturan', $h)->assertOk()->assertJsonPath('data.hariKerjaSebulan', 26);
+    $this->putJson('/api/v1/hris/payroll/pengaturan', ['tarifLemburJam' => 1], $h)->assertStatus(403);
+});

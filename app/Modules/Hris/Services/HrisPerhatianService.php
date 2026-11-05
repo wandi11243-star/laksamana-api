@@ -267,7 +267,8 @@ final class HrisPerhatianService
         $bulan = (string) $run->bulan;
         $nama = self::namaBulan($bulan);
         $catatan = self::s($run->catatan_finance ?? '');
-        if ($this->lingkup->isFinance($me)) {
+        // A returned draft waits on HR, so Finance is not nudged until it is redrafted.
+        if ($catatan === '' && $this->lingkup->isFinance($me)) {
             return ['kode' => 'draf_gaji_menunggu', 'judul' => 'Draf gaji '.$nama.' menunggu pemeriksaan',
                 'pesan' => 'Periksa draf lalu setujui atau kembalikan ke HR.',
                 'layar' => '/kelola/payroll/run?bulan='.$bulan, 'tingkat' => 'penting'];

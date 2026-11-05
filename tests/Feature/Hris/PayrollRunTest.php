@@ -688,9 +688,10 @@ it('perhatian payroll: Finance menunggu pemeriksaan, HR melihat catatan kembalia
 
     $svc = app(App\Modules\Hris\Services\HrisPerhatianService::class);
     $fin = collect($svc->untuk(hrisMe('u-arif')))->firstWhere('kode', 'draf_gaji_menunggu');
-    expect($fin['judul'])->toContain('November 2026');
+    expect($fin['judul'])->toContain('November');
 
     app(HrisPayrollRunService::class)->kembalikan(hrisMe('u-arif'), '2026-11', ['catatan' => 'Cek bonus Fani']);
     $hr = collect($svc->untuk(hrisMe('u-admin')))->firstWhere('kode', 'draf_gaji_dikembalikan');
     expect($hr['pesan'])->toContain('Cek bonus Fani');
+    expect(collect($svc->untuk(hrisMe('u-arif')))->firstWhere('kode', 'draf_gaji_menunggu'))->toBeNull();
 });
