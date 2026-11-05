@@ -7,11 +7,14 @@ use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
 use App\Modules\Hris\Services\HrisBalanceService;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisLemburService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use App\Modules\Hris\Services\HrisPerhatianService;
+use App\Modules\Hris\Services\HrisSettingsService;
 use Illuminate\Support\Carbon;
 
 require_once __DIR__.'/helpers.php';
@@ -354,7 +357,7 @@ it('setuju tanpa draf 404', function () {
     try {
         app(HrisPayrollRunService::class)->setuju(hrisMe('u-arif'), '2026-11');
         test()->fail('setuju tanpa draf seharusnya gagal');
-    } catch (App\Modules\Hris\Services\HrisError $e) {
+    } catch (HrisError $e) {
         expect($e->errorCode)->toBe('not_found')->and($e->status)->toBe(404);
     }
 });
@@ -587,7 +590,7 @@ it('HR ditolak menyetujui draf 403', function () {
 it('daftar Finance kosong menolak setuju 422 finance_belum_ditunjuk', function () {
     ['h' => $h] = runSiap();
     app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
-    app(App\Modules\Hris\Services\HrisSettingsService::class)->save(['finance' => []]);
+    app(HrisSettingsService::class)->save(['finance' => []]);
 
     test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'finance_belum_ditunjuk')
@@ -686,7 +689,7 @@ it('perhatian payroll: Finance menunggu pemeriksaan, HR melihat catatan kembalia
     hrisMakeFinance('u-arif');
     app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
 
-    $svc = app(App\Modules\Hris\Services\HrisPerhatianService::class);
+    $svc = app(HrisPerhatianService::class);
     $fin = collect($svc->untuk(hrisMe('u-arif')))->firstWhere('kode', 'draf_gaji_menunggu');
     expect($fin['judul'])->toContain('November');
 
