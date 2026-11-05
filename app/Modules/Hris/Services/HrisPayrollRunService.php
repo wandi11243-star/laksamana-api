@@ -516,7 +516,9 @@ final class HrisPayrollRunService
         if ($auto !== null && (int) $auto['hari_kerja'] <= 0) {
             $auto = null;
         }
-        $hariKerjaAuto = $auto === null ? $standar : ($bagian < 1.0 ? max($standar, (int) $auto['hari_kerja']) : (int) $auto['hari_kerja']);
+        // A partial month uses the person's own pattern stretched to the whole
+        // month, so working every scheduled day pays exactly that fraction.
+        $hariKerjaAuto = $auto === null ? $standar : ($bagian < 1.0 ? (int) $auto['hari_kerja'] / $bagian : (int) $auto['hari_kerja']);
         $hadir = (float) ($m['hadir'] ?? $auto['hadir'] ?? round($standar * $bagian));
         $hariKerja = (float) ($m['hari_kerja'] ?? $hariKerjaAuto);
         if (($m['prorata_hari'] ?? null) !== null) {

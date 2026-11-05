@@ -152,5 +152,6 @@ it('leaving one day before month end pays nearly the full month', function () {
     HrisKaryawan::query()->where('user_id', $uid)->update(['tanggal_keluar' => '2026-10-30', 'alasan_keluar' => 'RESIGN']);
     $keluar = siklusBaris($this->getJson(siklusUrl(), $h)->json('data'), $uid);
 
-    expect($keluar['pokok'])->toBeGreaterThanOrEqual((int) (2700000 * 0.9));
+    // 2,700,000 × 30/31: the person's own 22-day pattern, stretched to October.
+    expect($keluar['pokok'])->toBe(2612903);
 });

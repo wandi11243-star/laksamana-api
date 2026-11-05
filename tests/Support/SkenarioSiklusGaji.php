@@ -48,8 +48,8 @@ final class SkenarioSiklusGaji
         'Andi Uji' => ['pokok' => 2700000, 'tunjangan_jabatan' => 300000, 'transport_makan' => 945000, 'thp' => 3945000],
         'Bela Uji' => ['pokok' => 2600000, 'transport_makan' => 650000, 'denda_telat' => 20000, 'denda_alpa' => 50000, 'thp' => 3180000],
         'Cici Uji' => ['pokok' => 2600000, 'transport_makan' => 575000, 'thp' => 3175000],
-        'Dedi Uji' => ['pokok' => 1400000, 'transport_makan' => 350000, 'thp' => 1750000],
-        'Eka Uji' => ['pokok' => 1300000, 'transport_makan' => 325000, 'total_tambahan' => 300000, 'thp' => 1925000],
+        'Dedi Uji' => ['pokok' => 1341935, 'transport_makan' => 350000, 'thp' => 1691900],
+        'Eka Uji' => ['pokok' => 1258065, 'transport_makan' => 325000, 'total_tambahan' => 300000, 'thp' => 1883100],
         'Fani Uji' => ['pokok' => 3240000, 'transport_makan' => 675000, 'total_tambahan' => 500000, 'total_potongan_lain' => 100000, 'thp' => 4315000],
         'Gita Uji' => ['pokok' => 2700000, 'transport_makan' => 675000, 'lembur' => 30000, 'klaim' => 150000, 'rapel' => 50000, 'thp' => 3605000],
     ];
