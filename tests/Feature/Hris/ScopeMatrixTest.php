@@ -32,7 +32,7 @@ function matriksDivisi(string $kode): HrisDivisi
 function matriksIzin(string $uid, string $dari = '2026-11-02'): HrisPengajuan
 {
     return app(HrisRequestService::class)->create(hrisMe($uid),
-        ['jenis' => 'IZIN', 'dari' => $dari, 'alasan' => 'Uji matriks',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => $dari, 'alasan' => 'Uji matriks',
             'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
 }
 

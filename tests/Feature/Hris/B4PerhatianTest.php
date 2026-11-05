@@ -178,7 +178,7 @@ it('shows waiting requests only to approvers', function () {
     hrisSettings();
     hrisMakeHr('u-admin');
     $req = app(HrisRequestService::class)->create(hrisMe($crew),
-        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-02', 'alasan' => 'Sakit',
             'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
     expect($req->status)->toBe('MENUNGGU');
 

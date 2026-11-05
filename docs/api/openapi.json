@@ -475,6 +475,9 @@
         "user_id",
         "nama",
         "jenis",
+        "izin_jenis_id",
+        "izin_jenis_nama",
+        "izin_dibayar",
         "tgl_mulai",
         "tgl_selesai",
         "hari",
@@ -511,6 +514,18 @@
             "PH",
             "IZIN"
           ]
+        },
+        "izin_jenis_id": {
+          "type": "string",
+          "nullable": true
+        },
+        "izin_jenis_nama": {
+          "type": "string"
+        },
+        "izin_dibayar": {
+          "type": "boolean",
+          "nullable": true,
+          "description": "Frozen when an IZIN is approved; null counts as unpaid."
         },
         "tgl_mulai": {
           "type": "string",
@@ -1200,6 +1215,13 @@
             "thp",
             "hadir",
             "hari_kerja",
+            "hari_dibayar",
+            "telat_kali",
+            "alpa_hari",
+            "sumber_hadir",
+            "rincian_hadir",
+            "uang_makan",
+            "hari_makan",
             "masa_kerja_bulan",
             "versi_pengaturan"
           ],
@@ -1279,6 +1301,27 @@
             },
             "hari_kerja": {
               "type": "number"
+            },
+            "hari_dibayar": {
+              "type": "number"
+            },
+            "telat_kali": {
+              "type": "integer"
+            },
+            "alpa_hari": {
+              "type": "integer"
+            },
+            "sumber_hadir": {
+              "type": "string"
+            },
+            "rincian_hadir": {
+              "type": "object"
+            },
+            "uang_makan": {
+              "type": "integer"
+            },
+            "hari_makan": {
+              "type": "integer"
             },
             "masa_kerja_bulan": {
               "type": "number"
@@ -8204,6 +8247,223 @@
         }
       }
     },
+      "/api/v1/hris/izin-jenis": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Izin kinds: active for crew, every kind for HR with semua=1",
+          "operationId": "getApiV1HrisIzinJenis",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "semua",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        "post": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Create an izin kind (HR)",
+          "operationId": "postApiV1HrisIzinJenis",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": []
+        }
+      },
+      "/api/v1/hris/izin-jenis/{id}": {
+        "put": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Update an izin kind (HR)",
+          "operationId": "putApiV1HrisIzinJenisId",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
       "/api/v1/hris/lembur/saya": {
         "get": {
           "tags": [

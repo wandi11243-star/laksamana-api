@@ -242,7 +242,10 @@ final class HrisPayrollHitung
         $pokok = self::rupiah($pokokPenuh * $faktorProrata);
         $skala = fn (array $k): int => self::rupiah(max(0, $k['nilai']) * $faktorProrata);
         $tunjanganJabatan = $skala($tunjangan['tunjanganJabatan']);
-        $transportMakan = $skala($tunjangan['tunjanganTransport']) + $skala($tunjangan['tunjanganMakan']);
+        // The meal allowance comes from the attendance recap (P2): it already
+        // counts days, so it is never prorated again.
+        $uangMakan = self::rupiah((float) ($hadir['uangMakan'] ?? 0));
+        $transportMakan = $skala($tunjangan['tunjanganTransport']) + $skala($tunjangan['tunjanganMakan']) + $uangMakan;
         $tunjanganKehadiran = $skala($tunjangan['tunjanganKehadiran']);
 
         $pajak = fn (array $k): int => $k['kenaPajak'] ? $skala($k) : 0;
@@ -252,6 +255,13 @@ final class HrisPayrollHitung
         foreach ($tunjangan as $t) {
             $brutoTunjangan += $pajak($t);
             $upahTunjangan += $bpjs($t);
+        }
+
+        if ($tunjangan['tunjanganMakan']['kenaPajak']) {
+            $brutoTunjangan += $uangMakan;
+        }
+        if ($tunjangan['tunjanganMakan']['kenaBpjs']) {
+            $upahTunjangan += $uangMakan;
         }
 
         $lembur = self::rupiah(self::tarifLemburFlat(

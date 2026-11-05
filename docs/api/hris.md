@@ -364,7 +364,7 @@ drives it (docs/deploy.md).
 | POST | `/hris/balances/koreksi-kedaluwarsa` | HR | `{mutasi_id, kedaluwarsa?, catatan}` — PH earn rows only; a move that would reorder consumed FIFO history is `422` |
 | POST | `/hris/balances/import` | HR | `{mutasi: [{user, jenis, jumlah, tanggal, kedaluwarsa?, catatan?, kunci?}]}` or multipart `file` (.json/.csv); `coba: true` dry-runs (validates + reports, writes nothing). Idempotent per `kunci`: `{dibuat, dilewati, galat, coba}` |
 | GET | `/hris/requests?user&status&jenis&page?&per_page?` | scoped | Request list, newest first; rows carry the requester's `nama`. No paging params → bare list (max 500, legacy shape, no `meta`). With `page?`/`per_page?` (`page` ≥ 1, `per_page` 1–500, default `per_page` 500) → `{data, meta{total,page,per_page}}` |
-| POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs proof; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
+| POST | `/hris/requests` | self | `{jenis, izin_jenis_id?, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs an active `izin_jenis_id`, and proof when that kind requires it; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
 | DELETE | `/hris/requests/{id}` | scoped | Cancel with `?berubah=` (the seen version; absent = old behavior): requester while waiting; HR also after approval (refund + cell cleanup). Stale → `409 version_conflict` |
@@ -475,6 +475,9 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
+| GET | `/hris/izin-jenis?semua?` | kru, HR | Izin kinds `{id, nama, dibayar, wajib_bukti, aktif, urutan, berubah}`; `semua=1` adds retired kinds for HR |
+| POST | `/hris/izin-jenis` | HR | `{nama, dibayar?, wajib_bukti?, aktif?, urutan?}` |
+| PUT | `/hris/izin-jenis/{id}` | HR | Same fields. Kinds are switched off, never deleted |
 | GET | `/hris/payroll/pengaturan/kru` | kru | Figures for crew forms only: `tarifLemburJam`, `maksLemburJamHari`, `overtimeLeaveJam`, `overtimeLeaveBerlakuBulan`, `plafonKlaim` |
 | GET | `/hris/lembur?bulan=` | HR, Kepala Divisi | One run month, newest first: HR sees everyone, a Kepala Divisi the divisions they head; anyone else `403`; `bulan` wajib |
 | GET | `/hris/lembur/saya?bulan?` | kru | Own filings, newest first (max 200) |

@@ -31,6 +31,9 @@ final class HrisPengajuan extends CoreRecord
         'user_id',
         'user_ulid',
         'jenis',
+        'izin_jenis_id',
+        'izin_jenis_nama',
+        'izin_dibayar',
         'tgl_mulai',
         'tgl_selesai',
         'hari',
@@ -53,6 +56,7 @@ final class HrisPengajuan extends CoreRecord
     protected function casts(): array
     {
         return parent::casts() + [
+            'izin_dibayar' => 'boolean',
             'hari' => 'integer',
             'tgl_mulai' => 'immutable_date',
             'tgl_selesai' => 'immutable_date',

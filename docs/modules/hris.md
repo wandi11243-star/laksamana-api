@@ -163,6 +163,7 @@ PR order: (1) schema + import, (2) kelola karyawan, (3) master shift + block pun
 | P1 | Scope (phase a) | Only the variable part: the **meal allowance**, plus the team bonus ⏳. Fixed salary is **not** stored in HRIS. Periods are locked, then exported (Excel) |
 | P2 | Meal allowance | Amount per Divisi/grade, effective-from setting. A day counts when it has a MASUK VALID. Late arrival still counts. MENUNGGU does not count until decided, and a period can be locked only when the queue for it is empty. A holiday worked counts (it also gives PH). Sick, IZIN, CUTI, OFF and ALFA do not count. Pekerja Harian (DW) are excluded |
 | P4 | Pay period (owner, 2026-11-05) | One period for all data: the 1st through the last day of the month, paid on the 5th of the next month. There is no cut-off setting |
+| P5 | Attendance to pay (owner, 2026-11-05) | Payroll reads the monthly recap. Scheduled days are worked, leave and absent days; all are paid except ALFA and an izin whose kind is unpaid. HR configures each izin kind (paid, proof required) and paid-or-not is frozen at approval. HR may override per line |
 | P3 | Phase b (planned, not built) | Full payslip: fixed components per person (HR-only), crew see their own slip, a PDF, and an immutable locked month |
 
 ### People Score (new) and KPI

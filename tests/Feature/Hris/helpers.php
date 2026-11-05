@@ -3,6 +3,7 @@
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisCalendarService;
 use App\Modules\Hris\Services\HrisSettingsService;
@@ -19,6 +20,12 @@ use Carbon\CarbonImmutable;
  */
 
 /** Grant `hris` and return a Sanctum token for the user. */
+/** The harness empties core tables after migrating, so the seeded kinds are recreated here. */
+function hrisIzinJenisId(string $nama = 'Sakit'): string
+{
+    return (string) HrisIzinJenis::query()->firstOrCreate(['nama' => $nama], ['dibayar' => $nama === 'Sakit', 'wajib_bukti' => true, 'aktif' => true])->id;
+}
+
 function hrisToken(string $uid): string
 {
     app(AccountService::class)->setModuleAccessCore('test', $uid, 'hris', true);

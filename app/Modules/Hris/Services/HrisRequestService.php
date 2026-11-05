@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Auth\AccountRepository;
+use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisPengajuanTahap;
@@ -47,6 +48,7 @@ final class HrisRequestService
         private readonly HrisShiftService $shift,
         private readonly HrisPeriodeKunci $periode,
         private readonly HrisPolicyResolver $kebijakan,
+        private readonly HrisIzinJenisService $izinJenis,
     ) {}
 
     use HrisRequestGuard;
@@ -104,8 +106,9 @@ final class HrisRequestService
             throw new HrisError('validation_failed', 'Alasan pengajuan wajib diisi.', 422);
         }
         $adaLampiran = is_string($in['lampiran'] ?? null) && trim((string) $in['lampiran']) !== '';
-        if ($jenis === 'IZIN' && ! $adaLampiran) {
-            throw new HrisError('validation_failed', 'Pengajuan IZIN wajib melampirkan bukti.', 422);
+        $izin = $jenis === 'IZIN' ? $this->izinJenis->untukPengajuan(Teks::s($in['izin_jenis_id'] ?? '')) : null;
+        if ($izin !== null && $izin->wajib_bukti && ! $adaLampiran) {
+            throw new HrisError('validation_failed', "Izin {$izin->nama} wajib melampirkan bukti.", 422);
         }
         $kunci = Teks::s($in['idempotency_key'] ?? '');
         if (strlen($kunci) > 64) {
@@ -115,7 +118,7 @@ final class HrisRequestService
             ? (trim(Teks::s($in['lampiran_nama'] ?? '')) !== '' ? mb_substr(trim(Teks::s($in['lampiran_nama'] ?? '')), 0, 180) : 'lampiran')
             : '';
         $row = HrisPengajuan::query()->getConnection()->transaction(function () use (
-            $uid, $jenis, $dari, $sampai, $hari, $alasan, $in, $kunci, $adaLampiran, $namaLampiran) {
+            $uid, $jenis, $dari, $sampai, $hari, $alasan, $in, $kunci, $adaLampiran, $namaLampiran, $izin) {
             if ($kunci !== '') {
                 $sama = HrisPengajuan::query()->where('user_id', $uid)
                     ->where('idempotency_key', $kunci)->lockForUpdate()->first();
@@ -125,6 +128,7 @@ final class HrisRequestService
                     // is a key clash. Only a still-waiting row replays.
                     $cocok = $sama->status === HrisPengajuan::MENUNGGU
                         && (string) $sama->jenis === $jenis
+                        && (string) ($sama->izin_jenis_id ?? '') === (string) ($izin?->id ?? '')
                         && (string) $sama->tgl_mulai->format('Y-m-d') === $dari
                         && (string) $sama->tgl_selesai->format('Y-m-d') === $sampai
                         && (string) $sama->alasan === $alasan
@@ -153,6 +157,7 @@ final class HrisRequestService
 
             return HrisPengajuan::query()->create([
                 'user_id' => $uid, 'user_ulid' => null, 'jenis' => $jenis,
+                'izin_jenis_id' => $izin?->id, 'izin_jenis_nama' => (string) ($izin?->nama ?? ''),
                 'tgl_mulai' => $dari, 'tgl_selesai' => $sampai, 'hari' => $hari, 'alasan' => $alasan,
                 'lampiran_path' => $lampiran['path'] ?? null,
                 'lampiran_nama' => $lampiran['nama'] ?? null,
@@ -238,6 +243,8 @@ final class HrisRequestService
         return [
             'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
             'jenis' => $r->jenis,
+            'izin_jenis_id' => $r->izin_jenis_id, 'izin_jenis_nama' => (string) $r->izin_jenis_nama,
+            'izin_dibayar' => $r->izin_dibayar === null ? null : (bool) $r->izin_dibayar,
             'tgl_mulai' => $r->tgl_mulai->format('Y-m-d'), 'tgl_selesai' => $r->tgl_selesai->format('Y-m-d'),
             'hari' => (int) $r->hari, 'alasan' => $r->alasan,
             'ada_lampiran' => $r->lampiran_path ? true : false,
@@ -515,6 +522,11 @@ final class HrisRequestService
         $mulai = Carbon::parse($row->tgl_mulai, 'Asia/Jakarta');
         for ($i = 0; $i < (int) $row->hari; $i++) {
             $this->periode->pastikanTerbuka($mulai->copy()->addDays($i)->format('Y-m-d'));
+        }
+        // Freeze paid-or-not now: editing the kind later must not move this
+        // month's pay. Requests without a kind stay null and count as unpaid.
+        if ($row->jenis === 'IZIN' && $row->izin_jenis_id !== null) {
+            $row->izin_dibayar = (bool) HrisIzinJenis::query()->whereKey($row->izin_jenis_id)->value('dibayar');
         }
         // Deduct first (saldo_kurang leaves the state untouched), then write
         // the cells; a cell failure refunds the deduction.

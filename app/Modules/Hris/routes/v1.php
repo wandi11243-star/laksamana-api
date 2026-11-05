@@ -6,6 +6,7 @@ use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
 use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
+use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
@@ -103,6 +104,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('requests/{id}/decision', [R::class, 'decide'])->where('id', '[A-Za-z0-9-]+');
 
     // Leave policy per division (B ramping): crew reads + previews, HR writes.
+    Route::get('izin-jenis', [IJ::class, 'index']);
+    Route::post('izin-jenis', [IJ::class, 'store']);
+    Route::put('izin-jenis/{id}', [IJ::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::get('izin-policy', [Z::class, 'index']);
     Route::get('izin-policy/preview', [Z::class, 'preview']);
     Route::put('izin-policy', [Z::class, 'store'])->middleware('module:hris,admin');

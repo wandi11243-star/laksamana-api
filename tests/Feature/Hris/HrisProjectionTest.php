@@ -47,7 +47,7 @@ it('shapes requests and balances with names', function () {
     hrisSettings();
     $me = hrisMe('u-dwipa');
     $row = app(HrisRequestService::class)->create($me, [
-        'jenis' => 'IZIN', 'dari' => hrisDate(2026, 11, 3), 'sampai' => hrisDate(2026, 11, 3),
+        'jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => hrisDate(2026, 11, 3), 'sampai' => hrisDate(2026, 11, 3),
         'alasan' => 'uji', 'lampiran' => hrisFoto(), 'lampiran_nama' => 'bukti.jpg',
     ]);
     expect($row)->not->toBeNull();
