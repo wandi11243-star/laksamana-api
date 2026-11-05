@@ -4,13 +4,16 @@ use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use App\Modules\Hris\Services\HrisPeriodeKunci;
 use App\Modules\Hris\Services\HrisRekapAbsensiService;
 use App\Modules\Hris\Services\HrisRequestService;
+use Illuminate\Support\Carbon;
 
 require_once __DIR__.'/helpers.php';
 
@@ -39,6 +42,12 @@ function gajiSiap(): string
     hrisClearMonth($crew, '2026-09');
 
     return $crew;
+}
+
+/** Only this crew member stays employed, so no one else blocks the lock. */
+function gajiHanyaKru(string $crew): void
+{
+    HrisKaryawan::query()->where('user_id', '!=', $crew)->update(['tanggal_keluar' => '2020-01-01', 'alasan_keluar' => 'RESIGN', 'tanggal_gabung' => null]);
 }
 
 function gajiIzin(string $uid, string $tanggal, string $jenis, ?bool $dibayar = null): void
@@ -163,7 +172,9 @@ it('pays the meal allowance from the recap and ignores the structure Makan nomin
 });
 
 it('reports late attendance after approval as a drifted draft', function () {
+    Carbon::setTestNow('2027-06-01 10:00:00');
     $crew = gajiSiap();
+    gajiHanyaKru($crew);
     hrisPlantShift($crew, '2026-09-02', 'PAGI', '08:00', '17:00');
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), '2026-09', []);
@@ -200,13 +211,26 @@ it('leaves someone already gone out of the run unless still owed', function () {
     expect($b['sumber_hadir'])->toBe('keluar')->and($b['pokok'])->toBe(0)->and($b['thp'])->toBe(50000);
 });
 
-it('warns about employed people without a structure and paid lines without an account', function () {
+it('lists employed people without a structure and blocks the lock on them', function () {
+    Carbon::setTestNow('2027-06-01 10:00:00');
     $crew = gajiSiap();
-    $d = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-09', []);
+    $svc = app(HrisPayrollRunService::class);
+    $d = $svc->susun(hrisMe('u-admin'), '2026-09', []);
 
-    expect(array_column($d['peringatan']['tanpa_rekening'], 'user_id'))->toContain($crew)
-        ->and(array_column($d['peringatan']['tanpa_struktur'], 'user_id'))->not->toContain($crew)
-        ->and($d['peringatan']['tanpa_struktur'])->not->toBeEmpty();
+    expect(array_column($d['peringatan']['tanpa_struktur'], 'user_id'))->not->toContain($crew)
+        ->and($d['peringatan']['tanpa_struktur'])->not->toBeEmpty()
+        ->and(array_column($d['prasyarat'], 'kode'))->toContain('tanpa_struktur');
+
+    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    expect(fn () => $svc->kunci(hrisMe('u-admin'), '2026-09'))->toThrow('belum punya struktur');
+
+    // A zero structure settles it: HR has decided that person is paid nothing here.
+    foreach ($d['peringatan']['tanpa_struktur'] as $o) {
+        app(HrisPayrollStrukturService::class)->simpanStruktur($o['user_id'], ['pokok' => 0], 'test');
+    }
+    $svc->susun(hrisMe('u-admin'), '2026-09', []);
+    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    expect($svc->kunci(hrisMe('u-admin'), '2026-09')['status'])->toBe('TERKUNCI');
 });
 
 it('reads probation from the employee record, not the structure flag', function () {
@@ -221,4 +245,57 @@ it('reads probation from the employee record, not the structure flag', function 
 
     HrisKaryawan::query()->where('user_id', $crew)->update(['status_kerja' => 'PROBATION']);
     expect(gajiDraf($crew, $baris)['denda_alpa'])->toBe(50000);
+});
+
+it('does not need a bank account to lock', function () {
+    Carbon::setTestNow('2027-06-01 10:00:00');
+    $crew = gajiSiap();
+    gajiHanyaKru($crew);
+    $svc = app(HrisPayrollRunService::class);
+
+    expect($svc->susun(hrisMe('u-admin'), '2026-09', [])['prasyarat'])->toBe([]);
+});
+
+it('blocks the lock on an unfinished month and on every open queue', function () {
+    Carbon::setTestNow('2026-09-15 10:00:00');
+    $crew = gajiSiap();
+    gajiHanyaKru($crew);
+    $svc = app(HrisPayrollRunService::class);
+    expect(array_column($svc->susun(hrisMe('u-admin'), '2026-09', [])['prasyarat'], 'kode'))->toBe(['bulan_belum_selesai']);
+
+    Carbon::setTestNow('2027-06-01 10:00:00');
+    HrisKetukan::query()->create(['user_id' => $crew, 'tanggal_kerja' => '2026-09-02', 'arah' => 'MASUK', 'blok' => 1,
+        'status' => 'MENUNGGU', 'waktu' => hrisMs(2026, 9, 2, 8, 0), 'shift_mulai' => '08:00']);
+    HrisPengajuan::query()->create(['user_id' => $crew, 'jenis' => 'CUTI', 'tgl_mulai' => '2026-09-30', 'tgl_selesai' => '2026-10-01',
+        'hari' => 2, 'alasan' => 'uji', 'status' => HrisPengajuan::MENUNGGU_HRD]);
+    HrisKoreksiAbsen::query()->create(['user_id' => $crew, 'tanggal_kerja' => '2026-09-03', 'arah' => 'MASUK', 'blok' => 1,
+        'jam' => '08:00', 'alasan' => 'uji', 'status' => HrisKoreksiAbsen::MENUNGGU, 'diajukan_at' => hrisMs(2026, 9, 4, 8, 0), 'idempotency_key' => 'uji-prasyarat']);
+
+    expect(array_column($svc->susun(hrisMe('u-admin'), '2026-09', [])['prasyarat'], 'kode'))
+        ->toBe(['ketukan_menunggu', 'pengajuan_menunggu', 'koreksi_menunggu']);
+});
+
+it('locks the attendance period with the run, so corrections go through rapel', function () {
+    Carbon::setTestNow('2027-06-01 10:00:00');
+    $crew = gajiSiap();
+    gajiHanyaKru($crew);
+    $svc = app(HrisPayrollRunService::class);
+    $svc->susun(hrisMe('u-admin'), '2026-09', []);
+    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    $svc->kunci(hrisMe('u-admin'), '2026-09');
+
+    expect(app(HrisMealService::class)->terkunci('2026-09'))->toBeTrue();
+    expect(fn () => app(HrisPeriodeKunci::class)->pastikanTerbuka('2026-09-10'))->toThrow('rapel');
+});
+
+it('accepts a period HR already locked', function () {
+    Carbon::setTestNow('2027-06-01 10:00:00');
+    $crew = gajiSiap();
+    gajiHanyaKru($crew);
+    app(HrisMealService::class)->kunci('2026-09', 'HR');
+    $svc = app(HrisPayrollRunService::class);
+    $svc->susun(hrisMe('u-admin'), '2026-09', []);
+    $svc->setuju(hrisMe('u-admin'), '2026-09');
+
+    expect($svc->kunci(hrisMe('u-admin'), '2026-09')['status'])->toBe('TERKUNCI');
 });

@@ -981,10 +981,13 @@
             "maksLemburJamHari",
             "pembagiJam",
             "overtimeLeaveJam",
+            "overtimeLeaveBerlakuBulan",
+            "hariKerjaSebulan",
             "pembulatan",
             "plafonKlaim",
             "thrHMinus",
             "bankUtama",
+            "daftarBank",
             "dendaProbation",
             "jabatanEligible",
             "terPerTahun",
@@ -1006,6 +1009,13 @@
             "overtimeLeaveJam": {
               "type": "number"
             },
+            "overtimeLeaveBerlakuBulan": {
+              "type": "integer"
+            },
+            "hariKerjaSebulan": {
+              "type": "integer",
+              "description": "Standard working month: joiners and leavers are paid against it."
+            },
             "pembulatan": {
               "type": "string",
               "enum": [
@@ -1022,6 +1032,12 @@
             },
             "bankUtama": {
               "type": "string"
+            },
+            "daftarBank": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "dendaProbation": {
               "type": "object"
@@ -1135,9 +1151,16 @@
             "hadir_otomatis"
           ],
           "properties": {
+            "prasyarat": {
+              "type": "array",
+              "description": "What still blocks the lock, as {kode, jumlah, pesan}; empty when the owner may lock.",
+              "items": {
+                "type": "object"
+              }
+            },
             "peringatan": {
               "type": "object",
-              "description": "tanpa_struktur[] and tanpa_rekening[] as {user_id, nama}: employed people left out of the run, and paid lines without an account."
+              "description": "tanpa_struktur[] as {user_id, nama}: employed people left out of the run."
             },
             "draf_berubah": {
               "type": "boolean",

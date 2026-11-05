@@ -62,14 +62,28 @@ it('lets typed paid days and scheduled days win', function () {
         ->and(R::kehadiranEfektif(['hadir' => 15, 'hari_kerja' => 20], $auto)['hari_dibayar'])->toBe(15.0);
 });
 
-it('pays a joiner or leaver by calendar days employed', function () {
+it('pays a joiner or leaver against the standard working month', function () {
     $auto = Rekap::ringkasTotal(totalRekap(['hadir' => 13, 'luar_masa' => 15, 'libur' => 2]))
         + ['hari_aktif' => 15, 'hari_bulan' => 30];
 
     expect(R::kehadiranEfektif([], $auto))->toMatchArray(['hadir' => 13.0, 'hari_kerja' => 26.0, 'hari_dibayar' => 13.0]);
+    // A 22-day office month pays the same 13 days for more.
+    expect(R::kehadiranEfektif([], $auto, 22))->toMatchArray(['hari_kerja' => 22.0, 'hari_dibayar' => 13.0]);
 });
 
-it('scales the default month too when a joiner has no roster yet', function () {
+it('never counts fewer scheduled days than the roster shows', function () {
+    $auto = Rekap::ringkasTotal(totalRekap(['hadir' => 25, 'luar_masa' => 2])) + ['hari_aktif' => 28, 'hari_bulan' => 30];
+
+    expect(R::kehadiranEfektif([], $auto, 22))->toMatchArray(['hari_kerja' => 25.0, 'hari_dibayar' => 25.0]);
+});
+
+it('keeps a full-month person on their own scheduled days', function () {
+    $auto = Rekap::ringkasTotal(totalRekap(['hadir' => 20, 'alfa' => 2])) + ['hari_aktif' => 30, 'hari_bulan' => 30];
+
+    expect(R::kehadiranEfektif([], $auto, 26))->toMatchArray(['hari_kerja' => 22.0, 'hari_dibayar' => 20.0]);
+});
+
+it('scales the standard month when a joiner has no roster yet', function () {
     $auto = Rekap::ringkasTotal(totalRekap(['belum_dijadwalkan' => 15, 'luar_masa' => 15]))
         + ['hari_aktif' => 15, 'hari_bulan' => 30];
 

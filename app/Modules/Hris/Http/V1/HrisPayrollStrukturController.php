@@ -55,6 +55,8 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'pembulatan' => ['nullable', 'string', 'max:16'],
             'plafonKlaim' => ['nullable'],
             'overtimeLeaveBerlakuBulan' => ['nullable', 'integer'],
+            'hariKerjaSebulan' => ['nullable', 'integer'],
+            'daftarBank' => ['nullable', 'array'],
             'thrHMinus' => ['nullable', 'integer', 'min:0'],
             'bankUtama' => ['nullable', 'string', 'max:64'],
             'dendaProbation' => ['nullable', 'array'],

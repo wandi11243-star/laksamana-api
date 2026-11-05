@@ -11,6 +11,7 @@ use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisLemburService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use Illuminate\Support\Carbon;
 
 require_once __DIR__.'/helpers.php';
 
@@ -49,11 +50,14 @@ function runBpjsUji(): array
 
 function runSiap(): array
 {
+    // Locks need a finished month and nobody else employed without a structure.
+    Carbon::setTestNow('2027-06-01 10:00:00');
     app(HrisImporKaryawanService::class)->impor('test');
     $crew = hrisBarCrew();
     if ($crew === null) {
         test()->markTestSkipped('no bar crew in the restored roster');
     }
+    HrisKaryawan::query()->where('user_id', '!=', $crew)->update(['tanggal_keluar' => '2020-01-01', 'alasan_keluar' => 'RESIGN', 'tanggal_gabung' => null]);
     hrisMakeHr('u-admin');
     app(AccountRepository::class)->grantAdmin('u-admin', '*');
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
