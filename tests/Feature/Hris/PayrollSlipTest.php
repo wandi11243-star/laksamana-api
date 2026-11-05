@@ -2,11 +2,13 @@
 
 use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisAudit;
+use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use Illuminate\Support\Carbon;
 
 require_once __DIR__.'/helpers.php';
 
@@ -46,15 +48,18 @@ function slipBpjsUji(): array
 
 function slipSiap(): array
 {
+    // Locks need a finished month and nobody else employed without a structure.
+    Carbon::setTestNow('2027-06-01 10:00:00');
     app(HrisImporKaryawanService::class)->impor('test');
     $crew = hrisBarCrew();
     if ($crew === null) {
         test()->markTestSkipped('no bar crew in the restored roster');
     }
+    HrisKaryawan::query()->where('user_id', '!=', $crew)->update(['tanggal_keluar' => '2020-01-01', 'alasan_keluar' => 'RESIGN', 'tanggal_gabung' => null]);
     hrisMakeHr('u-admin');
     app(AccountRepository::class)->grantAdmin('u-admin', '*');
     app(HrisPayrollStrukturService::class)->simpanPengaturan([
-        'tarifLemburJam' => 10000, 'cutOffTanggal' => 25, 'plafonKlaim' => 3000000,
+        'tarifLemburJam' => 10000, 'plafonKlaim' => 3000000,
         'thrHMinus' => 7, 'pembulatan' => 'ratusan',
         'terPerTahun' => slipTerUji(), 'bpjsPerTahun' => slipBpjsUji(),
     ], 'test');

@@ -65,17 +65,17 @@ it('HR kelola pengaturan berversi, rentang dijaga', function () {
     $h = payrollStrukturHr();
 
     $awal = test()->getJson('/api/v1/hris/payroll/pengaturan', $h)->assertOk()->json('data');
-    expect($awal)->toMatchArray(['cutOffTanggal' => 25, 'tarifLemburJam' => 10000]);
+    expect($awal)->toMatchArray(['maksLemburJamHari' => 4, 'tarifLemburJam' => 10000]);
 
     test()->putJson('/api/v1/hris/payroll/pengaturan',
-        ['cutOffTanggal' => 28, 'tarifLemburJam' => 15000], $h)
-        ->assertOk()->assertJsonPath('data.cutOffTanggal', 28);
+        ['maksLemburJamHari' => 3, 'tarifLemburJam' => 15000], $h)
+        ->assertOk()->assertJsonPath('data.maksLemburJamHari', 3);
 
     $lagi = test()->getJson('/api/v1/hris/payroll/pengaturan', $h)->assertOk()->json('data');
-    expect($lagi)->toMatchArray(['cutOffTanggal' => 28, 'tarifLemburJam' => 15000]);
+    expect($lagi)->toMatchArray(['maksLemburJamHari' => 3, 'tarifLemburJam' => 15000]);
 
     // Out-of-range values are rejected by the service.
-    test()->putJson('/api/v1/hris/payroll/pengaturan', ['cutOffTanggal' => 32], $h)
+    test()->putJson('/api/v1/hris/payroll/pengaturan', ['pembagiJam' => 0], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
     test()->putJson('/api/v1/hris/payroll/pengaturan', ['tarifLemburJam' => -1], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
@@ -85,5 +85,5 @@ it('kru ditolak membuka pengaturan', function () {
     $kru = ['Authorization' => 'Bearer '.hrisToken('u-dwipa')];
 
     test()->getJson('/api/v1/hris/payroll/pengaturan', $kru)->assertStatus(403);
-    test()->putJson('/api/v1/hris/payroll/pengaturan', ['cutOffTanggal' => 20], $kru)->assertStatus(403);
+    test()->putJson('/api/v1/hris/payroll/pengaturan', ['tarifLemburJam' => 20], $kru)->assertStatus(403);
 });

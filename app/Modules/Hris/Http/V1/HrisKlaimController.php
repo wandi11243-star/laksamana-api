@@ -15,7 +15,7 @@ use Illuminate\Http\Request;
 /**
  * /api/v1/hris/klaim — crew file reimbursement claims (receipt file NAME
  * mandatory, exact category), the Kepala Divisi decides first, HR settles.
- * Controllers validate shapes only; the plafon, categories, cut-off and
+ * Controllers validate shapes only; the plafon, categories, run month and
  * run lock live in the service. Kasbon/bonus are NOT here (404).
  */
 final class HrisKlaimController extends HrisBaseController
@@ -25,6 +25,22 @@ final class HrisKlaimController extends HrisBaseController
         private readonly HrisKlaimService $klaim,
     ) {
         parent::__construct($access);
+    }
+
+    public function index(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $bulan = (string) $r->query('bulan', '');
+
+        return $this->run(fn () => $this->klaim->daftar($me, $bulan));
+    }
+
+    public function saya(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $bulan = (string) $r->query('bulan', '');
+
+        return $this->run(fn () => $this->klaim->saya($me, $bulan));
     }
 
     public function store(Request $r): JsonResponse

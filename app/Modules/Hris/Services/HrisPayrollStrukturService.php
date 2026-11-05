@@ -25,11 +25,13 @@ final class HrisPayrollStrukturService
         'maksLemburJamHari' => 4,
         'pembagiJam' => 173,
         'overtimeLeaveJam' => 10,
-        'cutOffTanggal' => 25,
+        'overtimeLeaveBerlakuBulan' => 3,
+        'hariKerjaSebulan' => 26,
         'pembulatan' => 'ratusan',
         'plafonKlaim' => 0,
         'thrHMinus' => 7,
         'bankUtama' => '',
+        'daftarBank' => ['BCA', 'BRI', 'Mandiri', 'BNI'],
         'dendaProbation' => ['aktif' => true, 'telatPerKejadian' => 0, 'alpaPerHari' => 0],
         'jabatanEligible' => [],
         'terPerTahun' => [],
@@ -59,8 +61,20 @@ final class HrisPayrollStrukturService
     {
         $row = HrisPayrollPengaturan::query()->orderByDesc('versi')->first();
         $isi = is_array($row?->isi) ? $row->isi : [];
+        // Versions saved before the pay period became the calendar month.
+        unset($isi['cutOffTanggal']);
 
         return ['versi' => (int) ($row?->versi ?? 0)] + $isi + self::DEFAULT_PENGATURAN;
+    }
+
+    /** The figures crew screens show next to their own forms; no tax tables or fines. */
+    public function pengaturanKru(): array
+    {
+        $a = $this->pengaturan();
+
+        return ['tarifLemburJam' => $a['tarifLemburJam'], 'maksLemburJamHari' => $a['maksLemburJamHari'],
+            'overtimeLeaveJam' => $a['overtimeLeaveJam'], 'overtimeLeaveBerlakuBulan' => $a['overtimeLeaveBerlakuBulan'],
+            'plafonKlaim' => $a['plafonKlaim']];
     }
 
     /**
@@ -96,18 +110,38 @@ final class HrisPayrollStrukturService
     private function bersihNilai(string $kunci, mixed $v): mixed
     {
         return match ($kunci) {
-            'tarifLemburJam', 'plafonKlaim' => self::rupiah($v, 'Nilai harus rupiah ≥ 0.'),
+            'tarifLemburJam' => self::rupiah($v, 'Nilai harus rupiah ≥ 0.'),
+            'plafonKlaim' => self::bersihPlafon($v),
+            'overtimeLeaveBerlakuBulan' => self::intMin($v, 1, 'Masa berlaku minimal 1 bulan.'),
             'pembagiJam' => self::intMin($v, 1, 'Pembagi jam minimal 1.'),
             'maksLemburJamHari', 'overtimeLeaveJam' => self::desimalMin($v, 0, 'Jam harus ≥ 0.'),
-            'cutOffTanggal' => self::intRentang($v, 1, 31, 'Tanggal cut-off harus 1–31.'),
             'thrHMinus' => self::intMin($v, 0, 'H-minus THR harus ≥ 0.'),
             'pembulatan' => self::pilihan($v, self::PEMBULATAN, 'Pembulatan harus ratusan, ribu, atau satuan.'),
             'bankUtama' => mb_substr(self::s($v), 0, 64),
+            'daftarBank' => self::bersihSenarai($v, 'Daftar bank harus senarai string.'),
+            'hariKerjaSebulan' => self::intMin($v, 1, 'Hari kerja sebulan minimal 1.'),
             'dendaProbation' => self::bersihDenda($v),
             'jabatanEligible' => self::bersihSenarai($v, 'Jabatan eligible harus senarai string.'),
             'terPerTahun' => self::bersihTer($v),
             'bpjsPerTahun' => self::bersihBpjs($v),
         };
+    }
+
+    /** @return int|array<string,int> one shared figure, or rupiah per claim kategori */
+    private static function bersihPlafon(mixed $v): int|array
+    {
+        if (! is_array($v)) {
+            return self::rupiah($v, 'Nilai harus rupiah ≥ 0.');
+        }
+        $out = [];
+        foreach ($v as $kategori => $nilai) {
+            if (! in_array($kategori, HrisKlaimService::KATEGORI, true)) {
+                throw new HrisError('validation_failed', "Kategori plafon tidak dikenal: {$kategori}.", 422);
+            }
+            $out[$kategori] = self::rupiah($nilai, 'Nilai harus rupiah ≥ 0.');
+        }
+
+        return $out;
     }
 
     private static function rupiah(mixed $v, string $pesan): int
@@ -135,15 +169,6 @@ final class HrisPayrollStrukturService
         }
 
         return $v + 0;
-    }
-
-    private static function intRentang(mixed $v, int $min, int $maks, string $pesan): int
-    {
-        if (! is_numeric($v) || (int) $v != $v || (int) $v < $min || (int) $v > $maks) {
-            throw new HrisError('validation_failed', $pesan, 422);
-        }
-
-        return (int) $v;
     }
 
     private static function persen(mixed $v, string $pesan): int|float

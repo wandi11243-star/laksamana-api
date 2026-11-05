@@ -364,7 +364,7 @@ drives it (docs/deploy.md).
 | POST | `/hris/balances/koreksi-kedaluwarsa` | HR | `{mutasi_id, kedaluwarsa?, catatan}` — PH earn rows only; a move that would reorder consumed FIFO history is `422` |
 | POST | `/hris/balances/import` | HR | `{mutasi: [{user, jenis, jumlah, tanggal, kedaluwarsa?, catatan?, kunci?}]}` or multipart `file` (.json/.csv); `coba: true` dry-runs (validates + reports, writes nothing). Idempotent per `kunci`: `{dibuat, dilewati, galat, coba}` |
 | GET | `/hris/requests?user&status&jenis&page?&per_page?` | scoped | Request list, newest first; rows carry the requester's `nama`. No paging params → bare list (max 500, legacy shape, no `meta`). With `page?`/`per_page?` (`page` ≥ 1, `per_page` 1–500, default `per_page` 500) → `{data, meta{total,page,per_page}}` |
-| POST | `/hris/requests` | self | `{jenis, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs proof; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
+| POST | `/hris/requests` | self | `{jenis, izin_jenis_id?, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs an active `izin_jenis_id`, and proof when that kind requires it; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
 | DELETE | `/hris/requests/{id}` | scoped | Cancel with `?berubah=` (the seen version; absent = old behavior): requester while waiting; HR also after approval (refund + cell cleanup). Stale → `409 version_conflict` |
@@ -475,9 +475,17 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
+| GET | `/hris/izin-jenis?semua?` | kru, HR | Izin kinds `{id, nama, dibayar, wajib_bukti, aktif, urutan, berubah}`; `semua=1` adds retired kinds for HR |
+| POST | `/hris/izin-jenis` | HR | `{nama, dibayar?, wajib_bukti?, aktif?, urutan?}` |
+| PUT | `/hris/izin-jenis/{id}` | HR | Same fields. Kinds are switched off, never deleted |
+| GET | `/hris/payroll/pengaturan/kru` | kru | Figures for crew forms only: `tarifLemburJam`, `maksLemburJamHari`, `overtimeLeaveJam`, `overtimeLeaveBerlakuBulan`, `plafonKlaim` |
+| GET | `/hris/lembur?bulan=` | HR, Kepala Divisi | One run month, newest first: HR sees everyone, a Kepala Divisi the divisions they head; anyone else `403`; `bulan` wajib |
+| GET | `/hris/lembur/saya?bulan?` | kru | Own filings, newest first (max 200) |
 | POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan` |
 | POST | `/hris/lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
 | POST | `/hris/lembur/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — settles; deciding again is `409 already_decided` |
+| GET | `/hris/klaim?bulan=` | HR, Kepala Divisi | Same scope as `GET /hris/lembur` |
+| GET | `/hris/klaim/saya?bulan?` | kru | Own filings, newest first (max 200) |
 | POST | `/hris/klaim` | kru | `{tanggal, kategori: BBM\|parkir\|ATK\|medis\|dinas, nominal, struk_nama, idempotency_key?}`. `struk_nama` is the receipt FILE NAME (no upload) and mandatory server-side (missing → `422 validation_failed`); monthly `plafonKlaim` counts pending rows (`422 plafon_terlampaui`); cut-off maps the date to `bulan_run` |
 | POST | `/hris/klaim/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
 | POST | `/hris/klaim/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — re-checks the plafon at settlement; deciding again is `409 already_decided` |
@@ -494,7 +502,8 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
 | PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
-| POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` |
+| GET | `/hris/payroll/run/{bulan}` | HR | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
+| POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
 | POST | `/hris/payroll/run/{bulan}/setuju` | HR | Approve the draft, binding `sidik_draf`; missing draft is `404` |
 | POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |

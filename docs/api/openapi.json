@@ -475,6 +475,9 @@
         "user_id",
         "nama",
         "jenis",
+        "izin_jenis_id",
+        "izin_jenis_nama",
+        "izin_dibayar",
         "tgl_mulai",
         "tgl_selesai",
         "hari",
@@ -511,6 +514,18 @@
             "PH",
             "IZIN"
           ]
+        },
+        "izin_jenis_id": {
+          "type": "string",
+          "nullable": true
+        },
+        "izin_jenis_nama": {
+          "type": "string"
+        },
+        "izin_dibayar": {
+          "type": "boolean",
+          "nullable": true,
+          "description": "Frozen when an IZIN is approved; null counts as unpaid."
         },
         "tgl_mulai": {
           "type": "string",
@@ -858,7 +873,7 @@
             },
             "bulan_run": {
               "type": "string",
-              "description": "Run month via the cut-off gate."
+              "description": "Calendar month of tanggal."
             },
             "disetujui_kepala_oleh": {
               "type": "string"
@@ -939,7 +954,7 @@
             },
             "bulan_run": {
               "type": "string",
-              "description": "Run month via the cut-off gate."
+              "description": "Calendar month of tanggal."
             },
             "plafon": {
               "type": "integer",
@@ -966,11 +981,13 @@
             "maksLemburJamHari",
             "pembagiJam",
             "overtimeLeaveJam",
-            "cutOffTanggal",
+            "overtimeLeaveBerlakuBulan",
+            "hariKerjaSebulan",
             "pembulatan",
             "plafonKlaim",
             "thrHMinus",
             "bankUtama",
+            "daftarBank",
             "dendaProbation",
             "jabatanEligible",
             "terPerTahun",
@@ -992,8 +1009,12 @@
             "overtimeLeaveJam": {
               "type": "number"
             },
-            "cutOffTanggal": {
+            "overtimeLeaveBerlakuBulan": {
               "type": "integer"
+            },
+            "hariKerjaSebulan": {
+              "type": "integer",
+              "description": "Standard working month: joiners and leavers are paid against it."
             },
             "pembulatan": {
               "type": "string",
@@ -1011,6 +1032,12 @@
             },
             "bankUtama": {
               "type": "string"
+            },
+            "daftarBank": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "dendaProbation": {
               "type": "object"
@@ -1124,12 +1151,32 @@
             "hadir_otomatis"
           ],
           "properties": {
+            "prasyarat": {
+              "type": "array",
+              "description": "What still blocks the lock, as {kode, jumlah, pesan}; empty when the owner may lock.",
+              "items": {
+                "type": "object"
+              }
+            },
+            "peringatan": {
+              "type": "object",
+              "description": "tanpa_struktur[] as {user_id, nama}: employed people left out of the run."
+            },
+            "draf_berubah": {
+              "type": "boolean",
+              "description": "GET only: the live computation no longer matches sidik_draf."
+            },
+            "masukan": {
+              "type": "object",
+              "description": "GET only: stored draft inputs (baris[], hari_raya)."
+            },
             "bulan": {
               "type": "string"
             },
             "status": {
               "type": "string",
               "enum": [
+                "BELUM",
                 "DRAF",
                 "REVIEW",
                 "TERKUNCI"
@@ -1195,6 +1242,13 @@
             "thp",
             "hadir",
             "hari_kerja",
+            "hari_dibayar",
+            "telat_kali",
+            "alpa_hari",
+            "sumber_hadir",
+            "rincian_hadir",
+            "uang_makan",
+            "hari_makan",
             "masa_kerja_bulan",
             "versi_pengaturan"
           ],
@@ -1274,6 +1328,27 @@
             },
             "hari_kerja": {
               "type": "number"
+            },
+            "hari_dibayar": {
+              "type": "number"
+            },
+            "telat_kali": {
+              "type": "integer"
+            },
+            "alpa_hari": {
+              "type": "integer"
+            },
+            "sumber_hadir": {
+              "type": "string"
+            },
+            "rincian_hadir": {
+              "type": "object"
+            },
+            "uang_makan": {
+              "type": "integer"
+            },
+            "hari_makan": {
+              "type": "integer"
             },
             "masa_kerja_bulan": {
               "type": "number"
@@ -3760,6 +3835,80 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/marketing/agenda-range": {
+      "get": {
+        "tags": [
+          "marketing"
+        ],
+        "summary": "Deal/Event Done events and Assisted VIP in a date range (marketing, bd)",
+        "operationId": "getApiV1MarketingAgendaRange",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "dari",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sampai",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/v1/marketing/state": {
@@ -8199,7 +8348,376 @@
         }
       }
     },
+      "/api/v1/hris/izin-jenis": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Izin kinds: active for crew, every kind for HR with semua=1",
+          "operationId": "getApiV1HrisIzinJenis",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "semua",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        "post": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Create an izin kind (HR)",
+          "operationId": "postApiV1HrisIzinJenis",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": []
+        }
+      },
+      "/api/v1/hris/izin-jenis/{id}": {
+        "put": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Update an izin kind (HR)",
+          "operationId": "putApiV1HrisIzinJenisId",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "/api/v1/hris/lembur/saya": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Own overtime filings, newest first (max 200)",
+          "operationId": "getApiV1HrisLemburSaya",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "bulan",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              }
+            }
+          ]
+        }
+      },
       "/api/v1/hris/lembur": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "One run month of overtime (HR all; Kepala Divisi own divisions)",
+          "operationId": "getApiV1HrisLembur",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "bulan",
+              "in": "query",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              }
+            }
+          ]
+        },
         "post": {
           "tags": [
             "hris"
@@ -8480,7 +8998,159 @@
           ]
         }
       },
+      "/api/v1/hris/klaim/saya": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Own claims filings, newest first (max 200)",
+          "operationId": "getApiV1HrisKlaimSaya",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "bulan",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              }
+            }
+          ]
+        }
+      },
       "/api/v1/hris/klaim": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "One run month of claims (HR all; Kepala Divisi own divisions)",
+          "operationId": "getApiV1HrisKlaim",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "name": "bulan",
+              "in": "query",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              }
+            }
+          ]
+        },
         "post": {
           "tags": [
             "hris"
@@ -8760,6 +9430,52 @@
           ]
         }
       },
+      "/api/v1/hris/payroll/pengaturan/kru": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Settings subset for crew forms",
+          "operationId": "getApiV1HrisPayrollPengaturanKru",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/v1/hris/payroll/pengaturan": {
         "get": {
           "tags": [
@@ -8875,9 +9591,6 @@
                     },
                     "overtimeLeaveJam": {
                       "type": "number"
-                    },
-                    "cutOffTanggal": {
-                      "type": "integer"
                     },
                     "pembulatan": {
                       "type": "string"
@@ -9130,6 +9843,83 @@
               "schema": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9._-]+$"
+              }
+            }
+          ]
+        }
+      },
+      "/api/v1/hris/payroll/run/{bulan}": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Read one run month without writing (HR)",
+          "operationId": "getApiV1HrisPayrollRun",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "in": "path",
+              "name": "bulan",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
               }
             }
           ]

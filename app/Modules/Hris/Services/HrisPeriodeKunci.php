@@ -22,7 +22,7 @@ final class HrisPeriodeKunci
     {
         if ($this->terkunci($tanggal)) {
             throw new HrisError('periode_terkunci',
-                'Periode '.substr($tanggal, 0, 7).' sudah dikunci. Tanggal di dalamnya tidak bisa diubah lagi.', 409,
+                'Periode '.substr($tanggal, 0, 7).' sudah dikunci. Tanggal di dalamnya tidak bisa diubah lagi; koreksi gaji lewat rapel di run bulan berikutnya.', 409,
                 ['tanggal' => $tanggal]);
         }
     }

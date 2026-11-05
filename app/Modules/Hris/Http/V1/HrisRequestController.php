@@ -58,6 +58,7 @@ final class HrisRequestController extends HrisBaseController
     {
         $d = $r->validate([
             'jenis' => ['required', 'string', 'max:8'],
+            'izin_jenis_id' => ['nullable', 'string', 'max:64'],
             'dari' => ['required', 'date_format:Y-m-d'],
             'sampai' => ['nullable', 'date_format:Y-m-d'],
             'alasan' => ['required', 'string', 'max:500'],

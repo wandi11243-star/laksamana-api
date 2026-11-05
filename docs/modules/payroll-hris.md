@@ -1,9 +1,8 @@
 # payroll-hris — frontend integration note
 
-Payroll backend (Tasks 0–7, branch `feat/payroll-backend`) is done and green.
+Payroll backend is the only payroll data source: the PWA has no local mode.
 This note is the handoff to the PWA repo `laksamana-hris`: which endpoints to
-call, how the planned `lib/payroll-api.ts` adapter maps onto them, how to
-regen types, and what is still manual. Full contract: `docs/api/hris.md`
+call, how to regen types, and what is still manual. Full contract: `docs/api/hris.md`
 (Payroll P4 sections) + `docs/api/openapi.json` (hand-maintained — there is
 no backend generator; edit it by hand and keep `HrisOpenApiTest` green).
 
@@ -22,6 +21,10 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 3 | `GET payroll/struktur?user_id=` | HR | One salary structure (zeroed defaults when never set) |
 | 4 | `GET payroll/struktur/saya` | kru | Own structure (ESS read-only) |
 | 5 | `PUT payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` (max 20 rows) |
+| 6a | `GET lembur?bulan=`, `GET klaim?bulan=` | HR, Kepala Divisi | One run month; HR all, a Kepala Divisi the divisions they head |
+| 6b | `GET lembur/saya`, `GET klaim/saya` | kru | Own filings, newest first, max 200; `?bulan=` optional |
+| 6c | `GET payroll/pengaturan/kru` | kru | Figures for crew forms, no tax tables or fines |
+| 6d | `GET payroll/run/{bulan}` | HR | Read-only run: snapshot when locked, live computation otherwise, `status: BELUM` without a run, `draf_berubah`, stored `masukan` |
 | 6 | `POST lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}` → `201` (replay `200`) |
 | 7 | `POST lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}`; reject needs `nota` |
 | 8 | `POST lembur/{id}/hr` | HR | Settles; deciding again is `409 already_decided` |
@@ -41,25 +44,17 @@ Gate berkas: HR menyiapkan bank/export dari snapshot; yang membekukan angka adal
 
 Not built (intentional `404 SegeraHadir`): `POST kasbon`, `POST bonus`.
 
-## Adapter: store lokal → endpoint baru
+## Rules for clients
 
-The PWA plan (`docs/superpowers/plans/2026-10-30-payroll.md`, Task 2) builds
-`apps/web/src/lib/payroll-api.ts` (`get/post/del`) against `localStorage`
-first. When wiring it to this backend, map each store call to the row above
-without changing the UI:
-
-- `getPengaturan` / `simpanPengaturan` (`hris_payroll_pengaturan_v1`) → rows 1–2.
-- `simpanStruktur` / `ambilStruktur` (`hris_payroll_v1`) → rows 3–5
-  (`/saya` for crew ESS).
-- `buatRun` / `kunciRun` / `tambahRapel` → rows 12–15 (`susun` → `setuju` →
-  `kunci`; `rapel` targets the month it is paid in).
-- `hitungGaji` preview (`lib/payroll/hitung.ts`) stays client-side for the
-  instant preview only — the draft from row 12 is the truth (net-up gross-up,
-  TER/BPJS tables and rounding all resolve server-side).
-- Lembur/klaim submits keep the same `idempotency_key` semantics (row header).
-- `slip` ESS reads row 18: frozen snapshot only, never a live preview —
-  render the empty state when `data` is `null`, not the preview math.
+- Attendance comes from the monthly recap. A `baris` row carries only what HR overrides (`hadir`, `hari_kerja`, `prorata_hari`, `telat_kali`, `alpa_hari`); each draft line reports `sumber_hadir` (`absensi`, `manual`, `bawaan`) and `rincian_hadir`.
+- `bawaan` means no scheduled day in the month: the line falls back to the standard month (`hariKerjaSebulan`) scaled by the days employed, so HR must review it. `keluar` means not employed this month: only overtime, claims and rapel are paid.
+- The draft's `peringatan.tanpa_struktur` lists employed people left out of the run. `prasyarat` lists what blocks the lock as `{kode, jumlah, pesan}`; `kunci` answers `422 prasyarat_kunci` while it is not empty. A successful `kunci` also locks the attendance period.
+- The meal allowance on a slip (`uang_makan`, `hari_makan`) comes from the recap, not from the structure's Makan row, whose nominal is ignored; its tax/BPJS flags still apply. It is also left out of the THR base.
+- Opening a screen reads with row 6d; `susun` runs only on an explicit HR action. A key left out of the `susun` body keeps its stored value.
+- `plafonKlaim` accepts one figure or a map per kategori (`BBM`, `parkir`, `ATK`, `medis`, `dinas`); a kategori missing from the map has plafon 0.
+- Slip reads row 18: render the empty state when `data` is `null`.
 - Rows 16–17 return file bytes, not JSON: download, don't `response.json()`.
+- The approval fingerprint now covers probation fines, so changing only `alpa_hari` or `telat_kali` voids the approval.
 
 Audit-safety (already server-side, don't re-implement): slip/laporan audits
 carry ids only, struktur audits carry field names only — nominals never enter
@@ -87,9 +82,6 @@ the CI gate on the frontend side.
   API (`php artisan serve`, restored dump) — never dev/prod data for writes.
 - **CSV Talenta nyata**: real-export import (karyawan + struktur seed) is
   still manual; tests only cover `impor('test')` fixtures.
-- **Auto-pull absensi**: run drafts take manual `baris[]`
-  (`hadir/hari_kerja/telat_kali/alpa_hari`); pulling them from punches/rekap
-  automatically is a follow-up.
 - **Role payroll sempit**: the gate today is module-HR (`assertHr`, owner for
   `kunci`); the dedicated payroll role (payroll khusus + pemilik, kru only
   own slip) from the frontend plan is not implemented.

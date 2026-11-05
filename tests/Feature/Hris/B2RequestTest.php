@@ -70,11 +70,11 @@ it('refuses requests without balance or without IZIN proof', function () {
         ['jenis' => 'CUTI', 'dari' => '2026-11-02', 'sampai' => '2026-11-04', 'alasan' => 'Keluarga'], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'saldo_kurang');
     test()->postJson('/api/v1/hris/requests',
-        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit'], $h)
-        ->assertStatus(422)->assertJsonPath('error.message', 'Pengajuan IZIN wajib melampirkan bukti.');
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-02', 'alasan' => 'Sakit'], $h)
+        ->assertStatus(422)->assertJsonPath('error.message', 'Izin Sakit wajib melampirkan bukti.');
 
     $r = test()->postJson('/api/v1/hris/requests',
-        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-02', 'alasan' => 'Sakit',
             'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg'], $h)
         ->assertCreated()->json('data');
     expect($r)->toMatchArray(['jenis' => 'IZIN', 'status' => 'MENUNGGU', 'ada_lampiran' => true]);
@@ -87,7 +87,7 @@ it('rejects hostile proof bytes despite a lying data-URL header', function () {
 
     // HTML mengaku JPEG: isi yang disimpan yang menentukan, bukan header.
     test()->postJson('/api/v1/hris/requests',
-        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-02', 'alasan' => 'Sakit',
             'lampiran' => 'data:image/jpeg;base64,'.base64_encode('<html><script>alert(1)</script>'),
             'lampiran_nama' => 'bukti.jpg'], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
@@ -95,7 +95,7 @@ it('rejects hostile proof bytes despite a lying data-URL header', function () {
 
     // Byte EXE mengaku PDF: tetap ditolak dari magic bytes-nya.
     test()->postJson('/api/v1/hris/requests',
-        ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'Sakit',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-02', 'alasan' => 'Sakit',
             'lampiran' => 'data:application/pdf;base64,'.base64_encode('MZ'.str_repeat("\0", 64)),
             'lampiran_nama' => 'bukti.pdf'], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
@@ -114,7 +114,7 @@ it('accepts jpeg, png, and pdf proof bytes', function () {
         ['lampiran' => base64_encode("%PDF-1.4\n%uji\n"), 'lampiran_nama' => 'bukti.pdf'],
     ] as $i => $bukti) {
         $r = test()->postJson('/api/v1/hris/requests',
-            ['jenis' => 'IZIN', 'dari' => '2026-11-0'.($i + 2), 'alasan' => 'Sakit'] + $bukti, $h)
+            ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-0'.($i + 2), 'alasan' => 'Sakit'] + $bukti, $h)
             ->assertCreated()->json('data');
         expect($r)->toMatchArray(['status' => 'MENUNGGU', 'ada_lampiran' => true]);
     }
@@ -127,12 +127,12 @@ it('rejects an 11th pending attachment with the server quota message', function 
 
     for ($i = 0; $i < 10; $i++) {
         test()->postJson('/api/v1/hris/requests',
-            ['jenis' => 'IZIN', 'dari' => '2026-11-'.sprintf('%02d', $i + 1), 'alasan' => "Sakit {$i}",
+            ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-'.sprintf('%02d', $i + 1), 'alasan' => "Sakit {$i}",
                 'lampiran' => hrisFoto(), 'lampiran_nama' => 'bukti.jpg'], $h)
             ->assertCreated();
     }
     test()->postJson('/api/v1/hris/requests',
-        ['jenis' => 'IZIN', 'dari' => '2026-11-20', 'alasan' => 'Sakit lagi',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-20', 'alasan' => 'Sakit lagi',
             'lampiran' => hrisFoto(), 'lampiran_nama' => 'bukti.jpg'], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed')
         ->assertJsonPath('error.message',

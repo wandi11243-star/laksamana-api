@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Konten\Services\CampaignAnalytics;
+use App\Support\Modules;
 use Illuminate\Support\Facades\Http;
 
 require_once __DIR__.'/helpers.php';
@@ -18,7 +19,7 @@ beforeEach(function () {
 
 function kadsDb()
 {
-    return \App\Support\Modules::db('konten');
+    return Modules::db('konten');
 }
 
 function kadsToken(): string

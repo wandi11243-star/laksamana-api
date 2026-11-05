@@ -10,6 +10,7 @@ use App\Modules\Hris\Models\HrisPeriode;
 use App\Modules\Hris\Models\HrisRekapUangMakan;
 use App\Modules\Hris\Models\HrisTarifUangMakan;
 use App\Modules\Jadwal\Services\JadwalService;
+use Illuminate\Support\Carbon;
 
 /**
  * Meal allowance recap (P1–P2): the variable pay Part HRIS owns. A day
@@ -225,7 +226,7 @@ final class HrisMealService
         if ($bulan === '') {
             throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
         }
-        if ($bulan >= substr(PunchRules::tglWib(PunchRules::ms()), 0, 7)) {
+        if ($bulan >= Carbon::now('Asia/Jakarta')->format('Y-m')) {
             throw new HrisError('bulan_belum_selesai', 'Periode baru bisa dikunci setelah bulannya selesai.', 422);
         }
 

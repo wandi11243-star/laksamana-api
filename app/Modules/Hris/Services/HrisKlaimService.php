@@ -10,14 +10,13 @@ use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 use App\Support\Teks;
-use Illuminate\Support\Carbon;
 
 /**
  * Reimbursement claims (Task 4): crew file with a mandatory receipt file
  * NAME (struk_nama only, no upload), then a 2-step approval (Kepala
  * Divisi → HR). Every business number comes from pengaturan (Task 2 owns
- * the document): the monthly plafon and the cut-off day. The filing date
- * maps to its run month through cutOffTanggal; a locked run blocks both
+ * the document): the monthly plafon. The filing date
+ * belongs to the run of its calendar month; a locked run blocks both
  * filing and decisions. Pending rows eat the plafon; settled rows leave
  * the queue. Kasbon/bonus are NOT built here (see docs; those paths 404).
  */
@@ -30,6 +29,9 @@ final class HrisKlaimService
     public const DISETUJUI = 'DISETUJUI';
 
     public const DITOLAK = 'DITOLAK';
+
+    /** Crew history cap: enough for the screen, never an unbounded read. */
+    private const BATAS_DAFTAR = 200;
 
     /** Exact claim categories (frontend copy uses these same words). */
     public const KATEGORI = ['BBM', 'parkir', 'ATK', 'medis', 'dinas'];
@@ -89,11 +91,11 @@ final class HrisKlaimService
         }
 
         $atur = $this->pengaturan->pengaturan();
-        $bulan = self::bulanRun($tanggal, (int) ($atur['cutOffTanggal'] ?? 25));
+        $bulan = HrisPayrollHitung::bulanRun($tanggal);
         // Precedence: the run lock first (a locked month refuses everything),
         // then the plafon check against what the month already promises.
         $this->pastikanRunTerbuka($tanggal, $bulan);
-        $this->pastikanPlafon($uid, $bulan, $nominal, (int) ($atur['plafonKlaim'] ?? 0));
+        $this->pastikanPlafon($uid, $bulan, $nominal, $atur['plafonKlaim'] ?? 0, $kategori);
 
         $row = HrisKlaim::query()->getConnection()->transaction(function () use (
             $uid, $tanggal, $kategori, $nominal, $struk, $kunci) {
@@ -157,8 +159,7 @@ final class HrisKlaimService
         }
         $this->pastikanKepala($me, $row->user_id);
         $this->pastikanRunTerbuka((string) $row->tanggal->format('Y-m-d'),
-            self::bulanRun((string) $row->tanggal->format('Y-m-d'),
-                (int) ($this->pengaturan->pengaturan()['cutOffTanggal'] ?? 25)));
+            HrisPayrollHitung::bulanRun((string) $row->tanggal->format('Y-m-d')));
         $nota = mb_substr(trim($nota), 0, 255);
         if ($status === self::DITOLAK && $nota === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
@@ -187,8 +188,7 @@ final class HrisKlaimService
         }
         $atur = $this->pengaturan->pengaturan();
         $this->pastikanRunTerbuka((string) $row->tanggal->format('Y-m-d'),
-            self::bulanRun((string) $row->tanggal->format('Y-m-d'),
-                (int) ($atur['cutOffTanggal'] ?? 25)));
+            HrisPayrollHitung::bulanRun((string) $row->tanggal->format('Y-m-d')));
         $nota = mb_substr(trim($nota), 0, 255);
         if ($status === self::DITOLAK && $nota === '') {
             throw new HrisError('validation_failed', 'Penolakan wajib disertai catatan untuk kru.', 422);
@@ -197,9 +197,8 @@ final class HrisKlaimService
         // crowded month) refuses the payout here, not silently overpays.
         if ($status === self::DISETUJUI) {
             $this->pastikanPlafon($row->user_id,
-                self::bulanRun((string) $row->tanggal->format('Y-m-d'),
-                    (int) ($atur['cutOffTanggal'] ?? 25)),
-                0, (int) ($atur['plafonKlaim'] ?? 0));
+                HrisPayrollHitung::bulanRun((string) $row->tanggal->format('Y-m-d')),
+                0, $atur['plafonKlaim'] ?? 0, (string) $row->kategori);
         }
         $nama = Teks::s($me['name'] ?? '');
         $row->fill(['status' => $status])->save();
@@ -210,6 +209,72 @@ final class HrisKlaimService
     }
 
     // ------------------------------------------------------------------ read
+
+    // ------------------------------------------------------------------ list
+
+    /**
+     * The caller's own filings, newest first; bulan narrows to one run month.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @return array<int,array<string,mixed>>
+     */
+    public function saya(array $me, string $bulan = ''): array
+    {
+        $uid = Teks::s($me['id'] ?? '');
+        if ($uid === '') {
+            throw new HrisError('unauthenticated', 'Login required.', 401);
+        }
+
+        return array_map(fn (HrisKlaim $r) => $this->shape($r),
+            $this->barisBulan($bulan, self::BATAS_DAFTAR, $uid));
+    }
+
+    /**
+     * One run month for the deciders: HR sees everyone, a Kepala Divisi the
+     * divisions they head, anyone else is refused.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @return array<int,array<string,mixed>>
+     */
+    public function daftar(array $me, string $bulan): array
+    {
+        $hr = $this->lingkup->isHr($me);
+        $kepala = $this->lingkup->isHead($me) ? $this->lingkup->headDivisi($me) : [];
+        if (! $hr && $kepala === []) {
+            throw new HrisError('forbidden', 'Daftar klaim hanya untuk HR dan Kepala Divisi.', 403);
+        }
+        if (trim($bulan) === '') {
+            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+        }
+        $rows = $this->barisBulan($bulan, null, null);
+        if (! $hr) {
+            $rows = array_filter($rows,
+                fn (HrisKlaim $r) => in_array($this->requesterDivisi($r->user_id), $kepala, true));
+        }
+
+        return array_values(array_map(fn (HrisKlaim $r) => $this->shape($r), $rows));
+    }
+
+    /** @return array<int,HrisKlaim> */
+    private function barisBulan(string $bulan, ?int $batas, ?string $uid): array
+    {
+        $q = HrisKlaim::query()->orderByDesc('tanggal')->orderByDesc('created_at');
+        if ($uid !== null) {
+            $q->where('user_id', $uid);
+        }
+        if ($batas !== null) {
+            $q->limit($batas);
+        }
+        if (trim($bulan) === '') {
+            return $q->get()->all();
+        }
+        if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $bulan)) {
+            throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+        }
+        $q->whereBetween('tanggal', HrisPayrollHitung::rentangBulan($bulan));
+
+        return $q->get()->all();
+    }
 
     /** @return array<string,mixed> */
     public function shape(HrisKlaim $row): array
@@ -222,8 +287,8 @@ final class HrisKlaimService
             'tanggal' => $tanggal, 'kategori' => (string) $row->kategori,
             'nominal' => (int) $row->nominal, 'struk_nama' => (string) $row->struk_nama,
             'status' => $row->status,
-            'bulan_run' => self::bulanRun($tanggal, (int) ($atur['cutOffTanggal'] ?? 25)),
-            'plafon' => (int) ($atur['plafonKlaim'] ?? 0),
+            'bulan_run' => HrisPayrollHitung::bulanRun($tanggal),
+            'plafon' => self::plafonUntuk($atur['plafonKlaim'] ?? 0, (string) $row->kategori),
             'diajukan_at' => $row->created_at === null ? null : (int) $row->created_at->timestamp * 1000,
             'berubah' => (int) $row->version,
         ];
@@ -231,19 +296,10 @@ final class HrisKlaimService
 
     // ---------------------------------------------------------------- helpers
 
-    /**
-     * Run month for a work date through the Task 1 cut-off gate: dates up
-     * to cutOffTanggal belong to their own month, later dates roll into the
-     * next run (same rule as lembur).
-     */
-    public static function bulanRun(string $tanggal, int $cutOff): string
+    /** Settings hold one shared figure or a per-kategori map; a missing kategori is 0 (not set). */
+    private static function plafonUntuk(mixed $plafon, string $kategori): int
     {
-        $bulan = substr($tanggal, 0, 7);
-        if (HrisPayrollHitung::dalamPeriodeCutOff($tanggal, $bulan, $cutOff)) {
-            return $bulan;
-        }
-
-        return Carbon::parse($tanggal, 'Asia/Jakarta')->addMonthNoOverflow()->format('Y-m');
+        return is_array($plafon) ? (int) ($plafon[$kategori] ?? 0) : (int) $plafon;
     }
 
     /**
@@ -252,9 +308,10 @@ final class HrisKlaimService
      * the plafon again. $tambahan is the new filing on top (0 when the
      * row is already in the queue, e.g. at HR settlement).
      */
-    private function pastikanPlafon(string $uid, string $bulan, int $tambahan, int $plafon): void
+    private function pastikanPlafon(string $uid, string $bulan, int $tambahan, mixed $aturPlafon, string $kategori): void
     {
-        $cutOff = (int) ($this->pengaturan->pengaturan()['cutOffTanggal'] ?? 25);
+        $plafon = self::plafonUntuk($aturPlafon, $kategori);
+        $perKategori = is_array($aturPlafon);
         $pakai = 0;
         // No try/catch on purpose: a DB read failure must propagate (500),
         // never silently pass as an empty queue (fallback-open).
@@ -262,7 +319,7 @@ final class HrisKlaimService
             ->whereIn('status', [self::MENUNGGU_KEPALA, self::MENUNGGU_HR, self::DISETUJUI])->get();
         foreach ($rows as $r) {
             $tgl = (string) $r->tanggal->format('Y-m-d');
-            if (self::bulanRun($tgl, $cutOff) === $bulan) {
+            if (HrisPayrollHitung::bulanRun($tgl) === $bulan && (! $perKategori || (string) $r->kategori === $kategori)) {
                 $pakai += (int) $r->nominal;
             }
         }

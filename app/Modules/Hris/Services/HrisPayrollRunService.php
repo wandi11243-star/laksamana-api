@@ -8,10 +8,13 @@ use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisGajiStruktur;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKlaim;
+use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRapel;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
+use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Models\HrisUbahShift;
 use App\Support\Teks;
 use Illuminate\Support\Carbon;
 
@@ -40,7 +43,7 @@ use Illuminate\Support\Carbon;
  */
 final class HrisPayrollRunService
 {
-    /** Manual attendance default: a full work month (overridable per line). */
+    /** Standard working month when pengaturan has none (overridable per line). */
     private const HADIR_DEFAULT = 26;
 
     public function __construct(
@@ -48,7 +51,56 @@ final class HrisPayrollRunService
         private readonly HrisLingkup $lingkup,
         private readonly HrisAuditService $audit,
         private readonly AccountRepository $users,
+        private readonly HrisRekapAbsensiService $rekap,
+        private readonly HrisMealService $makan,
     ) {}
+
+    // ------------------------------------------------------------------- baca
+
+    /**
+     * Read one month without writing anything. HR only. Locked months serve
+     * the frozen snapshot; open months a live computation from the stored
+     * inputs, with draf_berubah flagging that it no longer matches the stored
+     * fingerprint (a lock would refuse until HR re-drafts). No run yet reads
+     * as status BELUM, computed from empty inputs.
+     */
+    public function baca(array $me, string $bulan): array
+    {
+        $this->lingkup->assertHr($me, 'Membaca run payroll');
+        $bulan = self::bulanValid($bulan);
+        $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
+        $this->audit->record(Teks::s($me['name'] ?? ''), 'run_dibuka', 'hris_payroll_run', $bulan, ['bulan' => $bulan]);
+
+        if ($run && strtoupper((string) $run->status) === 'TERKUNCI') {
+            $baris = array_map(fn (array $s) => $s['isi'], $this->daftarSlipBeku($bulan));
+
+            return $this->bentukRun($run) + ['baris' => $baris,
+                'total_thp' => array_sum(array_map(fn (array $b) => (int) ($b['thp'] ?? 0), $baris)),
+                'jumlah_baris' => count($baris), 'hadir_otomatis' => true,
+                'peringatan' => ['tanpa_struktur' => []], 'prasyarat' => [],
+                'draf_berubah' => false, 'masukan' => $this->masukanTampil($run)];
+        }
+
+        $masukan = $run && is_array($run->masukan) ? $run->masukan : ['baris' => [], 'hari_raya' => ''];
+        $draf = $this->hitungDraf($bulan, $masukan, $this->pengaturan->pengaturan());
+        $kepala = $run ? $this->bentukRun($run) : ['bulan' => $bulan, 'status' => 'BELUM', 'sidik_draf' => '',
+            'disetujui_finance' => false, 'disetujui_finance_oleh' => '', 'kunci_oleh' => ''];
+
+        return $kepala + ['baris' => $draf['baris'], 'total_thp' => $draf['total_thp'],
+            'jumlah_baris' => count($draf['baris']), 'hadir_otomatis' => true,
+            'peringatan' => $draf['peringatan'], 'prasyarat' => $this->prasyarat($bulan, $draf),
+            'draf_berubah' => $run !== null && (string) $run->sidik_draf !== $draf['sidik'],
+            'masukan' => $run ? $this->masukanTampil($run) : ['baris' => [], 'hari_raya' => '']];
+    }
+
+    /** @return array{baris:array<int,array<string,mixed>>, hari_raya:string} */
+    private function masukanTampil(HrisPayrollRun $run): array
+    {
+        $m = is_array($run->masukan) ? $run->masukan : [];
+
+        return ['baris' => array_values(is_array($m['baris'] ?? null) ? $m['baris'] : []),
+            'hari_raya' => (string) ($m['hari_raya'] ?? '')];
+    }
 
     // ------------------------------------------------------------------ susun
 
@@ -61,7 +113,14 @@ final class HrisPayrollRunService
         $this->lingkup->assertHr($me, 'Menyusun draf payroll');
         $bulan = self::bulanValid($bulan);
         $atur = $this->pengaturan->pengaturan();
-        $masukan = $this->bersihMasukan($in);
+        // A key the caller left out keeps its stored value, so setting only
+        // the feast date can never wipe the attendance HR typed earlier.
+        $tersimpan = HrisPayrollRun::query()->where('bulan', $bulan)->first()?->masukan;
+        $tersimpan = is_array($tersimpan) ? $tersimpan : [];
+        $masukan = $this->bersihMasukan($in + [
+            'baris' => array_values(is_array($tersimpan['baris'] ?? null) ? $tersimpan['baris'] : []),
+            'hari_raya' => $tersimpan['hari_raya'] ?? '',
+        ]);
         $draf = $this->hitungDraf($bulan, $masukan, $atur);
 
         $run = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $masukan, $draf, $me) {
@@ -150,7 +209,7 @@ final class HrisPayrollRunService
                     "Draf {$bulan} belum disetujui. Setujui dulu sebelum mengunci.", 422,
                     ['bulan' => $bulan]);
             }
-            $antrean = $this->hitungAntrean($bulan, (int) ($atur['cutOffTanggal'] ?? 25));
+            $antrean = $this->hitungAntrean($bulan);
             if ($antrean > 0) {
                 throw new HrisError('antrean_belum_kosong',
                     "Masih ada {$antrean} lembur/klaim menunggu di bulan {$bulan}. Putuskan dulu sebelum mengunci.", 422,
@@ -161,6 +220,12 @@ final class HrisPayrollRunService
             // freezing the wrong numbers.
             $masukan = is_array($row->masukan) ? $row->masukan : [];
             $draf = $this->hitungDraf($bulan, $masukan, $atur);
+            $sisa = $this->prasyarat($bulan, $draf);
+            if ($sisa !== []) {
+                throw new HrisError('prasyarat_kunci',
+                    'Run belum bisa dikunci: '.implode(' ', array_column($sisa, 'pesan')), 422,
+                    ['bulan' => $bulan, 'prasyarat' => $sisa]);
+            }
             if ($draf['sidik'] !== (string) $row->sidik_draf) {
                 throw new HrisError('sidik_berubah',
                     "Input {$bulan} berubah setelah persetujuan. Susun ulang lalu setujui lagi.", 422,
@@ -172,6 +237,11 @@ final class HrisPayrollRunService
                     ['isi' => $this->potret($bulan, $b, $atur)]);
             }
             $row->fill(['status' => 'TERKUNCI', 'kunci_oleh' => mb_substr($nama, 0, 120)])->save();
+            // One lock: a locked run also closes the month's attendance, so nothing
+            // can change under the snapshot. HR may have locked the period first.
+            if (! $this->makan->terkunci($bulan)) {
+                $this->makan->kunci($bulan, $nama);
+            }
             $this->audit->record($nama, 'run_dikunci', 'hris_payroll_run', $bulan,
                 ['sidik' => (string) $row->sidik_draf, 'baris' => count($draf['baris'])]);
 
@@ -280,7 +350,6 @@ final class HrisPayrollRunService
      */
     private function hitungDraf(string $bulan, array $masukan, array $atur): array
     {
-        $cutOff = (int) ($atur['cutOffTanggal'] ?? 25);
         $tahun = (int) substr($bulan, 0, 4);
         $hariRaya = $masukan['hari_raya'] ?? '';
         $thrAktif = self::thrAktif($bulan, $hariRaya, (int) ($atur['thrHMinus'] ?? 0));
@@ -293,21 +362,51 @@ final class HrisPayrollRunService
         $uids = array_values(array_unique(array_filter(array_map(
             fn ($u) => is_array($u) || is_object($u) ? '' : trim((string) $u), $uids))));
 
-        $nama = $this->namaSemua($uids);
+        $karyawan = HrisKaryawan::query()->get()->keyBy(fn (HrisKaryawan $k) => (string) $k->user_id);
+        $awalBulan = $bulan.'-01';
+        $akhirBulan = HrisPayrollHitung::rentangBulan($bulan)[1];
+        $luarMasa = function (?HrisKaryawan $k) use ($awalBulan, $akhirBulan): bool {
+            $keluar = $k?->tanggal_keluar?->format('Y-m-d');
+            $gabung = $k?->tanggal_gabung?->format('Y-m-d');
+
+            return ($keluar !== null && $keluar < $awalBulan) || ($gabung !== null && $gabung > $akhirBulan);
+        };
+
+        $nama = $this->namaSemua(array_values(array_unique([...$uids, ...$karyawan->keys()->all()])));
+        $kehadiran = $this->rekap->ringkasanGaji($bulan);
         $baris = [];
         foreach ($uids as $uid) {
             $m = $perBaris[$uid] ?? [];
+            $k = $karyawan->get($uid);
             $struktur = $this->pengaturan->struktur($uid);
+            $lemburJam = $this->jamLemburDisetujui($uid, $bulan);
+            $klaim = $this->klaimDisetujui($uid, $bulan);
+            $rapel = $this->rapelBulan($uid, $bulan);
+            if ($luarMasa($k)) {
+                // Not employed this month: paid only what is still owed to them.
+                if ($m === [] && $lemburJam <= 0 && $klaim === 0 && $rapel === 0) {
+                    continue;
+                }
+                $absen = ['hadir' => 0.0, 'hari_kerja' => (float) ($atur['hariKerjaSebulan'] ?? self::HADIR_DEFAULT), 'hari_dibayar' => 0.0,
+                    'telat_kali' => 0, 'alpa_hari' => 0, 'sumber' => 'keluar', 'rincian' => []];
+            } else {
+                $absen = self::kehadiranEfektif($m, $kehadiran[$uid] ?? null, (int) ($atur['hariKerjaSebulan'] ?? self::HADIR_DEFAULT));
+            }
+            $makan = $this->makan->barisUntuk($uid, $bulan);
+            // Karyawan is the record of employment; the structure's flag only
+            // serves people without one.
+            $probation = $k !== null ? strtoupper((string) $k->status_kerja) === 'PROBATION' : (bool) ($struktur['probation'] ?? false);
             $hadir = [
-                'hadir' => (float) ($m['hadir'] ?? self::HADIR_DEFAULT),
-                'hariKerja' => (float) ($m['hari_kerja'] ?? self::HADIR_DEFAULT),
-                'lemburJam' => $this->jamLemburDisetujui($uid, $bulan, $cutOff),
-                'klaimDisetujui' => $this->klaimDisetujui($uid, $bulan, $cutOff),
-                'telatKali' => (int) ($m['telat_kali'] ?? 0),
-                'alpaHari' => (int) ($m['alpa_hari'] ?? 0),
-                'prorataHari' => $m['prorata_hari'] ?? null,
-                'statusKaryawan' => ((bool) ($struktur['probation'] ?? false)) ? 'probation' : 'tetap',
-                'rapel' => $this->rapelBulan($uid, $bulan),
+                'hadir' => $absen['hadir'],
+                'hariKerja' => $absen['hari_kerja'],
+                'lemburJam' => $lemburJam,
+                'klaimDisetujui' => $klaim,
+                'telatKali' => $absen['telat_kali'],
+                'alpaHari' => $absen['alpa_hari'],
+                'prorataHari' => $absen['hari_dibayar'],
+                'uangMakan' => (int) $makan['total'],
+                'statusKaryawan' => $probation ? 'probation' : 'tetap',
+                'rapel' => $rapel,
             ];
             $masa = isset($m['masa_kerja_bulan'])
                 ? min(12, max(0, (int) $m['masa_kerja_bulan']))
@@ -325,6 +424,10 @@ final class HrisPayrollRunService
                 'bank_nama' => (string) ($struktur['bank_nama'] ?? ''),
                 'bank_no' => (string) ($struktur['bank_no'] ?? ''),
                 'hadir' => $hadir['hadir'], 'hari_kerja' => $hadir['hariKerja'],
+                'hari_dibayar' => $hadir['prorataHari'], 'telat_kali' => $hadir['telatKali'],
+                'alpa_hari' => $hadir['alpaHari'], 'sumber_hadir' => $absen['sumber'],
+                'rincian_hadir' => $absen['rincian'],
+                'uang_makan' => $hadir['uangMakan'], 'hari_makan' => (int) $makan['hari_hadir'],
                 'masa_kerja_bulan' => $masa,
                 'pokok' => $slip['pokok'], 'tunjangan_jabatan' => $slip['tunjanganJabatan'],
                 'transport_makan' => $slip['transportMakan'],
@@ -341,6 +444,14 @@ final class HrisPayrollRunService
         }
         usort($baris, fn ($a, $b) => strcmp((string) $a['user_id'], (string) $b['user_id']));
 
+        $orang = fn (string $uid): array => ['user_id' => $uid, 'nama' => $nama[$uid] ?? $uid];
+        $tanpaStruktur = [];
+        foreach ($karyawan as $uid => $k) {
+            if (! in_array((string) $uid, $uids, true) && ! $luarMasa($k)) {
+                $tanpaStruktur[] = $orang((string) $uid);
+            }
+        }
+
         $kanonik = ['bulan' => $bulan, 'versi_pengaturan' => (int) ($atur['versi'] ?? 0),
             'hari_raya' => $hariRaya, 'baris' => array_map(fn ($b) => [
                 $b['user_id'], $b['hadir'], $b['hari_kerja'], $b['masa_kerja_bulan'],
@@ -348,6 +459,7 @@ final class HrisPayrollRunService
                 $perBaris[$b['user_id']]['prorata_hari'] ?? null,
                 $b['lembur_jam'], $b['klaim'], $b['rapel'],
                 $b['pokok'], $b['tunjangan_jabatan'] + $b['transport_makan'] + $b['tunjangan_kehadiran'],
+                $b['denda_telat'], $b['denda_alpa'], $b['hari_dibayar'],
             ], $baris)];
 
         $total = 0;
@@ -355,7 +467,53 @@ final class HrisPayrollRunService
             $total += (int) $b['thp'];
         }
 
-        return ['sidik' => hash('sha256', json_encode($kanonik) ?: ''), 'baris' => $baris, 'total_thp' => $total];
+        return ['sidik' => hash('sha256', json_encode($kanonik) ?: ''), 'baris' => $baris, 'total_thp' => $total,
+            'peringatan' => ['tanpa_struktur' => $tanpaStruktur]];
+    }
+
+    /**
+     * One person's attendance for the engine: what HR typed wins per field,
+     * then the attendance recap, then the standard month when the person has
+     * no scheduled day at all. Editing hadir moves paid days by the same amount,
+     * so a correction never drops their paid leave.
+     *
+     * A joiner or leaver has fewer rostered days, so their own count would read
+     * as a full month. They are paid against the standard working month instead:
+     * 13 paid days of a 26-day month is half the salary.
+     *
+     * @param  array<string,mixed>  $m  stored per-line inputs
+     * @param  array<string,int>|null  $auto  HrisRekapAbsensiService::ringkasTotal
+     * @param  int  $standar  pengaturan hariKerjaSebulan
+     * @return array{hadir:float,hari_kerja:float,hari_dibayar:float,telat_kali:int,alpa_hari:int,sumber:string,rincian:array<string,int>}
+     */
+    public static function kehadiranEfektif(array $m, ?array $auto, int $standar = self::HADIR_DEFAULT): array
+    {
+        $rincian = $auto ?? [];
+        $bagian = (int) ($auto['hari_bulan'] ?? 0) > 0 && (int) ($auto['hari_aktif'] ?? 0) > 0
+            ? min(1.0, (int) $auto['hari_aktif'] / (int) $auto['hari_bulan']) : 1.0;
+        if ($auto !== null && (int) $auto['hari_kerja'] <= 0) {
+            $auto = null;
+        }
+        $hariKerjaAuto = $auto === null ? $standar : ($bagian < 1.0 ? max($standar, (int) $auto['hari_kerja']) : (int) $auto['hari_kerja']);
+        $hadir = (float) ($m['hadir'] ?? $auto['hadir'] ?? round($standar * $bagian));
+        $hariKerja = (float) ($m['hari_kerja'] ?? $hariKerjaAuto);
+        if (($m['prorata_hari'] ?? null) !== null) {
+            $dibayar = (float) $m['prorata_hari'];
+        } elseif ($auto !== null && ($m['hari_kerja'] ?? null) === null) {
+            $dibayar = max(0.0, (float) $auto['hari_dibayar'] + $hadir - (float) $auto['hadir']);
+        } else {
+            $dibayar = $hadir;
+        }
+        $manual = false;
+        foreach (['hadir', 'hari_kerja', 'prorata_hari', 'telat_kali', 'alpa_hari'] as $k) {
+            $manual = $manual || ($m[$k] ?? null) !== null;
+        }
+
+        return ['hadir' => $hadir, 'hari_kerja' => $hariKerja, 'hari_dibayar' => min($dibayar, $hariKerja),
+            'telat_kali' => (int) ($m['telat_kali'] ?? $auto['telat_kali'] ?? 0),
+            'alpa_hari' => (int) ($m['alpa_hari'] ?? $auto['alpa_hari'] ?? 0),
+            'sumber' => $manual ? 'manual' : ($auto !== null ? 'absensi' : 'bawaan'),
+            'rincian' => $rincian];
     }
 
     /**
@@ -379,6 +537,10 @@ final class HrisPayrollRunService
             'denda_telat' => $b['denda_telat'], 'denda_alpa' => $b['denda_alpa'],
             'thp' => $b['thp'],
             'hadir' => $b['hadir'], 'hari_kerja' => $b['hari_kerja'],
+            'hari_dibayar' => $b['hari_dibayar'], 'telat_kali' => $b['telat_kali'],
+            'alpa_hari' => $b['alpa_hari'], 'sumber_hadir' => $b['sumber_hadir'],
+            'rincian_hadir' => $b['rincian_hadir'],
+            'uang_makan' => $b['uang_makan'], 'hari_makan' => $b['hari_makan'],
             'masa_kerja_bulan' => $b['masa_kerja_bulan'],
             'versi_pengaturan' => (int) ($atur['versi'] ?? 0),
         ];
@@ -405,18 +567,13 @@ final class HrisPayrollRunService
                 'hari_kerja' => self::desimal($b, 'hari_kerja'),
                 'prorata_hari' => array_key_exists('prorata_hari', $b) && $b['prorata_hari'] !== null
                     ? self::desimal($b, 'prorata_hari') : null,
-                'telat_kali' => self::bulat($b, 'telat_kali'),
-                'alpa_hari' => self::bulat($b, 'alpa_hari'),
+                'telat_kali' => ($b['telat_kali'] ?? null) === null ? null : self::bulat($b, 'telat_kali'),
+                'alpa_hari' => ($b['alpa_hari'] ?? null) === null ? null : self::bulat($b, 'alpa_hari'),
                 'masa_kerja_bulan' => array_key_exists('masa_kerja_bulan', $b) && $b['masa_kerja_bulan'] !== null
                     ? self::desimal($b, 'masa_kerja_bulan') : null,
                 'thr_manual' => array_key_exists('thr_manual', $b) && $b['thr_manual'] !== null
                     ? self::rupiah($b['thr_manual']) : null,
             ];
-            foreach (['hadir', 'hari_kerja'] as $k) {
-                if ($baris[$uid][$k] === null) {
-                    $baris[$uid][$k] = self::HADIR_DEFAULT;
-                }
-            }
         }
 
         return ['baris' => $baris, 'hari_raya' => $hariRaya];
@@ -540,7 +697,8 @@ final class HrisPayrollRunService
             'pokok' => (int) ($struktur['pokok'] ?? 0),
             'tunjanganJabatan' => $ember['tunjanganJabatan'],
             'tunjanganTransport' => $ember['tunjanganTransport'],
-            'tunjanganMakan' => $ember['tunjanganMakan'],
+            // Pay comes from the attendance recap; this row only carries tax flags.
+            'tunjanganMakan' => ['nilai' => 0] + $ember['tunjanganMakan'],
             'tunjanganKehadiran' => $ember['tunjanganKehadiran'],
             'kategoriTer' => HrisPayrollHitung::kategoriTerDariPtkp(
                 (string) ($struktur['ptkp'] ?? 'TK/0')), 'bulan' => $bulan, 'tahun' => $tahun,
@@ -608,12 +766,12 @@ final class HrisPayrollRunService
         return $slip;
     }
 
-    private function jamLemburDisetujui(string $uid, string $bulan, int $cutOff): float
+    private function jamLemburDisetujui(string $uid, string $bulan): float
     {
         $jam = 0.0;
         foreach (HrisLembur::query()->where('user_id', $uid)->where('status', 'DISETUJUI')->get() as $r) {
             $tgl = (string) $r->tanggal->format('Y-m-d');
-            if (HrisLemburService::bulanRun($tgl, $cutOff) === $bulan) {
+            if (HrisPayrollHitung::bulanRun($tgl) === $bulan) {
                 $jam += (float) $r->jam;
             }
         }
@@ -621,12 +779,12 @@ final class HrisPayrollRunService
         return $jam;
     }
 
-    private function klaimDisetujui(string $uid, string $bulan, int $cutOff): int
+    private function klaimDisetujui(string $uid, string $bulan): int
     {
         $nominal = 0;
         foreach (HrisKlaim::query()->where('user_id', $uid)->where('status', 'DISETUJUI')->get() as $r) {
             $tgl = (string) $r->tanggal->format('Y-m-d');
-            if (HrisKlaimService::bulanRun($tgl, $cutOff) === $bulan) {
+            if (HrisPayrollHitung::bulanRun($tgl) === $bulan) {
                 $nominal += (int) $r->nominal;
             }
         }
@@ -639,19 +797,52 @@ final class HrisPayrollRunService
         return (int) (HrisPayrollRapel::query()->where('bulan', $bulan)->where('user_id', $uid)->sum('selisih') ?? 0);
     }
 
+    /**
+     * What still stands between this month and its lock, in the order HR works
+     * through it. Empty means the owner may lock.
+     *
+     * @return array<int,array{kode:string,jumlah:int,pesan:string}>
+     */
+    private function prasyarat(string $bulan, array $draf): array
+    {
+        [$awal, $akhir] = HrisPayrollHitung::rentangBulan($bulan);
+        $hitung = fn (string $model, array $status) => (int) $model::query()->whereIn('status', $status)
+            ->whereBetween('tanggal_kerja', [$awal, $akhir])->count();
+        $butir = [
+            ['ketukan_menunggu', $this->makan->antreanDalamBulan($bulan), 'absen menunggu putusan.'],
+            ['pengajuan_menunggu', (int) HrisPengajuan::query()->whereIn('status', [HrisPengajuan::MENUNGGU, HrisPengajuan::MENUNGGU_HRD])
+                ->where('tgl_mulai', '<=', $akhir)->where('tgl_selesai', '>=', $awal)->count(), 'cuti/PH/izin menunggu putusan.'],
+            ['koreksi_menunggu', $hitung(HrisKoreksiAbsen::class, [HrisKoreksiAbsen::MENUNGGU]), 'koreksi absen menunggu putusan.'],
+            ['ubah_shift_menunggu', $hitung(HrisUbahShift::class, [HrisUbahShift::MENUNGGU, HrisUbahShift::APPLYING]), 'ubah shift menunggu putusan.'],
+            ['lembur_klaim_menunggu', $this->hitungAntrean($bulan), 'lembur/klaim menunggu putusan.'],
+            ['tanpa_struktur', count($draf['peringatan']['tanpa_struktur']), 'karyawan belum punya struktur gaji.'],
+        ];
+        $sisa = [];
+        if ($bulan >= Carbon::now('Asia/Jakarta')->format('Y-m')) {
+            $sisa[] = ['kode' => 'bulan_belum_selesai', 'jumlah' => 1, 'pesan' => 'Bulan ini belum selesai.'];
+        }
+        foreach ($butir as [$kode, $jumlah, $pesan]) {
+            if ($jumlah > 0) {
+                $sisa[] = ['kode' => $kode, 'jumlah' => $jumlah, 'pesan' => "{$jumlah} {$pesan}"];
+            }
+        }
+
+        return $sisa;
+    }
+
     /** Waiting overtime + claims mapped to the month (the lock gate). */
-    private function hitungAntrean(string $bulan, int $cutOff): int
+    private function hitungAntrean(string $bulan): int
     {
         $n = 0;
         foreach (HrisLembur::query()
             ->whereIn('status', [HrisLemburService::MENUNGGU_KEPALA, HrisLemburService::MENUNGGU_HR])->get() as $r) {
-            if (HrisLemburService::bulanRun((string) $r->tanggal->format('Y-m-d'), $cutOff) === $bulan) {
+            if (HrisPayrollHitung::bulanRun((string) $r->tanggal->format('Y-m-d')) === $bulan) {
                 $n++;
             }
         }
         foreach (HrisKlaim::query()
             ->whereIn('status', [HrisKlaimService::MENUNGGU_KEPALA, HrisKlaimService::MENUNGGU_HR])->get() as $r) {
-            if (HrisKlaimService::bulanRun((string) $r->tanggal->format('Y-m-d'), $cutOff) === $bulan) {
+            if (HrisPayrollHitung::bulanRun((string) $r->tanggal->format('Y-m-d')) === $bulan) {
                 $n++;
             }
         }
@@ -766,11 +957,10 @@ final class HrisPayrollRunService
 
     private function bentukDraf(HrisPayrollRun $run, array $draf): array
     {
-        // Attendance is manual input (defaults 26/26); no punch auto-pull.
-        // TODO: auto-pull hadir from HrisKetukan once the rekap shape settles.
         return $this->bentukRun($run) + [
             'baris' => $draf['baris'], 'total_thp' => $draf['total_thp'],
-            'jumlah_baris' => count($draf['baris']), 'hadir_otomatis' => false,
+            'jumlah_baris' => count($draf['baris']), 'hadir_otomatis' => true,
+            'peringatan' => $draf['peringatan'], 'prasyarat' => $this->prasyarat((string) $run->bulan, $draf),
         ];
     }
 

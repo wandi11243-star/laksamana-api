@@ -6,6 +6,7 @@ use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
 use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
+use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
@@ -103,6 +104,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('requests/{id}/decision', [R::class, 'decide'])->where('id', '[A-Za-z0-9-]+');
 
     // Leave policy per division (B ramping): crew reads + previews, HR writes.
+    Route::get('izin-jenis', [IJ::class, 'index']);
+    Route::post('izin-jenis', [IJ::class, 'store']);
+    Route::put('izin-jenis/{id}', [IJ::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::get('izin-policy', [Z::class, 'index']);
     Route::get('izin-policy/preview', [Z::class, 'preview']);
     Route::put('izin-policy', [Z::class, 'store'])->middleware('module:hris,admin');
@@ -135,17 +139,22 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // HrisLingkup::assertHr; crew read their own structure via `saya`.
     Route::get('payroll/pengaturan', [PS::class, 'pengaturan']);
     Route::put('payroll/pengaturan', [PS::class, 'simpanPengaturan']);
+    Route::get('payroll/pengaturan/kru', [PS::class, 'pengaturanKru']);
     Route::get('payroll/struktur/saya', [PS::class, 'strukturSaya']);
     Route::get('payroll/struktur', [PS::class, 'struktur']);
     Route::put('payroll/struktur/{user_id}', [PS::class, 'simpanStruktur'])->where('user_id', '[A-Za-z0-9._-]+');
 
     // Overtime (Task 3): crew file, Kepala Divisi decides first, HR settles.
+    Route::get('lembur', [L::class, 'index']);
+    Route::get('lembur/saya', [L::class, 'saya']);
     Route::post('lembur', [L::class, 'store']);
     Route::post('lembur/{id}/kepala', [L::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lembur/{id}/hr', [L::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
 
     // Claims (Task 4): crew file with mandatory receipt name, Kepala Divisi
     // decides first, HR settles. Kasbon/bonus are NOT built (404 SegeraHadir).
+    Route::get('klaim', [KM::class, 'index']);
+    Route::get('klaim/saya', [KM::class, 'saya']);
     Route::post('klaim', [KM::class, 'store']);
     Route::post('klaim/{id}/kepala', [KM::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
     Route::post('klaim/{id}/hr', [KM::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
@@ -158,6 +167,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // Payroll runs (Task 5): HR drafts + approves bound to sidik_draf, the
     // owner locks with an immutable snapshot; bank + export read the freeze.
     $runBulan = '\\d{4}-(0[1-9]|1[0-2])';
+    Route::get('payroll/run/{bulan}', [PR::class, 'baca'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/kunci', [PR::class, 'kunci'])->where('bulan', $runBulan);

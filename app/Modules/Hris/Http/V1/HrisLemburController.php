@@ -15,7 +15,7 @@ use Illuminate\Http\Request;
 /**
  * /api/v1/hris/lembur — crew file overtime (pra-setuju mandatory), the
  * Kepala Divisi decides first, HR settles. Controllers validate shapes
- * only; the caps, rates, eligibility and cut-off live in the service.
+ * only; the caps, rates, eligibility and run month live in the service.
  */
 final class HrisLemburController extends HrisBaseController
 {
@@ -24,6 +24,22 @@ final class HrisLemburController extends HrisBaseController
         private readonly HrisLemburService $lembur,
     ) {
         parent::__construct($access);
+    }
+
+    public function index(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $bulan = (string) $r->query('bulan', '');
+
+        return $this->run(fn () => $this->lembur->daftar($me, $bulan));
+    }
+
+    public function saya(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $bulan = (string) $r->query('bulan', '');
+
+        return $this->run(fn () => $this->lembur->saya($me, $bulan));
     }
 
     public function store(Request $r): JsonResponse
