@@ -150,7 +150,8 @@ it('pins the payroll components to the service structures', function () {
                 'denda_alpa', 'thp', 'hadir', 'hari_kerja', 'hari_dibayar',
                 'telat_kali', 'alpa_hari', 'sumber_hadir', 'rincian_hadir',
                 'uang_makan', 'hari_makan', 'masa_kerja_bulan', 'versi_pengaturan',
-                'tambahan', 'potongan_lain', 'total_tambahan', 'total_potongan_lain'])
+                'tambahan', 'potongan_lain', 'total_tambahan', 'total_potongan_lain',
+                'jabatan', 'divisi'])
         ->and(array_keys($schemas['HrisPayrollSlip']['properties']))
         ->toBe($schemas['HrisPayrollSlip']['required'])
         ->and($schemas['HrisPayrollRapel']['required'])->toBe(
