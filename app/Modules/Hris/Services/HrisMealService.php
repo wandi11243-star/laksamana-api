@@ -26,6 +26,7 @@ final class HrisMealService
         private readonly JadwalService $jadwal,
         private readonly AccountRepository $users,
         private readonly HrisAuditService $audit,
+        private readonly HrisPayrollStrukturService $struktur,
     ) {}
 
     private static function s(mixed $v): string
@@ -179,17 +180,43 @@ final class HrisMealService
     }
 
     /** @return array{user_id:string,divisi:string,grade:string,hari_hadir:int,nominal:int,total:int,rincian:array} */
-    public function barisUntuk(string $userId, string $bulan): array
+    public function barisUntuk(string $userId, string $bulan, ?array $struktur = null): array
     {
         $divisi = $this->divisiOf($userId);
         $grade = $this->gradeOf($userId);
         $dates = $this->hadirDates($userId, $bulan);
-        $nominal = $this->nominalUntuk($divisi, $grade, $bulan.'-28');
+        $nominal = $this->nominalUntukOrang($userId, $divisi, $grade, $bulan, $struktur);
         $hari = count($dates);
 
         return ['user_id' => $userId, 'nama' => $this->namaOf($userId), 'divisi' => $divisi, 'grade' => $grade,
             'hari_hadir' => $hari, 'nominal' => $nominal, 'total' => $hari * $nominal,
             'rincian' => $dates];
+    }
+
+    public function nominalUntukOrang(string $userId, string $divisi, string $grade, string $bulan, ?array $struktur = null): int
+    {
+        $str = $struktur ?? $this->struktur->strukturUntukBulan($userId, $bulan);
+        foreach ($str['tunjangan'] ?? [] as $t) {
+            if (! is_array($t)) {
+                continue;
+            }
+            $isMakan = isset($t['kode']) && trim((string) $t['kode']) !== ''
+                ? mb_strtolower(trim((string) $t['kode'])) === 'makan'
+                : self::emberMakan((string) ($t['nama'] ?? ''));
+
+            if ($isMakan && array_key_exists('tarif_harian', $t) && $t['tarif_harian'] !== null && $t['tarif_harian'] !== '') {
+                return (int) $t['tarif_harian'];
+            }
+        }
+
+        return $this->nominalUntuk($divisi, $grade, $bulan.'-28');
+    }
+
+    private static function emberMakan(string $nama): bool
+    {
+        $n = mb_strtolower($nama);
+
+        return str_contains($n, 'makan') || str_contains($n, 'meal') || str_contains($n, 'konsumsi');
     }
 
     /** Live preview (nothing stored). */
@@ -203,8 +230,9 @@ final class HrisMealService
         $total = 0;
         $uids = $this->userIdsInMonth($bulan);
         $this->hangatkanNama($uids);
+        $strukturPeta = $this->struktur->strukturUntukBulanBanyak($uids, $bulan);
         foreach ($uids as $uid) {
-            $b = $this->barisUntuk($uid, $bulan);
+            $b = $this->barisUntuk($uid, $bulan, $strukturPeta[$uid] ?? null);
             $rows[] = $b;
             $total += $b['total'];
         }
@@ -245,8 +273,9 @@ final class HrisMealService
             $n = 0;
             $uids = $this->userIdsInMonth($bulan);
             $this->hangatkanNama($uids);
+            $strukturPeta = $this->struktur->strukturUntukBulanBanyak($uids, $bulan);
             foreach ($uids as $uid) {
-                $b = $this->barisUntuk($uid, $bulan);
+                $b = $this->barisUntuk($uid, $bulan, $strukturPeta[$uid] ?? null);
                 HrisRekapUangMakan::query()->create([
                     'periode_id' => $periode->id, 'user_id' => $uid, 'divisi' => $b['divisi'],
                     'grade' => $b['grade'], 'hari_hadir' => $b['hari_hadir'], 'nominal' => $b['nominal'],
@@ -336,7 +365,7 @@ final class HrisMealService
         return array_values($out);
     }
 
-    private function divisiOf(string $userId): string
+    public function divisiOf(string $userId): string
     {
         try {
             return $this->jadwal->divisiUser($userId);
@@ -345,7 +374,7 @@ final class HrisMealService
         }
     }
 
-    private function gradeOf(string $userId): string
+    public function gradeOf(string $userId): string
     {
         $u = $this->barisUser($userId);
         if ($u === null) {

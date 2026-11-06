@@ -144,6 +144,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('payroll/struktur/saya', [PS::class, 'strukturSaya']);
     Route::get('payroll/struktur', [PS::class, 'struktur']);
     Route::get('payroll/struktur/semua', [PS::class, 'strukturSemua']);
+    Route::post('payroll/struktur/simulasi', [PS::class, 'simulasi']);
     Route::post('payroll/struktur/massal', [PS::class, 'simpanMassal']);
     Route::put('payroll/struktur/{user_id}', [PS::class, 'simpanStruktur'])->where('user_id', '[A-Za-z0-9._-]+');
     Route::get('payroll/struktur/{user_id}/perubahan', [PS::class, 'daftarPerubahan'])->where('user_id', '[A-Za-z0-9._-]+');
