@@ -28,6 +28,7 @@ Code: `app/Modules/Hris`.
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
 | GET | `/hris/me/today` | all | Punch-screen bootstrap: shift today, MASUK/PULANG rows, nearest locations, server time, enrolment flag + face count (`wajahJumlah`), `perhatian[]` |
+| GET | `/hris/direktori` | all | Read-only active employee directory for crew: `[{id, nama, jabatan, divisi}]` sorted by `nama`. Missing `jabatan` or `divisi` is `null` (never synthesized); exited/inactive employees and all PII/contact/phone fields are excluded |
 | POST | `/hris/punches` | self | Punch in/out. Repeated MASUK → `200 {duplikat:true}`; repeated PULANG overwrites. `201` otherwise. Optional `buktiWajah` (signed proof, replaces the client `descriptor`) |
 | GET | `/hris/punches?from&to&user` | scoped | History. Crew are forced to their own rows; heads to their divisions |
 | GET | `/hris/riwayat?bulan&user` | scoped | Monthly log for one user: daily rows + summary (Riwayat screen). `bulan` is `YYYY-MM`; `user` defaults to self |
@@ -862,12 +863,15 @@ Who may call:
 `docs/api/openapi.json` is the machine-readable twin of this file for the
 request/balance surface; `packages/api` in the sibling repo generates types
 from it. The `HrisRequest`, `HrisRequestTahap`, `HrisBalanceSummary`,
-`HrisBalanceRow`, `HrisBalanceBatch` and `HrisBalanceMutation` components pin
-the shapes `HrisRequestService::shape()`, `HrisBalanceService::ringkas()` and
-`::riwayat()` return (keys in the same order, `diajukan_at` and `berubah`
-required). `tests/Unit/HrisOpenApiTest.php` fails the build when the code
-and the components drift apart — when you add a response key here, add it
-there too. Other hris paths keep the generic `Success`/`Error` refs.
+`HrisBalanceRow`, `HrisBalanceBatch`, `HrisBalanceMutation` and
+`HrisDirektoriItem` components pin the shapes `HrisRequestService::shape()`,
+`HrisBalanceService::ringkas()`, `::riwayat()` and
+`HrisKaryawanService::bentukDirektori()` return (`HrisDirektoriItem` enforces
+`additionalProperties: false` over `{id, nama, jabatan, divisi}` with `null`
+for unmapped `jabatan`/`divisi`). `tests/Unit/HrisOpenApiTest.php` fails the
+build when the code and the components drift apart — when you add a response
+key here, add it there too. Other hris paths keep the generic `Success`/`Error`
+refs.
 
 ## For laksamana-hris
 

@@ -1485,6 +1485,41 @@
             }
           },
           "description": "Month report over the frozen snapshot (docs/api/hris.md)."
+        },
+        "HrisDirektoriItem": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "nama",
+            "jabatan",
+            "divisi"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Opaque employee record identifier for list keying."
+            },
+            "nama": {
+              "type": "string",
+              "description": "Employee display name."
+            },
+            "jabatan": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Active position name, or null when unmapped."
+            },
+            "divisi": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Active division name, or null when unmapped."
+            }
+          },
+          "description": "One active employee row for the crew directory (`HrisKaryawanService::bentukDirektori()`, docs/api/hris.md)."
         }
     }
   },
@@ -5548,6 +5583,67 @@
           },
           "403": {
             "description": "Forbidden (module not granted or outside Lingkup)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/direktori": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Read-only active employee directory for crew (id, nama, jabatan, divisi only)",
+        "operationId": "getApiV1HrisDirektori",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HrisDirektoriItem"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted)",
             "content": {
               "application/json": {
                 "schema": {

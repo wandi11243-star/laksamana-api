@@ -91,6 +91,57 @@ final class HrisKaryawanService
         return $out;
     }
 
+    /**
+     * Read-only directory for crew (F17): active employees only, with an
+     * explicit four-key allowlist `{id, nama, jabatan, divisi}`. Missing
+     * position or division values are sent as `null`, never synthesized.
+     *
+     * @return array<int,array{id:string,nama:string,jabatan:?string,divisi:?string}>
+     */
+    public function direktori(): array
+    {
+        $users = $this->userMap();
+        $out = [];
+
+        foreach (HrisKaryawan::query()->with(['divisi', 'jabatan'])
+            ->where(fn ($w) => $w->whereNull('tanggal_keluar')->orWhere('tanggal_keluar', '>=', self::hariIni()))
+            ->get() as $k) {
+            $u = $users[(string) $k->user_id] ?? null;
+            if (! $u || (int) ($u['active'] ?? 0) !== 1) {
+                continue;
+            }
+            $nama = self::s($u['name'] ?? '');
+            if ($nama === '') {
+                continue;
+            }
+            $out[] = $this->bentukDirektori($k, $nama);
+        }
+
+        usort($out, fn (array $a, array $b) => strcmp(mb_strtolower($a['nama']), mb_strtolower($b['nama']))
+            ?: strcmp($a['id'], $b['id']));
+
+        return $out;
+    }
+
+    /**
+     * Explicit allowlist projection for one directory row. Never reuses
+     * shape() so no PII, contact, or internal columns can leak to crew.
+     *
+     * @return array{id:string,nama:string,jabatan:?string,divisi:?string}
+     */
+    public function bentukDirektori(HrisKaryawan $k, string $nama): array
+    {
+        $jabatan = $k->jabatan && ($k->jabatan->aktif ?? true) ? self::s($k->jabatan->nama) : '';
+        $divisi = $k->divisi && ($k->divisi->aktif ?? true) ? self::s($k->divisi->nama) : '';
+
+        return [
+            'id' => (string) ($k->id ?: $k->user_id),
+            'nama' => self::s($nama),
+            'jabatan' => $jabatan !== '' ? $jabatan : null,
+            'divisi' => $divisi !== '' ? $divisi : null,
+        ];
+    }
+
     public function detail(string $userId, bool $pii): array
     {
         $k = $this->find($userId);
