@@ -81,7 +81,12 @@ final class HrisPayrollStrukturController extends HrisBaseController
         if (array_key_exists('komponenGaji', $d) || $r->has('komponenGaji')) {
             $uid = (string) ($me['id'] ?? '');
             if (! $this->access->isModuleAdmin($uid, 'hris')) {
-                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah komponen gaji.', 403);
+                // Non-admin HR sending identical components is accepted and stripped before save.
+                if ($this->struktur->komponenGajiSama($d['komponenGaji'] ?? null)) {
+                    unset($d['komponenGaji']);
+                } else {
+                    throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah komponen gaji.', 403);
+                }
             }
         }
 
