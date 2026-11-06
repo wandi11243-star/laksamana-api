@@ -120,6 +120,60 @@ final class HrisPayrollStrukturService
         return ['versi' => $versi] + $baru;
     }
 
+    /**
+     * Compare submitted component catalog with stored catalog ignoring row and tag order.
+     */
+    public function komponenGajiSama(mixed $kirim, mixed $tersimpan = null): bool
+    {
+        if ($tersimpan === null) {
+            $tersimpan = $this->pengaturan()['komponenGaji'] ?? [];
+        }
+        if (! is_array($kirim) || ! is_array($tersimpan)) {
+            return false;
+        }
+
+        $normalkan = function (array $daftar): ?array {
+            $peta = [];
+            foreach ($daftar as $item) {
+                if (! is_array($item)) {
+                    return null;
+                }
+                $kode = mb_strtolower(trim(self::s($item['kode'] ?? '')));
+                if ($kode === '' || isset($peta[$kode])) {
+                    return null;
+                }
+                $dibayarSaatRaw = $item['dibayar_saat'] ?? [];
+                if (! is_array($dibayarSaatRaw)) {
+                    return null;
+                }
+                $dibayarSaat = array_values(array_unique(array_filter(
+                    array_map(fn ($d) => mb_strtolower(trim(self::s($d))), $dibayarSaatRaw),
+                    fn ($d) => $d !== ''
+                )));
+                sort($dibayarSaat);
+
+                $peta[$kode] = [
+                    'kode' => $kode,
+                    'nama' => trim(self::s($item['nama'] ?? '')),
+                    'aktif' => (bool) ($item['aktif'] ?? true),
+                    'dibayar_saat' => $dibayarSaat,
+                ];
+            }
+            ksort($peta);
+
+            return $peta;
+        };
+
+        $petaKirim = $normalkan($kirim);
+        $petaTersimpan = $normalkan($tersimpan);
+
+        if ($petaKirim === null || $petaTersimpan === null) {
+            return false;
+        }
+
+        return $petaKirim === $petaTersimpan;
+    }
+
     private function bersihNilai(string $kunci, mixed $v, mixed $lama = null): mixed
     {
         return match ($kunci) {
