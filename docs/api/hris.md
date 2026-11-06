@@ -506,7 +506,8 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 | POST | `/hris/lembur/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — settles; deciding again is `409 already_decided` |
 | GET | `/hris/klaim?bulan=` | HR, Kepala Divisi | Same scope as `GET /hris/lembur` |
 | GET | `/hris/klaim/saya?bulan?` | kru | Own filings, newest first (max 200) |
-| POST | `/hris/klaim` | kru | `{tanggal, kategori: BBM\|parkir\|ATK\|medis\|dinas, nominal, struk_nama, idempotency_key?}`. `struk_nama` is the receipt FILE NAME (no upload) and mandatory server-side (missing → `422 validation_failed`); monthly `plafonKlaim` counts pending rows (`422 plafon_terlampaui`); cut-off maps the date to `bulan_run` |
+| POST | `/hris/klaim` | kru | `{tanggal, kategori: BBM\|parkir\|ATK\|medis\|dinas, nominal, struk, struk_nama?, idempotency_key?}`. `struk` is the receipt photo in base64 (JPEG or PNG read from its bytes, max 10 MB) and mandatory server-side (missing or invalid → `422 validation_failed`); max 30 waiting claims with a photo per person; monthly `plafonKlaim` counts pending rows (`422 plafon_terlampaui`); cut-off maps the date to `bulan_run` |
+| GET | `/hris/klaim/{id}/struk` | owner, HR, Kepala Divisi of that division | Receipt photo (binary, `Cache-Control: private, no-store`); a reader other than the owner is audited as `struk_klaim_dibuka`. `404 not_found` for a claim filed before photos were stored (`ada_struk: false`) |
 | POST | `/hris/klaim/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
 | POST | `/hris/klaim/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — re-checks the plafon at settlement; deciding again is `409 already_decided` |
 

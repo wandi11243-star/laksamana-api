@@ -161,6 +161,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('klaim', [KM::class, 'index']);
     Route::get('klaim/saya', [KM::class, 'saya']);
     Route::post('klaim', [KM::class, 'store']);
+    Route::get('klaim/{id}/struk', [KM::class, 'struk'])->where('id', '[A-Za-z0-9-]+');
     Route::post('klaim/{id}/kepala', [KM::class, 'kepala'])->where('id', '[A-Za-z0-9-]+');
     Route::post('klaim/{id}/hr', [KM::class, 'hr'])->where('id', '[A-Za-z0-9-]+');
 
