@@ -297,6 +297,13 @@
     KOMPONEN PENERIMAAN &amp; TUNJANGAN
   </div>
   <table class="data-table" style="width:100%;">
+    @if (!empty($keteranganPergantian))
+      <tr>
+        <td colspan="2">
+          <div class="item-sub">{{ $keteranganPergantian }}</div>
+        </td>
+      </tr>
+    @endif
     @if ($pokok > 0)
       <tr>
         <td style="width:72%;">

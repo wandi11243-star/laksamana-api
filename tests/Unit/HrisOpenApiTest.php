@@ -5,6 +5,7 @@ use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Services\HrisKaryawanService;
+use App\Modules\Hris\Services\HrisPayrollStrukturService;
 use App\Modules\Hris\Services\HrisRequestService;
 use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
@@ -128,7 +129,7 @@ it('pins the payroll components to the service structures', function () {
         ->toBe($schemas['HrisKlaim']['required'])
         ->and($schemas['HrisPayrollPengaturan']['required'])->toBe(
             ['versi', 'tarifLemburJam', 'maksLemburJamHari', 'pembagiJam',
-                'overtimeLeaveJam', 'overtimeLeaveBerlakuBulan', 'hariKerjaSebulan', 'pembulatan',
+                'overtimeLeaveJam', 'overtimeLeaveBerlakuBulan', 'hariKerjaSebulan', 'pembulatan', 'pergantianGaji',
                 'plafonKlaim', 'thrHMinus', 'bankUtama', 'daftarBank', 'dendaProbation',
                 'pajakAktif', 'bpjsAktif', 'jabatanEligible', 'terPerTahun', 'bpjsPerTahun', 'komponenGaji'])
         ->and($schemas['HrisGajiStruktur']['required'])->toBe(
@@ -153,8 +154,10 @@ it('pins the payroll components to the service structures', function () {
                 'uang_makan', 'hari_makan', 'masa_kerja_bulan', 'versi_pengaturan',
                 'tambahan', 'potongan_lain', 'total_tambahan', 'total_potongan_lain',
                 'jabatan', 'divisi'])
+        // pergantian_gaji is the one optional key: only a slip paid in two packages carries it.
         ->and(array_keys($schemas['HrisPayrollSlip']['properties']))
-        ->toBe($schemas['HrisPayrollSlip']['required'])
+        ->toBe([...$schemas['HrisPayrollSlip']['required'], 'pergantian_gaji'])
+        ->and($schemas['HrisPayrollSlip']['properties']['pergantian_gaji']['required'])->toBe(['tanggal'])
         ->and($schemas['HrisPayrollRapel']['required'])->toBe(
             ['bulan_sumber', 'bulan_target', 'user_id', 'selisih', 'id'])
         ->and($schemas['HrisPayrollLaporan']['required'])->toBe(
@@ -199,4 +202,22 @@ it('pins HrisDirektoriItem to HrisKaryawanService::bentukDirektori with strict f
     } finally {
         forgetDbResolver();
     }
+});
+
+it('pins the mid-month salary change contract: setting, perubahan body, draft warning, simulation scope', function () {
+    $doc = openapiDocument();
+    $pengaturan = $doc['components']['schemas']['HrisPayrollPengaturan']['properties']['pergantianGaji'];
+    $perubahan = $doc['paths']['/api/v1/hris/payroll/struktur/{user_id}/perubahan']['post'];
+    $body = $perubahan['requestBody']['content']['application/json']['schema'];
+
+    expect($pengaturan['enum'])->toBe(HrisPayrollStrukturService::PERGANTIAN_GAJI)
+        ->and(HrisPayrollStrukturService::DEFAULT_PENGATURAN['pergantianGaji'])->toBe('prorata')
+        ->and(array_keys($doc['paths']['/api/v1/hris/payroll/pengaturan']['put']['requestBody']['content']['application/json']['schema']['properties']))
+        ->toContain('pergantianGaji')
+        ->and($body['required'])->toBe(['berlaku_bulan', 'pokok'])
+        ->and($body['properties']['berlaku_tanggal']['type'])->toBe(['string', 'null'])
+        ->and($perubahan['summary'])->toContain('berlaku_tanggal')
+        ->and($doc['components']['schemas']['HrisPayrollDraf']['properties']['peringatan']['description'])
+        ->toContain('pergantian_gaji[]')->toContain('pergantian_gaji_tertahan')
+        ->and($doc['paths']['/api/v1/hris/payroll/struktur/simulasi']['post']['summary'])->toContain('one package only');
 });

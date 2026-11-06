@@ -149,6 +149,13 @@ edits (the cuti lock in `HrisRosterService::simpan()` tells them apart).
   `hris_lokasi`, faces tables, `hris_pengaturan` (key-value HR settings),
   `hris_periode`, `hris_audit` — base + ketukan alters above.
 - Uang makan: `hris_tarif_uang_makan`, `hris_rekap_uang_makan` — B3.
+- Payroll pay changes: `hris_gaji_perubahan` (`user_id`, `berlaku_bulan` `YYYY-MM`,
+  `berlaku_tanggal` nullable date, `pokok`, `tunjangan` JSON, `alasan`, `oleh`;
+  unique `(user_id, berlaku_bulan)`: one change per person per month).
+  `berlaku_tanggal` (`2026_11_06_120000_add_berlaku_tanggal_to_hris_gaji_perubahan`,
+  additive) is the first day of the new package inside `berlaku_bulan`; `NULL`
+  means it pays in full from the 1st, which is every row written before it existed.
+  How a dated row pays is the `pergantianGaji` payroll setting, never stored per row.
 - Disiplin/score: `hris_pelanggaran`, `hris_skor`, `hris_skor_formula`,
   KPI (`hris_kpi_template`, `hris_kpi_item`, `hris_kpi_realisasi`),
   `hris_penilaian_atasan` — B3.

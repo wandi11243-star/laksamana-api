@@ -527,13 +527,13 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
 | GET | `/hris/payroll/pengaturan` | HR | Versioned settings (`versi` + engine knobs); stored rows win over defaults; includes `bolehAturKomponen: true` for HRIS module admins |
-| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, komponenGaji?, …}` — every key optional, unknown keys are `422`; writes a new `versi`; modifying `komponenGaji` requires HRIS module admin access (`403` for non-admin HR) |
+| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, komponenGaji?, pergantianGaji?, …}` — every key optional, unknown keys are `422`; writes a new `versi`; modifying `komponenGaji` or `pergantianGaji` requires HRIS module admin access (`403` for non-admin HR). `pergantianGaji` is `prorata` (default) or `bulan_berikutnya`, anything else `422` |
 | GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
 | GET | `/hris/payroll/struktur/semua` | HR | Everyone's structure as it stands this month |
 | POST | `/hris/payroll/struktur/massal` | HR | `{baris[{user_id, pokok?, tunjangan?, bank_nama?, bank_no?}]}`, max 500, all or nothing. Keys left out keep their stored value |
-| POST | `/hris/payroll/struktur/simulasi` | HR, Finance | Simulasi perhitungan gaji tanpa menulis apa pun termasuk audit: `{pokok, tunjangan[], hari_kerja, hadir, cuti, ph, izin_dibayar, izin_tak_dibayar, alpa, telat_kali?, user_id?, tarif_harian?, status?, ptkp?}`. `status` hanya menerima `probation` atau `tetap` (bawaan `tetap`, selain itu 422). `ptkp` opsional (bawaan `TK/0`). Bila `tarif_harian` kosong dan `user_id` ada, tarif memakai tarif divisi/grade/struktur orang itu. Tanpa keduanya, keluaran memberi `tarif_harian: null` dan `uang_makan: 0`. |
+| POST | `/hris/payroll/struktur/simulasi` | HR, Finance | Simulasi perhitungan gaji tanpa menulis apa pun termasuk audit: `{pokok, tunjangan[], hari_kerja, hadir, cuti, ph, izin_dibayar, izin_tak_dibayar, alpa, telat_kali?, user_id?, tarif_harian?, status?, ptkp?}`. `status` hanya menerima `probation` atau `tetap` (bawaan `tetap`, selain itu 422). `ptkp` opsional (bawaan `TK/0`). Bila `tarif_harian` kosong dan `user_id` ada, tarif memakai tarif divisi/grade/struktur orang itu. Tanpa keduanya, keluaran memberi `tarif_harian: null` dan `uang_makan: 0`. Simulasi menghitung satu paket saja: perubahan bertanggal di tengah bulan tidak dibagi di sini. |
 | GET | `/hris/payroll/struktur/{user_id}/perubahan` | HR | The user's salary changes, newest month first |
-| POST | `/hris/payroll/struktur/{user_id}/perubahan` | HR | `{berlaku_bulan, pokok, tunjangan?, alasan?}`: pay from that month on; same month replaces. A locked run in that month or later is `409 run_terkunci` |
+| POST | `/hris/payroll/struktur/{user_id}/perubahan` | HR | `{berlaku_bulan, berlaku_tanggal?, pokok, tunjangan?, alasan?}`: pay from that month on, or from `berlaku_tanggal` (`YYYY-MM-DD`, must lie inside `berlaku_bulan`, else `422`); same month replaces, date included (left out means from the 1st). A locked run in that month or later is `409 run_terkunci`. Answers and lists carry `berlaku_tanggal` (`null` when the change pays from the 1st). See [Salary change inside a month](#salary-change-inside-a-month) |
 | DELETE | `/hris/payroll/struktur/{user_id}/perubahan/{id}` | HR | Cancel a change; same lock rule |
 | PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?, kode?, tarif_harian?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows. Baris dengan komponen `aktif: false` tetap dibayar sampai barisnya dilepas. |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
@@ -588,6 +588,60 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
   split per `bank_nama`.
 - Attendance lines into `susun` are manual input (defaults 26/26); no
   punch auto-pull.
+
+### Salary change inside a month
+
+Training ends on the 21st, the contract starts on the 22nd: the package changes
+mid-month. Setting `pergantianGaji` (HRIS module admin; default `prorata`) decides
+how a change with a `berlaku_tanggal` after the 1st pays. A change without a date,
+or dated the 1st, pays in full from `berlaku_bulan`, exactly as before; one change
+per person per month stays (the unique key).
+
+- `bulan_berikutnya`: the new package starts on the 1st of the month after
+  `berlaku_bulan`. The month itself stays on the old package. `GET struktur` and the
+  form that edits "the pay in force" follow the same rule.
+- `prorata`: the month is split at `berlaku_tanggal` into an old segment (days before
+  it) and a new one (that day on), from the per-date recap (`HrisRekapAbsensiService`):
+
+```text
+hari_dibayar_s = hadir_s + cuti_s + ph_s + izin_dibayar_s + akan_datang_s     (s = lama, baru)
+pokok          = round( sum_s  pokok_s    x hari_dibayar_s / hari_kerja )
+komponen k     = round( sum_s  nominal_k,s x max(0, hari_dibayar_s - hari_tidak_dibayar_k,s) / hari_kerja )
+uang makan     = sum_s  hari_hadir_s x tarif_harian_s          (per-person rate of the package in force that day)
+```
+
+  `hari_kerja` is the month's own, as for everyone else, so a person whose package
+  does not change gets the same figure; the two shares of a component are added
+  before rounding. `hari_tidak_dibayar_k,s` follows `dibayar_saat` of the component.
+  A component present in one package only is paid for that segment's days only.
+  Example (October 2026, 27 scheduled days, change on the 22nd: 18 days old, 9 new):
+  pokok 2.700.000 then 3.240.000 pays (2.700.000 x 18 + 3.240.000 x 9) / 27 = 2.880.000;
+  TJ Kesehatan 270.000 then 540.000 pays (270.000 x 18 + 540.000 x 9) / 27 = 360.000.
+
+Decisions for the parts the formula leaves open:
+
+| Part | Rule |
+|---|---|
+| THR | One month of the package the month **ends** on (the new one), as a change dated the 1st already did. No blend. Under `bulan_berikutnya` it is the old package |
+| PPh 21 | Gross is the sum of the taxable shares: each segment counts a component by the `kena_pajak` flag of its own package; the TER gross-up then runs once on the month, as always |
+| BPJS | Wage = pokok + the BPJS-liable shares, flag by flag per package, same cap rules |
+| Denda probation | Per event (telat, alpa), counted over the whole month: a flat fine does not depend on the package |
+| Kompensasi cuti, rapel, lembur, klaim, bonus | Unchanged: they are not packaged components. Daily wage for leave payout (`keluar_bulan_ini`) reads the package of the month's end |
+| Uang makan | `tarif_harian` of the package in force on the attended date. A rate read from the division/grade table keeps one value for the month (read on the 28th), as for everyone else |
+| Joiner or leaver | Paid against their own `hari_kerja` like anyone. Someone not employed on any day of one side of the date is paid the other package for the whole month, without marker or warning |
+| HR correction | `prorata_hari`, `hari_kerja`, or a `hadir` that moves the paid days cannot be split by date. Nothing is guessed: the whole month is paid on the **old** package (what `bulan_berikutnya` would do, so a rapel can catch up later), the line carries `pergantian_gaji_tertahan {tanggal, alasan, pesan}` and the draft lists it in `peringatan.pergantian_gaji[]`. Same when there is no per-date recap (`alasan: tanpa_rincian`). `alasan` is `prorata_hari`, `hari_kerja`, `hadir`, `tanpa_rincian` or `rincian_tidak_cocok`. It never blocks the lock. A `hadir` equal to the recap's own count does not count as a correction |
+
+- Draft line, split month: `pergantian_gaji: {tanggal}`; `komponen` shows one line per
+  component with both shares added. `sidik_draf` adds one element per such person
+  (date, split or held, component values); people without a mid-month change keep
+  the fingerprint they always had. Changing the date or either package voids an
+  approved draft; so does switching `pergantianGaji` (new `versi`).
+- Slip (frozen at lock): `pergantian_gaji: {tanggal}` only when the month was paid in
+  two packages. The screen and the PDF print "Gaji berubah mulai 22 Oktober 2026". Kotor
+  minus potongan still equals `thp`; locked slips never change.
+- Meal preview and recap rows (`GET /hris/meal/preview`, lock) of a split person add `segmen: {lama, baru}` with
+  `{hari, nominal, total}`; `nominal` is the new package's rate and `total` the sum.
+- Simulation prices one package: it does not take `berlaku_tanggal`.
 
 ### Meal recap item
 

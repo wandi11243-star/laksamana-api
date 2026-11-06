@@ -154,6 +154,14 @@ final class HrisSlipService
         return (self::BULAN[$bln] ?? $ym).' '.($p[0] ?? '');
     }
 
+    /** 2026-11-22 as "22 November 2026". */
+    public static function labelTanggal(string $ymd): string
+    {
+        $p = explode('-', $ymd);
+
+        return (int) ($p[2] ?? 0).' '.(self::BULAN[(int) ($p[1] ?? 0)] ?? $ymd).' '.($p[0] ?? '');
+    }
+
     public static function labelBulanKapital(string $ym): string
     {
         return mb_strtoupper(self::labelBulan($ym), 'UTF-8');
@@ -243,6 +251,25 @@ final class HrisSlipService
      * Build the frozen payslip A4 portrait PDF bytes using dompdf.
      */
     public function buatPdfSlip(array $isi, string $bulan): string
+    {
+        $html = $this->htmlSlip($isi, $bulan);
+
+        $opt = new Options;
+        $opt->set('defaultFont', 'DejaVu Sans');
+        $opt->set('isRemoteEnabled', false);
+        $opt->set('isFontSubsettingEnabled', true);
+        $opt->set('dpi', 96);
+        $opt->set('defaultMediaType', 'print');
+        $dompdf = new Dompdf($opt);
+        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->loadHtml($html, 'UTF-8');
+        $dompdf->render();
+
+        return (string) $dompdf->output();
+    }
+
+    /** The payslip page as HTML, from the frozen row only. */
+    public function htmlSlip(array $isi, string $bulan): string
     {
         $logoPath = resource_path('hris/mark.jpg');
         $logo = '';
@@ -432,6 +459,9 @@ final class HrisSlipService
             'telatKali' => (int) ($isi['telat_kali'] ?? 0),
             'alpaHari' => (int) ($isi['alpa_hari'] ?? 0),
             // Earnings
+            'keteranganPergantian' => is_array($isi['pergantian_gaji'] ?? null) && ($isi['pergantian_gaji']['tanggal'] ?? '') !== ''
+                ? 'Gaji berubah mulai '.self::labelTanggal((string) $isi['pergantian_gaji']['tanggal'])
+                : null,
             'adaKomponen' => $adaKomponen,
             'daftarKomponen' => $daftarKomponen,
             'uangMakan' => $uangMakan,
@@ -478,17 +508,6 @@ final class HrisSlipService
             'waktuCetak' => $waktuCetak,
         ])->render();
 
-        $opt = new Options;
-        $opt->set('defaultFont', 'DejaVu Sans');
-        $opt->set('isRemoteEnabled', false);
-        $opt->set('isFontSubsettingEnabled', true);
-        $opt->set('dpi', 96);
-        $opt->set('defaultMediaType', 'print');
-        $dompdf = new Dompdf($opt);
-        $dompdf->setPaper('A4', 'portrait');
-        $dompdf->loadHtml($html, 'UTF-8');
-        $dompdf->render();
-
-        return (string) $dompdf->output();
+        return $html;
     }
 }

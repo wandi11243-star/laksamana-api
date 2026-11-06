@@ -222,9 +222,6 @@ final class HrisPayrollHitung
         $hariDibayar = min(max(0, (float) $prorataHari), $hariKerja);
         $faktorProrata = $hariKerja > 0 ? $hariDibayar / $hariKerja : 0.0;
 
-        $pokokPenuh = max(0, (float) ($struktur['pokok'] ?? 0));
-        $pokok = self::rupiah($pokokPenuh * $faktorProrata);
-
         // Catalog of components for dibayar_saat
         $katalog = [];
         foreach ($pengaturan['komponenGaji'] ?? [] as $k) {
@@ -241,118 +238,6 @@ final class HrisPayrollHitung
             'kerajinan' => [],
         ];
 
-        // Normalise allowance rows: new array shape, or legacy 4-bucket keys
-        $daftarTunjangan = [];
-        if (isset($struktur['tunjangan']) && is_array($struktur['tunjangan'])) {
-            $daftarTunjangan = $struktur['tunjangan'];
-        } elseif (isset($struktur['komponen']) && is_array($struktur['komponen'])) {
-            $daftarTunjangan = $struktur['komponen'];
-        }
-
-        $ember = [
-            'tunjanganJabatan' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
-            'tunjanganTransport' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
-            'tunjanganMakan' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
-            'tunjanganKehadiran' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
-        ];
-
-        $sudahAdaEmber = false;
-        foreach (['tunjanganJabatan', 'tunjanganTransport', 'tunjanganMakan', 'tunjanganKehadiran'] as $ek) {
-            if (isset($struktur[$ek]) && is_array($struktur[$ek])) {
-                $sudahAdaEmber = true;
-                $ember[$ek]['ada'] = true;
-                $ember[$ek]['nilai'] = (float) ($struktur[$ek]['nilai'] ?? 0);
-                $ember[$ek]['kenaPajak'] = (bool) ($struktur[$ek]['kenaPajak'] ?? true);
-                $ember[$ek]['kenaBpjs'] = (bool) ($struktur[$ek]['kenaBpjs'] ?? true);
-            }
-        }
-
-        $barisBerkode = [];
-        $adaBaris = false;
-        foreach ($daftarTunjangan as $t) {
-            if (! is_array($t)) {
-                continue;
-            }
-            $adaBaris = true;
-            $punyaKode = isset($t['kode']) && trim((string) $t['kode']) !== '';
-            if ($punyaKode) {
-                $barisBerkode[] = $t;
-                $kode = mb_strtolower(trim((string) $t['kode']));
-                if ($kode === 'makan') {
-                    $ember['tunjanganMakan']['kenaPajak'] = $ember['tunjanganMakan']['kenaPajak'] || (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
-                    $ember['tunjanganMakan']['kenaBpjs'] = $ember['tunjanganMakan']['kenaBpjs'] || (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
-                }
-            } else {
-                $k = self::emberUntuk((string) ($t['nama'] ?? ''));
-                $ember[$k]['ada'] = true;
-                if (! $sudahAdaEmber) {
-                    $nominal = max(0, (float) ($t['nominal'] ?? $t['nilai'] ?? 0));
-                    $ember[$k]['nilai'] += $nominal;
-                    $ember[$k]['kenaPajak'] = $ember[$k]['kenaPajak'] || (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
-                    $ember[$k]['kenaBpjs'] = $ember[$k]['kenaBpjs'] || (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
-                }
-            }
-        }
-
-        // If no allowance rows existed at all, default buckets to tax/bpjs compliant true
-        if (! $adaBaris && ! $sudahAdaEmber) {
-            foreach ($ember as $k => $v) {
-                $ember[$k]['kenaPajak'] = true;
-                $ember[$k]['kenaBpjs'] = true;
-            }
-        }
-
-        $skala = fn (array $k): int => self::rupiah(max(0, (float) ($k['nilai'] ?? 0)) * $faktorProrata);
-
-        $legacyJabatan = $skala($ember['tunjanganJabatan']);
-        $legacyTransport = $skala($ember['tunjanganTransport']);
-        $legacyMakan = $skala($ember['tunjanganMakan']);
-        $legacyKehadiran = $skala($ember['tunjanganKehadiran']);
-
-        $pajak = fn (array $k): int => ($k['kenaPajak'] ?? true) ? $skala($k) : 0;
-        $bpjs = fn (array $k): int => ($k['kenaBpjs'] ?? true) ? $skala($k) : 0;
-
-        $brutoTunjangan = $pajak($ember['tunjanganJabatan'])
-            + $pajak($ember['tunjanganTransport'])
-            + $pajak($ember['tunjanganMakan'])
-            + $pajak($ember['tunjanganKehadiran']);
-
-        $upahTunjangan = $bpjs($ember['tunjanganJabatan'])
-            + $bpjs($ember['tunjanganTransport'])
-            + $bpjs($ember['tunjanganMakan'])
-            + $bpjs($ember['tunjanganKehadiran']);
-
-        $komponenKeluar = [];
-
-        if ($ember['tunjanganJabatan']['ada'] || $ember['tunjanganJabatan']['nilai'] > 0) {
-            $komponenKeluar[] = [
-                'kode' => 'jabatan',
-                'nama' => 'Tunjangan Jabatan',
-                'nilai' => $legacyJabatan,
-            ];
-        }
-        if ($ember['tunjanganTransport']['ada'] || $ember['tunjanganTransport']['nilai'] > 0) {
-            $komponenKeluar[] = [
-                'kode' => 'transport',
-                'nama' => 'Tunjangan Transport',
-                'nilai' => $legacyTransport,
-            ];
-        }
-        if ($ember['tunjanganKehadiran']['ada'] || $ember['tunjanganKehadiran']['nilai'] > 0) {
-            $komponenKeluar[] = [
-                'kode' => 'kehadiran',
-                'nama' => 'Tunjangan Kehadiran',
-                'nilai' => $legacyKehadiran,
-            ];
-        }
-        if ($ember['tunjanganMakan']['ada'] || $ember['tunjanganMakan']['nilai'] > 0) {
-            $komponenKeluar[] = [
-                'kode' => 'makan',
-                'nama' => 'Uang Makan',
-                'nilai' => $legacyMakan,
-            ];
-        }
-
         $sumber = (string) ($hadir['sumber'] ?? ($hadir['rincian'] ?? null ? 'absensi' : 'bawaan'));
         $hariManual = (bool) ($hadir['hari_manual'] ?? $hadir['hariManual'] ?? $hadir['prorata_hari_manual'] ?? $hadir['prorataHariManual'] ?? false);
         $rincian = is_array($hadir['rincian'] ?? null) ? $hadir['rincian'] : [];
@@ -361,103 +246,25 @@ final class HrisPayrollHitung
             || in_array($sumber, ['keluar', 'bawaan'], true)
             || $hariManual;
 
-        $cuti = (float) ($rincian['cuti'] ?? 0);
-        $ph = (float) ($rincian['ph'] ?? 0);
-        $izinDibayar = (float) ($rincian['izin_dibayar'] ?? 0);
-
-        $gajiSebulan = $pokokPenuh
-            + $ember['tunjanganJabatan']['nilai']
-            + $ember['tunjanganTransport']['nilai']
-            + $ember['tunjanganMakan']['nilai']
-            + $ember['tunjanganKehadiran']['nilai'];
-
-        $codedJabatanSum = 0;
-        $codedTransportSum = 0;
-        $codedKehadiranSum = 0;
-
-        $adaCodedMakan = false;
-        $codedMakanKenaPajak = false;
-        $codedMakanKenaBpjs = false;
-
-        foreach ($barisBerkode as $t) {
-            $nama = (string) ($t['nama'] ?? '');
-            $nominal = max(0, (float) ($t['nominal'] ?? $t['nilai'] ?? 0));
-            $kode = mb_strtolower(trim((string) $t['kode']));
-            $kenaPajak = (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
-            $kenaBpjs = (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
-
-            if ($kode === 'makan') {
-                $adaCodedMakan = true;
-                $codedMakanKenaPajak = $kenaPajak;
-                $codedMakanKenaBpjs = $kenaBpjs;
-
-                continue;
-            }
-
-            $gajiSebulan += $nominal;
-
-            if ($pakaiFaktorRata) {
-                $faktorKomponen = $faktorProrata;
-            } else {
-                $dibayarSaat = (array) ($katalog[$kode] ?? $bawaanDibayarSaat[$kode] ?? ['cuti', 'ph', 'izin_dibayar']);
-                $hariTidakDibayar = 0.0;
-                if (! in_array('cuti', $dibayarSaat, true)) {
-                    $hariTidakDibayar += $cuti;
-                }
-                if (! in_array('ph', $dibayarSaat, true)) {
-                    $hariTidakDibayar += $ph;
-                }
-                if (! in_array('izin_dibayar', $dibayarSaat, true)) {
-                    $hariTidakDibayar += $izinDibayar;
-                }
-                $hariKomponen = max(0.0, $hariDibayar - $hariTidakDibayar);
-                $faktorKomponen = $hariKerja > 0 ? min($hariKomponen, $hariKerja) / $hariKerja : 0.0;
-            }
-
-            $nilai = self::rupiah($nominal * $faktorKomponen);
-
-            $komponenKeluar[] = [
-                'kode' => $kode,
-                'nama' => $nama,
-                'nilai' => $nilai,
-            ];
-
-            if ($kode === 'transport') {
-                $codedTransportSum += $nilai;
-            } elseif ($kode === 'kehadiran') {
-                $codedKehadiranSum += $nilai;
-            } else {
-                $codedJabatanSum += $nilai;
-            }
-
-            if ($kenaPajak) {
-                $brutoTunjangan += $nilai;
-            }
-            if ($kenaBpjs) {
-                $upahTunjangan += $nilai;
-            }
-        }
-
         $uangMakan = self::rupiah((float) ($hadir['uangMakan'] ?? 0));
 
-        if ($adaCodedMakan) {
-            $makanKenaPajak = $codedMakanKenaPajak;
-            $makanKenaBpjs = $codedMakanKenaBpjs;
-        } else {
-            $makanKenaPajak = (bool) $ember['tunjanganMakan']['kenaPajak'];
-            $makanKenaBpjs = (bool) $ember['tunjanganMakan']['kenaBpjs'];
-        }
+        $konteks = [
+            'katalog' => $katalog, 'bawaanDibayarSaat' => $bawaanDibayarSaat,
+            'hariKerja' => $hariKerja, 'hariDibayar' => $hariDibayar, 'faktorProrata' => $faktorProrata,
+            'pakaiFaktorRata' => $pakaiFaktorRata, 'rincian' => $rincian, 'uangMakan' => $uangMakan,
+        ];
+        $komp = is_array($struktur['pergantian'] ?? null)
+            ? self::komponenPergantian($struktur, $hadir, $konteks)
+            : self::komponenTunggal($struktur, $konteks);
 
-        if ($makanKenaPajak) {
-            $brutoTunjangan += $uangMakan;
-        }
-        if ($makanKenaBpjs) {
-            $upahTunjangan += $uangMakan;
-        }
-
-        $tunjanganJabatan = $legacyJabatan + $codedJabatanSum;
-        $transportMakan = $legacyTransport + $legacyMakan + $codedTransportSum + $uangMakan;
-        $tunjanganKehadiran = $legacyKehadiran + $codedKehadiranSum;
+        $pokok = $komp['pokok'];
+        $brutoTunjangan = $komp['brutoTunjangan'];
+        $upahTunjangan = $komp['upahTunjangan'];
+        $komponenKeluar = $komp['komponen'];
+        $gajiSebulan = $komp['gajiSebulan'];
+        $tunjanganJabatan = $komp['tunjanganJabatan'];
+        $transportMakan = $komp['transportMakan'];
+        $tunjanganKehadiran = $komp['tunjanganKehadiran'];
 
         $lembur = self::rupiah(self::tarifLemburFlat(
             (float) ($hadir['lemburJam'] ?? 0),
@@ -561,6 +368,382 @@ final class HrisPayrollHitung
             'thp' => self::bulatkan($total, (string) ($pengaturan['pembulatan'] ?? 'ratusan')),
             'adalahDesember' => self::adalahBulanDesember($bulan),
             'faktorProrata' => $faktorProrata,
+        ] + ($komp['pergantian'] === null ? [] : ['pergantian' => $komp['pergantian']]);
+    }
+
+    /**
+     * Allowance rows of one package grouped for the engine: the four legacy
+     * buckets (rows without a kode) and the coded rows.
+     *
+     * @return array{ember:array<string,array<string,mixed>>,barisBerkode:array<int,array<string,mixed>>}
+     */
+    private static function normalisasiPaket(array $struktur): array
+    {
+        // Normalise allowance rows: new array shape, or legacy 4-bucket keys
+        $daftarTunjangan = [];
+        if (isset($struktur['tunjangan']) && is_array($struktur['tunjangan'])) {
+            $daftarTunjangan = $struktur['tunjangan'];
+        } elseif (isset($struktur['komponen']) && is_array($struktur['komponen'])) {
+            $daftarTunjangan = $struktur['komponen'];
+        }
+
+        $ember = [
+            'tunjanganJabatan' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
+            'tunjanganTransport' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
+            'tunjanganMakan' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
+            'tunjanganKehadiran' => ['nilai' => 0.0, 'kenaPajak' => false, 'kenaBpjs' => false, 'ada' => false],
+        ];
+
+        $sudahAdaEmber = false;
+        foreach (['tunjanganJabatan', 'tunjanganTransport', 'tunjanganMakan', 'tunjanganKehadiran'] as $ek) {
+            if (isset($struktur[$ek]) && is_array($struktur[$ek])) {
+                $sudahAdaEmber = true;
+                $ember[$ek]['ada'] = true;
+                $ember[$ek]['nilai'] = (float) ($struktur[$ek]['nilai'] ?? 0);
+                $ember[$ek]['kenaPajak'] = (bool) ($struktur[$ek]['kenaPajak'] ?? true);
+                $ember[$ek]['kenaBpjs'] = (bool) ($struktur[$ek]['kenaBpjs'] ?? true);
+            }
+        }
+
+        $barisBerkode = [];
+        $adaBaris = false;
+        foreach ($daftarTunjangan as $t) {
+            if (! is_array($t)) {
+                continue;
+            }
+            $adaBaris = true;
+            $punyaKode = isset($t['kode']) && trim((string) $t['kode']) !== '';
+            if ($punyaKode) {
+                $barisBerkode[] = $t;
+                $kode = mb_strtolower(trim((string) $t['kode']));
+                if ($kode === 'makan') {
+                    $ember['tunjanganMakan']['kenaPajak'] = $ember['tunjanganMakan']['kenaPajak'] || (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
+                    $ember['tunjanganMakan']['kenaBpjs'] = $ember['tunjanganMakan']['kenaBpjs'] || (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
+                }
+            } else {
+                $k = self::emberUntuk((string) ($t['nama'] ?? ''));
+                $ember[$k]['ada'] = true;
+                if (! $sudahAdaEmber) {
+                    $nominal = max(0, (float) ($t['nominal'] ?? $t['nilai'] ?? 0));
+                    $ember[$k]['nilai'] += $nominal;
+                    $ember[$k]['kenaPajak'] = $ember[$k]['kenaPajak'] || (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
+                    $ember[$k]['kenaBpjs'] = $ember[$k]['kenaBpjs'] || (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
+                }
+            }
+        }
+
+        // If no allowance rows existed at all, default buckets to tax/bpjs compliant true
+        if (! $adaBaris && ! $sudahAdaEmber) {
+            foreach ($ember as $k => $v) {
+                $ember[$k]['kenaPajak'] = true;
+                $ember[$k]['kenaBpjs'] = true;
+            }
+        }
+
+        return ['ember' => $ember, 'barisBerkode' => $barisBerkode];
+    }
+
+    /**
+     * Pay components of a month on ONE package (everyone without a mid-month
+     * change). Rounds each bucket and each coded row on its own.
+     *
+     * @return array<string,mixed>
+     */
+    private static function komponenTunggal(array $struktur, array $konteks): array
+    {
+        [
+            'katalog' => $katalog, 'bawaanDibayarSaat' => $bawaanDibayarSaat, 'hariKerja' => $hariKerja,
+            'hariDibayar' => $hariDibayar, 'faktorProrata' => $faktorProrata, 'pakaiFaktorRata' => $pakaiFaktorRata,
+            'rincian' => $rincian, 'uangMakan' => $uangMakan,
+        ] = $konteks;
+
+        $pokokPenuh = max(0, (float) ($struktur['pokok'] ?? 0));
+        $pokok = self::rupiah($pokokPenuh * $faktorProrata);
+
+        ['ember' => $ember, 'barisBerkode' => $barisBerkode] = self::normalisasiPaket($struktur);
+
+        $skala = fn (array $k): int => self::rupiah(max(0, (float) ($k['nilai'] ?? 0)) * $faktorProrata);
+
+        $legacyJabatan = $skala($ember['tunjanganJabatan']);
+        $legacyTransport = $skala($ember['tunjanganTransport']);
+        $legacyMakan = $skala($ember['tunjanganMakan']);
+        $legacyKehadiran = $skala($ember['tunjanganKehadiran']);
+
+        $pajak = fn (array $k): int => ($k['kenaPajak'] ?? true) ? $skala($k) : 0;
+        $bpjs = fn (array $k): int => ($k['kenaBpjs'] ?? true) ? $skala($k) : 0;
+
+        $brutoTunjangan = $pajak($ember['tunjanganJabatan'])
+            + $pajak($ember['tunjanganTransport'])
+            + $pajak($ember['tunjanganMakan'])
+            + $pajak($ember['tunjanganKehadiran']);
+
+        $upahTunjangan = $bpjs($ember['tunjanganJabatan'])
+            + $bpjs($ember['tunjanganTransport'])
+            + $bpjs($ember['tunjanganMakan'])
+            + $bpjs($ember['tunjanganKehadiran']);
+
+        $komponenKeluar = [];
+
+        if ($ember['tunjanganJabatan']['ada'] || $ember['tunjanganJabatan']['nilai'] > 0) {
+            $komponenKeluar[] = [
+                'kode' => 'jabatan',
+                'nama' => 'Tunjangan Jabatan',
+                'nilai' => $legacyJabatan,
+            ];
+        }
+        if ($ember['tunjanganTransport']['ada'] || $ember['tunjanganTransport']['nilai'] > 0) {
+            $komponenKeluar[] = [
+                'kode' => 'transport',
+                'nama' => 'Tunjangan Transport',
+                'nilai' => $legacyTransport,
+            ];
+        }
+        if ($ember['tunjanganKehadiran']['ada'] || $ember['tunjanganKehadiran']['nilai'] > 0) {
+            $komponenKeluar[] = [
+                'kode' => 'kehadiran',
+                'nama' => 'Tunjangan Kehadiran',
+                'nilai' => $legacyKehadiran,
+            ];
+        }
+        if ($ember['tunjanganMakan']['ada'] || $ember['tunjanganMakan']['nilai'] > 0) {
+            $komponenKeluar[] = [
+                'kode' => 'makan',
+                'nama' => 'Uang Makan',
+                'nilai' => $legacyMakan,
+            ];
+        }
+
+        $cuti = (float) ($rincian['cuti'] ?? 0);
+        $ph = (float) ($rincian['ph'] ?? 0);
+        $izinDibayar = (float) ($rincian['izin_dibayar'] ?? 0);
+
+        $gajiSebulan = $pokokPenuh
+            + $ember['tunjanganJabatan']['nilai']
+            + $ember['tunjanganTransport']['nilai']
+            + $ember['tunjanganMakan']['nilai']
+            + $ember['tunjanganKehadiran']['nilai'];
+
+        $codedJabatanSum = 0;
+        $codedTransportSum = 0;
+        $codedKehadiranSum = 0;
+
+        $adaCodedMakan = false;
+        $codedMakanKenaPajak = false;
+        $codedMakanKenaBpjs = false;
+
+        foreach ($barisBerkode as $t) {
+            $nama = (string) ($t['nama'] ?? '');
+            $nominal = max(0, (float) ($t['nominal'] ?? $t['nilai'] ?? 0));
+            $kode = mb_strtolower(trim((string) $t['kode']));
+            $kenaPajak = (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
+            $kenaBpjs = (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
+
+            if ($kode === 'makan') {
+                $adaCodedMakan = true;
+                $codedMakanKenaPajak = $kenaPajak;
+                $codedMakanKenaBpjs = $kenaBpjs;
+
+                continue;
+            }
+
+            $gajiSebulan += $nominal;
+
+            if ($pakaiFaktorRata) {
+                $faktorKomponen = $faktorProrata;
+            } else {
+                $dibayarSaat = (array) ($katalog[$kode] ?? $bawaanDibayarSaat[$kode] ?? ['cuti', 'ph', 'izin_dibayar']);
+                $hariTidakDibayar = 0.0;
+                if (! in_array('cuti', $dibayarSaat, true)) {
+                    $hariTidakDibayar += $cuti;
+                }
+                if (! in_array('ph', $dibayarSaat, true)) {
+                    $hariTidakDibayar += $ph;
+                }
+                if (! in_array('izin_dibayar', $dibayarSaat, true)) {
+                    $hariTidakDibayar += $izinDibayar;
+                }
+                $hariKomponen = max(0.0, $hariDibayar - $hariTidakDibayar);
+                $faktorKomponen = $hariKerja > 0 ? min($hariKomponen, $hariKerja) / $hariKerja : 0.0;
+            }
+
+            $nilai = self::rupiah($nominal * $faktorKomponen);
+
+            $komponenKeluar[] = [
+                'kode' => $kode,
+                'nama' => $nama,
+                'nilai' => $nilai,
+            ];
+
+            if ($kode === 'transport') {
+                $codedTransportSum += $nilai;
+            } elseif ($kode === 'kehadiran') {
+                $codedKehadiranSum += $nilai;
+            } else {
+                $codedJabatanSum += $nilai;
+            }
+
+            if ($kenaPajak) {
+                $brutoTunjangan += $nilai;
+            }
+            if ($kenaBpjs) {
+                $upahTunjangan += $nilai;
+            }
+        }
+
+        if ($adaCodedMakan) {
+            $makanKenaPajak = $codedMakanKenaPajak;
+            $makanKenaBpjs = $codedMakanKenaBpjs;
+        } else {
+            $makanKenaPajak = (bool) $ember['tunjanganMakan']['kenaPajak'];
+            $makanKenaBpjs = (bool) $ember['tunjanganMakan']['kenaBpjs'];
+        }
+
+        if ($makanKenaPajak) {
+            $brutoTunjangan += $uangMakan;
+        }
+        if ($makanKenaBpjs) {
+            $upahTunjangan += $uangMakan;
+        }
+
+        $tunjanganJabatan = $legacyJabatan + $codedJabatanSum;
+        $transportMakan = $legacyTransport + $legacyMakan + $codedTransportSum + $uangMakan;
+        $tunjanganKehadiran = $legacyKehadiran + $codedKehadiranSum;
+
+        return [
+            'pokok' => $pokok, 'brutoTunjangan' => $brutoTunjangan, 'upahTunjangan' => $upahTunjangan,
+            'komponen' => $komponenKeluar, 'gajiSebulan' => $gajiSebulan,
+            'tunjanganJabatan' => $tunjanganJabatan, 'transportMakan' => $transportMakan,
+            'tunjanganKehadiran' => $tunjanganKehadiran, 'pergantian' => null,
+        ];
+    }
+
+    /**
+     * Pay components of a month whose package changes on pergantian.tanggal.
+     * Each package is paid for its own days (hadir/cuti/ph/izin_dibayar of its
+     * date range, in hadir.segmen) with the same per-component rule as a
+     * single package, and the two shares of one component are added BEFORE
+     * rounding: nominal x days / hari_kerja, over the month's own hari_kerja.
+     * A component in one package only is paid for that package's days alone.
+     * THR uses the package the month ends on. The caller falls back to one
+     * package when the split is unknown, so inconsistent input is a bug here.
+     *
+     * @return array<string,mixed>
+     */
+    private static function komponenPergantian(array $struktur, array $hadir, array $konteks): array
+    {
+        [
+            'katalog' => $katalog, 'bawaanDibayarSaat' => $bawaanDibayarSaat, 'hariKerja' => $hariKerja,
+            'hariDibayar' => $hariDibayar, 'pakaiFaktorRata' => $pakaiFaktorRata, 'uangMakan' => $uangMakan,
+        ] = $konteks;
+
+        $pergantian = $struktur['pergantian'];
+        $segmen = is_array($hadir['segmen'] ?? null) ? $hadir['segmen'] : [];
+        if ($hariKerja <= 0 || $pakaiFaktorRata || ! is_array($segmen['lama'] ?? null) || ! is_array($segmen['baru'] ?? null)
+            || ! is_array($pergantian['lama'] ?? null)) {
+            throw new InvalidArgumentException('Pergantian gaji butuh hari kerja dan rincian hari per segmen.');
+        }
+        $dibayarSegmen = (float) ($segmen['lama']['hariDibayar'] ?? 0) + (float) ($segmen['baru']['hariDibayar'] ?? 0);
+        $makanSegmen = self::rupiah((float) ($segmen['lama']['uangMakan'] ?? 0)) + self::rupiah((float) ($segmen['baru']['uangMakan'] ?? 0));
+        if (abs($dibayarSegmen - $hariDibayar) > 0.000001 || $makanSegmen !== $uangMakan) {
+            throw new InvalidArgumentException('Hari dan uang makan per segmen tidak sama dengan totalnya.');
+        }
+
+        $paket = ['baru' => self::normalisasiPaket($struktur), 'lama' => self::normalisasiPaket($pergantian['lama'])];
+        $namaBawaan = ['jabatan' => 'Tunjangan Jabatan', 'transport' => 'Tunjangan Transport',
+            'kehadiran' => 'Tunjangan Kehadiran', 'makan' => 'Uang Makan'];
+        $kodeEmber = ['tunjanganJabatan' => 'jabatan', 'tunjanganTransport' => 'transport',
+            'tunjanganKehadiran' => 'kehadiran', 'tunjanganMakan' => 'makan'];
+
+        $entri = [];
+        $pokokMentah = 0.0;
+        $makanPajak = 0;
+        $makanBpjs = 0;
+        foreach ($paket as $nama => $p) {
+            $h = $segmen[$nama];
+            $hariDibayarP = max(0.0, (float) ($h['hariDibayar'] ?? 0));
+            $faktorP = $hariDibayarP / $hariKerja;
+            $pokokMentah += max(0, (float) ($nama === 'baru' ? ($struktur['pokok'] ?? 0) : ($pergantian['lama']['pokok'] ?? 0))) * $faktorP;
+
+            foreach ($kodeEmber as $ek => $kode) {
+                $e = $p['ember'][$ek];
+                if ($e['ada'] || $e['nilai'] > 0) {
+                    $entri[$kode] ??= ['nama' => $namaBawaan[$kode], 'bagian' => []];
+                    $entri[$kode]['bagian'][] = [max(0, (float) $e['nilai']) * $faktorP,
+                        (bool) ($e['kenaPajak'] ?? true), (bool) ($e['kenaBpjs'] ?? true)];
+                }
+            }
+
+            $adaMakan = false;
+            $makanKenaPajak = false;
+            $makanKenaBpjs = false;
+            foreach ($p['barisBerkode'] as $t) {
+                $kode = mb_strtolower(trim((string) $t['kode']));
+                $kenaPajak = (bool) ($t['kena_pajak'] ?? $t['kenaPajak'] ?? true);
+                $kenaBpjs = (bool) ($t['kena_bpjs'] ?? $t['kenaBpjs'] ?? true);
+                if ($kode === 'makan') {
+                    $adaMakan = true;
+                    $makanKenaPajak = $kenaPajak;
+                    $makanKenaBpjs = $kenaBpjs;
+
+                    continue;
+                }
+                $dibayarSaat = (array) ($katalog[$kode] ?? $bawaanDibayarSaat[$kode] ?? ['cuti', 'ph', 'izin_dibayar']);
+                $hariTidakDibayar = 0.0;
+                foreach (['cuti' => 'cuti', 'ph' => 'ph', 'izin_dibayar' => 'izinDibayar'] as $jenis => $kunci) {
+                    if (! in_array($jenis, $dibayarSaat, true)) {
+                        $hariTidakDibayar += (float) ($h[$kunci] ?? 0);
+                    }
+                }
+                $hariKomponen = max(0.0, $hariDibayarP - $hariTidakDibayar);
+                $entri[$kode] ??= ['nama' => (string) ($t['nama'] ?? ''), 'bagian' => []];
+                $entri[$kode]['bagian'][] = [max(0, (float) ($t['nominal'] ?? $t['nilai'] ?? 0)) * (min($hariKomponen, $hariKerja) / $hariKerja),
+                    $kenaPajak, $kenaBpjs];
+            }
+            if (! $adaMakan) {
+                $makanKenaPajak = (bool) $p['ember']['tunjanganMakan']['kenaPajak'];
+                $makanKenaBpjs = (bool) $p['ember']['tunjanganMakan']['kenaBpjs'];
+            }
+            $makanP = self::rupiah((float) ($h['uangMakan'] ?? 0));
+            $makanPajak += $makanKenaPajak ? $makanP : 0;
+            $makanBpjs += $makanKenaBpjs ? $makanP : 0;
+        }
+
+        $komponen = [];
+        $bruto = 0;
+        $upah = 0;
+        $jumlah = ['jabatan' => 0, 'transport' => 0, 'kehadiran' => 0, 'makan' => 0];
+        foreach ($entri as $kode => $e) {
+            $nilai = 0.0;
+            $kenaPajak = 0.0;
+            $kenaBpjs = 0.0;
+            foreach ($e['bagian'] as [$bagian, $pajak, $bpjs]) {
+                $nilai += $bagian;
+                $kenaPajak += $pajak ? $bagian : 0.0;
+                $kenaBpjs += $bpjs ? $bagian : 0.0;
+            }
+            $rupiah = self::rupiah($nilai);
+            $komponen[] = ['kode' => (string) $kode, 'nama' => $e['nama'], 'nilai' => $rupiah];
+            $bruto += self::rupiah($kenaPajak);
+            $upah += self::rupiah($kenaBpjs);
+            $jumlah[array_key_exists((string) $kode, $jumlah) ? (string) $kode : 'jabatan'] += $rupiah;
+        }
+
+        $gajiSebulan = max(0, (float) ($struktur['pokok'] ?? 0));
+        foreach ($paket['baru']['ember'] as $e) {
+            $gajiSebulan += max(0, (float) $e['nilai']);
+        }
+        foreach ($paket['baru']['barisBerkode'] as $t) {
+            if (mb_strtolower(trim((string) $t['kode'])) !== 'makan') {
+                $gajiSebulan += max(0, (float) ($t['nominal'] ?? $t['nilai'] ?? 0));
+            }
+        }
+
+        return [
+            'pokok' => self::rupiah($pokokMentah), 'brutoTunjangan' => $bruto + $makanPajak, 'upahTunjangan' => $upah + $makanBpjs,
+            'komponen' => $komponen, 'gajiSebulan' => $gajiSebulan,
+            'tunjanganJabatan' => $jumlah['jabatan'], 'transportMakan' => $jumlah['transport'] + $jumlah['makan'] + $uangMakan,
+            'tunjanganKehadiran' => $jumlah['kehadiran'],
+            'pergantian' => ['tanggal' => (string) ($pergantian['tanggal'] ?? '')],
         ];
     }
 
