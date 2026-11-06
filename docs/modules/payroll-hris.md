@@ -24,7 +24,7 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 6a | `GET lembur?bulan=`, `GET klaim?bulan=` | HR, Kepala Divisi | One run month; HR all, a Kepala Divisi the divisions they head |
 | 6b | `GET lembur/saya`, `GET klaim/saya` | kru | Own filings, newest first, max 200; `?bulan=` optional |
 | 6c | `GET payroll/pengaturan/kru` | kru | Figures for crew forms, no tax tables or fines |
-| 6d | `GET payroll/run/{bulan}` | HR | Read-only run: snapshot when locked, live computation otherwise, `status: BELUM` without a run, `draf_berubah`, stored `masukan` |
+| 6d | `GET payroll/run/{bulan}` | HR, Finance | Read-only run: snapshot when locked, live computation otherwise, `status: BELUM` without a run, `draf_berubah`, stored `masukan` |
 | 6 | `POST lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}` → `201` (replay `200`) |
 | 7 | `POST lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}`; reject needs `nota` |
 | 8 | `POST lembur/{id}/hr` | HR | Settles; deciding again is `409 already_decided` |
@@ -32,13 +32,14 @@ other payload on the same key is `409 idempotency_bentrok`.
 | 10 | `POST klaim/{id}/kepala` | Kepala Divisi | Same shape as lembur (7) |
 | 11 | `POST klaim/{id}/hr` | HR | Re-checks the plafon at settlement; reject pays nothing so it never blocks |
 | 12 | `POST payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?}]}`; locked month `409 run_terkunci` |
-| 13 | `POST payroll/run/{bulan}/setuju` | HR | Approves the draft, binds `sidik_draf`; missing draft `404` |
+| 13 | `POST payroll/run/{bulan}/setuju` | Finance | Approves the draft, binds `sidik_draf`; missing draft `404`, drafter `403 penyusun_tidak_boleh_setuju`, empty Finance list `422 finance_belum_ditunjuk` |
+| 13b | `POST payroll/run/{bulan}/kembalikan` | Finance | `{catatan}` required; back to `DRAF`, approval cleared, note stored; works after approval too, locked `409 run_terkunci` |
 | 14 | `POST payroll/run/{bulan}/kunci` | owner | Freezes the month into immutable snapshots; refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); twice is `409 sudah_terkunci` |
 | 15 | `POST payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}`; signed correction paid in the next run; locked target `409 run_terkunci` |
-| 16 | `GET payroll/run/{bulan}/bank` | HR | Transfer file, CSV **bytes** (`bank-{bulan}.csv`), frozen snapshot only |
-| 17 | `GET payroll/run/{bulan}/export` | HR | Workbook, XLSX **bytes** (`payroll-{bulan}.xlsx`), frozen snapshot only |
-| 18 | `GET slip?bulan=&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row; another user `403` |
-| 19 | `GET payroll/laporan?bulan=&divisi?` | HR | Month report over the frozen snapshot (`baris[]`, `jumlah_orang`, employer-cost `total`); exact division filter |
+| 16 | `GET payroll/run/{bulan}/bank` | HR, Finance | Transfer file, CSV **bytes** (`bank-{bulan}.csv`), frozen snapshot only |
+| 17 | `GET payroll/run/{bulan}/export` | HR, Finance | Workbook, XLSX **bytes** (`payroll-{bulan}.xlsx`), frozen snapshot only |
+| 18 | `GET slip?bulan=&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row; HR and Finance may open another user's row |
+| 19 | `GET payroll/laporan?bulan=&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[]`, `jumlah_orang`, employer-cost `total`); exact division filter |
 
 Gate berkas: HR menyiapkan bank/export dari snapshot; yang membekukan angka adalah pemilik via `kunci`.
 
@@ -47,11 +48,12 @@ Not built (intentional `404 SegeraHadir`): `POST kasbon`, `POST bonus`.
 ## Rules for clients
 
 - Attendance comes from the monthly recap. A `baris` row carries only what HR overrides (`hadir`, `hari_kerja`, `prorata_hari`, `telat_kali`, `alpa_hari`); each draft line reports `sumber_hadir` (`absensi`, `manual`, `bawaan`) and `rincian_hadir`.
-- `bawaan` means no scheduled day in the month: the line falls back to the standard month (`hariKerjaSebulan`) scaled by the days employed, so HR must review it. `keluar` means not employed this month: only overtime, claims and rapel are paid.
+- `bawaan` means no scheduled day in the month: the line falls back to the standard month (`hariKerjaSebulan`) scaled by the days employed, so HR must review it. A partial month with a roster uses the person's own pattern instead: `hari_kerja` is their scheduled days stretched over the whole month (scheduled days ÷ employed fraction), so working every scheduled day pays exactly that fraction. `keluar` means not employed this month: only overtime, claims and rapel are paid.
 - The draft's `peringatan.tanpa_struktur` lists employed people left out of the run. `prasyarat` lists what blocks the lock as `{kode, jumlah, pesan}`; `kunci` answers `422 prasyarat_kunci` while it is not empty. A successful `kunci` also locks the attendance period.
 - Bonus and other deductions are per month and per person: `tambahan` and `potongan_lain` on a run line. Bonuses count as taxable income when tax is on. A negative THP blocks the lock (`thp_minus`).
 - A salary change starts at the first of a month (`hris_gaji_perubahan`), never mid-month. A run reads the newest change whose month has come. `PUT struktur` corrects the change in force, not the base row. A locked run in that month or later refuses the change: fix paid months with rapel.
 - A leaver's unused leave is a suggestion (`keluar_bulan_ini`: `sisa_cuti`, `upah_harian`, `usulan_kompensasi`), with `upah_harian` = (pokok + fixed allowances except meal) / `hariKerjaSebulan`. HR adds it as a `tambahan` line carrying `kompensasi_cuti_hari`; the lock takes those days off the CUTI ledger (`KOMPENSASI_PAYROLL`) and refuses if the balance is too small.
+- Finance reads the settings behind a draft (`GET payroll/pengaturan`) but cannot change them.
 - Tax and BPJS are off by default (`pajakAktif`, `bpjsAktif` in settings; owner, 5 November 2026: neither is used in Talenta). While off, `pph_ter`, `tunjangan_pajak`, `bpjs_karyawan` and `bpjs_perusahaan` are 0 and the tables are ignored. Locked slips keep their frozen figures.
 - The meal allowance on a slip (`uang_makan`, `hari_makan`) comes from the recap, not from the structure's Makan row, whose nominal is ignored; its tax/BPJS flags still apply. It is also left out of the THR base.
 - Opening a screen reads with row 6d; `susun` runs only on an explicit HR action. A key left out of the `susun` body keeps its stored value.

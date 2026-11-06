@@ -59,7 +59,7 @@ final class HrisPayrollRunService
     // ------------------------------------------------------------------- baca
 
     /**
-     * Read one month without writing anything. HR only. Locked months serve
+     * Read one month without writing anything. HR or Finance. Locked months serve
      * the frozen snapshot; open months a live computation from the stored
      * inputs, with draf_berubah flagging that it no longer matches the stored
      * fingerprint (a lock would refuse until HR re-drafts). No run yet reads
@@ -67,7 +67,7 @@ final class HrisPayrollRunService
      */
     public function baca(array $me, string $bulan): array
     {
-        $this->lingkup->assertHr($me, 'Membaca run payroll');
+        $this->lingkup->assertHrAtauFinance($me, 'Membaca run payroll');
         $bulan = self::bulanValid($bulan);
         $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
         $this->audit->record(Teks::s($me['name'] ?? ''), 'run_dibuka', 'hris_payroll_run', $bulan, ['bulan' => $bulan]);
@@ -134,7 +134,9 @@ final class HrisPayrollRunService
                     ['bulan' => $bulan]);
             }
             $sidikLama = (string) $row->sidik_draf;
-            $row->fill(['masukan' => $masukan, 'sidik_draf' => $draf['sidik']]);
+            $row->fill(['masukan' => $masukan, 'sidik_draf' => $draf['sidik'],
+                'disusun_oleh_id' => mb_substr(Teks::s($me['id'] ?? ''), 0, 64),
+                'catatan_finance' => '']);
             if ($sidikLama !== '' && $sidikLama !== $draf['sidik'] && (bool) $row->setuju_finance) {
                 $row->fill(['status' => 'DRAF', 'setuju_finance' => false, 'disetujui_finance_oleh' => '']);
                 $row->save();
@@ -154,14 +156,22 @@ final class HrisPayrollRunService
 
     // ------------------------------------------------------------------ setuju
 
-    /** Approve the current draft. HR only; binds the current sidik_draf. */
+    /**
+     * Finance approves the current draft, binding sidik_draf. HR drafts but
+     * never approves; whoever drafted the last version cannot approve it.
+     */
     public function setuju(array $me, string $bulan): array
     {
-        $this->lingkup->assertHr($me, 'Menyetujui draf payroll');
+        if ($this->lingkup->financeIds() === []) {
+            throw new HrisError('finance_belum_ditunjuk',
+                'Tunjuk Finance dulu di Pengaturan payroll.', 422);
+        }
+        $this->lingkup->assertFinance($me, 'Menyetujui draf payroll');
         $bulan = self::bulanValid($bulan);
         $nama = Teks::s($me['name'] ?? '');
+        $saya = Teks::s($me['id'] ?? '');
 
-        $run = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $nama) {
+        $run = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $nama, $saya) {
             $row = HrisPayrollRun::query()->where('bulan', $bulan)->lockForUpdate()->first();
             if (! $row) {
                 throw new HrisError('not_found', "Draf payroll bulan {$bulan} belum disusun.", 404,
@@ -170,12 +180,53 @@ final class HrisPayrollRunService
             if (strtoupper((string) $row->status) === 'TERKUNCI') {
                 throw new HrisError('run_terkunci', "Run {$bulan} sudah dikunci.", 409, ['bulan' => $bulan]);
             }
+            if ($saya !== '' && (string) $row->disusun_oleh_id === $saya) {
+                throw new HrisError('penyusun_tidak_boleh_setuju',
+                    'Penyusun draf tidak boleh menyetujui drafnya sendiri.', 403, ['bulan' => $bulan]);
+            }
             if (! (bool) $row->setuju_finance) {
                 $row->fill(['status' => 'REVIEW', 'setuju_finance' => true,
-                    'disetujui_finance_oleh' => mb_substr($nama, 0, 120)])->save();
+                    'disetujui_finance_oleh' => mb_substr($nama, 0, 120), 'catatan_finance' => ''])->save();
                 $this->audit->record($nama, 'draf_disetujui', 'hris_payroll_run', $bulan,
                     ['sidik' => (string) $row->sidik_draf]);
             }
+
+            return $row->fresh();
+        });
+
+        return $this->bentukRun($run);
+    }
+
+    // -------------------------------------------------------------- kembalikan
+
+    /**
+     * Finance sends the draft back to HR with a required note. Works on an
+     * unapproved draft and on an approved one, so a mistaken approval can be
+     * withdrawn. A locked month refuses (409) — history is never reopened.
+     */
+    public function kembalikan(array $me, string $bulan, array $in): array
+    {
+        $this->lingkup->assertFinance($me, 'Mengembalikan draf payroll');
+        $bulan = self::bulanValid($bulan);
+        $catatan = mb_substr(Teks::s($in['catatan'] ?? ''), 0, 255);
+        if ($catatan === '') {
+            throw new HrisError('validation_failed', 'Catatan pengembalian wajib diisi.', 422);
+        }
+        $nama = Teks::s($me['name'] ?? '');
+
+        $run = HrisPayrollRun::query()->getConnection()->transaction(function () use ($bulan, $nama, $catatan) {
+            $row = HrisPayrollRun::query()->where('bulan', $bulan)->lockForUpdate()->first();
+            if (! $row) {
+                throw new HrisError('not_found', "Draf payroll bulan {$bulan} belum disusun.", 404,
+                    ['bulan' => $bulan]);
+            }
+            if (strtoupper((string) $row->status) === 'TERKUNCI') {
+                throw new HrisError('run_terkunci', "Run {$bulan} sudah dikunci.", 409, ['bulan' => $bulan]);
+            }
+            $row->fill(['status' => 'DRAF', 'setuju_finance' => false,
+                'disetujui_finance_oleh' => '', 'catatan_finance' => $catatan])->save();
+            $this->audit->record($nama, 'draf_dikembalikan', 'hris_payroll_run', $bulan,
+                ['catatan' => $catatan]);
 
             return $row->fresh();
         });
@@ -309,9 +360,9 @@ final class HrisPayrollRunService
      */
     public function bankCsv(array $me, string $bulan): string
     {
-        $this->lingkup->assertHr($me, 'Mengunduh berkas bank payroll');
+        $this->lingkup->assertHrAtauFinance($me, 'Mengunduh berkas bank payroll');
         $slips = $this->slipTerkunci(self::bulanValid($bulan));
-        $baris = ['bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,tambahan,potongan_lain,thp'];
+        $baris = ['bulan,user_id,nama,bank_nama,bank_no,pokok,tunjangan_jabatan,transport_makan,tunjangan_kehadiran,lembur,thr,rapel,tunjangan_pajak,klaim,tambahan,potongan_lain,denda,bpjs_karyawan,thp'];
         foreach ($slips as $s) {
             $i = $s->isi;
             $baris[] = implode(',', [
@@ -322,6 +373,8 @@ final class HrisPayrollRunService
                 (int) ($i['lembur'] ?? 0), (int) ($i['thr'] ?? 0), (int) ($i['rapel'] ?? 0),
                 (int) ($i['tunjangan_pajak'] ?? 0), (int) ($i['klaim'] ?? 0),
                 (int) ($i['total_tambahan'] ?? 0), (int) ($i['total_potongan_lain'] ?? 0),
+                (int) ($i['denda_telat'] ?? 0) + (int) ($i['denda_alpa'] ?? 0),
+                (int) ($i['bpjs_karyawan']['total'] ?? 0),
                 (int) ($i['thp'] ?? 0),
             ]);
         }
@@ -332,11 +385,11 @@ final class HrisPayrollRunService
     /** Snapshot workbook (minimal stored-zip XLSX, no extra dependency). */
     public function exportXlsx(array $me, string $bulan): string
     {
-        $this->lingkup->assertHr($me, 'Mengekspor snapshot payroll');
+        $this->lingkup->assertHrAtauFinance($me, 'Mengekspor snapshot payroll');
         $slips = $this->slipTerkunci(self::bulanValid($bulan));
         $kepala = ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
             'tunjangan_jabatan', 'transport_makan', 'tunjangan_kehadiran', 'lembur',
-            'thr', 'rapel', 'tunjangan_pajak', 'klaim', 'tambahan', 'potongan_lain', 'thp'];
+            'thr', 'rapel', 'tunjangan_pajak', 'klaim', 'tambahan', 'potongan_lain', 'denda', 'bpjs_karyawan', 'thp'];
         $rows = [$kepala];
         foreach ($slips as $s) {
             $i = $s->isi;
@@ -347,6 +400,8 @@ final class HrisPayrollRunService
                 (int) ($i['lembur'] ?? 0), (int) ($i['thr'] ?? 0), (int) ($i['rapel'] ?? 0),
                 (int) ($i['tunjangan_pajak'] ?? 0), (int) ($i['klaim'] ?? 0),
                 (int) ($i['total_tambahan'] ?? 0), (int) ($i['total_potongan_lain'] ?? 0),
+                (int) ($i['denda_telat'] ?? 0) + (int) ($i['denda_alpa'] ?? 0),
+                (int) ($i['bpjs_karyawan']['total'] ?? 0),
                 (int) ($i['thp'] ?? 0)];
         }
 
@@ -516,7 +571,9 @@ final class HrisPayrollRunService
         if ($auto !== null && (int) $auto['hari_kerja'] <= 0) {
             $auto = null;
         }
-        $hariKerjaAuto = $auto === null ? $standar : ($bagian < 1.0 ? max($standar, (int) $auto['hari_kerja']) : (int) $auto['hari_kerja']);
+        // A partial month uses the person's own pattern stretched to the whole
+        // month, so working every scheduled day pays exactly that fraction.
+        $hariKerjaAuto = $auto === null ? $standar : ($bagian < 1.0 ? (int) $auto['hari_kerja'] / $bagian : (int) $auto['hari_kerja']);
         $hadir = (float) ($m['hadir'] ?? $auto['hadir'] ?? round($standar * $bagian));
         $hariKerja = (float) ($m['hari_kerja'] ?? $hariKerjaAuto);
         if (($m['prorata_hari'] ?? null) !== null) {
@@ -1045,6 +1102,7 @@ final class HrisPayrollRunService
             'sidik_draf' => (string) $run->sidik_draf,
             'disetujui_finance' => (bool) $run->setuju_finance,
             'disetujui_finance_oleh' => (string) $run->disetujui_finance_oleh,
+            'catatan_finance' => (string) ($run->catatan_finance ?? ''),
             'kunci_oleh' => (string) $run->kunci_oleh];
     }
 

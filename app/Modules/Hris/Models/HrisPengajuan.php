@@ -37,6 +37,7 @@ final class HrisPengajuan extends CoreRecord
         'tgl_mulai',
         'tgl_selesai',
         'hari',
+        'hari_saldo',
         'alasan',
         'lampiran_path',
         'lampiran_nama',
@@ -58,6 +59,7 @@ final class HrisPengajuan extends CoreRecord
         return parent::casts() + [
             'izin_dibayar' => 'boolean',
             'hari' => 'integer',
+            'hari_saldo' => 'integer',
             'tgl_mulai' => 'immutable_date',
             'tgl_selesai' => 'immutable_date',
             'head_at' => 'integer',

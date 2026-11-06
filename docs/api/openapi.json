@@ -481,6 +481,7 @@
         "tgl_mulai",
         "tgl_selesai",
         "hari",
+        "hari_saldo",
         "alasan",
         "ada_lampiran",
         "lampiran_nama",
@@ -537,6 +538,10 @@
         },
         "hari": {
           "type": "integer"
+        },
+        "hari_saldo": {
+          "type": "integer",
+          "description": "Calendar days that count against the balance (scheduled days off and office holidays excluded); null on legacy rows means hari."
         },
         "alasan": {
           "type": "string"
@@ -1114,6 +1119,7 @@
             "sidik_draf",
             "disetujui_finance",
             "disetujui_finance_oleh",
+            "catatan_finance",
             "kunci_oleh"
           ],
           "properties": {
@@ -1138,6 +1144,10 @@
             "disetujui_finance_oleh": {
               "type": "string"
             },
+            "catatan_finance": {
+              "type": "string",
+              "description": "Finance's note when the draft is returned to HR; cleared on the next draft or approval."
+            },
             "kunci_oleh": {
               "type": "string"
             }
@@ -1152,6 +1162,7 @@
             "sidik_draf",
             "disetujui_finance",
             "disetujui_finance_oleh",
+            "catatan_finance",
             "kunci_oleh",
             "baris",
             "total_thp",
@@ -1204,6 +1215,10 @@
             },
             "disetujui_finance_oleh": {
               "type": "string"
+            },
+            "catatan_finance": {
+              "type": "string",
+              "description": "Finance's note when the draft is returned to HR."
             },
             "kunci_oleh": {
               "type": "string"
@@ -10231,7 +10246,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Read one run month without writing (HR)",
+          "summary": "Read one run month without writing (HR or Finance)",
           "operationId": "getApiV1HrisPayrollRun",
           "security": [
             {
@@ -10395,7 +10410,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Approve the draft, binding sidik_draf (HR)",
+          "summary": "Approve the draft, binding sidik_draf (Finance)",
           "operationId": "postApiV1HrisPayrollRunBulanSetuju",
           "security": [
             {
@@ -10449,6 +10464,122 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed (no Finance nominated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "in": "path",
+              "name": "bulan",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              }
+            }
+          ]
+        }
+      },
+      "/api/v1/hris/payroll/run/{bulan}/kembalikan": {
+        "post": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Return the draft to HR with a required note (Finance)",
+          "operationId": "postApiV1HrisPayrollRunBulanKembalikan",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "Conflict (run already locked)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed (note required)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "catatan"
+                  ],
+                  "properties": {
+                    "catatan": {
+                      "type": "string",
+                      "maxLength": 255
+                    }
                   }
                 }
               }
@@ -10650,7 +10781,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Transfer file from the frozen snapshot (HR)",
+          "summary": "Transfer file from the frozen snapshot (HR or Finance)",
           "operationId": "getApiV1HrisPayrollRunBulanBank",
           "security": [
             {
@@ -10717,7 +10848,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Snapshot workbook from the frozen snapshot (HR)",
+          "summary": "Snapshot workbook from the frozen snapshot (HR or Finance)",
           "operationId": "getApiV1HrisPayrollRunBulanExport",
           "security": [
             {
@@ -10785,7 +10916,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Own frozen payslip, or null (crew ESS; bulan)",
+          "summary": "Frozen payslip: own row, or anyone's for HR/Finance (bulan, user_id)",
           "operationId": "getApiV1HrisSlip",
           "security": [
             {
@@ -10860,7 +10991,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Month report over the frozen snapshot (HR; bulan, divisi?)",
+          "summary": "Month report over the frozen snapshot (HR or Finance; bulan, divisi?)",
           "operationId": "getApiV1HrisPayrollLaporan",
           "security": [
             {

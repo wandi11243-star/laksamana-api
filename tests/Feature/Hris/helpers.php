@@ -6,6 +6,8 @@ use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisCalendarService;
+use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisSettingsService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -50,6 +52,44 @@ function hrisSettings(array $over = []): array
         'durasiKerja' => ['default' => 540, 'orang' => []],
         'tanpaShiftBoleh' => false, 'hr' => [],
     ]);
+}
+
+/** Add the user to the Finance list without disturbing the other settings. */
+function hrisMakeFinance(string $uid): void
+{
+    $svc = app(HrisSettingsService::class);
+    $ids = $svc->get('finance', []);
+    $ids = is_array($ids) ? array_values(array_filter(array_map(
+        fn ($x) => trim((string) $x), $ids), fn (string $x) => $x !== '')) : [];
+    if (! in_array($uid, $ids, true)) {
+        $ids[] = $uid;
+    }
+    $svc->save(['finance' => $ids]);
+}
+
+/** Run a service call that must fail and return its HrisError. */
+function hrisError(callable $fn): HrisError
+{
+    try {
+        $fn();
+    } catch (HrisError $e) {
+        return $e;
+    }
+    test()->fail('Panggilan seharusnya gagal dengan HrisError.');
+
+    return new HrisError('uji', 'tidak tercapai', 500);
+}
+
+/**
+ * Approve a draft as Finance at service level. HR drafts and Finance
+ * approves, and one test may hold only one Sanctum identity, so cross-role
+ * steps go through the service. Default Finance: u-arif, never the drafter.
+ */
+function hrisSetujuFinance(string $bulan, string $uid = 'u-arif'): array
+{
+    hrisMakeFinance($uid);
+
+    return app(HrisPayrollRunService::class)->setuju(hrisMe($uid), $bulan);
 }
 
 /**

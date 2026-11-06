@@ -175,6 +175,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('payroll/run/{bulan}', [PR::class, 'baca'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);
+    Route::post('payroll/run/{bulan}/kembalikan', [PR::class, 'kembalikan'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/kunci', [PR::class, 'kunci'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/rapel', [PR::class, 'rapel'])->where('bulan', $runBulan);
     Route::get('payroll/run/{bulan}/bank', [PR::class, 'bank'])->where('bulan', $runBulan);

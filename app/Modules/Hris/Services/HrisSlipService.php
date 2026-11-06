@@ -11,9 +11,10 @@ use App\Support\Teks;
  * Payslip ESS + payroll report (Task 6): thin readers over the frozen Task 5
  * snapshots — this service owns no money keys, it only gates and shapes.
  *
- *   slip    every user opens exactly their own row (requested id must match
- *           the token holder, otherwise 403); a missing month or row reads
- *           null instead of guessing a name.
+ *   slip    every user opens their own row; HR and Finance may open anyone's
+ *           (payroll for a person who already left still needs a slip), others
+ *           asking for another id get 403; a missing month or row reads null
+ *           instead of guessing a name.
  *   laporan HR-only month report: division exact-match filter, unmapped
  *           users under "—", row totals via the run service so signed rapel
  *           and slip bonus stay covered.
@@ -30,15 +31,19 @@ final class HrisSlipService
     ) {}
 
     /**
-     * Own frozen slip, or null when the month has no locked row for the
-     * caller. Another user_id is refused outright (403) — no peeking.
+     * Frozen slip of the caller, or of anyone when the caller is HR/Finance
+     * (they handle payroll for people who may already have left). Anyone
+     * else asking for another user_id is refused (403) — no peeking.
      */
     public function slip(array $me, string $bulan, ?string $userId): ?array
     {
         $bulan = HrisPayrollRunService::bulanValid($bulan);
         $saya = trim((string) ($me['id'] ?? ''));
         $uid = ($userId !== null && trim($userId) !== '') ? trim($userId) : $saya;
-        if ($saya === '' || $uid !== $saya) {
+        if ($saya === '') {
+            throw new HrisError('forbidden', 'Slip hanya bisa dibuka pemiliknya.', 403);
+        }
+        if ($uid !== $saya && ! $this->lingkup->isHr($me) && ! $this->lingkup->isFinance($me)) {
             throw new HrisError('forbidden', 'Slip hanya bisa dibuka pemiliknya.', 403);
         }
         $isi = $this->run->slipBeku($bulan, $uid);
@@ -49,12 +54,12 @@ final class HrisSlipService
     }
 
     /**
-     * HR-only month report over the frozen snapshot. Exact division filter;
-     * users outside the roster map to "—".
+     * Month report over the frozen snapshot. HR or Finance; exact division
+     * filter, users outside the roster map to "—".
      */
     public function laporan(array $me, string $bulan, ?string $divisi): array
     {
-        $this->lingkup->assertHr($me, 'Laporan payroll');
+        $this->lingkup->assertHrAtauFinance($me, 'Laporan payroll');
         $bulan = HrisPayrollRunService::bulanValid($bulan);
         $filter = ($divisi !== null && trim($divisi) !== '') ? trim($divisi) : null;
         $peta = $this->petaDivisi();

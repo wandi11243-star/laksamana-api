@@ -67,6 +67,16 @@ final class HrisPayrollRunController extends HrisBaseController
         return $this->run(fn () => $this->payroll->setuju($me, $bulan));
     }
 
+    public function kembalikan(Request $r, string $bulan): JsonResponse
+    {
+        $d = $r->validate([
+            'catatan' => ['required', 'string', 'max:255'],
+        ]);
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->payroll->kembalikan($me, $bulan, $d));
+    }
+
     public function kunci(Request $r, string $bulan): JsonResponse
     {
         $me = $this->me($r);

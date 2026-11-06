@@ -16,6 +16,9 @@ Code: `app/Modules/Hris`.
 - `/kelola` is an HRIS-admin surface in the PWA. `me/today.bolehKelola` is
   true only for `hris` module admins and superadmins. HR settings membership
   and division-head status do not grant entry to `/kelola`.
+- `me/today.bolehFinance` is true for the ids in the HRIS `finance` settings
+  list. Those users see only payroll Run, Laporan and slips in `/kelola`; the
+  screens call the HR-or-Finance reads and never the HR write endpoints.
 - Time: server time rendered as WIB. Money: n/a in B1.
 - No liveness (A4). Defences are face match, the duplicate check, GPS and the
   audit photo.
@@ -285,6 +288,7 @@ Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`):
     "sface-2021dec-int8": {"metric": "cosine", "ambang": 0.637}
   },
   "hr": ["u-admin"],
+  "finance": ["u-finance"],
   "koreksiMaksHari": 7,
   "rosterHariMulai": 20
 }
@@ -311,6 +315,10 @@ refused either way (`409 periode_terkunci`).
   `wajah_dicek` score percentiles next to the on-device different-person
   test to propose a threshold.
 - `hr`: extra HR staff by User id; module admins of `hris` are always HR.
+- `finance`: Finance staff by User id. They examine payroll drafts and open
+  any slip, but never draft, lock, or edit salary structures. Being HR does
+  not make someone Finance; Finance alone approves or returns a drafted run.
+  An empty list makes `setuju` answer `422 finance_belum_ditunjuk`.
 
 ## Errors
 
@@ -319,6 +327,7 @@ refused either way (`409 periode_terkunci`).
 | 401 | `unauthenticated` | No/bad token |
 | 403 | `module_not_granted` | Token without `hris` |
 | 403 | `forbidden` | Outside Lingkup (foreign rows, crew in queue, non-HR writes) |
+| 403 | `penyusun_tidak_boleh_setuju` | The person who drafted the last version tries to approve it |
 | 404 | `not_found` | Unknown punch/face/photo/request/attachment |
 | 409 | `already_enrolled` | Enrol while AKTIF (needs HR reset first) |
 | 409 | `wajah_lengkap` | Top-up at 3 descriptors (needs HR reset to replace the face) |
@@ -331,11 +340,13 @@ refused either way (`409 periode_terkunci`).
 | 422 | `validation_failed` | Bad arah, missing alasan, bad descriptor/foto/settings/dates |
 | 422 | `rejected` | Other rule rejections (legacy tone) |
 | 422 | `saldo_kurang` | Request/adjustment exceeds the balance (`details.saldo/butuh`) |
+| 422 | `semua_hari_libur` | A CUTI/PH whose dates are all scheduled days off or office holidays (nothing to charge) |
 | 409 | `sudah_terkunci` | Locking an already-locked payroll run (`details.bulan`) |
 | 409 | `run_terkunci` | Drafting/approving a locked payroll run, or rapel into a locked target month |
 | 409 | `run_belum_terkunci` | Bank file, export or laporan before the owner locks the month |
 | 422 | `antrean_belum_kosong` | Locking payroll while overtime/claims await decision (`details.antrean`) |
 | 422 | `belum_disetujui` | Locking a draft finance has not approved yet |
+| 422 | `finance_belum_ditunjuk` | Approving while the Finance list in settings is empty |
 | 422 | `sidik_berubah` | Locking after inputs changed post-approval (re-draft, then re-approve) |
 | 422 | `plafon_terlampaui` | Claim over the monthly `plafonKlaim` (`details.terpakai/plafon`) |
 | 422 | `jabatan_tidak_eligible` | Overtime filed from an ineligible role |
@@ -379,6 +390,7 @@ drives it (docs/deploy.md).
 {
   "id": "01j…", "user_id": "u-dwipa", "jenis": "CUTI",
   "tgl_mulai": "2026-11-02", "tgl_selesai": "2026-11-04", "hari": 3,
+  "hari_saldo": 3,
   "alasan": "Keluarga", "ada_lampiran": false,
   "status": "MENUNGGU_HRD",
   "tahapan": [
@@ -393,6 +405,11 @@ drives it (docs/deploy.md).
 ```
 
 - `diajukan_at` is the filing time (`created_at`) in ms since epoch.
+- `hari` is the calendar span; `hari_saldo` is the charged days (scheduled
+  days off and office holidays excluded). Legacy rows carry `null` and are
+  read as `hari`. A CUTI/PH whose charged days are 0 is rejected at filing
+  with `422 semua_hari_libur`; approval recomputes it because the roster may
+  have changed. IZIN skips the balance check but still records it.
 - `tahapan` is the frozen policy snapshot for this request (empty for legacy
   rows filed before policies existed). Each step carries `urutan`, `peran`
   (`ATASAN_LANGSUNG`/`KEPALA_DIVISI`/`HR`/`FINANCE`/`ORANG_TERTENTU`),
@@ -412,7 +429,10 @@ drives it (docs/deploy.md).
   endpoint, so the params live here only.)
 - Filing deducts nothing; approval deducts FIFO (oldest PH expiry first)
   and writes Jadwal cells (`CUTI`→`CUTI`, `IZIN`→`IZIN`, `PH`→`OFF` with a
-  note such as `PH 25 Des`). The old Jadwal screens keep working unchanged.
+  note such as `PH 25 Des`). Days off are left untouched, so a CUTI over a
+  Sunday keeps the `OFF` cell and is charged for the working days only.
+  Cancelling an approved request removes only cells that still carry the
+  request's code. The old Jadwal screens keep working unchanged.
 - The head step needs the Kepala Divisi of the requester's division (never
   for their own request). A division with no head — or office staff outside
   every division — is head-approved by HR instead (two decisions stay two).
@@ -507,15 +527,16 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | DELETE | `/hris/payroll/struktur/{user_id}/perubahan/{id}` | HR | Cancel a change; same lock rule |
 | PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
-| GET | `/hris/payroll/run/{bulan}` | HR | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
+| GET | `/hris/payroll/run/{bulan}` | HR, Finance | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
 | POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?, tambahan?[{nama, nominal, kompensasi_cuti_hari?}], potongan_lain?[{nama, nominal}]}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
-| POST | `/hris/payroll/run/{bulan}/setuju` | HR | Approve the draft, binding `sidik_draf`; missing draft is `404` |
+| POST | `/hris/payroll/run/{bulan}/setuju` | Finance | Approve the draft, binding `sidik_draf`; missing draft is `404`, the last drafter is `403 penyusun_tidak_boleh_setuju`, an empty Finance list is `422 finance_belum_ditunjuk` |
+| POST | `/hris/payroll/run/{bulan}/kembalikan` | Finance | `{catatan}` (required) — returns the draft to HR: `status: DRAF`, approval cleared, `catatan_finance` stored; works on approved drafts too, a locked month is `409 run_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/bank` | HR | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/export` | HR | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
-| GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; asking for another user is `403` |
-| GET | `/hris/payroll/laporan?bulan&divisi?` | HR | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
+| GET | `/hris/payroll/run/{bulan}/bank` | HR, Finance | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
+| GET | `/hris/payroll/run/{bulan}/export` | HR, Finance | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
+| GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
+| GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
 ### Slip item (contoh Rp 3jt)
 
@@ -537,13 +558,17 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 ```
 
 - `slip` reads the frozen snapshot only — never a live preview. ESS shows
-  exactly what the owner locked; other users' rows are `403`.
+  exactly what the owner locked; HR and Finance may open anyone's row (payroll
+  for someone who already left still needs a slip), other users asking for
+  another id are `403`.
 - `laporan.total` is the employer cost: take-home (`thp`, already carrying
   signed rapel) plus the company BPJS share, plus a bonus when the slip
   carries one. Opening either is audited with ids only, never nominals.
 - `bank`/`export` columns follow the slip order
-  (`bulan,user_id,nama,bank_nama,bank_no,pokok,…,thp`); multi-bank runs split
-  per `bank_nama`.
+  (`bulan,user_id,nama,bank_nama,bank_no,pokok,…,potongan_lain,denda,bpjs_karyawan,thp`);
+  `denda` is telat + alpa, so income minus `potongan_lain`, `denda` and
+  `bpjs_karyawan` adds up to `thp` up to the rounding step. Multi-bank runs
+  split per `bank_nama`.
 - Attendance lines into `susun` are manual input (defaults 26/26); no
   punch auto-pull.
 

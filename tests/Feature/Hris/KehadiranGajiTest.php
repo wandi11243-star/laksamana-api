@@ -178,7 +178,7 @@ it('reports late attendance after approval as a drifted draft', function () {
     hrisPlantShift($crew, '2026-09-02', 'PAGI', '08:00', '17:00');
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), '2026-09', []);
-    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    hrisSetujuFinance('2026-09');
     gajiIzin($crew, '2026-09-02', 'IZIN', true);
 
     expect($svc->baca(hrisMe('u-admin'), '2026-09')['draf_berubah'])->toBeTrue();
@@ -221,7 +221,7 @@ it('lists employed people without a structure and blocks the lock on them', func
         ->and($d['peringatan']['tanpa_struktur'])->not->toBeEmpty()
         ->and(array_column($d['prasyarat'], 'kode'))->toContain('tanpa_struktur');
 
-    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    hrisSetujuFinance('2026-09');
     expect(fn () => $svc->kunci(hrisMe('u-admin'), '2026-09'))->toThrow('belum punya struktur');
 
     // A zero structure settles it: HR has decided that person is paid nothing here.
@@ -229,7 +229,7 @@ it('lists employed people without a structure and blocks the lock on them', func
         app(HrisPayrollStrukturService::class)->simpanStruktur($o['user_id'], ['pokok' => 0], 'test');
     }
     $svc->susun(hrisMe('u-admin'), '2026-09', []);
-    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    hrisSetujuFinance('2026-09');
     expect($svc->kunci(hrisMe('u-admin'), '2026-09')['status'])->toBe('TERKUNCI');
 });
 
@@ -281,7 +281,7 @@ it('locks the attendance period with the run, so corrections go through rapel', 
     gajiHanyaKru($crew);
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), '2026-09', []);
-    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    hrisSetujuFinance('2026-09');
     $svc->kunci(hrisMe('u-admin'), '2026-09');
 
     expect(app(HrisMealService::class)->terkunci('2026-09'))->toBeTrue();
@@ -295,7 +295,7 @@ it('accepts a period HR already locked', function () {
     app(HrisMealService::class)->kunci('2026-09', 'HR');
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), '2026-09', []);
-    $svc->setuju(hrisMe('u-admin'), '2026-09');
+    hrisSetujuFinance('2026-09');
 
     expect($svc->kunci(hrisMe('u-admin'), '2026-09')['status'])->toBe('TERKUNCI');
 });

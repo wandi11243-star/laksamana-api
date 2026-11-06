@@ -132,10 +132,10 @@ it('pins the payroll components to the service structures', function () {
                 'ptkp', 'probation'])
         ->and($schemas['HrisPayrollRun']['required'])->toBe(
             ['bulan', 'status', 'sidik_draf', 'disetujui_finance',
-                'disetujui_finance_oleh', 'kunci_oleh'])
+                'disetujui_finance_oleh', 'catatan_finance', 'kunci_oleh'])
         ->and($schemas['HrisPayrollDraf']['required'])->toBe(
             ['bulan', 'status', 'sidik_draf', 'disetujui_finance',
-                'disetujui_finance_oleh', 'kunci_oleh', 'baris', 'total_thp',
+                'disetujui_finance_oleh', 'catatan_finance', 'kunci_oleh', 'baris', 'total_thp',
                 'jumlah_baris', 'hadir_otomatis'])
         ->and($schemas['HrisPayrollSlip']['required'])->toBe(
             ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
