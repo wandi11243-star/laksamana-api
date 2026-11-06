@@ -527,7 +527,7 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
 | GET | `/hris/payroll/pengaturan` | HR | Versioned settings (`versi` + engine knobs); stored rows win over defaults; includes `bolehAturKomponen: true` for HRIS module admins |
-| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, komponenGaji?, pergantianGaji?, …}` — every key optional, unknown keys are `422`; writes a new `versi`; modifying `komponenGaji` or `pergantianGaji` requires HRIS module admin access (`403` for non-admin HR). `pergantianGaji` is `prorata` (default) or `bulan_berikutnya`, anything else `422` |
+| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, komponenGaji?, pergantianGaji?, …}` — every key optional, unknown keys are `422`; writes a new `versi`; modifying `komponenGaji` or `pergantianGaji` requires HRIS module admin access (`403` for non-admin HR; submitting `komponenGaji` identical to stored settings is accepted with the key stripped before saving). `pergantianGaji` is `prorata` (default) or `bulan_berikutnya`, anything else `422` |
 | GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
 | GET | `/hris/payroll/struktur/semua` | HR | Everyone's structure as it stands this month |
 | POST | `/hris/payroll/struktur/massal` | HR | `{baris[{user_id, pokok?, tunjangan?, bank_nama?, bank_no?}]}`, max 500, all or nothing. Keys left out keep their stored value |

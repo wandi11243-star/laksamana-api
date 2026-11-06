@@ -650,3 +650,43 @@ it('tiga aturan akses diizinkan untuk admin modul HRIS', function () {
     $pengaturanAdmin = test()->getJson('/api/v1/hris/payroll/pengaturan', $hAdmin)->assertOk()->json('data');
     expect($pengaturanAdmin['bolehAturKomponen'])->toBeTrue();
 });
+
+it('HR bukan admin mengirim komponenGaji nilai sama diizinkan dan tarif tersimpan, nilai berbeda 403 dan tidak ada versi baru', function () {
+    // u-andry is HR but not HRIS module admin
+    app(AccountService::class)->setModuleAccessCore('test', 'u-andry', 'hris', true);
+    app(HrisSettingsService::class)->save(['hr' => ['u-andry']]);
+    $hStaff = ['Authorization' => 'Bearer '.loginAs(officeUser('u-andry'))];
+
+    $strukturSvc = app(HrisPayrollStrukturService::class);
+    $awal = $strukturSvc->pengaturan();
+    $versiAwal = $awal['versi'];
+    $katalogTersimpan = $awal['komponenGaji'];
+
+    // 1. HR non-admin sends identical komponenGaji (reversed order) plus changed tarifLemburJam: 200 and rate saved
+    $katalogSama = array_reverse($katalogTersimpan);
+    $resOk = test()->putJson('/api/v1/hris/payroll/pengaturan', [
+        'tarifLemburJam' => 20000,
+        'komponenGaji' => $katalogSama,
+    ], $hStaff)->assertOk();
+
+    expect($resOk->json('data.tarifLemburJam'))->toBe(20000)
+        ->and($resOk->json('data.versi'))->toBe($versiAwal + 1)
+        ->and($strukturSvc->pengaturan()['tarifLemburJam'])->toBe(20000);
+
+    $versiSetelahOk = $strukturSvc->pengaturan()['versi'];
+
+    // 2. Different values: 403 and no new version created
+    $katalogBeda = $katalogTersimpan;
+    $katalogBeda[0]['nama'] = 'Tunjangan Jabatan Beda';
+
+    test()->putJson('/api/v1/hris/payroll/pengaturan', [
+        'tarifLemburJam' => 30000,
+        'komponenGaji' => $katalogBeda,
+    ], $hStaff)->assertStatus(403)
+        ->assertJsonPath('error.code', 'forbidden')
+        ->assertJsonPath('error.message', 'Hanya Admin Modul HRIS yang boleh mengubah komponen gaji.');
+
+    $pengaturanAkhir = $strukturSvc->pengaturan();
+    expect($pengaturanAkhir['versi'])->toBe($versiSetelahOk)
+        ->and($pengaturanAkhir['tarifLemburJam'])->toBe(20000);
+});
