@@ -7,7 +7,7 @@ namespace App\Modules\Hris\Models;
 use App\Core\Models\CoreRecord;
 
 /**
- * Reimbursement claim with its receipt file name. Nominal is whole
+ * Reimbursement claim with its receipt photo. Nominal is whole
  * rupiah. Retried posts replay on (user_id, idempotency_key).
  */
 final class HrisKlaim extends CoreRecord

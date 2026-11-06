@@ -13,7 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * /api/v1/hris/klaim — crew file reimbursement claims (receipt file NAME
+ * /api/v1/hris/klaim — crew file reimbursement claims (receipt photo
  * mandatory, exact category), the Kepala Divisi decides first, HR settles.
  * Controllers validate shapes only; the plafon, categories, run month and
  * run lock live in the service. Kasbon/bonus are NOT here (404).
@@ -49,6 +49,7 @@ final class HrisKlaimController extends HrisBaseController
             'tanggal' => ['required', 'date_format:Y-m-d'],
             'kategori' => ['nullable', 'string', 'max:64'],
             'nominal' => ['nullable', 'numeric'],
+            'struk' => ['nullable', 'string', 'max:14000000'],
             'struk_nama' => ['nullable', 'string', 'max:255'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
@@ -62,6 +63,20 @@ final class HrisKlaimController extends HrisBaseController
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
+    }
+
+    public function struk(Request $r, string $id)
+    {
+        $me = $this->me($r);
+        try {
+            $f = $this->klaim->strukBerkas($me, $this->find($id));
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+
+        return response()->download($f['file'], $f['nama'], [
+            'Content-Type' => $f['mime'], 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function kepala(Request $r, string $id): JsonResponse

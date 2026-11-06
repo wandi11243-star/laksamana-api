@@ -9,12 +9,15 @@ use App\Modules\Hris\Services\HrisKlaimService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 require_once __DIR__.'/helpers.php';
 
+beforeEach(fn () => Storage::fake('local'));
+
 /*
- * Reimbursement claims (Task 4): crew file with a mandatory receipt file
- * NAME (no upload — struk_nama only), exact category, monthly plafon from
+ * Reimbursement claims (Task 4): crew file with a mandatory receipt photo,
+ * exact category, monthly plafon from
  * pengaturan counting pending rows, kepala decides first, HR settles.
  * The date's calendar month is its run month; a locked run blocks filing. One
  * Sanctum identity per test (the guard caches its user).
@@ -54,7 +57,7 @@ function klaimHr(): array
 function klaimBadan(array $over = []): array
 {
     return array_merge(['tanggal' => '2026-11-05', 'kategori' => 'BBM', 'nominal' => 250000,
-        'struk_nama' => 'struk-bbm.png'], $over);
+        'struk' => hrisFoto(), 'struk_nama' => 'struk-bbm.jpg'], $over);
 }
 
 function klaimAjukan(string $uid, array $over = []): HrisKlaim
@@ -84,7 +87,7 @@ it('kru mengajukan lalu kepala meneruskan ke HR', function () {
     $r = test()->postJson("/api/v1/hris/klaim/{$row->id}/kepala",
         ['status' => 'DISETUJUI', 'nota' => 'ok'], $k)->assertOk()->json('data');
     expect($r)->toMatchArray(['status' => 'MENUNGGU_HR', 'kategori' => 'BBM',
-        'nominal' => 250000, 'struk_nama' => 'struk-bbm.png', 'bulan_run' => '2026-11']);
+        'nominal' => 250000, 'struk_nama' => 'struk-bbm.jpg', 'bulan_run' => '2026-11']);
 });
 
 it('HR mengesahkan klaim menjadi DISETUJUI', function () {
@@ -347,4 +350,110 @@ it('serves crew forms their settings subset without tax tables', function () {
     expect($d['plafonKlaim'])->toBe(['BBM' => 300000]);
     expect($d)->toHaveKey('overtimeLeaveBerlakuBulan');
     expect($d)->not->toHaveKeys(['terPerTahun', 'bpjsPerTahun', 'dendaProbation']);
+});
+
+// ---------------------------------------------------------------- foto struk
+
+it('menyimpan foto struk di disk privat tanpa membocorkan path-nya', function () {
+    $crew = klaimSiap();
+
+    $data = test()->postJson('/api/v1/hris/klaim', klaimBadan(), klaimCrew($crew))->assertCreated()->json('data');
+
+    expect($data['ada_struk'])->toBeTrue()
+        ->and($data['struk_url'])->toBe("/api/v1/hris/klaim/{$data['id']}/struk")
+        ->and($data)->not->toHaveKeys(['struk_path', 'struk_sha256']);
+    $row = HrisKlaim::query()->findOrFail($data['id']);
+    expect($row->struk_mime)->toBe('image/jpeg');
+    Storage::disk('local')->assertExists('hris-struk/'.$row->struk_path);
+});
+
+it('menolak nama berkas tanpa foto dan isi yang bukan JPG atau PNG', function () {
+    $crew = klaimSiap();
+    $h = klaimCrew($crew);
+
+    test()->postJson('/api/v1/hris/klaim',
+        ['tanggal' => '2026-11-05', 'kategori' => 'BBM', 'nominal' => 250000, 'struk_nama' => 'struk.jpg'], $h)
+        ->assertStatus(422)->assertJsonPath('error.message', 'Foto struk wajib dilampirkan.');
+
+    foreach ([
+        'data:image/jpeg;base64,'.base64_encode('<html><script>alert(1)</script>'),
+        base64_encode("%PDF-1.4\n%uji\n"),
+    ] as $palsu) {
+        test()->postJson('/api/v1/hris/klaim', klaimBadan(['struk' => $palsu]), $h)
+            ->assertStatus(422)->assertJsonPath('error.message', 'Foto struk harus JPG atau PNG.');
+    }
+    test()->postJson('/api/v1/hris/klaim', klaimBadan(['struk' => 'bukan base64!!']), $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+    expect(Storage::disk('local')->allFiles('hris-struk'))->toBe([]);
+});
+
+it('tayang ulang tidak menyimpan foto kedua, foto berbeda dengan kunci sama bentrok', function () {
+    $crew = klaimSiap();
+    $h = klaimCrew($crew);
+    $badan = klaimBadan(['idempotency_key' => 'foto-1']);
+
+    test()->postJson('/api/v1/hris/klaim', $badan, $h)->assertCreated();
+    test()->postJson('/api/v1/hris/klaim', $badan, $h)->assertOk();
+    expect(Storage::disk('local')->allFiles('hris-struk'))->toHaveCount(1);
+
+    test()->postJson('/api/v1/hris/klaim',
+        array_merge($badan, ['struk' => base64_encode("\xFF\xD8\xFF\xE0foto-lain\xFF\xD9")]), $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'idempotency_bentrok');
+    expect(Storage::disk('local')->allFiles('hris-struk'))->toHaveCount(1);
+});
+
+it('membatasi klaim menunggu yang berfoto per orang', function () {
+    $crew = klaimSiap();
+    foreach (range(1, HrisKlaimService::MAKS_STRUK_MENUNGGU) as $i) {
+        HrisKlaim::query()->create(['user_id' => $crew, 'kategori' => 'BBM', 'nominal' => 1, 'struk_nama' => 's.jpg',
+            'struk_path' => "lama-{$i}.jpg", 'tanggal' => '2026-11-05', 'status' => HrisKlaimService::MENUNGGU_KEPALA]);
+    }
+
+    test()->postJson('/api/v1/hris/klaim', klaimBadan(), klaimCrew($crew))
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+    expect(Storage::disk('local')->allFiles('hris-struk'))->toBe([]);
+});
+
+it('pemilik membuka struknya sendiri tanpa jejak audit', function () {
+    $crew = klaimSiap();
+    $row = klaimAjukan($crew);
+
+    $res = $this->get("/api/v1/hris/klaim/{$row->id}/struk", klaimCrew($crew))->assertOk();
+    $res->assertHeader('Content-Type', 'image/jpeg')->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $res->headers->get('Cache-Control'))->toContain('no-store');
+    expect(DB::connection('core')->table('hris_audit')->where('aksi', 'struk_klaim_dibuka')->count())->toBe(0);
+});
+
+it('kepala divisinya dan HR membuka struk, tercatat di audit', function () {
+    $crew = klaimSiap();
+    $row = klaimAjukan($crew);
+
+    $this->get("/api/v1/hris/klaim/{$row->id}/struk", klaimHead())->assertOk();
+    $this->app['auth']->forgetGuards();
+    $this->get("/api/v1/hris/klaim/{$row->id}/struk", klaimHr())->assertOk();
+
+    expect(DB::connection('core')->table('hris_audit')->where('aksi', 'struk_klaim_dibuka')->count())->toBe(2);
+});
+
+it('kru lain dan kepala divisi lain tidak bisa membuka struk', function () {
+    $crew = klaimSiap();
+    $milikKru = klaimAjukan($crew);
+    $milikLain = klaimAjukan('u-dwipa');
+
+    $this->get("/api/v1/hris/klaim/{$milikKru->id}/struk", klaimCrew('u-dwipa'))
+        ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+    $this->app['auth']->forgetGuards();
+    $this->get("/api/v1/hris/klaim/{$milikLain->id}/struk", klaimHead())
+        ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
+});
+
+it('klaim lama tanpa foto menjawab ada_struk false dan 404', function () {
+    $crew = klaimSiap();
+    $lama = HrisKlaim::query()->create(['user_id' => $crew, 'kategori' => 'BBM', 'nominal' => 1000, 'struk_nama' => 'lama.jpg',
+        'tanggal' => '2026-11-05', 'status' => HrisKlaimService::MENUNGGU_KEPALA]);
+
+    $data = $this->getJson('/api/v1/hris/klaim/saya', klaimCrew($crew))->assertOk()->json('data.0');
+    expect($data['ada_struk'])->toBeFalse()->and($data['struk_url'])->toBeNull();
+    $this->get("/api/v1/hris/klaim/{$lama->id}/struk", klaimCrew($crew))
+        ->assertNotFound()->assertJsonPath('error.code', 'not_found');
 });

@@ -10,10 +10,12 @@ use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 use App\Support\Teks;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
- * Reimbursement claims (Task 4): crew file with a mandatory receipt file
- * NAME (struk_nama only, no upload), then a 2-step approval (Kepala
+ * Reimbursement claims (Task 4): crew file with a mandatory receipt photo
+ * (stored on the private disk), then a 2-step approval (Kepala
  * Divisi → HR). Every business number comes from pengaturan (Task 2 owns
  * the document): the monthly plafon. The filing date
  * belongs to the run of its calendar month; a locked run blocks both
@@ -35,6 +37,18 @@ final class HrisKlaimService
 
     /** Exact claim categories (frontend copy uses these same words). */
     public const KATEGORI = ['BBM', 'parkir', 'ATK', 'medis', 'dinas'];
+
+    /** Receipt types, verified from the bytes (finfo), never from a data-URL header. */
+    public const STRUK_MIME = ['image/jpeg' => 'jpg', 'image/png' => 'png'];
+
+    /**
+     * Waiting claims with a photo per person. Claims cannot be cancelled and a
+     * month of parking receipts is normal, so this sits above the 10 of
+     * pengajuan attachments while still closing mass storage hoarding.
+     */
+    public const MAKS_STRUK_MENUNGGU = 30;
+
+    private const FOLDER_STRUK = 'hris-struk';
 
     public function __construct(
         private readonly HrisPayrollStrukturService $pengaturan,
@@ -78,12 +92,11 @@ final class HrisKlaimService
             throw new HrisError('validation_failed', 'Nominal klaim harus rupiah ≥ 1.', 422);
         }
         $nominal = (int) $nominal;
-        // Ruling: the receipt is its FILE NAME (no upload) and it is
-        // mandatory server-side, not just in the UI.
+        // The photo is mandatory server-side, not just in the UI.
+        $foto = self::bacaStruk($in['struk'] ?? null);
         $struk = mb_substr(trim(Teks::s($in['struk_nama'] ?? '')), 0, 255);
         if ($struk === '') {
-            throw new HrisError('validation_failed',
-                'Struk wajib dilampirkan (struk_nama: nama berkas struk).', 422);
+            $struk = 'struk.'.$foto['ekstensi'];
         }
         $kunci = Teks::s($in['idempotency_key'] ?? '');
         if (strlen($kunci) > 64) {
@@ -98,7 +111,7 @@ final class HrisKlaimService
         $this->pastikanPlafon($uid, $bulan, $nominal, $atur['plafonKlaim'] ?? 0, $kategori);
 
         $row = HrisKlaim::query()->getConnection()->transaction(function () use (
-            $uid, $tanggal, $kategori, $nominal, $struk, $kunci) {
+            $uid, $tanggal, $kategori, $nominal, $struk, $kunci, $foto) {
             if ($kunci !== '') {
                 $sama = HrisKlaim::query()->where('user_id', $uid)
                     ->where('idempotency_key', $kunci)->lockForUpdate()->first();
@@ -110,7 +123,8 @@ final class HrisKlaimService
                         && (string) $sama->tanggal->format('Y-m-d') === $tanggal
                         && (string) $sama->kategori === $kategori
                         && (int) $sama->nominal === $nominal
-                        && (string) $sama->struk_nama === $struk;
+                        && (string) $sama->struk_nama === $struk
+                        && (string) $sama->struk_sha256 === $foto['sha256'];
                     if (! $cocok) {
                         throw new HrisError('idempotency_bentrok',
                             'Kunci ini sudah dipakai klaim lain. Pakai kunci baru.', 409);
@@ -121,12 +135,30 @@ final class HrisKlaimService
                 }
             }
 
-            return HrisKlaim::query()->create([
-                'user_id' => $uid, 'tanggal' => $tanggal, 'kategori' => $kategori,
-                'nominal' => $nominal, 'struk_nama' => $struk,
-                'status' => self::MENUNGGU_KEPALA,
-                'idempotency_key' => $kunci === '' ? null : $kunci,
-            ]);
+            $menunggu = HrisKlaim::query()->where('user_id', $uid)
+                ->whereIn('status', [self::MENUNGGU_KEPALA, self::MENUNGGU_HR])
+                ->whereNotNull('struk_path')->count();
+            if ($menunggu >= self::MAKS_STRUK_MENUNGGU) {
+                throw new HrisError('validation_failed',
+                    'Terlalu banyak klaim menunggu (maks '.self::MAKS_STRUK_MENUNGGU.'). Tunggu klaim lama diputus dulu.', 422);
+            }
+            $path = 'struk_'.strtolower((string) Str::ulid()).'.'.$foto['ekstensi'];
+            if (! Storage::disk('local')->put(self::FOLDER_STRUK.'/'.$path, $foto['bytes'])) {
+                throw new HrisError('struk_gagal_simpan', 'Foto struk gagal disimpan. Coba lagi.', 500);
+            }
+
+            try {
+                return HrisKlaim::query()->create([
+                    'user_id' => $uid, 'tanggal' => $tanggal, 'kategori' => $kategori,
+                    'nominal' => $nominal, 'struk_nama' => $struk,
+                    'struk_path' => $path, 'struk_mime' => $foto['mime'], 'struk_sha256' => $foto['sha256'],
+                    'status' => self::MENUNGGU_KEPALA,
+                    'idempotency_key' => $kunci === '' ? null : $kunci,
+                ]);
+            } catch (\Throwable $e) {
+                Storage::disk('local')->delete(self::FOLDER_STRUK.'/'.$path);
+                throw $e;
+            }
         });
         $this->audit->record($nama, 'klaim_diajukan', 'hris_klaim', $row->id,
             ['tanggal' => $tanggal, 'kategori' => $kategori, 'nominal' => $nominal, 'bulan_run' => $bulan]);
@@ -276,6 +308,36 @@ final class HrisKlaimService
         return $q->get()->all();
     }
 
+    /**
+     * The receipt photo for its owner, HR, or the Kepala Divisi of the
+     * requester's division (the scope of daftar()). A reader other than the
+     * owner is audited because medis receipts carry health data.
+     *
+     * @return array{file:string,nama:string,mime:string}
+     */
+    public function strukBerkas(array $me, HrisKlaim $row): array
+    {
+        $uid = Teks::s($me['id'] ?? '');
+        $milik = $uid !== '' && $uid === (string) $row->user_id;
+        $kepala = $this->lingkup->isHead($me)
+            && in_array($this->requesterDivisi($row->user_id), $this->lingkup->headDivisi($me), true);
+        if (! $milik && ! $kepala && ! $this->lingkup->isHr($me)) {
+            throw new HrisError('forbidden', 'Tidak berhak melihat struk ini.', 403);
+        }
+        $key = self::FOLDER_STRUK.'/'.$row->struk_path;
+        if (! $row->struk_path || ! Storage::disk('local')->exists($key)) {
+            throw new HrisError('not_found', 'Foto struk tidak ada.', 404);
+        }
+        if (! $milik) {
+            $this->audit->record(Teks::s($me['name'] ?? ''), 'struk_klaim_dibuka', 'hris_klaim', $row->id, []);
+        }
+        $ekstensi = self::STRUK_MIME[(string) $row->struk_mime] ?? 'jpg';
+
+        return ['file' => Storage::disk('local')->path($key),
+            'nama' => 'struk-'.$row->tanggal->format('Y-m-d').'.'.$ekstensi,
+            'mime' => (string) $row->struk_mime];
+    }
+
     /** @return array<string,mixed> */
     public function shape(HrisKlaim $row): array
     {
@@ -286,6 +348,8 @@ final class HrisKlaimService
             'id' => $row->id, 'user_id' => $row->user_id, 'nama' => $this->namaUser($row->user_id),
             'tanggal' => $tanggal, 'kategori' => (string) $row->kategori,
             'nominal' => (int) $row->nominal, 'struk_nama' => (string) $row->struk_nama,
+            'ada_struk' => (bool) $row->struk_path,
+            'struk_url' => $row->struk_path ? "/api/v1/hris/klaim/{$row->id}/struk" : null,
             'status' => $row->status,
             'bulan_run' => HrisPayrollHitung::bulanRun($tanggal),
             'plafon' => self::plafonUntuk($atur['plafonKlaim'] ?? 0, (string) $row->kategori),
@@ -295,6 +359,33 @@ final class HrisKlaimService
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** @return array{bytes:string,mime:string,ekstensi:string,sha256:string} */
+    private static function bacaStruk(mixed $struk): array
+    {
+        $struk = is_string($struk) ? trim($struk) : '';
+        if ($struk === '') {
+            throw new HrisError('validation_failed', 'Foto struk wajib dilampirkan.', 422);
+        }
+        if (str_starts_with($struk, 'data:')) {
+            $pos = strpos($struk, ',');
+            if ($pos === false) {
+                throw new HrisError('validation_failed', 'Foto struk tidak valid.', 422);
+            }
+            $struk = substr($struk, $pos + 1);
+        }
+        $bytes = base64_decode($struk, true);
+        if ($bytes === false || $bytes === '' || strlen($bytes) > 10 * 1024 * 1024) {
+            throw new HrisError('validation_failed', 'Foto struk tidak valid (base64, maks 10 MB).', 422);
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: 'application/octet-stream';
+        $ekstensi = self::STRUK_MIME[$mime] ?? null;
+        if ($ekstensi === null) {
+            throw new HrisError('validation_failed', 'Foto struk harus JPG atau PNG.', 422);
+        }
+
+        return ['bytes' => $bytes, 'mime' => $mime, 'ekstensi' => $ekstensi, 'sha256' => hash('sha256', $bytes)];
+    }
 
     /** Settings hold one shared figure or a per-kategori map; a missing kategori is 0 (not set). */
     private static function plafonUntuk(mixed $plafon, string $kategori): int

@@ -16,8 +16,11 @@ use App\Modules\Hris\Services\HrisPayrollStrukturService;
 use App\Modules\Hris\Services\HrisPerhatianService;
 use App\Modules\Hris\Services\HrisSettingsService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 
 require_once __DIR__.'/helpers.php';
+
+beforeEach(fn () => Storage::fake('local'));
 
 /*
  * Payroll runs (Task 5): HR drafts a run from structures + approved
@@ -92,7 +95,7 @@ function runSetujuiLemburKlaim(string $crew): void
 
     $klaim = app(HrisKlaimService::class)->create(hrisMe($crew), [
         'tanggal' => '2026-11-05', 'kategori' => 'BBM', 'nominal' => 250000,
-        'struk_nama' => 'struk-bbm.png',
+        'struk' => hrisFoto(), 'struk_nama' => 'struk-bbm.png',
     ]);
     app(HrisKlaimService::class)->putuskanKepala(hrisMe('u-arif'), $klaim, 'DISETUJUI', 'ok');
     app(HrisKlaimService::class)->putuskanHr(hrisMe('u-admin'), $klaim, 'DISETUJUI', 'acc');

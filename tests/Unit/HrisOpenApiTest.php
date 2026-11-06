@@ -118,7 +118,7 @@ it('pins the payroll components to the service structures', function () {
         ->toBe($schemas['HrisLembur']['required'])
         ->and($schemas['HrisKlaim']['required'])->toBe(
             ['id', 'user_id', 'nama', 'tanggal', 'kategori', 'nominal',
-                'struk_nama', 'status', 'bulan_run', 'plafon', 'diajukan_at',
+                'struk_nama', 'ada_struk', 'struk_url', 'status', 'bulan_run', 'plafon', 'diajukan_at',
                 'berubah'])
         ->and(array_keys($schemas['HrisKlaim']['properties']))
         ->toBe($schemas['HrisKlaim']['required'])
