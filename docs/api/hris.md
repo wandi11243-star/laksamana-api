@@ -524,10 +524,11 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
 | GET | `/hris/payroll/struktur/semua` | HR | Everyone's structure as it stands this month |
 | POST | `/hris/payroll/struktur/massal` | HR | `{baris[{user_id, pokok?, tunjangan?, bank_nama?, bank_no?}]}`, max 500, all or nothing. Keys left out keep their stored value |
+| POST | `/hris/payroll/struktur/simulasi` | HR, Finance | Simulasi perhitungan gaji tanpa menulis apa pun termasuk audit: `{pokok, tunjangan[], hari_kerja, hadir, cuti, ph, izin_dibayar, izin_tak_dibayar, alpa, telat_kali?, user_id?, tarif_harian?, status?, ptkp?}`. `status` hanya menerima `probation` atau `tetap` (bawaan `tetap`, selain itu 422). `ptkp` opsional (bawaan `TK/0`). Bila `tarif_harian` kosong dan `user_id` ada, tarif memakai tarif divisi/grade/struktur orang itu. Tanpa keduanya, keluaran memberi `tarif_harian: null` dan `uang_makan: 0`. |
 | GET | `/hris/payroll/struktur/{user_id}/perubahan` | HR | The user's salary changes, newest month first |
 | POST | `/hris/payroll/struktur/{user_id}/perubahan` | HR | `{berlaku_bulan, pokok, tunjangan?, alasan?}`: pay from that month on; same month replaces. A locked run in that month or later is `409 run_terkunci` |
 | DELETE | `/hris/payroll/struktur/{user_id}/perubahan/{id}` | HR | Cancel a change; same lock rule |
-| PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows |
+| PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?, kode?, tarif_harian?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows. Baris dengan komponen `aktif: false` tetap dibayar sampai barisnya dilepas. |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
 | GET | `/hris/payroll/run/{bulan}` | HR, Finance | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
 | POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?, tambahan?[{nama, nominal, kompensasi_cuti_hari?}], potongan_lain?[{nama, nominal}]}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
@@ -549,6 +550,11 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
   "bank_nama": "BCA", "bank_no": "1234567890",
   "pokok": 3000000, "tunjangan_jabatan": 500000,
   "transport_makan": 300000, "tunjangan_kehadiran": 200000,
+  "komponen": [
+    {"kode": "jabatan", "nama": "Tunjangan Jabatan", "nilai": 500000},
+    {"kode": "transport", "nama": "Uang Transport", "nilai": 300000},
+    {"kode": "kehadiran", "nama": "Uang Kehadiran", "nilai": 200000}
+  ],
   "lembur_jam": 4, "lembur": 40000, "thr": 0, "rapel": 0,
   "tunjangan_pajak": 0, "klaim": 50000,
   "bruto_pajak": 4090000, "upah_bpjs": 3500000,

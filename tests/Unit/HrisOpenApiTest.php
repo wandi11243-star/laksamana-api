@@ -130,7 +130,7 @@ it('pins the payroll components to the service structures', function () {
             ['versi', 'tarifLemburJam', 'maksLemburJamHari', 'pembagiJam',
                 'overtimeLeaveJam', 'overtimeLeaveBerlakuBulan', 'hariKerjaSebulan', 'pembulatan',
                 'plafonKlaim', 'thrHMinus', 'bankUtama', 'daftarBank', 'dendaProbation',
-                'pajakAktif', 'bpjsAktif', 'jabatanEligible', 'terPerTahun', 'bpjsPerTahun'])
+                'pajakAktif', 'bpjsAktif', 'jabatanEligible', 'terPerTahun', 'bpjsPerTahun', 'komponenGaji'])
         ->and($schemas['HrisGajiStruktur']['required'])->toBe(
             ['user_id', 'pokok', 'tunjangan', 'bank_nama', 'bank_no', 'npwp',
                 'ptkp', 'probation'])
@@ -144,6 +144,7 @@ it('pins the payroll components to the service structures', function () {
         ->and($schemas['HrisPayrollSlip']['required'])->toBe(
             ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
                 'tunjangan_jabatan', 'transport_makan', 'tunjangan_kehadiran',
+                'komponen',
                 'lembur_jam', 'lembur', 'thr', 'rapel', 'tunjangan_pajak',
                 'klaim', 'bruto_pajak', 'upah_bpjs', 'pph_ter',
                 'bpjs_karyawan', 'bpjs_perusahaan', 'denda_telat',

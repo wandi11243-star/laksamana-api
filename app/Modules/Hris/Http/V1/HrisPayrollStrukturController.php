@@ -6,9 +6,11 @@ namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisLingkup;
+use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 /**
  * /api/v1/hris/payroll — salary structures + versioned settings.
@@ -21,6 +23,7 @@ final class HrisPayrollStrukturController extends HrisBaseController
         OfficeAccess $access,
         private readonly HrisPayrollStrukturService $struktur,
         private readonly HrisLingkup $lingkup,
+        private readonly HrisMealService $makan,
     ) {
         parent::__construct($access);
     }
@@ -66,6 +69,11 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'jabatanEligible' => ['nullable', 'array'],
             'terPerTahun' => ['nullable', 'array'],
             'bpjsPerTahun' => ['nullable', 'array'],
+            'komponenGaji' => ['nullable', 'array'],
+            'komponenGaji.*.kode' => ['required_with:komponenGaji', 'string', 'max:64'],
+            'komponenGaji.*.nama' => ['required_with:komponenGaji', 'string', 'max:64'],
+            'komponenGaji.*.aktif' => ['nullable', 'boolean'],
+            'komponenGaji.*.dibayar_saat' => ['nullable', 'array'],
         ]);
 
         return $this->run(function () use ($me, $d) {
@@ -95,8 +103,10 @@ final class HrisPayrollStrukturController extends HrisBaseController
         $d = $r->validate([
             'pokok' => ['nullable', 'numeric', 'min:0'],
             'tunjangan' => ['nullable', 'array', 'max:20'],
+            'tunjangan.*.kode' => ['nullable', 'string', 'max:64'],
             'tunjangan.*.nama' => ['required', 'string', 'max:64'],
             'tunjangan.*.nominal' => ['required', 'numeric', 'min:0'],
+            'tunjangan.*.tarif_harian' => ['nullable', 'numeric', 'min:0'],
             'tunjangan.*.kena_pajak' => ['nullable', 'boolean'],
             'tunjangan.*.kena_bpjs' => ['nullable', 'boolean'],
             'bank_nama' => ['nullable', 'string', 'max:64'],
@@ -132,8 +142,10 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'baris.*.user_id' => ['required', 'string', 'max:64'],
             'baris.*.pokok' => ['nullable', 'numeric', 'min:0'],
             'baris.*.tunjangan' => ['nullable', 'array', 'max:20'],
+            'baris.*.tunjangan.*.kode' => ['nullable', 'string', 'max:64'],
             'baris.*.tunjangan.*.nama' => ['required', 'string', 'max:64'],
             'baris.*.tunjangan.*.nominal' => ['required', 'numeric', 'min:0'],
+            'baris.*.tunjangan.*.tarif_harian' => ['nullable', 'numeric', 'min:0'],
             'baris.*.tunjangan.*.kena_pajak' => ['nullable', 'boolean'],
             'baris.*.tunjangan.*.kena_bpjs' => ['nullable', 'boolean'],
             'baris.*.bank_nama' => ['nullable', 'string', 'max:64'],
@@ -162,14 +174,41 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'berlaku_bulan' => ['required', 'string', 'max:7'],
             'pokok' => ['required', 'numeric', 'min:0'],
             'tunjangan' => ['nullable', 'array', 'max:20'],
+            'tunjangan.*.kode' => ['nullable', 'string', 'max:64'],
             'tunjangan.*.nama' => ['required', 'string', 'max:64'],
             'tunjangan.*.nominal' => ['required', 'numeric', 'min:0'],
+            'tunjangan.*.tarif_harian' => ['nullable', 'numeric', 'min:0'],
             'tunjangan.*.kena_pajak' => ['nullable', 'boolean'],
             'tunjangan.*.kena_bpjs' => ['nullable', 'boolean'],
             'alasan' => ['nullable', 'string', 'max:255'],
         ]);
 
         return $this->run(fn () => $this->struktur->jadwalkanPerubahan($user_id, $d, self::s($me['name'])));
+    }
+
+    /** Stateless payroll calculation simulation without writing data or audit log. HR or Finance only. */
+    public function simulasi(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(function () use ($me, $r) {
+            $this->lingkup->assertHrAtauFinance($me, 'Melakukan simulasi payroll');
+
+            $d = $r->all();
+            $userId = isset($d['user_id']) && is_string($d['user_id']) && trim($d['user_id']) !== ''
+                ? trim($d['user_id']) : null;
+            $adaTarif = array_key_exists('tarif_harian', $d) && $d['tarif_harian'] !== null && $d['tarif_harian'] !== '';
+
+            if (! $adaTarif && $userId !== null) {
+                $divisi = $this->makan->divisiOf($userId);
+                $grade = $this->makan->gradeOf($userId);
+                $sekarang = Carbon::now('Asia/Jakarta');
+                $bulan = $sekarang->format('Y-m');
+                $d['tarif_harian'] = $this->makan->nominalUntukOrang($userId, $divisi, $grade, $bulan);
+            }
+
+            return $this->struktur->simulasi($d);
+        });
     }
 
     public function batalPerubahan(Request $r, string $user_id, string $id): JsonResponse

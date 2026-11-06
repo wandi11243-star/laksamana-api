@@ -1009,7 +1009,8 @@
             "bpjsAktif",
             "jabatanEligible",
             "terPerTahun",
-            "bpjsPerTahun"
+            "bpjsPerTahun",
+            "komponenGaji"
           ],
           "properties": {
             "versi": {
@@ -1073,6 +1074,9 @@
               "type": "array"
             },
             "bpjsPerTahun": {
+              "type": "array"
+            },
+            "komponenGaji": {
               "type": "array"
             }
           },
@@ -1266,6 +1270,7 @@
             "tunjangan_jabatan",
             "transport_makan",
             "tunjangan_kehadiran",
+            "komponen",
             "lembur_jam",
             "lembur",
             "thr",
@@ -1325,6 +1330,12 @@
             },
             "tunjangan_kehadiran": {
               "type": "integer"
+            },
+            "komponen": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
             },
             "lembur_jam": {
               "type": "number"
@@ -9952,6 +9963,62 @@
           ],
           "summary": "Everyone's salary structure as it stands this month (HR)",
           "operationId": "getApiV1HrisPayrollStrukturSemua",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Success"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/v1/hris/payroll/struktur/simulasi": {
+        "post": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Simulate payroll structure calculation without persisting (HR, Finance). Optional inputs: ptkp (defaults to TK/0), user_id, tarif_harian, status (probation or tetap). When both user_id and tarif_harian are omitted, outputs tarif_harian: null and uang_makan: 0.",
+          "operationId": "postApiV1HrisPayrollStrukturSimulasi",
           "security": [
             {
               "bearerAuth": []
