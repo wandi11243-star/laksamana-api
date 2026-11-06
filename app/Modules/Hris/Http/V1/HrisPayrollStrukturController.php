@@ -59,6 +59,7 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'pembagiJam' => ['nullable', 'integer'],
             'overtimeLeaveJam' => ['nullable', 'numeric', 'min:0'],
             'pembulatan' => ['nullable', 'string', 'max:16'],
+            'pergantianGaji' => ['nullable', 'string', 'max:16'],
             'plafonKlaim' => ['nullable'],
             'overtimeLeaveBerlakuBulan' => ['nullable', 'integer'],
             'hariKerjaSebulan' => ['nullable', 'integer'],
@@ -87,6 +88,11 @@ final class HrisPayrollStrukturController extends HrisBaseController
                 } else {
                     throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah komponen gaji.', 403);
                 }
+            }
+        }
+        if (array_key_exists('pergantianGaji', $d) || $r->has('pergantianGaji')) {
+            if (! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {
+                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah aturan pergantian gaji.', 403);
             }
         }
 
@@ -186,6 +192,7 @@ final class HrisPayrollStrukturController extends HrisBaseController
         $this->lingkup->assertHr($me, 'Menjadwalkan perubahan gaji');
         $d = $r->validate([
             'berlaku_bulan' => ['required', 'string', 'max:7'],
+            'berlaku_tanggal' => ['nullable', 'string', 'max:10'],
             'pokok' => ['required', 'numeric', 'min:0'],
             'tunjangan' => ['nullable', 'array', 'max:20'],
             'tunjangan.*.kode' => ['nullable', 'string', 'max:64'],

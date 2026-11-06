@@ -31,6 +31,7 @@ final class HrisPayrollStrukturService
         'overtimeLeaveBerlakuBulan' => 3,
         'hariKerjaSebulan' => 26,
         'pembulatan' => 'ratusan',
+        'pergantianGaji' => 'prorata',
         'plafonKlaim' => 0,
         'thrHMinus' => 7,
         'bankUtama' => '',
@@ -52,6 +53,9 @@ final class HrisPayrollStrukturService
     ];
 
     public const PEMBULATAN = ['ratusan', 'ribu', 'satuan'];
+
+    /** How a change dated inside a month pays: split by day, or from the next month. */
+    public const PERGANTIAN_GAJI = ['prorata', 'bulan_berikutnya'];
 
     public const PTKP = ['TK/0', 'TK/1', 'TK/2', 'TK/3', 'K/0', 'K/1', 'K/2', 'K/3', 'KI/0', 'KI/1', 'KI/2', 'KI/3'];
 
@@ -184,6 +188,7 @@ final class HrisPayrollStrukturService
             'maksLemburJamHari', 'overtimeLeaveJam' => self::desimalMin($v, 0, 'Jam harus ≥ 0.'),
             'thrHMinus' => self::intMin($v, 0, 'H-minus THR harus ≥ 0.'),
             'pembulatan' => self::pilihan($v, self::PEMBULATAN, 'Pembulatan harus ratusan, ribu, atau satuan.'),
+            'pergantianGaji' => self::pilihan($v, self::PERGANTIAN_GAJI, 'Pergantian gaji harus prorata atau bulan_berikutnya.'),
             'bankUtama' => mb_substr(self::s($v), 0, 64),
             'daftarBank' => self::bersihSenarai($v, 'Daftar bank harus senarai string.'),
             'hariKerjaSebulan' => self::intMin($v, 1, 'Hari kerja sebulan minimal 1.'),
@@ -432,6 +437,21 @@ final class HrisPayrollStrukturService
      */
     public function strukturUntukBulanBanyak(array $userIds, string $bulan): array
     {
+        return $this->paketBulan($userIds, $bulan)[0];
+    }
+
+    /**
+     * Structures plus the people whose package changes inside this month. The
+     * structure is the package the month ends on; a split person also carries
+     * the package before the change and its first day. A change paid from the
+     * next month (pergantianGaji = bulan_berikutnya) is not a split: the
+     * month stays on the old package.
+     *
+     * @param  array<int,string>  $userIds
+     * @return array{0:array<string,array<string,mixed>>,1:array<string,array{tanggal:string,lama:array{pokok:int,tunjangan:array<int,array<string,mixed>>}}>}
+     */
+    public function paketBulan(array $userIds, string $bulan): array
+    {
         $uids = [];
         foreach ($userIds as $uid) {
             $u = is_array($uid) || is_object($uid) ? '' : trim((string) $uid);
@@ -440,31 +460,70 @@ final class HrisPayrollStrukturService
             }
         }
         if ($uids === []) {
-            return [];
+            return [[], []];
         }
         $uids = array_values(array_unique($uids));
+        $mode = self::modePergantian($this->pengaturan());
         $dasarMap = HrisGajiStruktur::query()->whereIn('user_id', $uids)->get()->keyBy(fn (HrisGajiStruktur $s) => (string) $s->user_id);
-        $ubahList = HrisGajiPerubahan::query()->whereIn('user_id', $uids)
-            ->where('berlaku_bulan', '<=', $bulan)->orderByDesc('berlaku_bulan')->get();
         $ubahMap = [];
-        foreach ($ubahList as $ub) {
-            $u = (string) $ub->user_id;
-            if (! isset($ubahMap[$u])) {
-                $ubahMap[$u] = $ub;
+        foreach (HrisGajiPerubahan::query()->whereIn('user_id', $uids)
+            ->where('berlaku_bulan', '<=', $bulan)->orderByDesc('berlaku_bulan')->get() as $ub) {
+            if (self::bulanEfektif($ub, $mode) <= $bulan) {
+                $ubahMap[(string) $ub->user_id][] = $ub;
             }
         }
         $out = [];
+        $pergantian = [];
         foreach ($uids as $uid) {
             $hasil = $this->petakan($uid, $dasarMap->get($uid));
-            $ubah = $ubahMap[$uid] ?? null;
-            if ($ubah !== null) {
-                $hasil['pokok'] = (int) $ubah->pokok;
-                $hasil['tunjangan'] = is_array($ubah->tunjangan) ? array_values($ubah->tunjangan) : [];
+            $baru = $ubahMap[$uid][0] ?? null;
+            if ($baru !== null) {
+                $dasar = ['pokok' => $hasil['pokok'], 'tunjangan' => $hasil['tunjangan']];
+                $hasil['pokok'] = (int) $baru->pokok;
+                $hasil['tunjangan'] = is_array($baru->tunjangan) ? array_values($baru->tunjangan) : [];
+                $tanggal = $mode === 'prorata' ? self::tanggalPergantian($baru, $bulan) : null;
+                if ($tanggal !== null) {
+                    $sebelum = $ubahMap[$uid][1] ?? null;
+                    $pergantian[$uid] = ['tanggal' => $tanggal, 'lama' => $sebelum === null ? $dasar
+                        : ['pokok' => (int) $sebelum->pokok,
+                            'tunjangan' => is_array($sebelum->tunjangan) ? array_values($sebelum->tunjangan) : []]];
+                }
             }
             $out[$uid] = $hasil;
         }
 
-        return $out;
+        return [$out, $pergantian];
+    }
+
+    private static function modePergantian(array $pengaturan): string
+    {
+        $mode = (string) ($pengaturan['pergantianGaji'] ?? 'prorata');
+
+        return in_array($mode, self::PERGANTIAN_GAJI, true) ? $mode : 'prorata';
+    }
+
+    /** Month from which a change pays: its own month, or the next one when a mid-month date waits for it. */
+    private static function bulanEfektif(HrisGajiPerubahan $p, string $mode): string
+    {
+        $bulan = (string) $p->berlaku_bulan;
+        $tanggal = $p->berlaku_tanggal?->format('Y-m-d');
+        if ($tanggal === null || $mode !== 'bulan_berikutnya' || substr($tanggal, 8, 2) === '01') {
+            return $bulan;
+        }
+
+        return Carbon::parse($bulan.'-01', 'Asia/Jakarta')->addMonthNoOverflow()->format('Y-m');
+    }
+
+    /** First day of the new package when it starts after the 1st of this month, else null. */
+    private static function tanggalPergantian(HrisGajiPerubahan $p, string $bulan): ?string
+    {
+        $tanggal = $p->berlaku_tanggal?->format('Y-m-d');
+        if ($tanggal === null || (string) $p->berlaku_bulan !== $bulan || substr($tanggal, 0, 7) !== $bulan
+            || substr($tanggal, 8, 2) === '01') {
+            return null;
+        }
+
+        return $tanggal;
     }
 
     /** Salary structure of one user as it stands this month, or zeroed defaults when never set. */
@@ -525,8 +584,9 @@ final class HrisPayrollStrukturService
     }
 
     /**
-     * Set the pay from one month on. Allowances left out stay as they are in
-     * that month. Same month again replaces the earlier entry.
+     * Set the pay from one month on, or from one day of it (berlaku_tanggal).
+     * Allowances left out stay as they are in that month. Same month again
+     * replaces the earlier entry, its date included.
      */
     public function jadwalkanPerubahan(string $userId, array $in, string $by): array
     {
@@ -540,16 +600,27 @@ final class HrisPayrollStrukturService
         if (! is_numeric($pokok) || (int) $pokok < 0) {
             throw new HrisError('validation_failed', 'Gaji pokok harus rupiah ≥ 0.', 422);
         }
+        $tanggal = null;
+        if (($in['berlaku_tanggal'] ?? null) !== null && $in['berlaku_tanggal'] !== '') {
+            $tanggal = PunchRules::tglValid($in['berlaku_tanggal']);
+            if ($tanggal === '') {
+                throw new HrisError('validation_failed', 'Tanggal berlaku harus YYYY-MM-DD.', 422);
+            }
+            if (substr($tanggal, 0, 7) !== $bulan) {
+                throw new HrisError('validation_failed', "Tanggal berlaku harus di dalam bulan {$bulan}.", 422);
+            }
+        }
         $tunjangan = array_key_exists('tunjangan', $in) && $in['tunjangan'] !== null
             ? $this->bersihTunjangan($in['tunjangan'])
             : $this->strukturUntukBulan($uid, $bulan)['tunjangan'];
         $row = HrisGajiPerubahan::query()->updateOrCreate(['user_id' => $uid, 'berlaku_bulan' => $bulan], [
+            'berlaku_tanggal' => $tanggal,
             'pokok' => (int) $pokok, 'tunjangan' => $tunjangan,
             'alasan' => mb_substr(self::s($in['alasan'] ?? ''), 0, 255), 'oleh' => mb_substr($by, 0, 120),
         ]);
-        // Month only: nominals never enter the audit log.
+        // Month and date only: nominals never enter the audit log.
         $this->audit->record($by, 'perubahan_gaji_dijadwalkan', 'hris_gaji_perubahan', $uid,
-            ['user_id' => $uid, 'berlaku_bulan' => $bulan]);
+            ['user_id' => $uid, 'berlaku_bulan' => $bulan, 'berlaku_tanggal' => $tanggal]);
 
         return $this->bentukPerubahan($row);
     }
@@ -567,10 +638,18 @@ final class HrisPayrollStrukturService
             ['user_id' => $uid, 'berlaku_bulan' => (string) $row->berlaku_bulan]);
     }
 
+    /** The change in force for this month: newest one already paying, a held-back mid-month date excluded. */
     private function perubahanBerlaku(string $userId, string $bulan): ?HrisGajiPerubahan
     {
-        return HrisGajiPerubahan::query()->where('user_id', $userId)
-            ->where('berlaku_bulan', '<=', $bulan)->orderByDesc('berlaku_bulan')->first();
+        $mode = self::modePergantian($this->pengaturan());
+        foreach (HrisGajiPerubahan::query()->where('user_id', $userId)
+            ->where('berlaku_bulan', '<=', $bulan)->orderByDesc('berlaku_bulan')->get() as $p) {
+            if (self::bulanEfektif($p, $mode) <= $bulan) {
+                return $p;
+            }
+        }
+
+        return null;
     }
 
     /** A locked month from here on already paid the old figures: fix those with rapel. */
@@ -586,6 +665,7 @@ final class HrisPayrollStrukturService
     private function bentukPerubahan(HrisGajiPerubahan $p): array
     {
         return ['id' => (string) $p->id, 'user_id' => (string) $p->user_id, 'berlaku_bulan' => (string) $p->berlaku_bulan,
+            'berlaku_tanggal' => $p->berlaku_tanggal?->format('Y-m-d'),
             'pokok' => (int) $p->pokok, 'tunjangan' => is_array($p->tunjangan) ? array_values($p->tunjangan) : [],
             'alasan' => (string) $p->alasan, 'oleh' => (string) $p->oleh];
     }

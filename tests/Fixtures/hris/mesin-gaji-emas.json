@@ -1,0 +1,921 @@
+[
+    {
+        "nama": "bucket lama, cuti dan PH, pajak dan BPJS menyala, THR",
+        "struktur": {
+            "pokok": 2700000,
+            "tunjanganJabatan": {
+                "nilai": 300000,
+                "kenaPajak": true,
+                "kenaBpjs": true
+            },
+            "tunjanganTransport": {
+                "nilai": 270000,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganMakan": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganKehadiran": {
+                "nilai": 0,
+                "kenaPajak": true,
+                "kenaBpjs": false
+            },
+            "tunjangan": [
+                {
+                    "nama": "Jabatan",
+                    "nominal": 300000,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                },
+                {
+                    "nama": "Transport",
+                    "nominal": 270000,
+                    "kena_pajak": false,
+                    "kena_bpjs": false
+                }
+            ],
+            "kategoriTer": "A",
+            "bulan": "2026-10",
+            "tahun": 2026,
+            "thrBulanKerja": 6
+        },
+        "hadir": {
+            "hadir": 22.0,
+            "hariKerja": 27.0,
+            "prorataHari": 24.0,
+            "lemburJam": 2.5,
+            "klaimDisetujui": 150000,
+            "telatKali": 1,
+            "alpaHari": 0,
+            "uangMakan": 550000,
+            "statusKaryawan": "probation",
+            "rapel": -25000,
+            "tambahan": 100000,
+            "potonganLain": 50000,
+            "sumber": "absensi",
+            "rincian": {
+                "cuti": 1,
+                "ph": 1,
+                "izin_dibayar": 0,
+                "hadir": 22
+            }
+        },
+        "pengaturan": {
+            "komponenGaji": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph",
+                        "izin_dibayar"
+                    ]
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph"
+                    ]
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "aktif": true,
+                    "dibayar_saat": []
+                }
+            ],
+            "tarifLemburJam": 10000,
+            "pembulatan": "ratusan",
+            "dendaProbation": {
+                "aktif": true,
+                "telatPerKejadian": 10000,
+                "alpaPerHari": 50000
+            },
+            "pajakAktif": true,
+            "bpjsAktif": true,
+            "terPerTahun": [
+                {
+                    "tahun": 2026,
+                    "baris": [
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 3000000,
+                            "tarifPersen": 0
+                        },
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 10000000,
+                            "tarifPersen": 5
+                        },
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 999999999,
+                            "tarifPersen": 10
+                        }
+                    ]
+                }
+            ],
+            "bpjsPerTahun": [
+                {
+                    "tahun": 2026,
+                    "kesehatanPersenKaryawan": 1,
+                    "kesehatanPersenPerusahaan": 4,
+                    "batasUpahKesehatan": 12000000,
+                    "jhtPersenKaryawan": 2,
+                    "jhtPersenPerusahaan": 3.7,
+                    "jpPersenKaryawan": 1,
+                    "jpPersenPerusahaan": 2,
+                    "batasUpahJp": 10500000,
+                    "jkkPersenPerusahaan": 0.24,
+                    "jkmPersenPerusahaan": 0.3
+                }
+            ]
+        },
+        "hasil": {
+            "pokok": 2400000,
+            "tunjanganJabatan": 266667,
+            "transportMakan": 790000,
+            "tunjanganKehadiran": 0,
+            "komponen": [
+                {
+                    "kode": "jabatan",
+                    "nama": "Tunjangan Jabatan",
+                    "nilai": 266667
+                },
+                {
+                    "kode": "transport",
+                    "nama": "Tunjangan Transport",
+                    "nilai": 240000
+                },
+                {
+                    "kode": "kehadiran",
+                    "nama": "Tunjangan Kehadiran",
+                    "nilai": 0
+                },
+                {
+                    "kode": "makan",
+                    "nama": "Uang Makan",
+                    "nilai": 0
+                }
+            ],
+            "lembur": 25000,
+            "thr": 1635000,
+            "rapel": -25000,
+            "tunjanganPajak": 231638,
+            "klaim": 150000,
+            "tambahan": 100000,
+            "potonganLain": 50000,
+            "brutoPajak": 4401667,
+            "upahBpjs": 2666667,
+            "pphTer": 231638,
+            "bpjsKaryawan": {
+                "kesehatan": 26667,
+                "jht": 53333,
+                "jp": 26667,
+                "total": 106667
+            },
+            "bpjsPerusahaan": {
+                "kesehatan": 106667,
+                "jht": 98667,
+                "jp": 53333,
+                "jkk": 6400,
+                "jkm": 8000,
+                "total": 273067
+            },
+            "dendaTelat": 10000,
+            "dendaAlpa": 0,
+            "thp": 5406600,
+            "adalahDesember": false,
+            "faktorProrata": 0.8888888888888888
+        }
+    },
+    {
+        "nama": "baris berkode, kerajinan tanpa hari cuti, alpa dan denda",
+        "struktur": {
+            "pokok": 2500000,
+            "tunjangan": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "nominal": 500000,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "nominal": 300000,
+                    "kena_pajak": true,
+                    "kena_bpjs": false
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "nominal": 250000,
+                    "kena_pajak": false,
+                    "kena_bpjs": false
+                },
+                {
+                    "kode": "makan",
+                    "nama": "Uang makan",
+                    "nominal": 0,
+                    "kena_pajak": false,
+                    "kena_bpjs": false,
+                    "tarif_harian": 20000
+                }
+            ],
+            "tunjanganJabatan": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganTransport": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganMakan": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganKehadiran": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "kategoriTer": "A",
+            "bulan": "2026-10",
+            "tahun": 2026,
+            "thrBulanKerja": null
+        },
+        "hadir": {
+            "hadir": 18.0,
+            "hariKerja": 25.0,
+            "prorataHari": 22.0,
+            "lemburJam": 0,
+            "klaimDisetujui": 0,
+            "telatKali": 2,
+            "alpaHari": 1,
+            "uangMakan": 360000,
+            "statusKaryawan": "probation",
+            "rapel": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "sumber": "absensi",
+            "rincian": {
+                "cuti": 2,
+                "ph": 1,
+                "izin_dibayar": 1,
+                "izin_tak_dibayar": 1,
+                "hadir": 18,
+                "alpa_hari": 1
+            }
+        },
+        "pengaturan": {
+            "komponenGaji": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph",
+                        "izin_dibayar"
+                    ]
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph"
+                    ]
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "aktif": true,
+                    "dibayar_saat": []
+                }
+            ],
+            "tarifLemburJam": 10000,
+            "pembulatan": "ratusan",
+            "dendaProbation": {
+                "aktif": true,
+                "telatPerKejadian": 10000,
+                "alpaPerHari": 50000
+            }
+        },
+        "hasil": {
+            "pokok": 2200000,
+            "tunjanganJabatan": 872000,
+            "transportMakan": 360000,
+            "tunjanganKehadiran": 0,
+            "komponen": [
+                {
+                    "kode": "jabatan",
+                    "nama": "Tunjangan Jabatan",
+                    "nilai": 0
+                },
+                {
+                    "kode": "transport",
+                    "nama": "Tunjangan Transport",
+                    "nilai": 0
+                },
+                {
+                    "kode": "kehadiran",
+                    "nama": "Tunjangan Kehadiran",
+                    "nilai": 0
+                },
+                {
+                    "kode": "makan",
+                    "nama": "Uang Makan",
+                    "nilai": 0
+                },
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "nilai": 440000
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "nilai": 252000
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "nilai": 180000
+                }
+            ],
+            "lembur": 0,
+            "thr": 0,
+            "rapel": 0,
+            "tunjanganPajak": 0,
+            "klaim": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "brutoPajak": 2892000,
+            "upahBpjs": 2640000,
+            "pphTer": 0,
+            "bpjsKaryawan": {
+                "kesehatan": 0,
+                "jht": 0,
+                "jp": 0,
+                "total": 0
+            },
+            "bpjsPerusahaan": {
+                "kesehatan": 0,
+                "jht": 0,
+                "jp": 0,
+                "jkk": 0,
+                "jkm": 0,
+                "total": 0
+            },
+            "dendaTelat": 20000,
+            "dendaAlpa": 50000,
+            "thp": 3362000,
+            "adalahDesember": false,
+            "faktorProrata": 0.88
+        }
+    },
+    {
+        "nama": "baris berkode dengan pajak dan BPJS menyala",
+        "struktur": {
+            "pokok": 3100000,
+            "tunjangan": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "nominal": 400000,
+                    "kena_pajak": true,
+                    "kena_bpjs": false
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "nominal": 350000,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                },
+                {
+                    "kode": "makan",
+                    "nama": "Uang makan",
+                    "nominal": 0,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                },
+                {
+                    "nama": "Tunjangan Jabatan",
+                    "nominal": 200000,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                }
+            ],
+            "tunjanganJabatan": {
+                "nilai": 200000,
+                "kenaPajak": true,
+                "kenaBpjs": true
+            },
+            "tunjanganTransport": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganMakan": {
+                "nilai": 0,
+                "kenaPajak": true,
+                "kenaBpjs": true
+            },
+            "tunjanganKehadiran": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "kategoriTer": "A",
+            "bulan": "2026-10",
+            "tahun": 2026,
+            "thrBulanKerja": 12
+        },
+        "hadir": {
+            "hadir": 20.0,
+            "hariKerja": 26.0,
+            "prorataHari": 23.0,
+            "lemburJam": 4,
+            "klaimDisetujui": 0,
+            "telatKali": 0,
+            "alpaHari": 0,
+            "uangMakan": 500000,
+            "statusKaryawan": "tetap",
+            "rapel": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "sumber": "absensi",
+            "rincian": {
+                "cuti": 2,
+                "ph": 0,
+                "izin_dibayar": 1,
+                "hadir": 20
+            }
+        },
+        "pengaturan": {
+            "komponenGaji": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph",
+                        "izin_dibayar"
+                    ]
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph"
+                    ]
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "aktif": true,
+                    "dibayar_saat": []
+                }
+            ],
+            "tarifLemburJam": 10000,
+            "pembulatan": "ratusan",
+            "dendaProbation": {
+                "aktif": true,
+                "telatPerKejadian": 10000,
+                "alpaPerHari": 50000
+            },
+            "pajakAktif": true,
+            "bpjsAktif": true,
+            "terPerTahun": [
+                {
+                    "tahun": 2026,
+                    "baris": [
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 3000000,
+                            "tarifPersen": 0
+                        },
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 10000000,
+                            "tarifPersen": 5
+                        },
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 999999999,
+                            "tarifPersen": 10
+                        }
+                    ]
+                }
+            ],
+            "bpjsPerTahun": [
+                {
+                    "tahun": 2026,
+                    "kesehatanPersenKaryawan": 1,
+                    "kesehatanPersenPerusahaan": 4,
+                    "batasUpahKesehatan": 12000000,
+                    "jhtPersenKaryawan": 2,
+                    "jhtPersenPerusahaan": 3.7,
+                    "jpPersenKaryawan": 1,
+                    "jpPersenPerusahaan": 2,
+                    "batasUpahJp": 10500000,
+                    "jkkPersenPerusahaan": 0.24,
+                    "jkmPersenPerusahaan": 0.3
+                }
+            ]
+        },
+        "hasil": {
+            "pokok": 2742308,
+            "tunjanganJabatan": 800000,
+            "transportMakan": 500000,
+            "tunjanganKehadiran": 0,
+            "komponen": [
+                {
+                    "kode": "jabatan",
+                    "nama": "Tunjangan Jabatan",
+                    "nilai": 176923
+                },
+                {
+                    "kode": "transport",
+                    "nama": "Tunjangan Transport",
+                    "nilai": 0
+                },
+                {
+                    "kode": "kehadiran",
+                    "nama": "Tunjangan Kehadiran",
+                    "nilai": 0
+                },
+                {
+                    "kode": "makan",
+                    "nama": "Uang Makan",
+                    "nilai": 0
+                },
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "nilai": 353846
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "nilai": 269231
+                }
+            ],
+            "lembur": 40000,
+            "thr": 4050000,
+            "rapel": 0,
+            "tunjanganPajak": 427963,
+            "klaim": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "brutoPajak": 8132308,
+            "upahBpjs": 3688462,
+            "pphTer": 427963,
+            "bpjsKaryawan": {
+                "kesehatan": 36885,
+                "jht": 73769,
+                "jp": 36885,
+                "total": 147539
+            },
+            "bpjsPerusahaan": {
+                "kesehatan": 147538,
+                "jht": 136473,
+                "jp": 73769,
+                "jkk": 8852,
+                "jkm": 11065,
+                "total": 377697
+            },
+            "dendaTelat": 0,
+            "dendaAlpa": 0,
+            "thp": 8412700,
+            "adalahDesember": false,
+            "faktorProrata": 0.8846153846153846
+        }
+    },
+    {
+        "nama": "hari manual memakai satu faktor untuk semua komponen",
+        "struktur": {
+            "pokok": 2600000,
+            "tunjangan": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "nominal": 260000,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "nominal": 130000,
+                    "kena_pajak": true,
+                    "kena_bpjs": true
+                }
+            ],
+            "tunjanganJabatan": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganTransport": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganMakan": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "tunjanganKehadiran": {
+                "nilai": 0,
+                "kenaPajak": false,
+                "kenaBpjs": false
+            },
+            "kategoriTer": "A",
+            "bulan": "2026-10",
+            "tahun": 2026,
+            "thrBulanKerja": null
+        },
+        "hadir": {
+            "hadir": 13.0,
+            "hariKerja": 26.0,
+            "prorataHari": 13.0,
+            "lemburJam": 0,
+            "klaimDisetujui": 0,
+            "telatKali": 0,
+            "alpaHari": 0,
+            "uangMakan": 325000,
+            "statusKaryawan": "tetap",
+            "rapel": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "sumber": "manual",
+            "rincian": {
+                "cuti": 3,
+                "ph": 0,
+                "izin_dibayar": 0,
+                "hadir": 13
+            },
+            "hari_manual": true
+        },
+        "pengaturan": {
+            "komponenGaji": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph",
+                        "izin_dibayar"
+                    ]
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph"
+                    ]
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "aktif": true,
+                    "dibayar_saat": []
+                }
+            ],
+            "tarifLemburJam": 10000,
+            "pembulatan": "ratusan",
+            "dendaProbation": {
+                "aktif": true,
+                "telatPerKejadian": 10000,
+                "alpaPerHari": 50000
+            }
+        },
+        "hasil": {
+            "pokok": 1300000,
+            "tunjanganJabatan": 195000,
+            "transportMakan": 325000,
+            "tunjanganKehadiran": 0,
+            "komponen": [
+                {
+                    "kode": "jabatan",
+                    "nama": "Tunjangan Jabatan",
+                    "nilai": 0
+                },
+                {
+                    "kode": "transport",
+                    "nama": "Tunjangan Transport",
+                    "nilai": 0
+                },
+                {
+                    "kode": "kehadiran",
+                    "nama": "Tunjangan Kehadiran",
+                    "nilai": 0
+                },
+                {
+                    "kode": "makan",
+                    "nama": "Uang Makan",
+                    "nilai": 0
+                },
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "nilai": 130000
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "nilai": 65000
+                }
+            ],
+            "lembur": 0,
+            "thr": 0,
+            "rapel": 0,
+            "tunjanganPajak": 0,
+            "klaim": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "brutoPajak": 1495000,
+            "upahBpjs": 1495000,
+            "pphTer": 0,
+            "bpjsKaryawan": {
+                "kesehatan": 0,
+                "jht": 0,
+                "jp": 0,
+                "total": 0
+            },
+            "bpjsPerusahaan": {
+                "kesehatan": 0,
+                "jht": 0,
+                "jp": 0,
+                "jkk": 0,
+                "jkm": 0,
+                "total": 0
+            },
+            "dendaTelat": 0,
+            "dendaAlpa": 0,
+            "thp": 1820000,
+            "adalahDesember": false,
+            "faktorProrata": 0.5
+        }
+    },
+    {
+        "nama": "tanpa baris tunjangan dan tanpa rekap",
+        "struktur": {
+            "pokok": 2000000,
+            "kategoriTer": "A",
+            "bulan": "2026-10",
+            "tahun": 2026,
+            "thrBulanKerja": null
+        },
+        "hadir": {
+            "hadir": 26.0,
+            "hariKerja": 26.0,
+            "prorataHari": 26.0,
+            "lemburJam": 0,
+            "klaimDisetujui": 0,
+            "telatKali": 0,
+            "alpaHari": 0,
+            "uangMakan": 0,
+            "statusKaryawan": "tetap",
+            "rapel": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "sumber": "bawaan",
+            "rincian": []
+        },
+        "pengaturan": {
+            "komponenGaji": [
+                {
+                    "kode": "kesehatan",
+                    "nama": "TJ Kesehatan",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph",
+                        "izin_dibayar"
+                    ]
+                },
+                {
+                    "kode": "project",
+                    "nama": "TJ Project",
+                    "aktif": true,
+                    "dibayar_saat": [
+                        "cuti",
+                        "ph"
+                    ]
+                },
+                {
+                    "kode": "kerajinan",
+                    "nama": "TJ Kerajinan",
+                    "aktif": true,
+                    "dibayar_saat": []
+                }
+            ],
+            "tarifLemburJam": 10000,
+            "pembulatan": "ratusan",
+            "dendaProbation": {
+                "aktif": true,
+                "telatPerKejadian": 10000,
+                "alpaPerHari": 50000
+            },
+            "pajakAktif": true,
+            "bpjsAktif": true,
+            "terPerTahun": [
+                {
+                    "tahun": 2026,
+                    "baris": [
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 3000000,
+                            "tarifPersen": 0
+                        },
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 10000000,
+                            "tarifPersen": 5
+                        },
+                        {
+                            "kategori": "A",
+                            "penghasilanSampai": 999999999,
+                            "tarifPersen": 10
+                        }
+                    ]
+                }
+            ],
+            "bpjsPerTahun": [
+                {
+                    "tahun": 2026,
+                    "kesehatanPersenKaryawan": 1,
+                    "kesehatanPersenPerusahaan": 4,
+                    "batasUpahKesehatan": 12000000,
+                    "jhtPersenKaryawan": 2,
+                    "jhtPersenPerusahaan": 3.7,
+                    "jpPersenKaryawan": 1,
+                    "jpPersenPerusahaan": 2,
+                    "batasUpahJp": 10500000,
+                    "jkkPersenPerusahaan": 0.24,
+                    "jkmPersenPerusahaan": 0.3
+                }
+            ]
+        },
+        "hasil": {
+            "pokok": 2000000,
+            "tunjanganJabatan": 0,
+            "transportMakan": 0,
+            "tunjanganKehadiran": 0,
+            "komponen": [],
+            "lembur": 0,
+            "thr": 0,
+            "rapel": 0,
+            "tunjanganPajak": 0,
+            "klaim": 0,
+            "tambahan": 0,
+            "potonganLain": 0,
+            "brutoPajak": 2000000,
+            "upahBpjs": 2000000,
+            "pphTer": 0,
+            "bpjsKaryawan": {
+                "kesehatan": 20000,
+                "jht": 40000,
+                "jp": 20000,
+                "total": 80000
+            },
+            "bpjsPerusahaan": {
+                "kesehatan": 80000,
+                "jht": 74000,
+                "jp": 40000,
+                "jkk": 4800,
+                "jkm": 6000,
+                "total": 204800
+            },
+            "dendaTelat": 0,
+            "dendaAlpa": 0,
+            "thp": 1920000,
+            "adalahDesember": false,
+            "faktorProrata": 1.0
+        }
+    }
+]

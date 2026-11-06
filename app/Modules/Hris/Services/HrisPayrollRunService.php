@@ -78,7 +78,7 @@ final class HrisPayrollRunService
             return $this->bentukRun($run) + ['baris' => $baris,
                 'total_thp' => array_sum(array_map(fn (array $b) => (int) ($b['thp'] ?? 0), $baris)),
                 'jumlah_baris' => count($baris), 'hadir_otomatis' => true,
-                'peringatan' => ['tanpa_struktur' => []], 'prasyarat' => [], 'keluar_bulan_ini' => [],
+                'peringatan' => ['tanpa_struktur' => [], 'pergantian_gaji' => []], 'prasyarat' => [], 'keluar_bulan_ini' => [],
                 'draf_berubah' => false, 'masukan' => $this->masukanTampil($run)];
         }
 
@@ -474,9 +474,10 @@ final class HrisPayrollRunService
         };
 
         $nama = $this->namaSemua(array_values(array_unique([...$uids, ...$karyawan->keys()->all()])));
-        $strukturPeta = $this->pengaturan->strukturUntukBulanBanyak($uids, $bulan);
-        $kehadiran = $this->rekap->ringkasanGaji($bulan);
+        [$strukturPeta, $pergantianPeta] = $this->pengaturan->paketBulan($uids, $bulan);
+        [$kehadiran, $harian] = $this->rekap->ringkasanGajiLengkap($bulan);
         $baris = [];
+        $pergantianTertahan = [];
         foreach ($uids as $uid) {
             $m = $perBaris[$uid] ?? [];
             $k = $karyawan->get($uid);
@@ -494,7 +495,27 @@ final class HrisPayrollRunService
             } else {
                 $absen = self::kehadiranEfektif($m, $kehadiran[$uid] ?? null, (int) ($atur['hariKerjaSebulan'] ?? self::HADIR_DEFAULT));
             }
-            $makan = $this->makan->barisUntuk($uid, $bulan, $struktur);
+            // A package that changes mid-month is split by date; when the split
+            // cannot be known without guessing, the month stays on the package
+            // paid before the change (as under bulan_berikutnya) and HR is told.
+            $pergantian = $luarMasa($k) ? null : ($pergantianPeta[$uid] ?? null);
+            $bagi = null;
+            $tertahan = null;
+            if ($pergantian !== null) {
+                $hasilBagi = self::bagiSegmen($m, $absen, $harian[$uid] ?? null, $pergantian['tanggal']);
+                if (isset($hasilBagi['segmen'])) {
+                    $bagi = $hasilBagi['segmen'];
+                } elseif (isset($hasilBagi['tunggal'])) {
+                    // Employed on one side of the date only: that side's package is the whole month.
+                    $struktur = $hasilBagi['tunggal'] === 'lama' ? $pergantian['lama'] + $struktur : $struktur;
+                } else {
+                    $struktur = $pergantian['lama'] + $struktur;
+                    $tertahan = ['tanggal' => $pergantian['tanggal'], 'alasan' => $hasilBagi['alasan'],
+                        'pesan' => self::pesanTertahan($pergantian['tanggal'], $hasilBagi['alasan'])];
+                    $pergantianTertahan[] = ['user_id' => $uid, 'nama' => $nama[$uid] ?? $uid] + $tertahan;
+                }
+            }
+            $makan = $this->makan->barisUntuk($uid, $bulan, $struktur, $bagi !== null ? $pergantian : null);
             // Karyawan is the record of employment; the structure's flag only
             // serves people without one.
             $probation = $k !== null ? strtoupper((string) $k->status_kerja) === 'PROBATION' : (bool) ($struktur['probation'] ?? false);
@@ -521,9 +542,16 @@ final class HrisPayrollRunService
             $masa = isset($m['masa_kerja_bulan'])
                 ? min(12, max(0, (int) $m['masa_kerja_bulan']))
                 : $this->masaKerja($uid, $bulan);
-            $slip = HrisPayrollHitung::hitung(
-                $this->strukturEngine($struktur, $bulan, $tahun, $thrAktif ? $masa : null),
-                $hadir, $atur);
+            $strukturHitung = $this->strukturEngine($struktur, $bulan, $tahun, $thrAktif ? $masa : null);
+            if ($bagi !== null) {
+                $strukturHitung['pergantian'] = ['tanggal' => $pergantian['tanggal'],
+                    'lama' => $this->strukturEngine($pergantian['lama'] + $struktur, $bulan, $tahun, null)];
+                foreach (['lama', 'baru'] as $segmen) {
+                    $bagi[$segmen]['uangMakan'] = (int) $makan['segmen'][$segmen]['total'];
+                }
+                $hadir['segmen'] = $bagi;
+            }
+            $slip = HrisPayrollHitung::hitung($strukturHitung, $hadir, $atur);
             $manual = $m['thr_manual'] ?? null;
             if ($manual !== null) {
                 $slip = $this->terapkanThrManual($slip, (int) $manual, $atur, $tahun,
@@ -556,7 +584,8 @@ final class HrisPayrollRunService
                 'thp' => $slip['thp'],
                 'jabatan' => $k?->jabatan?->nama,
                 'divisi' => $k?->divisi?->nama,
-            ];
+            ] + ($bagi !== null ? ['pergantian_gaji' => ['tanggal' => $pergantian['tanggal']]] : [])
+              + ($tertahan !== null ? ['pergantian_gaji_tertahan' => $tertahan] : []);
         }
         usort($baris, fn ($a, $b) => strcmp((string) $a['user_id'], (string) $b['user_id']));
 
@@ -580,6 +609,13 @@ final class HrisPayrollRunService
                 $b['pokok'], $b['tunjangan_jabatan'] + $b['transport_makan'] + $b['tunjangan_kehadiran'],
                 $b['denda_telat'], $b['denda_alpa'], $b['hari_dibayar'],
                 $b['tambahan'], $b['potongan_lain'],
+                // Only people whose package changes mid-month carry one more element,
+                // so everyone else keeps the fingerprint they always had.
+                ...(isset($b['pergantian_gaji']) || isset($b['pergantian_gaji_tertahan']) ? [[
+                    $b['pergantian_gaji']['tanggal'] ?? $b['pergantian_gaji_tertahan']['tanggal'],
+                    isset($b['pergantian_gaji']),
+                    array_map(fn (array $k) => [$k['kode'], $k['nilai']], $b['komponen']),
+                ]] : []),
             ], $baris)];
 
         $total = 0;
@@ -588,7 +624,7 @@ final class HrisPayrollRunService
         }
 
         return ['sidik' => hash('sha256', json_encode($kanonik) ?: ''), 'baris' => $baris, 'total_thp' => $total,
-            'peringatan' => ['tanpa_struktur' => $tanpaStruktur]];
+            'peringatan' => ['tanpa_struktur' => $tanpaStruktur, 'pergantian_gaji' => $pergantianTertahan]];
     }
 
     /**
@@ -670,7 +706,7 @@ final class HrisPayrollRunService
             'total_tambahan' => $b['total_tambahan'], 'total_potongan_lain' => $b['total_potongan_lain'],
             'jabatan' => $b['jabatan'] ?? null,
             'divisi' => $b['divisi'] ?? null,
-        ];
+        ] + (isset($b['pergantian_gaji']) ? ['pergantian_gaji' => ['tanggal' => $b['pergantian_gaji']['tanggal']]] : []);
     }
 
     /**
@@ -713,6 +749,77 @@ final class HrisPayrollRunService
         }
 
         return $out;
+    }
+
+    /**
+     * Split a month's paid days at the first day of the new package, from the
+     * per-date attendance. A month HR corrected by hand (prorata_hari,
+     * hari_kerja, or a hadir that moves the paid days) or without a per-date
+     * recap cannot be split without guessing: the reason comes back instead.
+     *
+     * @param  array<string,mixed>  $m  stored per-line inputs
+     * @param  array<string,mixed>  $absen  kehadiranEfektif() of the line
+     * @param  array{hari:array<string,string>,izin_dibayar:array<string,bool>}|null  $harian
+     * @return array{segmen?:array<string,array<string,float>>,tunggal?:string,alasan?:string}
+     */
+    private static function bagiSegmen(array $m, array $absen, ?array $harian, string $tanggal): array
+    {
+        if ($harian === null || $absen['rincian'] === [] || in_array($absen['sumber'], ['keluar', 'bawaan'], true)) {
+            return ['alasan' => 'tanpa_rincian'];
+        }
+        // Not employed on any day of one side (joined after the date, or left
+        // before it): the other package is the whole month, nothing to split.
+        $adaSebelum = false;
+        $adaSesudah = false;
+        foreach ($harian['hari'] as $hari => $status) {
+            if ($status === 'LUAR_MASA') {
+                continue;
+            }
+            if ($hari < $tanggal) {
+                $adaSebelum = true;
+            } else {
+                $adaSesudah = true;
+            }
+        }
+        if (! $adaSesudah || ! $adaSebelum) {
+            return ['tunggal' => $adaSesudah ? 'baru' : 'lama'];
+        }
+        if (($m['prorata_hari'] ?? null) !== null) {
+            return ['alasan' => 'prorata_hari'];
+        }
+        if (($m['hari_kerja'] ?? null) !== null) {
+            return ['alasan' => 'hari_kerja'];
+        }
+        $sebelum = Carbon::parse($tanggal, 'Asia/Jakarta')->subDay()->format('Y-m-d');
+        $segmen = [];
+        $jumlah = 0.0;
+        foreach (['lama' => [null, $sebelum], 'baru' => [$tanggal, null]] as $nama => [$dari, $sampai]) {
+            $t = HrisRekapAbsensiService::ringkasTotal(
+                HrisRekapAbsensiService::totalRentang($harian['hari'], $harian['izin_dibayar'], $dari, $sampai));
+            $segmen[$nama] = ['hariDibayar' => (float) $t['hari_dibayar'], 'cuti' => (float) $t['cuti'],
+                'ph' => (float) $t['ph'], 'izinDibayar' => (float) $t['izin_dibayar']];
+            $jumlah += (float) $t['hari_dibayar'];
+        }
+        if (abs($jumlah - (float) $absen['hari_dibayar']) > 0.000001) {
+            return ['alasan' => ($m['hadir'] ?? null) !== null ? 'hadir' : 'rincian_tidak_cocok'];
+        }
+
+        return ['segmen' => $segmen];
+    }
+
+    private static function pesanTertahan(string $tanggal, string $alasan): string
+    {
+        $mulai = HrisSlipService::labelTanggal($tanggal);
+        $sebab = match ($alasan) {
+            'prorata_hari' => 'baris ini punya isian prorata hari',
+            'hari_kerja' => 'baris ini punya isian hari kerja',
+            'hadir' => 'kehadiran baris ini dikoreksi dan mengubah hari dibayar',
+            'tanpa_rincian' => 'rincian kehadiran per tanggal tidak tersedia',
+            default => 'hari dibayar per tanggal tidak cocok dengan totalnya',
+        };
+
+        return "Gaji berubah mulai {$mulai}, tetapi {$sebab}. Pembagian per tanggal tidak diketahui, "
+            .'jadi sebulan penuh dihitung dengan paket gaji lama. Selisihnya bisa dibayar lewat rapel bulan berikutnya.';
     }
 
     private static function totalItem(array $item): int

@@ -116,6 +116,18 @@ class HrisRekapAbsensiService
 
     public function rekap(string $bulan, ?array $bolehDivisi = null, ?string $filterDivisi = null): array
     {
+        $rekap = $this->rekapLengkap($bulan, $bolehDivisi, $filterDivisi);
+        foreach ($rekap['baris'] as &$baris) {
+            unset($baris['izin_dibayar_hari']);
+        }
+        unset($baris);
+
+        return $rekap;
+    }
+
+    /** The recap plus the per-day paid flag of each izin day, which payroll needs but the recap contract does not carry. */
+    private function rekapLengkap(string $bulan, ?array $bolehDivisi, ?string $filterDivisi): array
+    {
         if (HrisMealService::bulanValid($bulan) === '') {
             throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
         }
@@ -208,6 +220,7 @@ class HrisRekapAbsensiService
             $keluar = $k->tanggal_keluar?->format('Y-m-d');
             $hari = [];
             $total = array_fill_keys(['hadir', 'telat', 'tidak_lengkap', 'alfa', 'cuti', 'ph', 'izin', 'izin_dibayar', 'izin_tak_dibayar', 'luar_masa', 'libur', 'belum_dijadwalkan', 'akan_datang', 'telat_menit'], 0);
+            $izinHari = [];
             $nonshift = (string) ($k->divisi?->jenis ?? '') === 'kantor';
             $uidKunci = trim($uid);
             $defBawaan = null;
@@ -297,18 +310,17 @@ class HrisRekapAbsensiService
                 $time = fn ($p) => $p ? Carbon::createFromTimestampMs((int) $p->waktu, 'Asia/Jakarta')->format('H:i') : null;
                 $namaShift = $namaShiftPeta[$shift] ?? $shift;
                 $hari[$day] = ['status' => $st, 'shift' => $namaShift !== '' ? $namaShift : null, 'masuk' => $time($masuk->first()), 'pulang' => $time($pulang->last()), 'telat_menit' => $late];
-                $key = match ($st) {
-                    'TELAT' => 'telat','TIDAK_LENGKAP' => 'tidak_lengkap','ALFA' => 'alfa','CUTI' => 'cuti','PH' => 'ph','IZIN' => 'izin','LIBUR' => 'libur','LUAR_MASA' => 'luar_masa','BELUM_DIJADWALKAN' => 'belum_dijadwalkan','AKAN_DATANG' => 'akan_datang',default => 'hadir'
-                };
-                $total[$key]++;
+                $total[self::kunciTotal($st)]++;
                 if ($st === 'IZIN') {
-                    $total[($izinDibayar[$uid][$day] ?? false) ? 'izin_dibayar' : 'izin_tak_dibayar']++;
+                    $izinHari[$day] = (bool) ($izinDibayar[$uid][$day] ?? false);
+                    $total[$izinHari[$day] ? 'izin_dibayar' : 'izin_tak_dibayar']++;
                 }
                 $total['telat_menit'] += $late;
             }
             $total['hadir'] += $total['telat'] + $total['tidak_lengkap'];
             $rows[] = ['user_id' => $uid, 'nama' => $nama, 'divisi_id' => $divisiId, 'divisi' => $divisi, 'jabatan' => $k->jabatan?->nama, 'hari' => $hari, 'total' => $total,
-                'hari_aktif' => count($tanggal) - $total['luar_masa'], 'hari_bulan' => count($tanggal)];
+                'hari_aktif' => count($tanggal) - $total['luar_masa'], 'hari_bulan' => count($tanggal),
+                'izin_dibayar_hari' => $izinHari];
         }
         usort($rows, fn ($a, $b) => strcmp($a['nama'], $b['nama']));
 
@@ -322,13 +334,66 @@ class HrisRekapAbsensiService
      */
     public function ringkasanGaji(string $bulan): array
     {
-        $out = [];
-        foreach ($this->rekap($bulan)['baris'] as $b) {
-            $out[(string) $b['user_id']] = self::ringkasTotal($b['total'])
+        return $this->ringkasanGajiLengkap($bulan)[0];
+    }
+
+    /**
+     * ringkasanGaji plus each person's status per date, so payroll can total
+     * any range of the month (a package that changes mid-month) with the same
+     * rules as the whole month. Read the month once, not once per use.
+     *
+     * @return array{0:array<string,array<string,int>>,1:array<string,array{hari:array<string,string>,izin_dibayar:array<string,bool>}>}
+     */
+    public function ringkasanGajiLengkap(string $bulan): array
+    {
+        $ringkas = [];
+        $harian = [];
+        foreach ($this->rekapLengkap($bulan, null, null)['baris'] as $b) {
+            $uid = (string) $b['user_id'];
+            $ringkas[$uid] = self::ringkasTotal($b['total'])
                 + ['hari_aktif' => (int) $b['hari_aktif'], 'hari_bulan' => (int) $b['hari_bulan']];
+            $harian[$uid] = ['hari' => array_map(fn (array $h): string => (string) $h['status'], $b['hari']),
+                'izin_dibayar' => $b['izin_dibayar_hari']];
         }
 
-        return $out;
+        return [$ringkas, $harian];
+    }
+
+    /** Which `total` counter one day status feeds. */
+    private static function kunciTotal(string $status): string
+    {
+        return match ($status) {
+            'TELAT' => 'telat', 'TIDAK_LENGKAP' => 'tidak_lengkap', 'ALFA' => 'alfa', 'CUTI' => 'cuti', 'PH' => 'ph',
+            'IZIN' => 'izin', 'LIBUR' => 'libur', 'LUAR_MASA' => 'luar_masa', 'BELUM_DIJADWALKAN' => 'belum_dijadwalkan',
+            'AKAN_DATANG' => 'akan_datang', default => 'hadir',
+        };
+    }
+
+    /**
+     * The recap `total` of a date range, counted from the day statuses with
+     * the rules of the whole-month recap. `dari` and `sampai` are inclusive;
+     * null leaves that side open.
+     *
+     * @param  array<string,string>  $hari  date => status
+     * @param  array<string,bool>  $izinDibayar  date => paid izin
+     * @return array<string,int>
+     */
+    public static function totalRentang(array $hari, array $izinDibayar, ?string $dari = null, ?string $sampai = null): array
+    {
+        $total = array_fill_keys(['hadir', 'telat', 'tidak_lengkap', 'alfa', 'cuti', 'ph', 'izin', 'izin_dibayar',
+            'izin_tak_dibayar', 'luar_masa', 'libur', 'belum_dijadwalkan', 'akan_datang'], 0);
+        foreach ($hari as $tanggal => $status) {
+            if (($dari !== null && $tanggal < $dari) || ($sampai !== null && $tanggal > $sampai)) {
+                continue;
+            }
+            $total[self::kunciTotal($status)]++;
+            if ($status === 'IZIN') {
+                $total[($izinDibayar[$tanggal] ?? false) ? 'izin_dibayar' : 'izin_tak_dibayar']++;
+            }
+        }
+        $total['hadir'] += $total['telat'] + $total['tidak_lengkap'];
+
+        return $total;
     }
 
     /**

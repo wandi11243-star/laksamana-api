@@ -179,18 +179,40 @@ final class HrisMealService
         return array_values($out);
     }
 
-    /** @return array{user_id:string,divisi:string,grade:string,hari_hadir:int,nominal:int,total:int,rincian:array} */
-    public function barisUntuk(string $userId, string $bulan, ?array $struktur = null): array
+    /**
+     * One person's meal money for a month. A person whose package changes
+     * mid-month passes `$pergantian` (first day + the old package): each day
+     * pays the per-person rate of the package in force that day, and the row
+     * carries `segmen`. Rates read from the division/grade table keep one
+     * value for the whole month, as for everyone else.
+     *
+     * @param  array{tanggal:string,lama:array<string,mixed>}|null  $pergantian
+     * @return array{user_id:string,divisi:string,grade:string,hari_hadir:int,nominal:int,total:int,rincian:array,segmen?:array}
+     */
+    public function barisUntuk(string $userId, string $bulan, ?array $struktur = null, ?array $pergantian = null): array
     {
         $divisi = $this->divisiOf($userId);
         $grade = $this->gradeOf($userId);
         $dates = $this->hadirDates($userId, $bulan);
         $nominal = $this->nominalUntukOrang($userId, $divisi, $grade, $bulan, $struktur);
         $hari = count($dates);
-
-        return ['user_id' => $userId, 'nama' => $this->namaOf($userId), 'divisi' => $divisi, 'grade' => $grade,
+        $baris = ['user_id' => $userId, 'nama' => $this->namaOf($userId), 'divisi' => $divisi, 'grade' => $grade,
             'hari_hadir' => $hari, 'nominal' => $nominal, 'total' => $hari * $nominal,
             'rincian' => $dates];
+        if ($pergantian === null) {
+            return $baris;
+        }
+
+        $nominalLama = $this->nominalUntukOrang($userId, $divisi, $grade, $bulan, ['tunjangan' => $pergantian['lama']['tunjangan'] ?? []]);
+        $hariLama = count(array_filter($dates, fn ($d) => substr((string) $d, 0, 10) < $pergantian['tanggal']));
+        $hariBaru = $hari - $hariLama;
+        $baris['total'] = $hariLama * $nominalLama + $hariBaru * $nominal;
+        $baris['segmen'] = [
+            'lama' => ['hari' => $hariLama, 'nominal' => $nominalLama, 'total' => $hariLama * $nominalLama],
+            'baru' => ['hari' => $hariBaru, 'nominal' => $nominal, 'total' => $hariBaru * $nominal],
+        ];
+
+        return $baris;
     }
 
     public function nominalUntukOrang(string $userId, string $divisi, string $grade, string $bulan, ?array $struktur = null): int
@@ -230,9 +252,9 @@ final class HrisMealService
         $total = 0;
         $uids = $this->userIdsInMonth($bulan);
         $this->hangatkanNama($uids);
-        $strukturPeta = $this->struktur->strukturUntukBulanBanyak($uids, $bulan);
+        [$strukturPeta, $pergantianPeta] = $this->struktur->paketBulan($uids, $bulan);
         foreach ($uids as $uid) {
-            $b = $this->barisUntuk($uid, $bulan, $strukturPeta[$uid] ?? null);
+            $b = $this->barisUntuk($uid, $bulan, $strukturPeta[$uid] ?? null, $pergantianPeta[$uid] ?? null);
             $rows[] = $b;
             $total += $b['total'];
         }
@@ -273,9 +295,9 @@ final class HrisMealService
             $n = 0;
             $uids = $this->userIdsInMonth($bulan);
             $this->hangatkanNama($uids);
-            $strukturPeta = $this->struktur->strukturUntukBulanBanyak($uids, $bulan);
+            [$strukturPeta, $pergantianPeta] = $this->struktur->paketBulan($uids, $bulan);
             foreach ($uids as $uid) {
-                $b = $this->barisUntuk($uid, $bulan, $strukturPeta[$uid] ?? null);
+                $b = $this->barisUntuk($uid, $bulan, $strukturPeta[$uid] ?? null, $pergantianPeta[$uid] ?? null);
                 HrisRekapUangMakan::query()->create([
                     'periode_id' => $periode->id, 'user_id' => $uid, 'divisi' => $b['divisi'],
                     'grade' => $b['grade'], 'hari_hadir' => $b['hari_hadir'], 'nominal' => $b['nominal'],

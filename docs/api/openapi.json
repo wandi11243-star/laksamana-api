@@ -1000,6 +1000,7 @@
             "overtimeLeaveBerlakuBulan",
             "hariKerjaSebulan",
             "pembulatan",
+            "pergantianGaji",
             "plafonKlaim",
             "thrHMinus",
             "bankUtama",
@@ -1042,6 +1043,14 @@
                 "ribu",
                 "satuan"
               ]
+            },
+            "pergantianGaji": {
+              "type": "string",
+              "enum": [
+                "prorata",
+                "bulan_berikutnya"
+              ],
+              "description": "How a salary change dated inside a month pays. prorata (default): the month is split at berlaku_tanggal, each package paid for its own days. bulan_berikutnya: the new package starts on the 1st of the next month. Changing it writes a new versi and voids an approved draft."
             },
             "plafonKlaim": {
               "type": "integer"
@@ -1200,7 +1209,7 @@
             },
             "peringatan": {
               "type": "object",
-              "description": "tanpa_struktur[] as {user_id, nama}: employed people left out of the run."
+              "description": "tanpa_struktur[] as {user_id, nama}: employed people left out of the run. pergantian_gaji[] as {user_id, nama, tanggal, alasan, pesan}: people whose package changes this month but could not be split by date (alasan: prorata_hari, hari_kerja, hadir, tanpa_rincian, rincian_tidak_cocok); they are paid the whole month on the old package. A line that was split carries baris[].pergantian_gaji {tanggal}; a held line carries baris[].pergantian_gaji_tertahan {tanggal, alasan, pesan}."
             },
             "draf_berubah": {
               "type": "boolean",
@@ -1444,6 +1453,18 @@
                 "null"
               ],
               "description": "Division name from employee record at lock time, null on legacy slips."
+            },
+            "pergantian_gaji": {
+              "type": "object",
+              "required": [
+                "tanggal"
+              ],
+              "properties": {
+                "tanggal": {
+                  "type": "string",
+                  "description": "YYYY-MM-DD: first day of the new package. Present only when the month was paid in two packages; komponen then holds one line per component with both shares added."
+                }
+              }
             }
           },
           "description": "One frozen payslip snapshot as stored by HrisPayrollRunService (docs/api/hris.md)."
@@ -9846,6 +9867,14 @@
                     "pembulatan": {
                       "type": "string"
                     },
+                    "pergantianGaji": {
+                      "type": "string",
+                      "enum": [
+                        "prorata",
+                        "bulan_berikutnya"
+                      ],
+                      "description": "HRIS module admin only (403 for other HR)."
+                    },
                     "plafonKlaim": {
                       "type": "integer"
                     },
@@ -10017,7 +10046,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Simulate payroll structure calculation without persisting (HR, Finance). Optional inputs: ptkp (defaults to TK/0), user_id, tarif_harian, status (probation or tetap). When both user_id and tarif_harian are omitted, outputs tarif_harian: null and uang_makan: 0.",
+          "summary": "Simulate payroll structure calculation without persisting (HR, Finance). Optional inputs: ptkp (defaults to TK/0), user_id, tarif_harian, status (probation or tetap). When both user_id and tarif_harian are omitted, outputs tarif_harian: null and uang_makan: 0. Simulates one package only: a change dated inside a month is not split here.",
           "operationId": "postApiV1HrisPayrollStrukturSimulasi",
           "security": [
             {
@@ -10193,7 +10222,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Set pay from one month on (HR)",
+          "summary": "Set pay from one month on, or from one day of it with berlaku_tanggal (HR). Same month replaces the entry, date included. berlaku_tanggal must lie inside berlaku_bulan (422). Under pergantianGaji = prorata a date after the 1st splits that month by day; under bulan_berikutnya the package starts next month.",
           "operationId": "postApiV1HrisPayrollStrukturUserIdPerubahan",
           "security": [
             {
@@ -10251,6 +10280,45 @@
                 }
               }
             }
+          },
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "berlaku_bulan",
+                    "pokok"
+                  ],
+                  "properties": {
+                    "berlaku_bulan": {
+                      "type": "string",
+                      "description": "YYYY-MM."
+                    },
+                    "berlaku_tanggal": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "YYYY-MM-DD inside berlaku_bulan. Empty or null: the change pays in full from berlaku_bulan."
+                    },
+                    "pokok": {
+                      "type": "integer"
+                    },
+                    "tunjangan": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "alasan": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "required": true
           },
           "parameters": [
             {
