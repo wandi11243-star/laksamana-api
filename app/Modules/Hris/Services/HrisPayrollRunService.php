@@ -390,10 +390,29 @@ final class HrisPayrollRunService
         $kepala = ['bulan', 'user_id', 'nama', 'bank_nama', 'bank_no', 'pokok',
             'tunjangan_jabatan', 'transport_makan', 'tunjangan_kehadiran', 'lembur',
             'thr', 'rapel', 'tunjangan_pajak', 'klaim', 'tambahan', 'potongan_lain', 'denda', 'bpjs_karyawan', 'thp'];
+
+        $komponenMuncul = [];
+        foreach ($slips as $s) {
+            $i = $s->isi;
+            if (isset($i['komponen']) && is_array($i['komponen'])) {
+                foreach ($i['komponen'] as $k) {
+                    $nama = trim((string) ($k['nama'] ?? ''));
+                    $kode = trim((string) ($k['kode'] ?? $nama));
+                    if ($kode !== '' && ! isset($komponenMuncul[$kode])) {
+                        $komponenMuncul[$kode] = $nama !== '' ? $nama : $kode;
+                    }
+                }
+            }
+        }
+
+        foreach ($komponenMuncul as $namaKomponen) {
+            $kepala[] = $namaKomponen;
+        }
+
         $rows = [$kepala];
         foreach ($slips as $s) {
             $i = $s->isi;
-            $rows[] = [$s->bulan ?? $bulan, (string) ($i['user_id'] ?? ''), (string) ($i['nama'] ?? ''),
+            $row = [$s->bulan ?? $bulan, (string) ($i['user_id'] ?? ''), (string) ($i['nama'] ?? ''),
                 (string) ($i['bank_nama'] ?? ''), (string) ($i['bank_no'] ?? ''),
                 (int) ($i['pokok'] ?? 0), (int) ($i['tunjangan_jabatan'] ?? 0),
                 (int) ($i['transport_makan'] ?? 0), (int) ($i['tunjangan_kehadiran'] ?? 0),
@@ -403,6 +422,20 @@ final class HrisPayrollRunService
                 (int) ($i['denda_telat'] ?? 0) + (int) ($i['denda_alpa'] ?? 0),
                 (int) ($i['bpjs_karyawan']['total'] ?? 0),
                 (int) ($i['thp'] ?? 0)];
+
+            if ($komponenMuncul !== []) {
+                $petaNilai = [];
+                if (isset($i['komponen']) && is_array($i['komponen'])) {
+                    foreach ($i['komponen'] as $k) {
+                        $kode = trim((string) ($k['kode'] ?? $k['nama'] ?? ''));
+                        $petaNilai[$kode] = (int) ($k['nilai'] ?? 0);
+                    }
+                }
+                foreach (array_keys($komponenMuncul) as $kode) {
+                    $row[] = (int) ($petaNilai[$kode] ?? 0);
+                }
+            }
+            $rows[] = $row;
         }
 
         return self::xlsxMinimal($rows);

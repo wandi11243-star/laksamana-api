@@ -301,8 +301,29 @@ final class HrisSlipService
             $totalTambahan += $nom;
         }
 
-        $subtotalKotor = $pokok + $tunjanganJabatan + $transportMakan + $tunjanganKehadiran
-            + $lembur + $klaim + $thr + $tunjanganPajak + $totalTambahan + $bonus + $rapel;
+        $adaKomponen = isset($isi['komponen']) && is_array($isi['komponen']) && count($isi['komponen']) > 0;
+        $daftarKomponen = [];
+        $totalKomponen = 0;
+        $uangMakan = (int) ($isi['uang_makan'] ?? 0);
+
+        if ($adaKomponen) {
+            foreach ($isi['komponen'] as $k) {
+                $nom = (int) ($k['nilai'] ?? 0);
+                if ($nom > 0) {
+                    $daftarKomponen[] = [
+                        'nama' => (string) ($k['nama'] ?? 'Tunjangan'),
+                        'nominal' => $nom,
+                        'rupiah' => self::rupiah($nom),
+                    ];
+                }
+                $totalKomponen += $nom;
+            }
+            $subtotalKotor = $pokok + $totalKomponen + $uangMakan
+                + $lembur + $klaim + $thr + $tunjanganPajak + $totalTambahan + $bonus + $rapel;
+        } else {
+            $subtotalKotor = $pokok + $tunjanganJabatan + $transportMakan + $tunjanganKehadiran
+                + $lembur + $klaim + $thr + $tunjanganPajak + $totalTambahan + $bonus + $rapel;
+        }
 
         // Deductions
         $pphTer = (int) ($isi['pph_ter'] ?? 0);
@@ -411,6 +432,10 @@ final class HrisSlipService
             'telatKali' => (int) ($isi['telat_kali'] ?? 0),
             'alpaHari' => (int) ($isi['alpa_hari'] ?? 0),
             // Earnings
+            'adaKomponen' => $adaKomponen,
+            'daftarKomponen' => $daftarKomponen,
+            'uangMakan' => $uangMakan,
+            'uangMakanRupiah' => self::rupiah($uangMakan),
             'pokok' => $pokok,
             'pokokRupiah' => self::rupiah($pokok),
             'tunjanganJabatan' => $tunjanganJabatan,

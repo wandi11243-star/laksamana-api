@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisAuditService;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisSettingsService;
 use Illuminate\Http\JsonResponse;
@@ -111,6 +112,14 @@ final class HrisOfficeController extends HrisBaseController
         $me = $this->me($r);
         $this->lingkup->assertHr($me, 'Menyimpan pengaturan');
         $d = $r->validate(['data' => ['required', 'array']]);
+
+        $kunci = array_keys($d['data']);
+        if (in_array('hr', $kunci, true) || in_array('finance', $kunci, true)) {
+            $uid = (string) ($me['id'] ?? '');
+            if (! $this->access->isModuleAdmin($uid, 'hris')) {
+                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah daftar HR dan Finance.', 403);
+            }
+        }
 
         return $this->run(function () use ($me, $d) {
             $out = $this->settings->save($d['data']);

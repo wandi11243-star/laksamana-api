@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Modules\Akademi\Services\AkademiRecords;
+use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisOnboarding;
 use App\Modules\Hris\Models\HrisOnboardingLangkah;
@@ -12,6 +13,8 @@ use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
+use Illuminate\Support\Facades\Cache;
+use Throwable;
 
 /**
  * The PWA "Perlu perhatian" box: computed on GET /hris/me/today, no push,
@@ -31,6 +34,7 @@ final class HrisPerhatianService
         private readonly JadwalService $jadwal,
         private readonly AkademiRecords $akademi,
         private readonly HrisRosterKelengkapanService $rosterKelengkapan,
+        private readonly HrisRekapAbsensiService $rekap,
     ) {}
 
     private static function s(mixed $v): string
@@ -86,6 +90,11 @@ final class HrisPerhatianService
                 }
             }
         }
+        if ($this->lingkup->isHr($me)) {
+            foreach ($this->alpaTraining($tgl) as $item) {
+                $out[] = $item;
+            }
+        }
 
         return $out;
     }
@@ -103,7 +112,7 @@ final class HrisPerhatianService
     {
         try {
             $shift = $this->hadir->shiftFor($uid, $tgl);
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return null;
         }
         if (! is_array($shift) || ! empty($shift['libur'])) {
@@ -165,7 +174,7 @@ final class HrisPerhatianService
         }
         try {
             $shift = $this->hadir->shiftFor($uid, $tgl);
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return null;
         }
         if (! is_array($shift) || ! empty($shift['libur'])) {
@@ -301,7 +310,7 @@ final class HrisPerhatianService
             foreach (HrisPengajuan::query()->where('status', 'MENUNGGU')->get() as $r) {
                 try {
                     $d = $this->jadwal->divisiUser($r->user_id);
-                } catch (\Throwable) {
+                } catch (Throwable) {
                     continue;
                 }
                 if (in_array($d, $divisi, true)) {
@@ -364,7 +373,7 @@ final class HrisPerhatianService
         try {
             $materi = $this->akademi->list('materials',
                 ['published' => '1', 'mandatory' => '1'], 1, 10000)['rows'] ?? [];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return 0;
         }
         $ids = [];
@@ -380,7 +389,7 @@ final class HrisPerhatianService
         }
         try {
             $rows = $this->akademi->progressList($uid, null)['rows'] ?? [];
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return 0;
         }
         $selesai = 0;
@@ -407,5 +416,62 @@ final class HrisPerhatianService
         return HrisOnboardingLangkah::query()->whereIn('onboarding_id', $ids)
             ->where('selesai', false)->whereNotNull('tenggat')
             ->where('tenggat', '<=', $dekat)->count();
+    }
+
+    /**
+     * Warning for HR when PROBATION employees have alpa days in the current month.
+     * Evaluates in batch: 1 query for PROBATION employees, then 1 month recap if any exist.
+     * No per-person queries.
+     *
+     * @return array<int,array{kode:string,judul:string,pesan:string,layar:string,tingkat:string}>
+     */
+    private function alpaTraining(string $tgl): array
+    {
+        $bulan = substr($tgl, 0, 7);
+
+        // Reminder only, not money, so a recap failure must not crash the main dashboard.
+        try {
+            $hasil = Cache::remember("hris:alpa-training:{$bulan}", 600, function () use ($bulan): array {
+                $probation = HrisKaryawan::query()
+                    ->whereRaw('UPPER(status_kerja) = ?', ['PROBATION'])
+                    ->get(['user_id', 'status_kerja']);
+
+                if ($probation->isEmpty()) {
+                    return [];
+                }
+
+                $rekap = $this->rekap->rekap($bulan);
+                $probationMap = $probation->keyBy(fn (HrisKaryawan $k) => (string) $k->user_id);
+
+                $baris = is_array($rekap['baris'] ?? null) ? $rekap['baris'] : [];
+                $out = [];
+                foreach ($baris as $b) {
+                    $uid = (string) ($b['user_id'] ?? '');
+                    if (! isset($probationMap[$uid])) {
+                        continue;
+                    }
+                    $alpa = (int) ($b['total']['alfa'] ?? 0);
+                    if ($alpa <= 0) {
+                        continue;
+                    }
+                    $nama = (string) (($b['nama'] ?? '') !== '' ? $b['nama'] : $uid);
+                    $out[] = [
+                        'kode' => 'alpa_training',
+                        'judul' => 'Alpa saat training',
+                        'pesan' => "{$nama} memiliki {$alpa} hari alpa di bulan ini. SOP training menganggapnya gagal, keputusan tetap di HR.",
+                        'layar' => '/kelola/rekap-absensi?bulan='.$bulan,
+                        'tingkat' => 'penting',
+                    ];
+                }
+
+                return $out;
+            });
+
+            return is_array($hasil) ? $hasil : [];
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
     }
 }
