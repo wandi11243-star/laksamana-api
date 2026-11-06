@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
+use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisPengumumanService;
 use App\Modules\Hris\Services\HrisPerhatianService;
@@ -27,6 +28,7 @@ final class HrisMeController extends HrisBaseController
         private readonly HrisLingkup $lingkup,
         private readonly HrisPerhatianService $perhatian,
         private readonly HrisPengumumanService $pengumuman,
+        private readonly HrisKaryawanService $karyawan,
     ) {
         parent::__construct($access);
     }
@@ -42,6 +44,14 @@ final class HrisMeController extends HrisBaseController
             + ['bolehKelola' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
             + ['bolehFinance' => $this->lingkup->isFinance($me)]
             + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]);
+    }
+
+    /** Read-only active employee directory for crew (name, position, division only). */
+    public function direktori(Request $r): JsonResponse
+    {
+        $this->me($r);
+
+        return $this->run(fn () => $this->karyawan->direktori());
     }
 
     /** Punch in or out. */

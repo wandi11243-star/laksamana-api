@@ -38,6 +38,7 @@ use Illuminate\Support\Facades\Route;
 Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(function () {
     // Crew surface.
     Route::get('me/today', [M::class, 'today']);
+    Route::get('direktori', [M::class, 'direktori']);
     Route::get('pengumuman', [U::class, 'index']);
     Route::get('pengumuman/options', [U::class, 'options']);
     Route::post('pengumuman', [U::class, 'store']);
