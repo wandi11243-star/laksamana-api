@@ -19,7 +19,7 @@ use Illuminate\Support\Carbon;
  * per person per work date, including ALFA, so HR can reconcile with
  * Talenta. Rules and the shared period lock: docs/modules/hris.md.
  */
-final class HrisRekapAbsensiService
+class HrisRekapAbsensiService
 {
     public function __construct(private readonly JadwalService $jadwal, private readonly HrisShiftService $shift,
         private readonly AccountRepository $users,

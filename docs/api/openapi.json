@@ -6806,7 +6806,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Save attendance settings (HR)",
+        "summary": "Save attendance settings (HR; hr and finance lists require HRIS module admin)",
         "operationId": "putApiV1HrisSettings",
         "security": [
           {
@@ -9776,7 +9776,7 @@
           "tags": [
             "hris"
           ],
-          "summary": "Save payroll settings as a new version (HR)",
+          "summary": "Save payroll settings as a new version (HR; komponenGaji requires HRIS module admin)",
           "operationId": "putApiV1HrisPayrollPengaturan",
           "security": [
             {

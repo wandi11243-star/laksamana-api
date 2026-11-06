@@ -43,7 +43,8 @@ final class HrisMeController extends HrisBaseController
             + ['lingkup' => $this->lingkup->lingkup($me)]
             + ['bolehKelola' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
             + ['bolehFinance' => $this->lingkup->isFinance($me)]
-            + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]);
+            + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]
+            + ['bolehAturKomponen' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]);
     }
 
     /** Read-only active employee directory for crew (name, position, division only). */

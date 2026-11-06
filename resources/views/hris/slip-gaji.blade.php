@@ -305,32 +305,54 @@
         <td style="width:28%; text-align:right; font-weight:bold;">{{ $pokokRupiah }}</td>
       </tr>
     @endif
-    @if ($tunjanganJabatan > 0)
-      <tr>
-        <td>
-          <div class="item-title">Tunjangan Jabatan</div>
-        </td>
-        <td style="text-align:right; font-weight:bold;">{{ $tunjanganJabatanRupiah }}</td>
-      </tr>
-    @endif
-    @if ($transportMakan > 0)
-      <tr>
-        <td>
-          <div class="item-title">Transport + Uang Makan</div>
-          @if ($hariMakan > 0)
-            <div class="item-sub">{{ $hariMakan }} hari makan</div>
-          @endif
-        </td>
-        <td style="text-align:right; font-weight:bold;">{{ $transportMakanRupiah }}</td>
-      </tr>
-    @endif
-    @if ($tunjanganKehadiran > 0)
-      <tr>
-        <td>
-          <div class="item-title">Tunjangan Kehadiran</div>
-        </td>
-        <td style="text-align:right; font-weight:bold;">{{ $tunjanganKehadiranRupiah }}</td>
-      </tr>
+    @if (!empty($adaKomponen))
+      @foreach ($daftarKomponen as $komp)
+        <tr>
+          <td>
+            <div class="item-title">{{ $komp['nama'] }}</div>
+          </td>
+          <td style="text-align:right; font-weight:bold;">{{ $komp['rupiah'] }}</td>
+        </tr>
+      @endforeach
+      @if ($uangMakan > 0)
+        <tr>
+          <td>
+            <div class="item-title">Uang Makan</div>
+            @if ($hariMakan > 0)
+              <div class="item-sub">{{ $hariMakan }} hari makan</div>
+            @endif
+          </td>
+          <td style="text-align:right; font-weight:bold;">{{ $uangMakanRupiah }}</td>
+        </tr>
+      @endif
+    @else
+      @if ($tunjanganJabatan > 0)
+        <tr>
+          <td>
+            <div class="item-title">Tunjangan Jabatan</div>
+          </td>
+          <td style="text-align:right; font-weight:bold;">{{ $tunjanganJabatanRupiah }}</td>
+        </tr>
+      @endif
+      @if ($transportMakan > 0)
+        <tr>
+          <td>
+            <div class="item-title">Transport + Uang Makan</div>
+            @if ($hariMakan > 0)
+              <div class="item-sub">{{ $hariMakan }} hari makan</div>
+            @endif
+          </td>
+          <td style="text-align:right; font-weight:bold;">{{ $transportMakanRupiah }}</td>
+        </tr>
+      @endif
+      @if ($tunjanganKehadiran > 0)
+        <tr>
+          <td>
+            <div class="item-title">Tunjangan Kehadiran</div>
+          </td>
+          <td style="text-align:right; font-weight:bold;">{{ $tunjanganKehadiranRupiah }}</td>
+        </tr>
+      @endif
     @endif
     @if ($lembur > 0)
       <tr>

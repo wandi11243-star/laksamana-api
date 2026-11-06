@@ -19,6 +19,9 @@ Code: `app/Modules/Hris`.
 - `me/today.bolehFinance` is true for the ids in the HRIS `finance` settings
   list. Those users see only payroll Run, Laporan and slips in `/kelola`; the
   screens call the HR-or-Finance reads and never the HR write endpoints.
+- `me/today.bolehAturKomponen` is true only for `hris` module admins (and superadmins).
+  Only they may modify `komponenGaji` in payroll settings, as well as the `hr` and `finance`
+  lists in attendance settings. Other HR staff receive 403 forbidden.
 - Time: server time rendered as WIB. Money: n/a in B1.
 - No liveness (A4). Defences are face match, the duplicate check, GPS and the
   audit photo.
@@ -49,7 +52,7 @@ Code: `app/Modules/Hris`.
 | PATCH | `/hris/locations/{id}` | HR | Update (upsert body). `201 {id}` |
 | DELETE | `/hris/locations/{id}` | HR | `{hapus: 1\|0}` |
 | GET | `/hris/settings` | all | Merged settings map (defaults + stored rows) |
-| PUT | `/hris/settings` | HR | `{data: {...}}` partial; unknown keys refused |
+| PUT | `/hris/settings` | HR | `{data: {...}}` partial; unknown keys refused; modifying `hr` or `finance` lists requires HRIS module admin access (`403` for non-admin HR) |
 | POST | `/hris/admin/import-locations` | HR | One-time idempotent import of legacy absensi locations (by nama). `{dibuat, diperbarui}` |
 | GET | `/hris/pengumuman` | all | Published announcements for the caller's active HRIS division(s), plus global notices. `?kelola=1` returns the caller's permitted authored items; HRIS admins see all. |
 | GET | `/hris/pengumuman/{id}` | audience / author | Detail. An inaccessible or guessed id answers `404`, including foreign published notices. `?kelola=1` is required for an author's own draft. |
@@ -273,10 +276,14 @@ carries `{kode, judul, pesan, layar, tingkat: 'info'|'penting'}`:
 4. Requests waiting for your approval (Kepala Divisi or HR only).
 5. Your request or queue decisions from the last 3 days.
 6. A near Akademi or onboarding deadline.
+7. Alpa saat training (`alpa_training`, penting, HR only): warns when a PROBATION
+   employee has alpa days in the current month. Mentions employee name, count,
+   and that training SOP considers it failed (final decision remains with HR).
 
 ### Settings
 
-Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`):
+Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`; changing
+`hr` or `finance` lists requires HRIS module admin access, otherwise `403`):
 
 ```json
 {
@@ -519,8 +526,8 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
-| GET | `/hris/payroll/pengaturan` | HR | Versioned settings (`versi` + engine knobs); stored rows win over defaults |
-| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, …}` — every key optional, unknown keys are `422`; writes a new `versi` |
+| GET | `/hris/payroll/pengaturan` | HR | Versioned settings (`versi` + engine knobs); stored rows win over defaults; includes `bolehAturKomponen: true` for HRIS module admins |
+| PUT | `/hris/payroll/pengaturan` | HR | `{tarifLemburJam?, …, plafonKlaim?, pajakAktif?, bpjsAktif?, komponenGaji?, …}` — every key optional, unknown keys are `422`; writes a new `versi`; modifying `komponenGaji` requires HRIS module admin access (`403` for non-admin HR) |
 | GET | `/hris/payroll/struktur?user_id` | HR | One salary structure (`pokok` + `tunjangan[]` + bank + `ptkp`); zeroed defaults when never set |
 | GET | `/hris/payroll/struktur/semua` | HR | Everyone's structure as it stands this month |
 | POST | `/hris/payroll/struktur/massal` | HR | `{baris[{user_id, pokok?, tunjangan?, bank_nama?, bank_no?}]}`, max 500, all or nothing. Keys left out keep their stored value |
@@ -537,9 +544,9 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
 | GET | `/hris/payroll/run/{bulan}/bank` | HR, Finance | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
-| GET | `/hris/payroll/run/{bulan}/export` | HR, Finance | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
+| GET | `/hris/payroll/run/{bulan}/export` | HR, Finance | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; appends one column per component present in the month after old columns |
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
-| GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); same access gates as slip; missing slip is `404 not_found` |
+| GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); renders allowances from `komponen` if present, with separate single line for meal allowance from `uang_makan` and `hari_makan`. Legacy slips without `komponen` render from old columns. Missing slip is `404 not_found` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
 ### Slip item (contoh Rp 3jt)

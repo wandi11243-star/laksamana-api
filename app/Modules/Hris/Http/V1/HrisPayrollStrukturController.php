@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
@@ -38,7 +39,8 @@ final class HrisPayrollStrukturController extends HrisBaseController
             // Finance reads the same figures the draft it checks was computed from.
             $this->lingkup->assertHrAtauFinance($me, 'Melihat pengaturan payroll');
 
-            return $this->struktur->pengaturan();
+            return $this->struktur->pengaturan()
+                + ['bolehAturKomponen' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')];
         });
     }
 
@@ -75,6 +77,13 @@ final class HrisPayrollStrukturController extends HrisBaseController
             'komponenGaji.*.aktif' => ['nullable', 'boolean'],
             'komponenGaji.*.dibayar_saat' => ['nullable', 'array'],
         ]);
+
+        if (array_key_exists('komponenGaji', $d) || $r->has('komponenGaji')) {
+            $uid = (string) ($me['id'] ?? '');
+            if (! $this->access->isModuleAdmin($uid, 'hris')) {
+                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah komponen gaji.', 403);
+            }
+        }
 
         return $this->run(function () use ($me, $d) {
             return $this->struktur->simpanPengaturan(
