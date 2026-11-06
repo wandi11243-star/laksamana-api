@@ -538,6 +538,7 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/payroll/run/{bulan}/bank` | HR, Finance | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
 | GET | `/hris/payroll/run/{bulan}/export` | HR, Finance | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; same lock gate as bank |
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
+| GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); same access gates as slip; missing slip is `404 not_found` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
 ### Slip item (contoh Rp 3jt)
@@ -555,7 +556,8 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
   "bpjs_perusahaan": {"total": 140000},
   "denda_telat": 0, "denda_alpa": 0, "thp": 4020000,
   "hadir": 26, "hari_kerja": 26, "masa_kerja_bulan": 14,
-  "versi_pengaturan": 3
+  "versi_pengaturan": 3,
+  "jabatan": "Barista", "divisi": "Bar"
 }
 ```
 

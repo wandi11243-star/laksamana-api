@@ -1294,7 +1294,9 @@
             "tambahan",
             "potongan_lain",
             "total_tambahan",
-            "total_potongan_lain"
+            "total_potongan_lain",
+            "jabatan",
+            "divisi"
           ],
           "properties": {
             "bulan": {
@@ -1417,6 +1419,20 @@
             },
             "total_potongan_lain": {
               "type": "integer"
+            },
+            "jabatan": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Job position from employee record at lock time, null on legacy slips."
+            },
+            "divisi": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Division name from employee record at lock time, null on legacy slips."
             }
           },
           "description": "One frozen payslip snapshot as stored by HrisPayrollRunService (docs/api/hris.md)."
@@ -11119,6 +11135,92 @@
             },
             "403": {
               "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "422": {
+              "description": "Validation failed",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          },
+          "parameters": [
+            {
+              "in": "query",
+              "name": "bulan",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+              }
+            },
+            {
+              "in": "query",
+              "name": "user_id",
+              "required": false,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "/api/v1/hris/slip/pdf": {
+        "get": {
+          "tags": [
+            "hris"
+          ],
+          "summary": "Frozen payslip PDF download (own row, or anyone's for HR/Finance; bulan, user_id?)",
+          "operationId": "getApiV1HrisSlipPdf",
+          "security": [
+            {
+              "bearerAuth": []
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "PDF bytes; Content-Disposition: attachment; filename=slip-gaji-{bulan}.pdf",
+              "content": {
+                "application/pdf": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized (missing/invalid Bearer token)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Not found (missing frozen slip)",
               "content": {
                 "application/json": {
                   "schema": {

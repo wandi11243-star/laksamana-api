@@ -168,6 +168,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
 
     // Payslip ESS + month report (Task 6): frozen-snapshot readers with a
     // strict self gate on the slip and an HR-only division-filtered report.
+    Route::get('slip/pdf', [SL::class, 'pdf']);
     Route::get('slip', [SL::class, 'slip']);
     Route::get('payroll/laporan', [SL::class, 'laporan']);
 

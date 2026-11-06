@@ -430,7 +430,7 @@ final class HrisPayrollRunService
         $uids = array_values(array_unique(array_filter(array_map(
             fn ($u) => is_array($u) || is_object($u) ? '' : trim((string) $u), $uids))));
 
-        $karyawan = HrisKaryawan::query()->get()->keyBy(fn (HrisKaryawan $k) => (string) $k->user_id);
+        $karyawan = HrisKaryawan::query()->with(['jabatan', 'divisi'])->get()->keyBy(fn (HrisKaryawan $k) => (string) $k->user_id);
         $awalBulan = $bulan.'-01';
         $akhirBulan = HrisPayrollHitung::rentangBulan($bulan)[1];
         $luarMasa = function (?HrisKaryawan $k) use ($awalBulan, $akhirBulan): bool {
@@ -513,6 +513,8 @@ final class HrisPayrollRunService
                 'potongan_lain' => array_values($m['potongan_lain'] ?? []),
                 'total_tambahan' => $slip['tambahan'], 'total_potongan_lain' => $slip['potonganLain'],
                 'thp' => $slip['thp'],
+                'jabatan' => $k?->jabatan?->nama,
+                'divisi' => $k?->divisi?->nama,
             ];
         }
         usort($baris, fn ($a, $b) => strcmp((string) $a['user_id'], (string) $b['user_id']));
@@ -624,6 +626,8 @@ final class HrisPayrollRunService
             'versi_pengaturan' => (int) ($atur['versi'] ?? 0),
             'tambahan' => $b['tambahan'], 'potongan_lain' => $b['potongan_lain'],
             'total_tambahan' => $b['total_tambahan'], 'total_potongan_lain' => $b['total_potongan_lain'],
+            'jabatan' => $b['jabatan'] ?? null,
+            'divisi' => $b['divisi'] ?? null,
         ];
     }
 
