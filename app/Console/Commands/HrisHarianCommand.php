@@ -21,7 +21,7 @@ final class HrisHarianCommand extends Command
 {
     protected $signature = 'hris:harian';
 
-    protected $description = 'PH harian, PH hangus, sinkron cuti Jadwal lama, rekonsiliasi sel Jadwal, retensi pelamar, karyawan keluar';
+    protected $description = 'PH harian, PH hangus, cuti bulanan, sinkron cuti Jadwal lama, rekonsiliasi sel Jadwal, retensi pelamar, karyawan keluar';
 
     public function handle(HrisHarianService $harian, HrisRekrutmenService $rekrutmen, HrisKaryawanService $karyawan): int
     {
@@ -29,6 +29,8 @@ final class HrisHarianCommand extends Command
         $this->line('PH diberi: '.$ph['diberi']);
         $hangus = $harian->hanguskanPh();
         $this->line('PH hangus: '.$hangus['hangus'].' ('.$hangus['baris'].' baris)');
+        $cutiBulanan = $harian->beriCutiBulanan();
+        $this->line('Cuti bulanan diberi: '.$cutiBulanan['diberi']);
         $cuti = $harian->syncCutiJadwalLama();
         $this->line('Cuti Jadwal lama dipakai: '.$cuti['dipakai']);
         if ($cuti['terlewat'] !== []) {

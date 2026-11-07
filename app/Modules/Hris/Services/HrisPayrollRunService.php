@@ -14,6 +14,7 @@ use App\Modules\Hris\Models\HrisPayrollRapel;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
 use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Hris\Models\HrisUbahShift;
 use App\Support\Teks;
 use Illuminate\Support\Carbon;
@@ -54,6 +55,7 @@ final class HrisPayrollRunService
         private readonly HrisRekapAbsensiService $rekap,
         private readonly HrisMealService $makan,
         private readonly HrisBalanceService $saldo,
+        private readonly HrisSettingsService $settings,
     ) {}
 
     // ------------------------------------------------------------------- baca
@@ -79,6 +81,7 @@ final class HrisPayrollRunService
                 'total_thp' => array_sum(array_map(fn (array $b) => (int) ($b['thp'] ?? 0), $baris)),
                 'jumlah_baris' => count($baris), 'hadir_otomatis' => true,
                 'peringatan' => ['tanpa_struktur' => [], 'pergantian_gaji' => []], 'prasyarat' => [], 'keluar_bulan_ini' => [],
+                'pencairan_cuti' => [],
                 'draf_berubah' => false, 'masukan' => $this->masukanTampil($run)];
         }
 
@@ -91,6 +94,7 @@ final class HrisPayrollRunService
             'jumlah_baris' => count($draf['baris']), 'hadir_otomatis' => true,
             'peringatan' => $draf['peringatan'], 'prasyarat' => $this->prasyarat($bulan, $draf),
             'keluar_bulan_ini' => $this->keluarBulanIni($bulan, $masukan),
+            'pencairan_cuti' => $this->pencairanCuti($bulan, $masukan),
             'draf_berubah' => $run !== null && (string) $run->sidik_draf !== $draf['sidik'],
             'masukan' => $run ? $this->masukanTampil($run) : ['baris' => [], 'hari_raya' => '']];
     }
@@ -710,6 +714,33 @@ final class HrisPayrollRunService
     }
 
     /**
+     * Daily wage for leave compensation: basic salary + non-meal allowances, divided by working days.
+     */
+    private static function upahHarian(array $struktur, int $standar): int
+    {
+        $standar = max(1, $standar);
+        $sebulan = self::gajiSebulanTanpaMakan($struktur);
+
+        return (int) round($sebulan / $standar);
+    }
+
+    private static function gajiSebulanTanpaMakan(array $struktur): int
+    {
+        $sebulan = (int) ($struktur['pokok'] ?? 0);
+        foreach ($struktur['tunjangan'] ?? [] as $t) {
+            // The meal allowance follows attendance, so it is not part of a day's wage.
+            $isMakan = isset($t['kode']) && trim((string) $t['kode']) !== ''
+                ? mb_strtolower(trim((string) $t['kode'])) === 'makan'
+                : self::emberUntuk((string) ($t['nama'] ?? '')) === 'tunjanganMakan';
+            if (! $isMakan) {
+                $sebulan += max(0, (int) ($t['nominal'] ?? 0));
+            }
+        }
+
+        return $sebulan;
+    }
+
+    /**
      * People whose last day falls in this month, with what their unused leave
      * would pay. Only a suggestion: nothing is paid until HR adds it to the draft.
      *
@@ -727,16 +758,7 @@ final class HrisPayrollRunService
         foreach ($orang as $k) {
             $uid = (string) $k->user_id;
             $struktur = $strukturPeta[$uid] ?? $this->pengaturan->strukturUntukBulan($uid, $bulan);
-            $sebulan = (int) $struktur['pokok'];
-            foreach ($struktur['tunjangan'] as $t) {
-                // The meal allowance follows attendance, so it is not part of a day's wage.
-                $isMakan = isset($t['kode']) && trim((string) $t['kode']) !== ''
-                    ? mb_strtolower(trim((string) $t['kode'])) === 'makan'
-                    : self::emberUntuk((string) ($t['nama'] ?? '')) === 'tunjanganMakan';
-                if (! $isMakan) {
-                    $sebulan += max(0, (int) ($t['nominal'] ?? 0));
-                }
-            }
+            $sebulan = self::gajiSebulanTanpaMakan($struktur);
             $sisa = max(0, $this->saldo->saldo($uid, 'CUTI'));
             $sudah = false;
             foreach ($masukan['baris'][$uid]['tambahan'] ?? [] as $item) {
@@ -746,6 +768,97 @@ final class HrisPayrollRunService
                 'tanggal_keluar' => $k->tanggal_keluar->format('Y-m-d'), 'alasan_keluar' => (string) $k->alasan_keluar,
                 'sisa_cuti' => $sisa, 'upah_harian' => (int) round($sebulan / $standar),
                 'usulan_kompensasi' => (int) round($sisa * $sebulan / $standar), 'kompensasi_ditambahkan' => $sudah];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Proposed leave cash-out for the January run: employees with remaining leave
+     * from the previous year exceeding the carryover limit.
+     *
+     * @return array<int,array{user_id:string,nama:string,sisa_akhir_tahun:int,batas:int,hari_usulan:int,upah_harian:int,usulan:int,ditambahkan:bool}>
+     */
+    public function pencairanCuti(string $bulan, array $masukan): array
+    {
+        if (! (bool) $this->settings->get('cutiPencairanAktif', false)) {
+            return [];
+        }
+        if (substr($bulan, 5, 2) !== '01') {
+            return [];
+        }
+        $batas = $this->settings->get('cutiBatasTerbawa');
+        if ($batas === null) {
+            return [];
+        }
+        $batas = (int) $batas;
+
+        $tahun = (int) substr($bulan, 0, 4);
+        $akhirTahunSebelumnya = ($tahun - 1).'-12-31';
+        [$awalBulan, $akhirBulan] = HrisPayrollHitung::rentangBulan($bulan);
+
+        $calon = HrisSaldoMutasi::query()
+            ->where('jenis', 'CUTI')
+            ->where('tanggal', '<=', $akhirTahunSebelumnya)
+            ->groupBy('user_id')
+            ->selectRaw('user_id, CAST(SUM(delta) AS SIGNED) as sisa_akhir_tahun')
+            ->havingRaw('SUM(delta) > ?', [$batas])
+            ->orderBy('user_id')
+            ->get();
+
+        if ($calon->isEmpty()) {
+            return [];
+        }
+
+        $uids = $calon->pluck('user_id')->map(fn ($id) => (string) $id)->all();
+        $karyawanMap = HrisKaryawan::query()->whereIn('user_id', $uids)->get()->keyBy(fn (HrisKaryawan $k) => (string) $k->user_id);
+        $namaMap = $this->namaSemua($uids);
+        $strukturPeta = $this->pengaturan->strukturUntukBulanBanyak($uids, $bulan);
+        $standar = max(1, (int) ($this->pengaturan->pengaturan()['hariKerjaSebulan'] ?? self::HADIR_DEFAULT));
+
+        $out = [];
+        foreach ($calon as $c) {
+            $uid = (string) $c->user_id;
+            $k = $karyawanMap->get($uid);
+            if (! $k) {
+                continue;
+            }
+            if ($k->tanggal_keluar !== null) {
+                $tglKeluar = $k->tanggal_keluar->format('Y-m-d');
+                if ($tglKeluar <= $akhirBulan) {
+                    continue;
+                }
+            }
+            if ($k->tanggal_gabung !== null && $k->tanggal_gabung->format('Y-m-d') > $akhirBulan) {
+                continue;
+            }
+
+            $sisaAkhirTahun = (int) $c->sisa_akhir_tahun;
+            $saldoSekarang = max(0, $this->saldo->saldo($uid, 'CUTI'));
+            $hariUsulan = min($saldoSekarang, $sisaAkhirTahun - $batas);
+            if ($hariUsulan <= 0) {
+                continue;
+            }
+
+            $struktur = $strukturPeta[$uid] ?? $this->pengaturan->strukturUntukBulan($uid, $bulan);
+            $upahHarian = self::upahHarian($struktur, $standar);
+            $usulan = (int) round($hariUsulan * $upahHarian);
+
+            $sudah = false;
+            foreach ($masukan['baris'][$uid]['tambahan'] ?? [] as $item) {
+                $sudah = $sudah || (int) ($item['kompensasi_cuti_hari'] ?? 0) > 0;
+            }
+
+            $out[] = [
+                'user_id' => $uid,
+                'nama' => $namaMap[$uid] ?? $uid,
+                'sisa_akhir_tahun' => $sisaAkhirTahun,
+                'batas' => $batas,
+                'hari_usulan' => $hariUsulan,
+                'upah_harian' => $upahHarian,
+                'usulan' => $usulan,
+                'ditambahkan' => $sudah,
+            ];
         }
 
         return $out;

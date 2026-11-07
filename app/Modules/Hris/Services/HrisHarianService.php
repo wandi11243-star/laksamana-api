@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisPengumuman;
@@ -169,5 +170,78 @@ final class HrisHarianService
             $m->user_id.'|'.$m->tanggal_kerja, $m->tanggal_kerja,
             HrisBalanceService::tambahBulan($m->tanggal_kerja, 3),
             'Masuk hari libur '.$m->tanggal_kerja);
+    }
+
+    /**
+     * Monthly leave allotment: +N days CUTI on the 1st of each month
+     * for KONTRAK and TETAP employees past probation, starting from cutiBulananMulai.
+     * Backfills missed months up to the current month.
+     *
+     * @return array{diberi:int}
+     */
+    public function beriCutiBulanan(?string $today = null): array
+    {
+        $today = PunchRules::tglValid($today ?? PunchRules::tglWib(PunchRules::ms()));
+        if ($today === '') {
+            throw new HrisError('validation_failed', 'Tanggal harus YYYY-MM-DD.', 422);
+        }
+
+        $aktif = (bool) $this->settings->get('cutiBulananAktif', false);
+        $mulai = (string) $this->settings->get('cutiBulananMulai', '');
+        $hariPerBulan = (int) $this->settings->get('cutiHariPerBulan', 1);
+
+        if (! $aktif || $mulai === '' || ! preg_match('/^\d{4}-(?:0[1-9]|1[0-2])$/', $mulai)) {
+            return ['diberi' => 0];
+        }
+
+        $bCur = substr($today, 0, 7);
+        if ($bCur < $mulai) {
+            return ['diberi' => 0];
+        }
+
+        $months = [];
+        $cursor = Carbon::parse($mulai.'-01');
+        $end = Carbon::parse($bCur.'-01');
+        while ($cursor->lte($end)) {
+            $months[] = $cursor->format('Y-m');
+            $cursor = $cursor->addMonth();
+        }
+
+        $karyawanList = HrisKaryawan::query()
+            ->whereRaw('UPPER(status_kerja) IN (?, ?)', ['KONTRAK', 'TETAP'])
+            ->get();
+        // The daily job walks every month since the start: read what exists
+        // once, and only touch the ledger for what is actually missing.
+        $sudah = array_flip(HrisSaldoMutasi::query()->where('sumber_tipe', 'CUTI_BULANAN')
+            ->pluck('sumber_id')->map(fn ($id) => (string) $id)->all());
+
+        $diberi = 0;
+        foreach ($months as $b) {
+            $b01 = $b.'-01';
+            foreach ($karyawanList as $k) {
+                $keluar = $k->tanggal_keluar?->format('Y-m-d');
+                if ($keluar !== null && $keluar < $b01) {
+                    continue;
+                }
+                // Past probation, or from the join date for someone hired without one.
+                $awalHak = $k->akhir_percobaan?->format('Y-m-d') ?? $k->tanggal_gabung?->format('Y-m-d');
+                if ($awalHak === null || $b01 <= $awalHak) {
+                    continue;
+                }
+                $uid = (string) $k->user_id;
+                $sumberId = $uid.':'.$b;
+                if (isset($sudah[$sumberId])) {
+                    continue;
+                }
+                $this->saldo->earn($uid, 'CUTI', $hariPerBulan, 'CUTI_BULANAN', $sumberId, $b01, null, 'Jatah cuti bulanan '.$b);
+                $diberi++;
+            }
+        }
+
+        if ($diberi > 0) {
+            $this->audit->record('scheduler', 'cuti_bulanan', 'hris_saldo_mutasi', $today, ['diberi' => $diberi]);
+        }
+
+        return ['diberi' => $diberi];
     }
 }

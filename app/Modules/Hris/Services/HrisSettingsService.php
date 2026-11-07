@@ -61,6 +61,12 @@ final class HrisSettingsService
         // dates go through HR. Never past a locked period either way.
         'koreksiMaksHari' => 7,
         'rosterHariMulai' => 20,
+        // Monthly CUTI allotment and leave cash-out settings.
+        'cutiBulananAktif' => false,
+        'cutiBulananMulai' => '',
+        'cutiHariPerBulan' => 1,
+        'cutiPencairanAktif' => false,
+        'cutiBatasTerbawa' => null,
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -115,6 +121,13 @@ final class HrisSettingsService
             }
             $bersih[$k] = $this->clean($k, $v);
         }
+        $effective = array_merge($this->all(), $bersih);
+        if ($effective['cutiBulananAktif'] && ($effective['cutiBulananMulai'] === '' || ! preg_match('/^\d{4}-(?:0[1-9]|1[0-2])$/', (string) $effective['cutiBulananMulai']))) {
+            throw new HrisError('validation_failed', 'Bulan mulai cuti bulanan wajib diisi (format YYYY-MM) saat cuti bulanan aktif.', 422);
+        }
+        if ($effective['cutiPencairanAktif'] && $effective['cutiBatasTerbawa'] === null) {
+            throw new HrisError('validation_failed', 'Batas sisa cuti terbawa wajib diisi saat pencairan cuti aktif.', 422);
+        }
         $today = PunchRules::tglWib(PunchRules::ms());
         foreach ($bersih as $k => $v) {
             HrisPengaturan::query()->updateOrCreate(['kunci' => $k], ['nilai' => $v, 'berlaku_dari' => $today]);
@@ -134,7 +147,7 @@ final class HrisSettingsService
             'akurasiMaks' => $int($v, 10, 1000, $k),
             'pulangLewatMenit' => $int($v, 0, 720, $k),
             'durasiKerja' => $this->cleanDurasi($v),
-            'tanpaShiftBoleh', 'kpiInputAktif' => $this->cleanBool($v, $k),
+            'tanpaShiftBoleh', 'kpiInputAktif', 'cutiBulananAktif', 'cutiPencairanAktif' => $this->cleanBool($v, $k),
             'wajahAmbang' => $this->cleanAmbang($v),
             'hr' => $this->cleanHr($v),
             'finance' => $this->cleanIds($v, 'finance'),
@@ -143,7 +156,35 @@ final class HrisSettingsService
             'perhatianPulangMenit' => $int($v, 5, 720, $k),
             'koreksiMaksHari' => $int($v, 1, 31, $k),
             'rosterHariMulai' => $int($v, 1, 28, $k),
+            'cutiBulananMulai' => $this->cleanBulanMulai($v),
+            'cutiHariPerBulan' => $int($v, 1, 3, $k),
+            'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
         };
+    }
+
+    private function cleanBulanMulai(mixed $v): string
+    {
+        if (! is_string($v)) {
+            throw new HrisError('validation_failed', 'Pengaturan cutiBulananMulai harus format YYYY-MM.', 422);
+        }
+        $v = trim($v);
+        if ($v !== '' && ! preg_match('/^\d{4}-(?:0[1-9]|1[0-2])$/', $v)) {
+            throw new HrisError('validation_failed', 'Pengaturan cutiBulananMulai harus format YYYY-MM.', 422);
+        }
+
+        return $v;
+    }
+
+    private function cleanBatasTerbawa(mixed $v): ?int
+    {
+        if ($v === null || $v === '') {
+            return null;
+        }
+        if (! is_numeric($v) || (int) $v < 0 || (int) $v > 365) {
+            throw new HrisError('validation_failed', 'Pengaturan cutiBatasTerbawa harus angka 0–365.', 422);
+        }
+
+        return (int) $v;
     }
 
     private function cleanInt(mixed $v, int $min, int $max, string $nama): int

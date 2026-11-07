@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 /**
- * Temporary quota: the settings value (default 12), same for everyone.
- * TODO(mentor): replace with the per-contract rule once the contract
- * questions in docs/modules/hris.md are answered (B7).
+ * Annual leave quota: when cutiBulananAktif is on, cutiHariPerBulan × 12;
+ * otherwise jatahCuti from settings (default 12). Same quota for everyone
+ * (K1 in docs/superpowers/plans/2026-11-07-cuti-bulanan.md).
  */
 final class DefaultCutiEntitlement implements CutiEntitlement
 {
@@ -15,6 +15,12 @@ final class DefaultCutiEntitlement implements CutiEntitlement
 
     public function jatahTahunan(string $userId): int
     {
+        if ((bool) $this->settings->get('cutiBulananAktif', false)) {
+            $hariPerBulan = (int) $this->settings->get('cutiHariPerBulan', 1);
+
+            return max(0, $hariPerBulan * 12);
+        }
+
         return max(0, (int) $this->settings->get('jatahCuti', 12));
     }
 }

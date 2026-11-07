@@ -52,7 +52,7 @@ Code: `app/Modules/Hris`.
 | PATCH | `/hris/locations/{id}` | HR | Update (upsert body). `201 {id}` |
 | DELETE | `/hris/locations/{id}` | HR | `{hapus: 1\|0}` |
 | GET | `/hris/settings` | all | Merged settings map (defaults + stored rows) |
-| PUT | `/hris/settings` | HR | `{data: {...}}` partial; unknown keys refused; modifying `hr` or `finance` lists requires HRIS module admin access (`403` for non-admin HR) |
+| PUT | `/hris/settings` | HR | `{data: {...}}` partial; unknown keys refused; modifying `hr`, `finance`, `cutiPencairanAktif`, or `cutiBatasTerbawa` requires HRIS module admin access (`403` for non-admin HR) |
 | POST | `/hris/admin/import-locations` | HR | One-time idempotent import of legacy absensi locations (by nama). `{dibuat, diperbarui}` |
 | GET | `/hris/pengumuman` | all | Published announcements for the caller's active HRIS division(s), plus global notices. `?kelola=1` returns the caller's permitted authored items; HRIS admins see all. |
 | GET | `/hris/pengumuman/{id}` | audience / author | Detail. An inaccessible or guessed id answers `404`, including foreign published notices. `?kelola=1` is required for an author's own draft. |
@@ -283,7 +283,7 @@ carries `{kode, judul, pesan, layar, tingkat: 'info'|'penting'}`:
 ### Settings
 
 Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`; changing
-`hr` or `finance` lists requires HRIS module admin access, otherwise `403`):
+`hr`, `finance`, `cutiPencairanAktif`, or `cutiBatasTerbawa` requires HRIS module admin access, otherwise `403`):
 
 ```json
 {
@@ -298,7 +298,13 @@ Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`; chan
   "hr": ["u-admin"],
   "finance": ["u-finance"],
   "koreksiMaksHari": 7,
-  "rosterHariMulai": 20
+  "rosterHariMulai": 20,
+  "jatahCuti": 12,
+  "cutiBulananAktif": false,
+  "cutiBulananMulai": "",
+  "cutiHariPerBulan": 1,
+  "cutiPencairanAktif": false,
+  "cutiBatasTerbawa": null
 }
 ```
 
@@ -307,6 +313,12 @@ Defaults (`PUT /hris/settings` takes a partial map; unknown keys are `422`; chan
 `koreksiMaksHari` (1–31): how many days back crew may file an attendance
 correction; older dates go to HR. A locked period (Uang Makan → Kunci) is
 refused either way (`409 periode_terkunci`).
+
+- `cutiBulananAktif` (boolean, default false): enables automatic monthly leave accrual on the 1st of each month for Kontrak and Tetap staff who have passed probation.
+- `cutiBulananMulai` (`YYYY-MM`, default `""`): start month for accrual; required when `cutiBulananAktif` is true. Months prior to this are never backfilled.
+- `cutiHariPerBulan` (1–3, default 1): leave days granted per month when active.
+- `cutiPencairanAktif` (boolean, default false): enables proposed leave cash-out on January payroll runs. Only HRIS module admins may change this setting.
+- `cutiBatasTerbawa` (0–365, default null): max carryover days when cash-out is active (required when `cutiPencairanAktif` is true; 0 means entire balance is proposed). Only HRIS module admins may change this setting.
 
 - `awalMenit` (0–720): how early a MASUK is still VALID. `akhirMenit` is
   removed: PUT still accepts it and ignores it (old PWA sends it), and
@@ -537,7 +549,7 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | DELETE | `/hris/payroll/struktur/{user_id}/perubahan/{id}` | HR | Cancel a change; same lock rule |
 | PUT | `/hris/payroll/struktur/{user_id}` | HR | `{pokok?, tunjangan?[{nama, nominal, kena_pajak?, kena_bpjs?, kode?, tarif_harian?}], bank_nama?, bank_no?, npwp?, ptkp?, probation?}` — max 20 allowance rows. Baris dengan komponen `aktif: false` tetap dibayar sampai barisnya dilepas. |
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
-| GET | `/hris/payroll/run/{bulan}` | HR, Finance | Read-only. Locked month: frozen snapshot. Open month: live computation from the stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Also returns `masukan` (`baris[]`, `hari_raya`) |
+| GET | `/hris/payroll/run/{bulan}` | HR, Finance | Read-only. Locked month: frozen snapshot (`keluar_bulan_ini: []`, `pencairan_cuti: []`). Open month: live computation from stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Returns `masukan`, `keluar_bulan_ini`, and `pencairan_cuti` (January runs when `cutiPencairanAktif` is on: `[{user_id, nama, sisa_akhir_tahun, batas, hari_usulan, upah_harian, usulan, ditambahkan}]`, otherwise `[]`) |
 | POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?, tambahan?[{nama, nominal, kompensasi_cuti_hari?}], potongan_lain?[{nama, nominal}]}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
 | POST | `/hris/payroll/run/{bulan}/setuju` | Finance | Approve the draft, binding `sidik_draf`; missing draft is `404`, the last drafter is `403 penyusun_tidak_boleh_setuju`, an empty Finance list is `422 finance_belum_ditunjuk` |
 | POST | `/hris/payroll/run/{bulan}/kembalikan` | Finance | `{catatan}` (required) — returns the draft to HR: `status: DRAF`, approval cleared, `catatan_finance` stored; works on approved drafts too, a locked month is `409 run_terkunci` |
