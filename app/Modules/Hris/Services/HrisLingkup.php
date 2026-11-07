@@ -47,6 +47,18 @@ final class HrisLingkup
         return is_array($hr) && in_array($id, $hr, true);
     }
 
+    /** Whether the user is named in the recruitment approver setting. */
+    public function isPenyetujuRekrutmen(array $me): bool
+    {
+        $id = self::id($me);
+        if ($id === '') {
+            return false;
+        }
+        $ids = $this->settings->get('rekrutmenPenyetuju', []);
+
+        return is_array($ids) && in_array($id, $ids, true);
+    }
+
     public function isHead(array $me): bool
     {
         return $this->divisi->isHead(self::id($me));

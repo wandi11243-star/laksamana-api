@@ -215,6 +215,30 @@ _Avoid_: Pembeli (in code), Customer account, User, Member
 A daily worker hired per need; a Pihak, not a User, never logs in to the Office, identified by phone number, and may work in several Divisi.
 _Avoid_: DW (as a person), Kru, Freelancer, Part-timer
 
+**Permintaan Tenaga**:
+A request to fill one position with a number of people, filed by a Kepala Divisi for their own Divisi or by HR. HR sets the final number and cost; a Kepala Divisi never sees cost.
+_Avoid_: Permintaan (alone), Manpower request
+
+**Lowongan**:
+One position being recruited for, always born from a Permintaan Tenaga, first as a draft and public only once HR publishes it.
+_Avoid_: Vacancy, Job post
+
+**Kandidat**:
+One person who has applied or been recorded for recruitment, known by phone number. Not a User, and not a Pekerja Harian until hired as one.
+_Avoid_: Pelamar (for the person), Calon
+
+**Lamaran**:
+One Kandidat applying to one Lowongan, carrying its stage and outcome. The same Kandidat may hold several over time.
+_Avoid_: Pelamar (for the application), Application
+
+**Arsip Kandidat**:
+HR's searchable list of every Kandidat and their past Lamaran, kept for the period HR sets.
+_Avoid_: Talent pool (Talent means a performer), Database pelamar
+
+**Penyetuju Rekrutmen**:
+A User named in HRIS settings whose approval a Permintaan Tenaga must get after HR's check. With nobody named, HR's check is final.
+_Avoid_: Owner (for this role), Approver
+
 ### Operations & stock
 
 **POS**:

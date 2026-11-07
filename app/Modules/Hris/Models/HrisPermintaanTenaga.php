@@ -7,7 +7,7 @@ namespace App\Modules\Hris\Models;
 use App\Core\Models\CoreRecord;
 
 /**
- * Manpower request: head files, HR then Owner approve (R1); approval opens a vacancy.
+ * Manpower request from a division head or HR; approval creates a draft vacancy.
  */
 final class HrisPermintaanTenaga extends CoreRecord
 {

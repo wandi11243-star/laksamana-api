@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
+use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisRekrutmenService;
@@ -13,9 +14,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * /api/v1/hris — manpower requests (R1): Kepala Divisi files for their
- * division (HR may file too), HR decides first, Owner (superadmin) decides
- * second. Approval opens a vacancy.
+ * /api/v1/hris — manpower requests from division heads and HR, with a
+ * configurable recruitment approval step before a draft vacancy is created.
  */
 final class HrisPermintaanController extends HrisBaseController
 {
@@ -23,6 +23,7 @@ final class HrisPermintaanController extends HrisBaseController
         OfficeAccess $access,
         private readonly HrisRekrutmenService $rekrutmen,
         private readonly HrisLingkup $lingkup,
+        private readonly HrisDivisiService $divisi,
     ) {
         parent::__construct($access);
     }
@@ -31,20 +32,34 @@ final class HrisPermintaanController extends HrisBaseController
     {
         // Coarse gate first: crew get 403 even with an invalid filter.
         $me = $this->me($r);
-        if (! $this->lingkup->isHr($me) && ! $this->access->isSuperadmin(self::s($me['id']))
+        $uid = self::s($me['id']);
+        $isApprover = $this->lingkup->isPenyetujuRekrutmen($me);
+        $super = $this->access->isSuperadmin($uid);
+        if (! $this->lingkup->isHr($me) && ! $super && ! $isApprover
             && ! $this->lingkup->isHead($me)) {
             throw new HrisError('forbidden', 'Permintaan tenaga untuk Kepala Divisi dan HR.', 403);
         }
         $d = $r->validate([
             'divisi' => ['nullable', 'string', 'max:64'],
             'status' => ['nullable', 'string', 'max:16'],
+            'sebagai' => ['nullable', 'in:penyetuju'],
         ]);
 
-        return $this->run(function () use ($me, $d) {
+        return $this->run(function () use ($me, $d, $isApprover, $super) {
+            if (($d['sebagai'] ?? '') === 'penyetuju') {
+                if (! $isApprover && ! $super) {
+                    throw new HrisError('forbidden', 'Daftar ini khusus Penyetuju Rekrutmen.', 403);
+                }
+
+                return $this->rekrutmen->daftarPermintaan(null, 'MENUNGGU_SETUJU', true);
+            }
             if ($this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id']))) {
                 $div = self::s($d['divisi'] ?? '');
 
-                return $this->rekrutmen->daftarPermintaan($div === '' ? null : [$div], $d['status'] ?? null);
+                return $this->rekrutmen->daftarPermintaan($div === '' ? null : [$div], $d['status'] ?? null, true);
+            }
+            if ($isApprover && ! $this->lingkup->isHead($me)) {
+                return $this->rekrutmen->daftarPermintaan(null, 'MENUNGGU_SETUJU', true);
             }
             if ($this->lingkup->isHead($me)) {
                 $div = self::s($d['divisi'] ?? '');
@@ -59,24 +74,47 @@ final class HrisPermintaanController extends HrisBaseController
         });
     }
 
+    public function divisi(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $super = $this->access->isSuperadmin(self::s($me['id'] ?? ''));
+        if (! $this->lingkup->isHr($me) && ! $super && ! $this->lingkup->isHead($me) && ! $this->lingkup->isPenyetujuRekrutmen($me)) {
+            throw new HrisError('forbidden', 'Daftar Divisi hanya untuk HR, Kepala Divisi, dan Penyetuju Rekrutmen.', 403);
+        }
+        $milik = $this->lingkup->isHr($me) || $super || $this->lingkup->isPenyetujuRekrutmen($me)
+            ? null
+            : $this->lingkup->headDivisi($me);
+
+        return $this->run(function () use ($milik) {
+            $list = $this->divisi->list(false);
+
+            return array_values(array_map(
+                fn ($d) => ['id' => $d['kode'], 'nama' => $d['nama']],
+                array_filter($list, fn ($d) => $milik === null || in_array($d['kode'], $milik, true)),
+            ));
+        });
+    }
+
     public function store(Request $r): JsonResponse
     {
         $me = $this->me($r);
-        if (! $this->lingkup->isHr($me) && ! $this->lingkup->isHead($me)) {
+        $super = $this->access->isSuperadmin(self::s($me['id'] ?? ''));
+        if (! $this->lingkup->isHr($me) && ! $super && ! $this->lingkup->isHead($me)) {
             throw new HrisError('forbidden', 'Permintaan tenaga diajukan Kepala Divisi atau HR.', 403);
         }
         $d = $r->validate([
-            'divisi' => ['required', 'string', 'max:64'],
+            'divisi' => ['nullable', 'string', 'max:64'],
             'posisi' => ['required', 'string', 'max:120'],
             'jumlah' => ['nullable', 'integer', 'min:1', 'max:100'],
             'jenis' => ['nullable', 'string', 'max:16'],
+            'jenis_kerja' => ['nullable', 'in:KARYAWAN,PEKERJA_HARIAN'],
             'alasan' => ['nullable', 'string', 'max:500'],
             'dibutuhkan_tgl' => ['nullable', 'date_format:Y-m-d'],
             'kualifikasi' => ['nullable', 'string', 'max:2000'],
         ]);
 
         return $this->run(fn () => $this->rekrutmen->bentukPermintaan(
-            $this->rekrutmen->buatPermintaan($me, $d)), 201);
+            $this->rekrutmen->buatPermintaan($me, $d), $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id']))), 201);
     }
 
     public function decide(Request $r, string $id): JsonResponse
@@ -84,25 +122,58 @@ final class HrisPermintaanController extends HrisBaseController
         $d = $r->validate([
             'status' => ['required', 'string', 'max:16'],
             'nota' => ['nullable', 'string', 'max:255'],
+            'jumlah_final' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'alasan_ubah' => ['nullable', 'string', 'max:255'],
+            'biaya_per_orang' => ['nullable', 'integer', 'min:0'],
+            'berubah' => ['required', 'integer', 'min:1'],
         ]);
         $me = $this->me($r);
 
         return $this->run(function () use ($me, $id, $d) {
             $row = $this->find($id);
 
+            $biaya = $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id']));
+
             return $this->rekrutmen->bentukPermintaan(
-                $this->rekrutmen->putusPermintaan($me, $row, $d['status'], $d['nota'] ?? ''));
+                $this->rekrutmen->putusPermintaan($me, $row, $d), $biaya);
         });
+    }
+
+    public function update(Request $r, string $id): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1'], 'posisi' => ['sometimes', 'string', 'max:120'], 'jumlah' => ['sometimes', 'integer', 'min:1', 'max:100'], 'jenis' => ['sometimes', 'in:TAMBAHAN,PENGGANTI'], 'jenis_kerja' => ['sometimes', 'in:KARYAWAN,PEKERJA_HARIAN'], 'alasan' => ['sometimes', 'string', 'max:500'], 'dibutuhkan_tgl' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'kualifikasi' => ['sometimes', 'nullable', 'string', 'max:2000'], 'biaya_per_orang' => ['sometimes', 'nullable', 'integer', 'min:0']]);
+
+        return $this->run(function () use ($me, $id, $d) {
+            $row = $this->rekrutmen->ubahPermintaan($me, $this->find($id), $d);
+
+            return $this->rekrutmen->bentukPermintaan($row, $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id'])));
+        });
+    }
+
+    public function resend(Request $r, string $id): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1']]);
+
+        return $this->run(fn () => $this->rekrutmen->bentukPermintaan(
+            $this->rekrutmen->kirimUlang($me, $this->find($id), $d),
+            $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id'])),
+        ));
     }
 
     public function destroy(Request $r, string $id): JsonResponse
     {
         $me = $this->me($r);
+        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1']]);
 
-        return $this->run(function () use ($me, $id) {
+        return $this->run(function () use ($me, $id, $d) {
             $row = $this->find($id);
 
-            return $this->rekrutmen->bentukPermintaan($this->rekrutmen->batalPermintaan($me, $row));
+            return $this->rekrutmen->bentukPermintaan(
+                $this->rekrutmen->batalPermintaan($me, $row, $d),
+                $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id'])),
+            );
         });
     }
 
