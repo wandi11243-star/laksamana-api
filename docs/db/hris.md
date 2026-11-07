@@ -162,6 +162,14 @@ edits (the cuti lock in `HrisRosterService::simpan()` tells them apart).
 - Hiring: `hris_permintaan_tenaga`, `hris_lowongan`, `hris_pelamar`,
   `hris_screening`, onboarding (`hris_onboarding`,
   `hris_onboarding_template`, `hris_onboarding_langkah`) — B5/B6.
+
+Recruitment Phase 1 adds `jenis_kerja`, `jumlah_final`, `alasan_ubah`, and
+`biaya_per_orang` to `hris_permintaan_tenaga`. It adds `divisi`, `jenis_kerja`,
+`jumlah`, `biaya_per_orang`, `deskripsi`, `tutup_tgl`, `terbit_at`, and
+`terbit_oleh` to `hris_lowongan`; `DRAF` is a new lowongan status. The additive
+migration `2026_11_07_120000_update_hris_recruitment_phase_one` maps existing
+`MENUNGGU_OWNER` rows to `MENUNGGU_SETUJU`. The `owner_oleh`, `owner_at`, and
+`owner_nota` columns remain as the stored approval history.
 - Comms/profile: `hris_pengumuman` (+`_divisi`, +`_grant`),
   `hris_perubahan_profil` — announce/profile migrations.
 - Flows with their own tables: `hris_ubah_shift`, `hris_koreksi_absen`

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Storage;
 require_once __DIR__.'/helpers.php';
 
 /*
- * Recruitment (R1–R5): requests head→HR→owner, vacancies, applicants with
+ * Recruitment (R2–R5): requests from heads, applicants with
  * encrypted contacts, pure-PHP CV extraction, PII redaction, AI screening
  * as advice, hiring into draft Users, 12-month retention. One HTTP
  * identity per test.
@@ -105,37 +105,6 @@ it('files manpower requests as head, never as crew', function () {
 it('refuses crew requests', function () {
     $t = hrisToken('u-dwipa');
     test()->postJson('/api/v1/hris/permintaan', ['divisi' => 'bar', 'posisi' => 'X'],
-        ['Authorization' => 'Bearer '.$t])->assertStatus(403);
-});
-
-it('walks HR then Owner approval into a vacancy', function () {
-    hrisMakeHr('u-admin');
-    hrisSuperadmin('u-admin');
-    $req = app(HrisRekrutmenService::class)->buatPermintaan(hrisMe('u-arif'),
-        ['divisi' => 'bar', 'posisi' => 'Bartender', 'jumlah' => 1, 'alasan' => 'Butuh']);
-
-    $t = hrisToken('u-admin');
-    $h = ['Authorization' => 'Bearer '.$t];
-    $r = test()->postJson("/api/v1/hris/permintaan/{$req->id}/decision",
-        ['status' => 'DISETUJUI', 'nota' => 'ok'], $h)->assertOk()->json('data');
-    expect($r['status'])->toBe('MENUNGGU_OWNER');
-    $r = test()->postJson("/api/v1/hris/permintaan/{$req->id}/decision",
-        ['status' => 'DISETUJUI'], $h)->assertOk()->json('data');
-    expect($r['status'])->toBe('DISETUJUI');
-
-    $low = test()->getJson('/api/v1/hris/lowongan', $h)->assertOk()->json('data');
-    expect(array_column($low, 'posisi'))->toContain('Bartender');
-});
-
-it('keeps the Owner step for superadmins', function () {
-    hrisSettings(['hr' => ['u-mella']]);
-    $req = app(HrisRekrutmenService::class)->buatPermintaan(hrisMe('u-arif'),
-        ['divisi' => 'bar', 'posisi' => 'Kasir', 'alasan' => 'Butuh']);
-    hrisMakeHr('u-admin');
-    app(HrisRekrutmenService::class)->putusPermintaan(hrisMe('u-admin'), $req->fresh(), 'DISETUJUI', 'ok');
-
-    $t = hrisToken('u-mella');
-    test()->postJson("/api/v1/hris/permintaan/{$req->id}/decision", ['status' => 'DISETUJUI'],
         ['Authorization' => 'Bearer '.$t])->assertStatus(403);
 });
 

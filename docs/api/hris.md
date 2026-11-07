@@ -1,5 +1,38 @@
 # HRIS API (`/api/v1/hris`) — attendance (B1)
 
+## Rekrutmen Fase 1
+
+Permintaan Tenaga dan Lowongan dikelola lewat endpoint berikut. Kepala Divisi
+hanya melihat permintaan di Divisinya; responsnya tidak menyertakan
+`biaya_per_orang`. Respons permintaan dan lowongan menyertakan `divisi_nama`.
+Permintaan juga menyertakan `lowongan_status` (`null`, `DRAF`, `BUKA`, atau
+`TUTUP`). HR dan Penyetuju Rekrutmen dapat melihat biaya. `GET
+/hris/lowongan` hanya untuk HR. Status `MENUNGGU_OWNER` lama dimigrasikan ke
+`MENUNGGU_SETUJU`; nama kolom `owner_*` tetap dipakai di database, tetapi
+respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
+
+| Method | Path | Akses dan perilaku |
+|---|---|---|
+| GET | `/hris/permintaan` | Kepala Divisi (Divisi sendiri, tanpa biaya), HR (semua, dengan biaya), atau Penyetuju (yang menunggu persetujuannya, dengan biaya) |
+| GET | `/hris/permintaan/divisi` | `{id: kode, nama}` untuk Divisi aktif; Kepala Divisi hanya menerima Divisi yang dipimpinnya; HR dan Penyetuju Rekrutmen dapat membaca daftar |
+| POST | `/hris/permintaan` | Kepala Divisi atau HR membuat permintaan; menerima `jenis_kerja` (`KARYAWAN`/`PEKERJA_HARIAN`) |
+| PATCH | `/hris/permintaan/{id}` | HR mengubah permintaan belum final; pemohon mengubah permintaan berstatus `DIKEMBALIKAN`; wajib `berubah` |
+| POST | `/hris/permintaan/{id}/decision` | `{status, nota?, jumlah_final?, alasan_ubah?, biaya_per_orang?, berubah}`. HR memeriksa `MENUNGGU_HR`; jika daftar penyetuju kosong, persetujuan membuat draf. Jika terisi, status menjadi `MENUNGGU_SETUJU`. Penyetuju atau superadmin memutus tahap itu |
+| POST | `/hris/permintaan/{id}/kirim-ulang` | Pemohon atau HR mengirim ulang permintaan yang dikembalikan; wajib `berubah` |
+| DELETE | `/hris/permintaan/{id}` | Pemohon atau HR membatalkan sebelum status final; wajib `berubah` |
+| GET | `/hris/lowongan?tutup=1` | HR membaca semua lowongan termasuk draf dan yang ditutup. Tanpa parameter, hanya `BUKA` |
+| POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |
+| PATCH | `/hris/lowongan/{id}` | HR mengubah draf; wajib `berubah` |
+| POST | `/hris/lowongan/{id}/terbit` | HR menerbitkan draf; posisi dan jumlah wajib terisi; wajib `berubah` |
+| POST | `/hris/lowongan/{id}/tutup` | HR menutup lowongan; wajib `berubah` |
+
+Persetujuan dan pembuatan draf berada dalam satu transaksi. Setiap perubahan
+memeriksa `berubah`; versi usang menghasilkan `409`. Biaya per orang berlaku
+per bulan untuk Karyawan dan per shift untuk Pekerja Harian. `rekrutmenPenyetuju`
+berupa daftar id User pada `/hris/settings`; hanya Admin Modul HRIS yang dapat
+mengubahnya. `me/today` memuat `bolehSetujuRekrutmen`; perhatian menautkan
+permintaan yang menunggu HR/penyetuju dan lowongan draf.
+
 Talenta replacement, greenfield module on `core` (no legacy backend, no
 parity). Why a v1 module and not v2: [ADR-0009](../adr/0009-hris-greenfield-module-reading-v1.md).
 Decisions: [docs/modules/hris.md](../modules/hris.md) (Attendance A1–A9).
@@ -30,7 +63,7 @@ Code: `app/Modules/Hris`.
 
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
-| GET | `/hris/me/today` | all | Punch-screen bootstrap: shift today, MASUK/PULANG rows, nearest locations, server time, enrolment flag + face count (`wajahJumlah`), `perhatian[]` |
+| GET | `/hris/me/today` | all | Punch-screen bootstrap: shift today, MASUK/PULANG rows, nearest locations, server time, enrolment flag + face count (`wajahJumlah`), `perhatian[]`, and `bolehSetujuRekrutmen` |
 | GET | `/hris/direktori` | all | Read-only active employee directory for crew: `[{id, nama, jabatan, divisi}]` sorted by `nama`. Missing `jabatan` or `divisi` is `null` (never synthesized); exited/inactive employees and all PII/contact/phone fields are excluded |
 | POST | `/hris/punches` | self | Punch in/out. Repeated MASUK → `200 {duplikat:true}`; repeated PULANG overwrites. `201` otherwise. Optional `buktiWajah` (signed proof, replaces the client `descriptor`) |
 | GET | `/hris/punches?from&to&user` | scoped | History. Crew are forced to their own rows; heads to their divisions |
@@ -52,7 +85,7 @@ Code: `app/Modules/Hris`.
 | PATCH | `/hris/locations/{id}` | HR | Update (upsert body). `201 {id}` |
 | DELETE | `/hris/locations/{id}` | HR | `{hapus: 1\|0}` |
 | GET | `/hris/settings` | all | Merged settings map (defaults + stored rows) |
-| PUT | `/hris/settings` | HR | `{data: {...}}` partial; unknown keys refused; modifying `hr`, `finance`, `cutiPencairanAktif`, or `cutiBatasTerbawa` requires HRIS module admin access (`403` for non-admin HR) |
+| PUT | `/hris/settings` | HR | `{data: {...}}` partial; unknown keys refused; modifying `hr`, `finance`, `cutiPencairanAktif`, `cutiBatasTerbawa`, or `rekrutmenPenyetuju` requires HRIS module admin access (`403` for non-admin HR) |
 | POST | `/hris/admin/import-locations` | HR | One-time idempotent import of legacy absensi locations (by nama). `{dibuat, diperbarui}` |
 | GET | `/hris/pengumuman` | all | Published announcements for the caller's active HRIS division(s), plus global notices. `?kelola=1` returns the caller's permitted authored items; HRIS admins see all. |
 | GET | `/hris/pengumuman/{id}` | audience / author | Detail. An inaccessible or guessed id answers `404`, including foreign published notices. `?kelola=1` is required for an author's own draft. |

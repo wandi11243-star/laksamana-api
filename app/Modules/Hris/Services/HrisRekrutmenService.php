@@ -6,16 +6,18 @@ namespace App\Modules\Hris\Services;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPelamar;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use App\Modules\Hris\Models\HrisScreening;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
- * Recruitment (R1–R5): manpower requests (Kepala Divisi → HR → Owner),
+ * Recruitment (R1–R5): manpower requests with a configurable approval step,
  * vacancies, applicants with encrypted contacts and auto-expiry, AI
  * screening as advice, and hiring into draft Users.
  */
@@ -39,11 +41,20 @@ final class HrisRekrutmenService
         private readonly AccountService $account,
         private readonly CvScreener $penapis,
         private readonly HrisAuditService $audit,
+        private readonly HrisSettingsService $settings,
+        private readonly HrisDivisiService $divisi,
     ) {}
 
     private static function s(mixed $v): string
     {
         return is_array($v) || is_object($v) ? '' : trim((string) $v);
+    }
+
+    private function assertHrAtauSuperadmin(array $me, string $apa): void
+    {
+        if (! $this->lingkup->isHr($me) && ! $this->access->isSuperadmin(self::s($me['id'] ?? ''))) {
+            throw new HrisError('forbidden', $apa.' hanya bisa dilakukan HR atau superadmin.', 403);
+        }
     }
 
     // ---------------------------------------------------------------- requests
@@ -56,12 +67,17 @@ final class HrisRekrutmenService
         if ($uid === '') {
             throw new HrisError('unauthenticated', 'Login required.', 401);
         }
+        if (! $this->lingkup->isHr($me) && ! $this->access->isSuperadmin($uid)) {
+            $milik = $this->lingkup->headDivisi($me);
+            if ($divisi === '' && count($milik) === 1) {
+                $divisi = $milik[0];
+            }
+            if (! $this->lingkup->isHead($me) || ! in_array($divisi, $milik, true)) {
+                throw new HrisError('forbidden', 'Pilih Divisi yang Anda pimpin untuk mengajukan permintaan.', 403);
+            }
+        }
         if ($divisi === '') {
             throw new HrisError('validation_failed', 'Permintaan butuh divisi.', 422);
-        }
-        if (! $this->lingkup->isHr($me)
-            && ! ($this->lingkup->isHead($me) && in_array($divisi, $this->lingkup->headDivisi($me), true))) {
-            throw new HrisError('forbidden', 'Permintaan tenaga diajukan Kepala Divisi atau HR.', 403);
         }
         $posisi = self::s($in['posisi'] ?? '');
         if ($posisi === '') {
@@ -82,6 +98,7 @@ final class HrisRekrutmenService
             'dibutuhkan_tgl' => $tgl === '' ? null : $tgl,
             'kualifikasi' => mb_substr(self::s($in['kualifikasi'] ?? ''), 0, 2000) ?: null,
             'status' => 'MENUNGGU_HR', 'pemohon_id' => $uid,
+            'jenis_kerja' => self::jenisKerja($in['jenis_kerja'] ?? 'KARYAWAN'),
         ]);
         $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_dibuat', 'hris_permintaan_tenaga', $row->id, []);
 
@@ -89,74 +106,288 @@ final class HrisRekrutmenService
     }
 
     /** @param  array<int,string>|null  $divisis  null = all (HR/owner) */
-    public function daftarPermintaan(?array $divisis, ?string $status): array
+    public function daftarPermintaan(?array $divisis, ?string $status, bool $bolehBiaya = false): array
     {
-        $q = HrisPermintaanTenaga::query()->orderByDesc('created_at');
+        $q = HrisPermintaanTenaga::query()
+            ->leftJoin('hris_lowongan', 'hris_lowongan.permintaan_id', '=', 'hris_permintaan_tenaga.id')
+            ->leftJoin('hris_divisi', 'hris_divisi.kode', '=', 'hris_permintaan_tenaga.divisi')
+            ->select('hris_permintaan_tenaga.*', 'hris_lowongan.status as lowongan_status', 'hris_divisi.nama as divisi_nama')
+            ->orderByDesc('hris_permintaan_tenaga.created_at');
         if ($divisis !== null) {
-            $q->whereIn('divisi', $divisis === [] ? ['__tidak_ada__'] : $divisis);
+            $q->whereIn('hris_permintaan_tenaga.divisi', $divisis === [] ? ['__tidak_ada__'] : $divisis);
         }
         if (self::s($status ?? '') !== '') {
-            $q->where('status', strtoupper(self::s($status)));
+            $q->where('hris_permintaan_tenaga.status', strtoupper(self::s($status)));
         }
         $out = [];
         foreach ($q->limit(200)->get() as $r) {
-            $out[] = $this->bentukPermintaan($r);
+            $out[] = $this->bentukPermintaan($r, $bolehBiaya);
         }
 
         return $out;
     }
 
-    public function bentukPermintaan(HrisPermintaanTenaga $r): array
+    public function bentukPermintaan(HrisPermintaanTenaga $r, bool $bolehBiaya = false): array
     {
-        return [
-            'id' => $r->id, 'divisi' => $r->divisi, 'posisi' => $r->posisi,
-            'jumlah' => (int) $r->jumlah, 'jenis' => $r->jenis, 'alasan' => $r->alasan,
+        $attributes = $r->getAttributes();
+        $divisiNama = array_key_exists('divisi_nama', $attributes)
+            ? $r->divisi_nama
+            : HrisDivisi::query()->where('kode', $r->divisi)->value('nama');
+        $lowonganStatus = array_key_exists('lowongan_status', $attributes)
+            ? $r->lowongan_status
+            : HrisLowongan::query()->where('permintaan_id', $r->id)->value('status');
+        $out = [
+            'id' => $r->id, 'divisi' => $r->divisi, 'divisi_nama' => $divisiNama,
+            'lowongan_status' => $lowonganStatus,
+            'posisi' => $r->posisi,
+            'jumlah' => (int) $r->jumlah, 'jenis' => $r->jenis, 'jenis_kerja' => $r->jenis_kerja ?: 'KARYAWAN', 'alasan' => $r->alasan,
             'dibutuhkan_tgl' => $r->dibutuhkan_tgl?->format('Y-m-d'),
             'kualifikasi' => $r->kualifikasi, 'status' => $r->status,
             'pemohon_id' => $r->pemohon_id,
             'hr_oleh' => $r->hr_oleh, 'hr_at' => (int) $r->hr_at, 'hr_nota' => $r->hr_nota,
-            'owner_oleh' => $r->owner_oleh, 'owner_at' => (int) $r->owner_at, 'owner_nota' => $r->owner_nota,
+            'penyetuju_oleh' => $r->owner_oleh, 'penyetuju_at' => (int) $r->owner_at, 'penyetuju_nota' => $r->owner_nota,
+            'jumlah_final' => $r->jumlah_final ? (int) $r->jumlah_final : null,
+            'alasan_ubah' => $r->alasan_ubah,
             'berubah' => (int) $r->version,
         ];
+        if ($bolehBiaya) {
+            $out['biaya_per_orang'] = $r->biaya_per_orang === null ? null : (int) $r->biaya_per_orang;
+        }
+
+        return $out;
     }
 
-    /**
-     * HR step (MENUNGGU_HR → MENUNGGU_OWNER) then Owner step (→ DISETUJUI,
-     * opening a vacancy). Owner = superadmin. Either may DITOLAK.
-     */
-    public function putusPermintaan(array $me, HrisPermintaanTenaga $row, string $status, string $nota): HrisPermintaanTenaga
+    private static function jenisKerja(mixed $v): string
     {
-        $nama = self::s($me['name'] ?? '');
-        $status = strtoupper(self::s($status));
-        if ($status !== 'DISETUJUI' && $status !== 'DITOLAK') {
-            throw new HrisError('validation_failed', 'Keputusan hanya boleh DISETUJUI atau DITOLAK.', 422);
+        $jenis = strtoupper(self::s($v));
+        if (! in_array($jenis, ['KARYAWAN', 'PEKERJA_HARIAN'], true)) {
+            throw new HrisError('validation_failed', 'Jenis kerja tidak dikenal.', 422);
         }
-        $nota = mb_substr(self::s($nota), 0, 255);
-        $now = PunchRules::ms();
-        if ($row->status === 'MENUNGGU_HR') {
-            $this->lingkup->assertHr($me, 'Memutus permintaan tenaga');
-            $row->fill(['hr_oleh' => mb_substr($nama, 0, 120), 'hr_at' => $now, 'hr_nota' => $nota,
-                'status' => $status === 'DISETUJUI' ? 'MENUNGGU_OWNER' : 'DITOLAK'])->save();
-        } elseif ($row->status === 'MENUNGGU_OWNER') {
-            if (! $this->access->isSuperadmin(self::s($me['id'] ?? ''))) {
-                throw new HrisError('forbidden', 'Tahap ini menunggu Owner (superadmin).', 403);
+
+        return $jenis;
+    }
+
+    public function ubahPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        HrisDivisiService::assertVersion($row->version, $in);
+        $hr = $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id'] ?? ''));
+        if ($hr) {
+            if (in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true)) {
+                throw new HrisError('validation_failed', 'Permintaan ini sudah final.', 422);
             }
-            $row->fill(['owner_oleh' => mb_substr($nama, 0, 120), 'owner_at' => $now, 'owner_nota' => $nota,
-                'status' => $status])->save();
-            if ($status === 'DISETUJUI') {
-                $this->bukaLowongan($row);
+            if ($row->status === 'MENUNGGU_SETUJU' && (array_key_exists('jumlah', $in) || array_key_exists('biaya_per_orang', $in))) {
+                throw new HrisError('validation_failed', 'Kembalikan permintaan ke HR sebelum mengubah jumlah atau biaya.', 422);
             }
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $data = [];
+            foreach (['posisi' => 120, 'alasan' => 500, 'kualifikasi' => 2000] as $key => $max) {
+                if (array_key_exists($key, $in)) {
+                    $data[$key] = mb_substr(self::s($in[$key]), 0, $max);
+                }
+            }
+            if (array_key_exists('jumlah', $in)) {
+                $data['jumlah'] = max(1, min(100, (int) $in['jumlah']));
+            }
+            if (array_key_exists('jenis', $in)) {
+                $data['jenis'] = strtoupper(self::s($in['jenis']));
+            }
+            if (array_key_exists('dibutuhkan_tgl', $in)) {
+                $data['dibutuhkan_tgl'] = $in['dibutuhkan_tgl'] ?: null;
+            }
+            if (array_key_exists('biaya_per_orang', $in)) {
+                $data['biaya_per_orang'] = $in['biaya_per_orang'] === null ? null : max(0, (int) $in['biaya_per_orang']);
+            }
+            if (array_key_exists('jenis_kerja', $in)) {
+                $data['jenis_kerja'] = self::jenisKerja($in['jenis_kerja']);
+            }
+            if ($data === []) {
+                return $row;
+            }
+            $row->fill($data)->save();
+        } elseif ($row->pemohon_id === self::s($me['id'] ?? '') && $row->status === 'DIKEMBALIKAN') {
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $data = array_intersect_key($in, array_flip(['posisi', 'jumlah', 'jenis', 'alasan', 'dibutuhkan_tgl', 'kualifikasi']));
+            if (isset($data['jenis']) && ! in_array(strtoupper(self::s($data['jenis'])), ['TAMBAHAN', 'PENGGANTI'], true)) {
+                throw new HrisError('validation_failed', 'Jenis harus Tambahan atau Pengganti.', 422);
+            }
+            if (isset($data['jenis'])) {
+                $data['jenis'] = strtoupper(self::s($data['jenis']));
+            }
+            if (array_key_exists('jenis_kerja', $in)) {
+                $data['jenis_kerja'] = self::jenisKerja($in['jenis_kerja']);
+            }
+            $row->fill($data)->save();
         } else {
-            throw new HrisError('already_decided', 'Permintaan ini sudah diputus.', 409);
+            throw new HrisError('forbidden', 'Permintaan hanya bisa diubah HR atau pemohonnya setelah dikembalikan.', 403);
         }
-        $this->audit->record($nama, 'permintaan_diputus', 'hris_permintaan_tenaga', $row->id,
-            ['status' => $row->status]);
+        $perubahanAudit = [];
+        foreach (['jumlah_final', 'alasan_ubah', 'biaya_per_orang'] as $kunci) {
+            if (array_key_exists($kunci, $row->getChanges())) {
+                $perubahanAudit[$kunci] = ['lama' => $nilaiLama[$kunci] ?? null, 'baru' => $row->{$kunci}];
+            }
+        }
+        $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_diubah', 'hris_permintaan_tenaga', $row->id, $perubahanAudit);
 
         return $row->fresh();
     }
 
-    public function batalPermintaan(array $me, HrisPermintaanTenaga $row): HrisPermintaanTenaga
+    public function kirimUlang(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
     {
+        HrisDivisiService::assertVersion($row->version, $in);
+        if ($row->status !== 'DIKEMBALIKAN' || ($row->pemohon_id !== self::s($me['id'] ?? '') && ! $this->lingkup->isHr($me))) {
+            throw new HrisError('conflict', 'Permintaan ini tidak bisa dikirim ulang.', 409);
+        }
+        $row->fill(['status' => 'MENUNGGU_HR'])->save();
+        $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_dikirim_ulang', 'hris_permintaan_tenaga', $row->id, []);
+
+        return $row->fresh();
+    }
+
+    public function bukaSendiri(array $me, array $in): array
+    {
+        $this->assertHrAtauSuperadmin($me, 'Membuka lowongan');
+        $jumlah = (int) ($in['jumlah'] ?? 0);
+        if ($jumlah < 1 || $jumlah > 100) {
+            throw new HrisError('validation_failed', 'Jumlah harus 1 sampai 100.', 422);
+        }
+
+        return DB::connection('core')->transaction(function () use ($me, $in, $jumlah) {
+            $req = $this->buatPermintaan($me, $in + ['jumlah' => $jumlah]);
+            $req->fill(['jumlah_final' => $jumlah, 'biaya_per_orang' => $in['biaya_per_orang'] ?? null])->save();
+            $result = $this->putusPermintaan($me, $req->fresh(), ['status' => 'DISETUJUI', 'berubah' => (int) $req->version]);
+
+            return ['permintaan' => $this->bentukPermintaan($result, true), 'lowongan' => $result->status === 'DISETUJUI'
+                ? $this->bentukLowongan(HrisLowongan::query()->where('permintaan_id', $result->id)->firstOrFail()) : null];
+        });
+    }
+
+    public function ubahLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan
+    {
+        $this->assertHrAtauSuperadmin($me, 'Mengubah draf lowongan');
+        HrisDivisiService::assertVersion($row->version, $in);
+        if ($row->status !== 'DRAF') {
+            throw new HrisError('validation_failed', 'Hanya draf yang bisa diubah.', 422);
+        }
+        $biayaLama = $row->biaya_per_orang;
+        $data = [];
+        foreach (['posisi' => 120, 'deskripsi' => 10000, 'kriteria' => 2000] as $key => $max) {
+            if (array_key_exists($key, $in)) {
+                $data[$key] = mb_substr(self::s($in[$key]), 0, $max);
+            }
+        }
+        if (array_key_exists('jumlah', $in)) {
+            $data['jumlah'] = max(1, min(100, (int) $in['jumlah']));
+        }
+        if (array_key_exists('biaya_per_orang', $in)) {
+            $data['biaya_per_orang'] = $in['biaya_per_orang'] === null ? null : max(0, (int) $in['biaya_per_orang']);
+        }
+        if (array_key_exists('tutup_tgl', $in)) {
+            $data['tutup_tgl'] = $in['tutup_tgl'] ?: null;
+        }
+        $row->fill($data)->save();
+        $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_draf_diubah', 'hris_lowongan', $row->id,
+            array_key_exists('biaya_per_orang', $row->getChanges()) ? ['biaya_per_orang' => ['lama' => $biayaLama, 'baru' => $row->biaya_per_orang]] : []);
+
+        return $row->fresh();
+    }
+
+    public function terbitkan(array $me, HrisLowongan $row, array $in): HrisLowongan
+    {
+        $this->assertHrAtauSuperadmin($me, 'Menerbitkan lowongan');
+
+        return DB::connection('core')->transaction(function () use ($me, $row, $in) {
+            $row = HrisLowongan::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            if ($row->status !== 'DRAF' || trim((string) $row->posisi) === '' || (int) $row->jumlah < 1) {
+                throw new HrisError('validation_failed', 'Posisi dan jumlah wajib diisi sebelum terbit.', 422);
+            }
+            $row->fill(['status' => 'BUKA', 'terbit_at' => now(), 'terbit_oleh' => mb_substr(self::s($me['name'] ?? ''), 0, 120)])->save();
+            $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_diterbitkan', 'hris_lowongan', $row->id, []);
+
+            return $row->fresh();
+        });
+    }
+
+    /**
+     * HR checks first. A configured approver or superadmin may decide the
+     * second step; an empty approver list makes HR's approval final.
+     */
+    public function putusPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        $nama = self::s($me['name'] ?? '');
+
+        return DB::connection('core')->transaction(function () use ($me, $row, $in, $nama) {
+            $row = HrisPermintaanTenaga::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $status = strtoupper(self::s($in['status'] ?? ''));
+            if (! in_array($status, ['DISETUJUI', 'DITOLAK', 'DIKEMBALIKAN'], true)) {
+                throw new HrisError('validation_failed', 'Keputusan tidak dikenal.', 422);
+            }
+            $nota = mb_substr(self::s($in['nota'] ?? ''), 0, 255);
+            if (in_array($status, ['DITOLAK', 'DIKEMBALIKAN'], true) && $nota === '') {
+                throw new HrisError('validation_failed', 'Catatan wajib diisi untuk keputusan ini.', 422);
+            }
+            $perubahan = [];
+            if (array_key_exists('jumlah_final', $in)) {
+                $final = (int) $in['jumlah_final'];
+                if ($final < 1 || $final > 100) {
+                    throw new HrisError('validation_failed', 'Jumlah akhir harus 1 sampai 100.', 422);
+                }
+                $alasan = mb_substr(self::s($in['alasan_ubah'] ?? ''), 0, 255);
+                if ($final !== (int) $row->jumlah && $alasan === '') {
+                    throw new HrisError('validation_failed', 'Alasan perubahan jumlah wajib diisi.', 422);
+                }
+                $perubahan['jumlah_final'] = $final;
+                $perubahan['alasan_ubah'] = $alasan;
+            }
+            if (array_key_exists('biaya_per_orang', $in)) {
+                $biaya = $in['biaya_per_orang'];
+                if ($biaya !== null && (! is_numeric($biaya) || (int) $biaya < 0)) {
+                    throw new HrisError('validation_failed', 'Biaya per orang tidak valid.', 422);
+                }
+                $perubahan['biaya_per_orang'] = $biaya === null ? null : (int) $biaya;
+            }
+            if ($row->status === 'MENUNGGU_HR') {
+                $this->assertHrAtauSuperadmin($me, 'Memutus permintaan tenaga');
+                if ($status === 'DISETUJUI' && ! array_key_exists('jumlah_final', $perubahan)) {
+                    $perubahan['jumlah_final'] = $row->jumlah_final ?? $row->jumlah;
+                    $perubahan['alasan_ubah'] = $row->alasan_ubah ?? '';
+                }
+                $setting = $this->settings->get('rekrutmenPenyetuju', []);
+                $tujuan = $status === 'DISETUJUI' && is_array($setting) && $setting !== [] ? 'MENUNGGU_SETUJU' : $status;
+                if ($status === 'DISETUJUI' && $tujuan === 'DISETUJUI') {
+                    $this->bukaLowongan($row, $perubahan);
+                }
+                $row->fill($perubahan + ['hr_oleh' => mb_substr($nama, 0, 120), 'hr_at' => PunchRules::ms(), 'hr_nota' => $nota, 'status' => $tujuan])->save();
+            } elseif ($row->status === 'MENUNGGU_SETUJU') {
+                $isSuper = $this->access->isSuperadmin(self::s($me['id'] ?? ''));
+                if (! $isSuper && ! $this->lingkup->isPenyetujuRekrutmen($me)) {
+                    throw new HrisError('forbidden', 'Anda bukan Penyetuju Rekrutmen.', 403);
+                }
+                if ($perubahan !== []) {
+                    throw new HrisError('validation_failed', 'Kembalikan permintaan ke HR sebelum mengubah jumlah atau biaya.', 422);
+                }
+                $row->fill(['owner_oleh' => mb_substr($nama, 0, 120), 'owner_at' => PunchRules::ms(), 'owner_nota' => $nota, 'status' => $status])->save();
+                if ($status === 'DISETUJUI') {
+                    $this->bukaLowongan($row);
+                }
+            } else {
+                throw new HrisError('already_decided', 'Permintaan ini sudah berubah. Muat ulang dulu.', 409);
+            }
+            $rincian = [];
+            foreach (array_keys(array_intersect_key($perubahan, $nilaiLama)) as $kunci) {
+                $rincian[$kunci] = ['lama' => $nilaiLama[$kunci], 'baru' => $perubahan[$kunci]];
+            }
+            $this->audit->record($nama, 'permintaan_diputus', 'hris_permintaan_tenaga', $row->id, ['status' => $row->status, 'perubahan' => $rincian]);
+
+            return $row->fresh();
+        });
+    }
+
+    public function batalPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        HrisDivisiService::assertVersion($row->version, $in);
         if (in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true)) {
             throw new HrisError('validation_failed', 'Permintaan ini sudah final.', 422);
         }
@@ -169,7 +400,7 @@ final class HrisRekrutmenService
         return $row->fresh();
     }
 
-    private function bukaLowongan(HrisPermintaanTenaga $row): HrisLowongan
+    private function bukaLowongan(HrisPermintaanTenaga $row, array $perubahan = []): HrisLowongan
     {
         $ada = HrisLowongan::query()->where('permintaan_id', $row->id)->first();
         if ($ada) {
@@ -177,16 +408,22 @@ final class HrisRekrutmenService
         }
 
         return HrisLowongan::query()->create(['permintaan_id' => $row->id,
-            'posisi' => $row->posisi, 'kriteria' => $row->kualifikasi, 'status' => 'BUKA']);
+            'divisi' => $row->divisi, 'jenis_kerja' => $row->jenis_kerja ?: 'KARYAWAN',
+            'jumlah' => $perubahan['jumlah_final'] ?? $row->jumlah_final ?? $row->jumlah,
+            'biaya_per_orang' => $perubahan['biaya_per_orang'] ?? $row->biaya_per_orang,
+            'posisi' => $row->posisi, 'kriteria' => $row->kualifikasi, 'deskripsi' => null, 'status' => 'DRAF']);
     }
 
     // ---------------------------------------------------------------- vacancies
 
     public function daftarLowongan(bool $termasukTutup): array
     {
-        $q = HrisLowongan::query()->orderByDesc('created_at');
+        $q = HrisLowongan::query()
+            ->leftJoin('hris_divisi', 'hris_divisi.kode', '=', 'hris_lowongan.divisi')
+            ->select('hris_lowongan.*', 'hris_divisi.nama as divisi_nama')
+            ->orderByDesc('hris_lowongan.created_at');
         if (! $termasukTutup) {
-            $q->where('status', 'BUKA');
+            $q->where('hris_lowongan.status', 'BUKA');
         }
         $out = [];
         foreach ($q->limit(200)->get() as $r) {
@@ -198,14 +435,25 @@ final class HrisRekrutmenService
 
     public function bentukLowongan(HrisLowongan $r): array
     {
+        $attributes = $r->getAttributes();
+        $divisiNama = array_key_exists('divisi_nama', $attributes)
+            ? $r->divisi_nama
+            : HrisDivisi::query()->where('kode', $r->divisi)->value('nama');
+
         return ['id' => $r->id, 'permintaan_id' => $r->permintaan_id, 'posisi' => $r->posisi,
+            'divisi' => $r->divisi, 'divisi_nama' => $divisiNama,
+            'jenis_kerja' => $r->jenis_kerja, 'jumlah' => (int) $r->jumlah,
+            'biaya_per_orang' => $r->biaya_per_orang === null ? null : (int) $r->biaya_per_orang,
+            'deskripsi' => $r->deskripsi, 'tutup_tgl' => $r->tutup_tgl?->format('Y-m-d'),
+            'terbit_at' => $r->terbit_at?->toISOString(), 'terbit_oleh' => $r->terbit_oleh,
             'kriteria' => $r->kriteria, 'status' => $r->status, 'berubah' => (int) $r->version,
             'pelamar' => HrisPelamar::query()->where('lowongan_id', $r->id)->count()];
     }
 
-    public function tutupLowongan(array $me, HrisLowongan $row): HrisLowongan
+    public function tutupLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan
     {
-        $this->lingkup->assertHr($me, 'Menutup lowongan');
+        $this->assertHrAtauSuperadmin($me, 'Menutup lowongan');
+        HrisDivisiService::assertVersion($row->version, $in);
         $row->fill(['status' => 'TUTUP'])->save();
         $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_ditutup', 'hris_lowongan', $row->id, []);
 

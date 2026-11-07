@@ -67,6 +67,7 @@ final class HrisSettingsService
         'cutiHariPerBulan' => 1,
         'cutiPencairanAktif' => false,
         'cutiBatasTerbawa' => null,
+        'rekrutmenPenyetuju' => [],
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -150,6 +151,7 @@ final class HrisSettingsService
             'tanpaShiftBoleh', 'kpiInputAktif', 'cutiBulananAktif', 'cutiPencairanAktif' => $this->cleanBool($v, $k),
             'wajahAmbang' => $this->cleanAmbang($v),
             'hr' => $this->cleanHr($v),
+            'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
             'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),

@@ -190,6 +190,8 @@ PR order: (1) schema + import, (2) kelola karyawan, (3) master shift + block pun
 | R4 | Retention | Applicant data is deleted automatically after 12 months, and HR can delete it manually |
 | R5 | Hired | A hired applicant becomes a **draft User**, which HR activates. Onboarding then starts |
 
+**Amended 2026-11-07 by ADR-0013:** R1's fixed HR → Owner approval is replaced by the `rekrutmenPenyetuju` setting and approval now creates a draft vacancy that HR publishes; HR may open a vacancy itself. R2's public form is planned as a separate website. R3's provider and redaction approach are replaced by the two-step read on a VPS worker. R4's fixed 12 months becomes a setting. R5 gains a Pekerja Harian path through DW. The table above records the original decisions until each phase ships.
+
 #### R3 research note (Muse Spark API — UNVERIFIED, do not build on assumptions)
 
 No research access was available when B5 was built, so the integration

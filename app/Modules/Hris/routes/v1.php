@@ -187,11 +187,17 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);
+    Route::get('permintaan/divisi', [N::class, 'divisi']);
     Route::post('permintaan', [N::class, 'store']);
+    Route::patch('permintaan/{id}', [N::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::post('permintaan/{id}/decision', [N::class, 'decide'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('permintaan/{id}/kirim-ulang', [N::class, 'resend'])->where('id', '[A-Za-z0-9-]+');
     Route::delete('permintaan/{id}', [N::class, 'destroy'])->where('id', '[A-Za-z0-9-]+');
 
     Route::get('lowongan', [A::class, 'lowongan']);
+    Route::post('lowongan', [A::class, 'buatLowongan']);
+    Route::patch('lowongan/{id}', [A::class, 'ubahLowongan'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lowongan/{id}/terbit', [A::class, 'terbitLowongan'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lowongan/{id}/tutup', [A::class, 'tutupLowongan'])->where('id', '[A-Za-z0-9-]+');
 
     Route::get('pelamar', [A::class, 'index']);

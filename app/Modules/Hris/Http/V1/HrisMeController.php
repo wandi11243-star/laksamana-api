@@ -11,6 +11,7 @@ use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisPengumumanService;
 use App\Modules\Hris\Services\HrisPerhatianService;
+use App\Modules\Hris\Services\HrisSettingsService;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,6 +30,7 @@ final class HrisMeController extends HrisBaseController
         private readonly HrisPerhatianService $perhatian,
         private readonly HrisPengumumanService $pengumuman,
         private readonly HrisKaryawanService $karyawan,
+        private readonly HrisSettingsService $settings,
     ) {
         parent::__construct($access);
     }
@@ -44,6 +46,7 @@ final class HrisMeController extends HrisBaseController
             + ['bolehKelola' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
             + ['bolehFinance' => $this->lingkup->isFinance($me)]
             + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]
+            + ['bolehSetujuRekrutmen' => $this->lingkup->isPenyetujuRekrutmen($me) || $this->access->isSuperadmin((string) ($me['id'] ?? ''))]
             + ['bolehAturKomponen' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]);
     }
 

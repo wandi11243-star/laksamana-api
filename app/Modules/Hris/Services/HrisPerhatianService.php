@@ -7,10 +7,12 @@ namespace App\Modules\Hris\Services;
 use App\Modules\Akademi\Services\AkademiRecords;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisOnboarding;
 use App\Modules\Hris\Models\HrisOnboardingLangkah;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Jadwal\Services\JadwalService;
 use Illuminate\Support\Facades\Cache;
@@ -55,6 +57,23 @@ final class HrisPerhatianService
         $tgl = PunchRules::tglWib($now);
         $menit = PunchRules::menitWib($now);
         $out = [];
+        $uid = self::s($me['id'] ?? '');
+        if ($this->lingkup->isHr($me)) {
+            $pending = HrisPermintaanTenaga::query()->where('status', 'MENUNGGU_HR')->count();
+            if ($pending > 0) {
+                $out[] = ['kode' => 'permintaan_menunggu', 'judul' => 'Permintaan tenaga menunggu pemeriksaan', 'pesan' => "{$pending} permintaan perlu diperiksa HR.", 'layar' => '/kelola/rekrutmen/kebutuhan', 'tingkat' => 'penting'];
+            }
+            $draft = HrisLowongan::query()->where('status', 'DRAF')->count();
+            if ($draft > 0) {
+                $out[] = ['kode' => 'lowongan_draf', 'judul' => 'Lowongan siap dilengkapi', 'pesan' => "{$draft} draf lowongan belum diterbitkan.", 'layar' => '/kelola/rekrutmen/lowongan', 'tingkat' => 'info'];
+            }
+        }
+        if ($this->lingkup->isPenyetujuRekrutmen($me)) {
+            $menunggu = HrisPermintaanTenaga::query()->where('status', 'MENUNGGU_SETUJU')->count();
+            if ($menunggu > 0) {
+                $out[] = ['kode' => 'permintaan_menunggu', 'judul' => 'Permintaan tenaga menunggu persetujuan', 'pesan' => "{$menunggu} permintaan perlu keputusan Anda.", 'layar' => '/permintaan-tenaga', 'tingkat' => 'penting'];
+            }
+        }
         foreach ([$this->belumMasuk($uid, $tgl, $menit),
             $this->belumPulang($uid, $tgl, $menit),
             $this->phSegeraHangus($uid, $tgl),
