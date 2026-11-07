@@ -989,6 +989,81 @@
           },
           "description": "One reimbursement claim as returned by HrisKlaimService::shape (docs/api/hris.md)."
         },
+        "HrisSettings": {
+          "type": "object",
+          "description": "Merged HRIS settings map as returned by HrisSettingsService::all (docs/api/hris.md).",
+          "properties": {
+            "awalMenit": {
+              "type": "integer"
+            },
+            "toleransiTelat": {
+              "type": "integer"
+            },
+            "akurasiMaks": {
+              "type": "integer"
+            },
+            "pulangLewatMenit": {
+              "type": "integer"
+            },
+            "durasiKerja": {
+              "type": "object"
+            },
+            "tanpaShiftBoleh": {
+              "type": "boolean"
+            },
+            "wajahAmbang": {
+              "type": "object"
+            },
+            "hr": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "finance": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "jatahCuti": {
+              "type": "integer"
+            },
+            "kpiInputAktif": {
+              "type": "boolean"
+            },
+            "perhatianTelatMenit": {
+              "type": "integer"
+            },
+            "perhatianPulangMenit": {
+              "type": "integer"
+            },
+            "koreksiMaksHari": {
+              "type": "integer"
+            },
+            "rosterHariMulai": {
+              "type": "integer"
+            },
+            "cutiBulananAktif": {
+              "type": "boolean"
+            },
+            "cutiBulananMulai": {
+              "type": "string"
+            },
+            "cutiHariPerBulan": {
+              "type": "integer"
+            },
+            "cutiPencairanAktif": {
+              "type": "boolean"
+            },
+            "cutiBatasTerbawa": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
         "HrisPayrollPengaturan": {
           "type": "object",
           "required": [
@@ -1198,6 +1273,39 @@
               "type": "array",
               "items": {
                 "type": "object"
+              }
+            },
+            "pencairan_cuti": {
+              "type": "array",
+              "description": "Proposed leave cash-out for January runs: employees with remaining leave exceeding cutiBatasTerbawa.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "nama": {
+                    "type": "string"
+                  },
+                  "sisa_akhir_tahun": {
+                    "type": "integer"
+                  },
+                  "batas": {
+                    "type": "integer"
+                  },
+                  "hari_usulan": {
+                    "type": "integer"
+                  },
+                  "upah_harian": {
+                    "type": "integer"
+                  },
+                  "usulan": {
+                    "type": "integer"
+                  },
+                  "ditambahkan": {
+                    "type": "boolean"
+                  }
+                }
               }
             },
             "prasyarat": {
@@ -6827,13 +6935,31 @@
         "tags": [
           "hris"
         ],
-        "summary": "Save attendance settings (HR; hr and finance lists require HRIS module admin)",
+        "summary": "Save attendance settings (HR; hr, finance, cutiPencairanAktif, cutiBatasTerbawa require HRIS module admin)",
         "operationId": "putApiV1HrisSettings",
         "security": [
           {
             "bearerAuth": []
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/HrisSettings"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",

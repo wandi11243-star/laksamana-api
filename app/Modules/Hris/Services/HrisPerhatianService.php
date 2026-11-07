@@ -94,6 +94,10 @@ final class HrisPerhatianService
             foreach ($this->alpaTraining($tgl) as $item) {
                 $out[] = $item;
             }
+            $cutiKurang = $this->cutiDataKurang($tgl);
+            if ($cutiKurang !== null) {
+                $out[] = $cutiKurang;
+            }
         }
 
         return $out;
@@ -473,5 +477,49 @@ final class HrisPerhatianService
 
             return [];
         }
+    }
+
+    /**
+     * Warning for HR when employees have incomplete dates for monthly leave accrual.
+     * Only active when cutiBulananAktif is on.
+     */
+    private function cutiDataKurang(string $tgl): ?array
+    {
+        if (! (bool) $this->settings->get('cutiBulananAktif', false)) {
+            return null;
+        }
+
+        $n = HrisKaryawan::query()
+            ->where(function ($q) use ($tgl) {
+                $q->whereNull('tanggal_keluar')->orWhere('tanggal_keluar', '>=', $tgl);
+            })
+            ->where(function ($q) use ($tgl) {
+                $q->where(function ($sub) use ($tgl) {
+                    $sub->whereRaw('UPPER(status_kerja) = ?', ['PROBATION'])
+                        ->where(function ($dateQ) use ($tgl) {
+                            $dateQ->whereNull('akhir_percobaan')
+                                ->orWhere('akhir_percobaan', '<', $tgl);
+                        });
+                })->orWhere(function ($sub) {
+                    $sub->whereRaw('UPPER(status_kerja) IN (?, ?)', ['KONTRAK', 'TETAP'])
+                        ->whereNull('akhir_percobaan')
+                        ->whereNull('tanggal_gabung');
+                });
+            })
+            ->count();
+
+        if ($n === 0) {
+            return null;
+        }
+
+        return [
+            'kode' => 'cuti_data_kurang',
+            'judul' => 'Data cuti karyawan belum lengkap',
+            'pesan' => $n === 1
+                ? '1 karyawan memiliki data tanggal belum lengkap untuk jatah cuti bulanan.'
+                : "{$n} karyawan memiliki data tanggal belum lengkap untuk jatah cuti bulanan.",
+            'layar' => '/kelola/karyawan',
+            'tingkat' => 'penting',
+        ];
     }
 }

@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 /**
- * Annual leave quota (L7). The contract rules are still open (⏳): whether
- * the 12 days reset every anniversary inside a long contract, whether PKWTT
- * follows the same rule, whether probation counts. Until the mentor
- * answers, the quota comes from settings and grants are manual by HR —
- * never guessed from contract dates.
+ * Annual leave quota (L7). When cutiBulananAktif is on, returns
+ * cutiHariPerBulan × 12; otherwise jatahCuti from settings (default 12).
+ * Decisions on monthly accrual and carryover are documented in
+ * docs/superpowers/plans/2026-11-07-cuti-bulanan.md.
  */
 interface CutiEntitlement
 {

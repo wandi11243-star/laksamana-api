@@ -120,6 +120,12 @@ final class HrisOfficeController extends HrisBaseController
                 throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah daftar HR dan Finance.', 403);
             }
         }
+        if (in_array('cutiPencairanAktif', $kunci, true) || in_array('cutiBatasTerbawa', $kunci, true)) {
+            $uid = (string) ($me['id'] ?? '');
+            if (! $this->access->isModuleAdmin($uid, 'hris')) {
+                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah setelan pencairan cuti.', 403);
+            }
+        }
 
         return $this->run(function () use ($me, $d) {
             $out = $this->settings->save($d['data']);
