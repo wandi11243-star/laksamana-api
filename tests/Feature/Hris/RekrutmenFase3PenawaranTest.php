@@ -125,6 +125,17 @@ it('rejects dates before today and serves a private PDF', function () {
         ->and(preg_match_all('#/Type\s*/Page[^s]#', $response->getContent()))->toBeGreaterThanOrEqual(2);
 });
 
+it('fills the letter with the texts from the offer-letter setting', function () {
+    $l = penawaranLamaranF3(penawaranLowonganF3());
+    $service = app(HrisPenawaranService::class);
+    $offer = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l))['penawaran'];
+    $settings = app(HrisSettingsService::class)->get('rekrutmenSuratPenawaran');
+    $html = $service->suratHtml(HrisPenawaran::query()->findOrFail($offer['id']))['html'];
+
+    expect($html)->toContain(e($settings['lampiran']), e($settings['pembuka']), e($settings['judul_sop']))
+        ->and(substr_count($html, '<li>'))->toBeGreaterThanOrEqual(count($settings['ketentuan']) + count($settings['sop']));
+});
+
 it('rejects a daily-worker offer letter', function () {
     Carbon::setTestNow('2026-11-10 12:00:00');
     $low = penawaranLowonganF3(['jenis_kerja' => 'PEKERJA_HARIAN']);

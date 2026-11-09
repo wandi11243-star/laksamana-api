@@ -94,7 +94,7 @@ final class HrisWawancaraController extends HrisBaseController
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
-        $d = $r->validate(['datang' => ['required', 'boolean'], 'kriteria' => ['sometimes', 'array'], 'kriteria.*.label' => ['required', 'string', 'max:120'], 'kriteria.*.skor' => ['required', 'integer', 'min:1', 'max:5'], 'catatan' => ['nullable', 'string', 'max:1000'], 'kesimpulan' => ['nullable', 'in:LANJUT,PERTIMBANGKAN,TIDAK'], 'berubah' => ['required', 'integer', 'min:1']]);
+        $d = $r->validate(['datang' => ['required', 'boolean'], 'kriteria' => ['sometimes', 'array'], 'kriteria.*.label' => ['required', 'string', 'max:120'], 'kriteria.*.skor' => ['nullable', 'integer', 'min:1', 'max:5'], 'catatan' => ['nullable', 'string', 'max:1000'], 'kesimpulan' => ['nullable', 'in:LANJUT,PERTIMBANGKAN,TIDAK'], 'berubah' => ['required', 'integer', 'min:1']]);
 
         return $this->run(fn () => $this->wawancara->catatHasil($me, $this->findWawancara($id), $d));
     }

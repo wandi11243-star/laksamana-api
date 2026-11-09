@@ -1,14 +1,15 @@
 @php
     $perusahaan = $settings['perusahaan'] ?? 'PT. LAKSAMANA MUDA BERSATU';
     $alamat = $settings['alamat'] ?? 'Coffee & Live Space, Pekanbaru';
-    $kota = $kota ?? 'Pekanbaru';
+    // Letter texts come from the rekrutmenSuratPenawaran setting; explicit variables override it.
+    $kota = $kota ?? ($settings['kota'] ?? 'Pekanbaru');
     $tanggalSurat = $tanggalSurat ?? '';
-    $lampiran = $lampiran ?? '-';
-    $perihal = $perihal ?? 'Surat Penawaran Kerja';
-    $pembuka = $pembuka ?? 'Dengan surat ini, kami menyampaikan penawaran kerja kepada Saudara.';
-    $ketentuan = $ketentuan ?? [];
-    $sop = $sop ?? [];
-    $judulSop = $judulSop ?? 'STANDARD PROSEDUR SELAMA TRAINING';
+    $lampiran = $lampiran ?? ($settings['lampiran'] ?? '-');
+    $perihal = $perihal ?? ($settings['perihal'] ?? 'Surat Penawaran Kerja');
+    $pembuka = $pembuka ?? ($settings['pembuka'] ?? '');
+    $ketentuan = $ketentuan ?? ($settings['ketentuan'] ?? []);
+    $sop = $sop ?? ($settings['sop'] ?? []);
+    $judulSop = $judulSop ?? ($settings['judul_sop'] ?? 'STANDARD PROSEDUR SELAMA TRAINING');
     $trainingMulai = \Carbon\CarbonImmutable::parse($training['mulai'])->locale('id');
     $trainingSelesai = \Carbon\CarbonImmutable::parse($training['selesai'])->locale('id');
     $kontrakMulai = \Carbon\CarbonImmutable::parse($kontrak['mulai'])->locale('id');

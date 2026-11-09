@@ -180,7 +180,12 @@ final class HrisPenawaranService
         });
     }
 
-    public function suratPdf(HrisPenawaran $p): Response
+    /**
+     * The offer letter as HTML, exactly what suratPdf renders.
+     *
+     * @return array{html:string,nama:string}
+     */
+    public function suratHtml(HrisPenawaran $p): array
     {
         $p->refresh();
         $l = HrisLamaran::query()->findOrFail($p->lamaran_id);
@@ -199,6 +204,13 @@ final class HrisPenawaranService
         $html = view('hris.surat-penawaran', ['settings' => $settings, 'nomor' => $p->nomor_surat, 'nama' => $candidate->nama,
             'posisi' => $p->posisi, 'divisi' => $division, 'rincian' => $rincian, 'training' => $training, 'kontrak' => $kontrak,
             'tanggalSurat' => $p->created_at->timezone('Asia/Jakarta')->translatedFormat('j F Y'), 'logo' => $logo])->render();
+
+        return ['html' => $html, 'nama' => (string) $candidate->nama];
+    }
+
+    public function suratPdf(HrisPenawaran $p): Response
+    {
+        ['html' => $html, 'nama' => $nama] = $this->suratHtml($p);
         $options = new Options;
         $options->set('defaultFont', 'DejaVu Sans');
         $options->set('isRemoteEnabled', false);
@@ -206,7 +218,7 @@ final class HrisPenawaranService
         $pdf->setPaper('A4', 'portrait');
         $pdf->loadHtml($html, 'UTF-8');
         $pdf->render();
-        $filename = 'offering-letter-'.Str::slug((string) $candidate->nama).'.pdf';
+        $filename = 'offering-letter-'.Str::slug($nama).'.pdf';
 
         return response($pdf->output(), 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="'.$filename.'"',
             'Cache-Control' => 'no-store, private']);

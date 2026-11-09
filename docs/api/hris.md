@@ -115,7 +115,7 @@ Detail lamaran menambah `wawancara[]` (bentuk penuh, terbaru dulu), `aksi`, dan
 | POST | `/hris/lamaran/{id}/wawancara` | `{jenis: WAWANCARA\|COBA_KERJA, tanggal: YYYY-MM-DD, jam: HH:mm, lokasi, yang_dibawa?, pesan?, buka_wa?, berubah}`; simpan jadwal, maju ke INTERVIEW, balas pesan dan `wa_url` |
 | POST | `/hris/lamaran/{id}/wawancara/pratinjau` | Isi sama tanpa `buka_wa`/`berubah`; hanya pratinjau pesan dan `wa_url`, tidak menulis |
 | PATCH | `/hris/wawancara/{id}` | `{tanggal, jam, lokasi, yang_dibawa?, berubah}`; ubah jadwal dan siapkan pesan perubahan |
-| POST | `/hris/wawancara/{id}/hasil` | `{datang, kriteria?: [{label, skor: 1..5}], catatan?, kesimpulan?: LANJUT\|PERTIMBANGKAN\|TIDAK, berubah}` |
+| POST | `/hris/wawancara/{id}/hasil` | `{datang, kriteria?: [{label, skor: 1..5 atau null}], catatan?, kesimpulan?: LANJUT\|PERTIMBANGKAN\|TIDAK, berubah}` |
 | POST | `/hris/wawancara/{id}/batal` | `{catatan?, berubah}` |
 | POST | `/hris/lamaran/{id}/penawaran` | `{posisi?, nominal?, rincian?, satuan: BULAN\|HARI\|SHIFT, tanggal_mulai: YYYY-MM-DD, catatan?, pesan?, buka_wa?, berubah}`; KARYAWAN memakai rincian bawaan bila tidak dikirim dan mengambil nominal dari komponen Gaji Pokok jika positif; PEKERJA_HARIAN wajib mengirim nominal dan menyimpan `nomor_surat`/`rincian` sebagai `null` |
 | POST | `/hris/lamaran/{id}/penawaran/pratinjau` | Payload penawaran tanpa `buka_wa`/`berubah`; `rincian?` mengikuti aturan KARYAWAN; membalas `pesan` dan `wa_url` tanpa menyimpan |
