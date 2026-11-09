@@ -6,6 +6,9 @@ use App\Modules\Hris\Models\HrisPenawaran;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use App\Modules\Hris\Services\HrisLamaranService;
 use App\Modules\Hris\Services\HrisPenawaranService;
+use App\Modules\Hris\Services\HrisSettingsService;
+use App\Modules\Hris\Services\SuratPenawaran;
+use Carbon\Carbon;
 
 require_once __DIR__.'/helpers.php';
 
@@ -34,17 +37,53 @@ beforeEach(function () {
 });
 
 it('creates offers with Indonesian messages and versions waiting offers', function () {
+    Carbon::setTestNow('2026-11-10 12:00:00');
     $low = penawaranLowonganF3();
     $l = penawaranLamaranF3($low);
     $service = app(HrisPenawaranService::class);
     $one = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l));
     expect($one['pesan'])->toContain('Rp 3.500.000 per bulan', 'Selasa, 17 November 2026')
-        ->and(HrisLamaran::query()->findOrFail($l->id)->tahap)->toBe('DITAWARI');
+        ->and(HrisLamaran::query()->findOrFail($l->id)->tahap)->toBe('DITAWARI')
+        ->and($one['penawaran']['nomor_surat'])->toBe('001/OL/HRD/LMB/XI/2026')
+        ->and($one['penawaran']['rincian'])->toBeArray()
+        ->and($one['penawaran']['rincian']['komponen_training'])->not->toBeEmpty();
     $l->refresh();
     $two = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l, ['nominal' => 120000, 'satuan' => 'HARI']));
     expect($two['pesan'])->toContain('upah Rp 120.000 per hari')
         ->and(HrisPenawaran::query()->findOrFail($one['penawaran']['id'])->jawaban)->toBe('DIUBAH')
-        ->and($two['penawaran']['versi'])->toBe(2);
+        ->and($two['penawaran']['versi'])->toBe(2)
+        ->and($two['penawaran']['nomor_surat'])->toBe('002/OL/HRD/LMB/XI/2026');
+
+    Carbon::setTestNow();
+});
+
+it('uses the Gaji Pokok component and leaves daily-worker offer details empty', function () {
+    Carbon::setTestNow('2026-11-10 12:00:00');
+    $low = penawaranLowonganF3();
+    $l = penawaranLamaranF3($low);
+    $rincian = SuratPenawaran::rincianBawaan(app(HrisSettingsService::class)->get('rekrutmenSuratPenawaran'));
+    $rincian['komponen_training'][0]['nominal'] = 4200000;
+    $offer = app(HrisPenawaranService::class)->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l, ['nominal' => 3000000, 'rincian' => $rincian]))['penawaran'];
+    expect($offer['nominal'])->toBe(4200000);
+
+    $daily = penawaranLowonganF3(['jenis_kerja' => 'PEKERJA_HARIAN']);
+    $dailyApplication = penawaranLamaranF3($daily);
+    $dailyOffer = app(HrisPenawaranService::class)->buat(hrisMe('u-dwipa'), $dailyApplication,
+        penawaranInputF3($dailyApplication, ['nominal' => 120000]))['penawaran'];
+    expect($dailyOffer['nomor_surat'])->toBeNull()->and($dailyOffer['rincian'])->toBeNull();
+    Carbon::setTestNow();
+});
+
+it('rejects incomplete offer-letter settings', function () {
+    $token = hrisToken('u-dwipa');
+    $settings = app(HrisSettingsService::class)->get('rekrutmenSuratPenawaran');
+    $settings['alamat'] = 'Teks {placeholder_asing}';
+    test()->putJson('/api/v1/hris/settings', ['data' => ['rekrutmenSuratPenawaran' => $settings]],
+        ['Authorization' => 'Bearer '.$token])->assertUnprocessable();
+    $settings = app(HrisSettingsService::class)->get('rekrutmenSuratPenawaran');
+    $settings['training_bulan'] = 0;
+    test()->putJson('/api/v1/hris/settings', ['data' => ['rekrutmenSuratPenawaran' => $settings]],
+        ['Authorization' => 'Bearer '.$token])->assertUnprocessable();
 });
 
 it('records acceptance, quota override, rejection and single answers', function () {

@@ -37,13 +37,31 @@ final class HrisPenawaranService
                 throw new HrisError('validation_failed', 'Lamaran ini tidak bisa ditawari.', 422);
             }
             $low = HrisLowongan::query()->findOrFail($l->lowongan_id);
+            $isKaryawan = $low->jenis_kerja === 'KARYAWAN';
+            $rincian = $isKaryawan ? ($in['rincian'] ?? SuratPenawaran::rincianBawaan(
+                $this->settings->get('rekrutmenSuratPenawaran')
+            )) : null;
+            if ($isKaryawan) {
+                $rincian = $this->validasiRincian($rincian);
+            }
+            $nominal = (int) ($in['nominal'] ?? 0);
+            if ($isKaryawan) {
+                foreach ($rincian['komponen_training'] as $komponen) {
+                    if (strcasecmp($komponen['nama'], 'Gaji Pokok') === 0 && $komponen['nominal'] > 0) {
+                        $nominal = $komponen['nominal'];
+                        break;
+                    }
+                }
+            }
             $latest = HrisPenawaran::query()->where('lamaran_id', $l->id)->orderByDesc('versi')->lockForUpdate()->first();
             $version = $latest ? (int) $latest->versi + 1 : 1;
             HrisPenawaran::query()->where('lamaran_id', $l->id)->where('jawaban', 'MENUNGGU')
                 ->update(['jawaban' => 'DIUBAH', 'jawaban_at' => PunchRules::ms()]);
             $p = HrisPenawaran::query()->create([
                 'lamaran_id' => $l->id, 'versi' => $version, 'posisi' => trim((string) ($in['posisi'] ?? $low->posisi)),
-                'nominal' => (int) $in['nominal'], 'satuan' => strtoupper((string) $in['satuan']),
+                'nominal' => $nominal, 'satuan' => strtoupper((string) $in['satuan']),
+                'rincian' => $rincian,
+                'nomor_surat' => $isKaryawan ? $this->nomorSurat($this->settings->get('rekrutmenSuratPenawaran')['kode_surat']) : null,
                 'tanggal_mulai' => $in['tanggal_mulai'], 'catatan' => trim((string) ($in['catatan'] ?? '')),
                 'jawaban' => 'MENUNGGU', 'jawaban_catatan' => '',
             ]);
@@ -63,12 +81,71 @@ final class HrisPenawaranService
         return ['penawaran' => HrisPenawaran::bentuk($p), 'pesan' => $teks, 'wa_url' => $wa];
     }
 
+    private function nomorSurat(string $kode): string
+    {
+        $today = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Y-m-d');
+        $year = substr($today, 0, 4);
+        $count = HrisPenawaran::query()->whereNotNull('nomor_surat')
+            ->where('nomor_surat', 'like', '%/'.$year)->lockForUpdate()->count();
+
+        return SuratPenawaran::nomor($count + 1, $kode, $today);
+    }
+
+    private function validasiRincian(mixed $rincian): array
+    {
+        $keys = ['status_pegawai', 'training_bulan', 'waktu_kerja', 'waktu_libur', 'komponen_training',
+            'kontrak_bulan', 'waktu_libur_kontrak', 'komponen_kontrak'];
+        if (! is_array($rincian) || array_diff($keys, array_keys($rincian)) !== []) {
+            throw new HrisError('validation_failed', 'Rincian surat penawaran tidak lengkap.', 422);
+        }
+        foreach (['status_pegawai', 'waktu_kerja', 'waktu_libur', 'waktu_libur_kontrak'] as $key) {
+            if (! is_string($rincian[$key]) || mb_strlen($rincian[$key]) > 1000) {
+                throw new HrisError('validation_failed', "Rincian {$key} tidak valid.", 422);
+            }
+        }
+        foreach (['training_bulan', 'kontrak_bulan'] as $key) {
+            if (! is_int($rincian[$key]) || $rincian[$key] < 1 || $rincian[$key] > 24) {
+                throw new HrisError('validation_failed', "Rincian {$key} harus 1–24.", 422);
+            }
+        }
+        foreach (['komponen_training', 'komponen_kontrak'] as $key) {
+            $items = $rincian[$key];
+            if (! is_array($items) || count($items) < 1 || count($items) > 20) {
+                throw new HrisError('validation_failed', "Rincian {$key} harus berisi 1–20 komponen.", 422);
+            }
+            foreach ($items as $item) {
+                $hasText = is_array($item) && $key === 'komponen_kontrak' && is_string($item['teks'] ?? null);
+                if (! is_array($item) || ! is_string($item['nama'] ?? null) || trim($item['nama']) === ''
+                    || mb_strlen($item['nama']) > 190 || (isset($item['teks']) && ! is_string($item['teks']) && $item['teks'] !== null)
+                    || (! $hasText && (! is_int($item['nominal'] ?? null) || $item['nominal'] < 0))
+                    || ($hasText && (array_key_exists('nominal', $item) && $item['nominal'] !== null || mb_strlen($item['teks']) > 190))
+                    || ($hasText && ! array_key_exists('nominal', $item))) {
+                    throw new HrisError('validation_failed', "Rincian {$key} tidak valid.", 422);
+                }
+            }
+        }
+
+        return $rincian;
+    }
+
     public function pratinjau(HrisLamaran $l, array $in): array
     {
         $this->validasiTanggal($in['tanggal_mulai'] ?? '');
         $low = HrisLowongan::query()->findOrFail($l->lowongan_id);
+        $nominal = (int) ($in['nominal'] ?? 0);
+        if ($low->jenis_kerja === 'KARYAWAN') {
+            $rincian = $this->validasiRincian($in['rincian'] ?? SuratPenawaran::rincianBawaan(
+                $this->settings->get('rekrutmenSuratPenawaran')
+            ));
+            foreach ($rincian['komponen_training'] as $komponen) {
+                if (strcasecmp($komponen['nama'], 'Gaji Pokok') === 0 && $komponen['nominal'] > 0) {
+                    $nominal = $komponen['nominal'];
+                    break;
+                }
+            }
+        }
         $temporary = new HrisPenawaran(['posisi' => trim((string) ($in['posisi'] ?? $low->posisi)),
-            'nominal' => (int) $in['nominal'], 'satuan' => strtoupper((string) $in['satuan']),
+            'nominal' => $nominal, 'satuan' => strtoupper((string) $in['satuan']),
             'tanggal_mulai' => $in['tanggal_mulai'], 'catatan' => trim((string) ($in['catatan'] ?? ''))]);
         $text = trim((string) ($in['pesan'] ?? '')) ?: $this->pesan($l, $temporary);
         $candidate = HrisKandidat::query()->findOrFail($l->kandidat_id);

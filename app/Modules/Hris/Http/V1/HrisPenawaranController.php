@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisLamaran;
+use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPenawaran;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
@@ -48,12 +49,16 @@ final class HrisPenawaranController extends HrisBaseController
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
-        $d = $r->validate(['posisi' => ['sometimes', 'string', 'max:120'], 'nominal' => ['required', 'integer', 'min:1'],
+        $l = $this->findLamaran($id);
+        $low = HrisLowongan::query()->findOrFail($l->lowongan_id);
+        $minimumNominal = $low->jenis_kerja === 'KARYAWAN' ? 0 : 1;
+        $d = $r->validate(['posisi' => ['sometimes', 'string', 'max:120'], 'nominal' => [$low->jenis_kerja === 'KARYAWAN' ? 'nullable' : 'required', 'integer', 'min:'.$minimumNominal],
+            'rincian' => ['nullable', 'array'],
             'satuan' => ['required', 'in:BULAN,HARI,SHIFT'], 'tanggal_mulai' => ['required', 'date_format:Y-m-d'],
             'catatan' => ['nullable', 'string', 'max:1000'], 'pesan' => ['nullable', 'string', 'max:1000'],
             'buka_wa' => ['sometimes', 'boolean'], 'berubah' => ['required', 'integer', 'min:1']]);
 
-        return $this->run(fn () => $this->penawaran->buat($me, $this->findLamaran($id), $d), 201);
+        return $this->run(fn () => $this->penawaran->buat($me, $l, $d), 201);
     }
 
     public function pratinjau(Request $r, string $id): JsonResponse
@@ -63,11 +68,15 @@ final class HrisPenawaranController extends HrisBaseController
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
-        $d = $r->validate(['posisi' => ['sometimes', 'string', 'max:120'], 'nominal' => ['required', 'integer', 'min:1'],
+        $l = $this->findLamaran($id);
+        $low = HrisLowongan::query()->findOrFail($l->lowongan_id);
+        $minimumNominal = $low->jenis_kerja === 'KARYAWAN' ? 0 : 1;
+        $d = $r->validate(['posisi' => ['sometimes', 'string', 'max:120'], 'nominal' => [$low->jenis_kerja === 'KARYAWAN' ? 'nullable' : 'required', 'integer', 'min:'.$minimumNominal],
+            'rincian' => ['nullable', 'array'],
             'satuan' => ['required', 'in:BULAN,HARI,SHIFT'], 'tanggal_mulai' => ['required', 'date_format:Y-m-d'],
             'catatan' => ['nullable', 'string', 'max:1000'], 'pesan' => ['nullable', 'string', 'max:1000']]);
 
-        return $this->run(fn () => $this->penawaran->pratinjau($this->findLamaran($id), $d));
+        return $this->run(fn () => $this->penawaran->pratinjau($l, $d));
     }
 
     public function jawab(Request $r, string $id): JsonResponse

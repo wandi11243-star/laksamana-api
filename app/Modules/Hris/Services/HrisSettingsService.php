@@ -68,6 +68,19 @@ final class HrisSettingsService
         'cutiPencairanAktif' => false,
         'cutiBatasTerbawa' => null,
         'rekrutmenPenyetuju' => [],
+        'rekrutmenSuratPenawaran' => [
+            'perusahaan' => 'PT. NAMA PERUSAHAAN', 'alamat' => '[Alamat perusahaan — isi di Pengaturan]', 'kota' => 'Pekanbaru',
+            'kode_surat' => 'OL/HRD/LMB', 'lampiran' => '[Lampiran]', 'perihal' => 'Surat Penawaran Kerja',
+            'pembuka' => '[Paragraf pembuka — isi di Pengaturan]',
+            'ketentuan' => [['teks' => '[Ketentuan 1 — isi di Pengaturan]', 'sub' => []]],
+            'judul_sop' => 'STANDARD PROSEDUR SELAMA TRAINING', 'sop' => [['teks' => '[SOP 1 — isi di Pengaturan]', 'sub' => []]],
+            'training_bulan' => 2, 'kontrak_bulan' => 12, 'waktu_kerja' => '[Waktu kerja]',
+            'waktu_libur' => '[Waktu libur]', 'waktu_libur_kontrak' => '[Waktu libur]',
+            'komponen_training' => ['Gaji Pokok', 'Uang Makan', 'Tunjangan Project'],
+            'komponen_kontrak' => [['nama' => 'Gaji Pokok'], ['nama' => 'Uang Makan'], ['nama' => 'TJ Kesehatan'],
+                ['nama' => 'Tj Project'], ['nama' => 'TJ Kerajinan (Voucher Makan)'],
+                ['nama' => 'TJ Service Charge', 'teks' => '(Sesuai ketentuan perusahaan)']],
+        ],
         'rekrutmenRetensiBulan' => 12,
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
@@ -166,6 +179,7 @@ final class HrisSettingsService
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
             'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
+            'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
             'rekrutmenKriteriaNilai' => $this->cleanKriteriaNilai($v),
             'rekrutmenLokasiWawancara' => $this->cleanText($v, $k, 190),
             'finance' => $this->cleanIds($v, 'finance'),
@@ -199,6 +213,90 @@ final class HrisSettingsService
                 throw new HrisError('validation_failed', 'Placeholder tidak dikenal: '.implode(', ', array_map(fn ($x) => '{'.$x.'}', $unknown)).'.', 422);
             }
             $out[$key] = $text;
+        }
+
+        return $out;
+    }
+
+    private function cleanRekrutmenSurat(mixed $v): array
+    {
+        $keys = array_keys(self::DEFAULTS['rekrutmenSuratPenawaran']);
+        if (! is_array($v) || array_diff($keys, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Semua setelan surat penawaran wajib diisi.', 422);
+        }
+        $out = [];
+        foreach ($keys as $key) {
+            $value = $v[$key];
+            if (in_array($key, ['training_bulan', 'kontrak_bulan'], true)) {
+                $out[$key] = $this->cleanInt($value, 1, 24, $key);
+            } elseif (in_array($key, ['ketentuan', 'sop'], true)) {
+                $out[$key] = $this->cleanSuratButir($value, $key);
+            } elseif ($key === 'komponen_training') {
+                $out[$key] = $this->cleanSuratNamaList($value, $key);
+            } elseif ($key === 'komponen_kontrak') {
+                $out[$key] = $this->cleanSuratKomponen($value);
+            } else {
+                $max = in_array($key, ['perusahaan', 'kota', 'kode_surat', 'perihal', 'lampiran'], true) ? 190 : 1000;
+                if (is_string($value) && preg_match('/\{[^{}]+\}/u', $value)) {
+                    throw new HrisError('validation_failed', "Setelan {$key} tidak boleh memuat placeholder.", 422);
+                }
+                $out[$key] = $this->cleanText($value, $key, $max);
+            }
+        }
+
+        return $out;
+    }
+
+    private function cleanSuratButir(mixed $value, string $key): array
+    {
+        if (! is_array($value) || count($value) < 1 || count($value) > 40) {
+            throw new HrisError('validation_failed', "{$key} harus berisi 1–40 butir.", 422);
+        }
+        $out = [];
+        foreach ($value as $item) {
+            if (! is_array($item) || ! is_string($item['teks'] ?? null) || mb_strlen(trim($item['teks'])) < 1 || mb_strlen($item['teks']) > 1000
+                || ! is_array($item['sub'] ?? null) || count($item['sub']) > 10) {
+                throw new HrisError('validation_failed', "Setiap butir {$key} harus berisi teks dan maksimal 10 subbutir.", 422);
+            }
+            $sub = [];
+            foreach ($item['sub'] as $text) {
+                if (! is_string($text) || mb_strlen($text) > 1000) {
+                    throw new HrisError('validation_failed', "Subbutir {$key} maksimal 1000 huruf.", 422);
+                }
+                $sub[] = $text;
+            }
+            $out[] = ['teks' => trim($item['teks']), 'sub' => $sub];
+        }
+
+        return $out;
+    }
+
+    private function cleanSuratNamaList(mixed $value, string $key): array
+    {
+        if (! is_array($value) || count($value) < 1 || count($value) > 20) {
+            throw new HrisError('validation_failed', "{$key} harus berisi 1–20 nama.", 422);
+        }
+        foreach ($value as $name) {
+            if (! is_string($name) || mb_strlen(trim($name)) < 1 || mb_strlen($name) > 190) {
+                throw new HrisError('validation_failed', "Nama {$key} harus 1–190 huruf.", 422);
+            }
+        }
+
+        return array_map('trim', $value);
+    }
+
+    private function cleanSuratKomponen(mixed $value): array
+    {
+        if (! is_array($value) || count($value) < 1 || count($value) > 20) {
+            throw new HrisError('validation_failed', 'komponen_kontrak harus berisi 1–20 butir.', 422);
+        }
+        $out = [];
+        foreach ($value as $item) {
+            if (! is_array($item) || ! is_string($item['nama'] ?? null) || mb_strlen(trim($item['nama'])) < 1
+                || mb_strlen($item['nama']) > 190 || (isset($item['teks']) && (! is_string($item['teks']) || mb_strlen($item['teks']) > 1000))) {
+                throw new HrisError('validation_failed', 'Setiap komponen kontrak harus memiliki nama dan teks opsional.', 422);
+            }
+            $out[] = ['nama' => trim($item['nama']), 'teks' => $item['teks'] ?? null];
         }
 
         return $out;

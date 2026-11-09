@@ -43,6 +43,8 @@ return new class extends Migration
             $t->ulid('lamaran_id');
             $t->unsignedInteger('versi');
             $t->string('posisi', 120);
+            $t->string('nomor_surat', 40)->nullable()->unique();
+            $t->json('rincian')->nullable();
             $t->unsignedBigInteger('nominal');
             $t->string('satuan', 12);
             $t->date('tanggal_mulai');
