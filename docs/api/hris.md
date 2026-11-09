@@ -101,6 +101,44 @@ Code: `app/Modules/Hris`.
 - No liveness (A4). Defences are face match, the duplicate check, GPS and the
   audit photo.
 
+## Rekrutmen Fase 3: jadwal wawancara
+
+Semua endpoint ini hanya untuk HR dan superadmin. `GET /hris/lamaran` menambah
+`jadwal_berikut` (`{id, mulai_at, jenis, status}` untuk jadwal TERJADWAL paling
+awal, atau `null`), `konversi` (status kolom), dan `aksi` (kode tombol berikutnya).
+Detail lamaran menambah `wawancara[]` (bentuk penuh, terbaru dulu), `aksi`, dan
+`konversi: {status, user_id, onboarding_id, dw_pekerja_id}`.
+
+| Method | Path | Body dan perilaku |
+|---|---|---|
+| GET | `/hris/rekrutmen/jadwal?rentang=hari_ini\|minggu_ini` | Jadwal terjadwal dalam rentang WIB; default `hari_ini` |
+| POST | `/hris/lamaran/{id}/wawancara` | `{jenis: WAWANCARA\|COBA_KERJA, tanggal: YYYY-MM-DD, jam: HH:mm, lokasi, yang_dibawa?, pesan?, buka_wa?, berubah}`; simpan jadwal, maju ke INTERVIEW, balas pesan dan `wa_url` |
+| POST | `/hris/lamaran/{id}/wawancara/pratinjau` | Isi sama tanpa `buka_wa`/`berubah`; hanya pratinjau pesan dan `wa_url`, tidak menulis |
+| PATCH | `/hris/wawancara/{id}` | `{tanggal, jam, lokasi, yang_dibawa?, berubah}`; ubah jadwal dan siapkan pesan perubahan |
+| POST | `/hris/wawancara/{id}/hasil` | `{datang, kriteria?: [{label, skor: 1..5 atau null}], catatan?, kesimpulan?: LANJUT\|PERTIMBANGKAN\|TIDAK, berubah}` |
+| POST | `/hris/wawancara/{id}/batal` | `{catatan?, berubah}` |
+| POST | `/hris/lamaran/{id}/penawaran` | `{posisi?, nominal?, rincian?, satuan: BULAN\|HARI\|SHIFT, tanggal_mulai: YYYY-MM-DD, catatan?, pesan?, buka_wa?, berubah}`; KARYAWAN memakai rincian bawaan bila tidak dikirim dan mengambil nominal dari komponen Gaji Pokok jika positif; PEKERJA_HARIAN wajib mengirim nominal dan menyimpan `nomor_surat`/`rincian` sebagai `null` |
+| POST | `/hris/lamaran/{id}/penawaran/pratinjau` | Payload penawaran tanpa `buka_wa`/`berubah`; `rincian?` mengikuti aturan KARYAWAN; membalas `pesan` dan `wa_url` tanpa menyimpan |
+| POST | `/hris/penawaran/{id}/jawaban` | `{jawaban: TERIMA\|TOLAK\|UBAH, catatan?, lewat_kuota?, berubah}`; TERIMA memeriksa kuota, TOLAK memindahkan lamaran ke MUNDUR, UBAH menutup versi ini agar HR dapat membuat versi baru |
+| GET | `/hris/penawaran/{id}/surat` | Unduh surat penawaran PDF A4, `Cache-Control: no-store, private` |
+
+Lamaran hanya boleh memiliki satu jadwal TERJADWAL; jadwal kedua menghasilkan
+`409 jadwal_sudah_ada`. Kode `aksi`: BARU → `SARING`; DISARING → `PANGGIL`;
+INTERVIEW dengan jadwal mendatang → `LIHAT_JADWAL`, jadwal lewat → `CATAT_HASIL`,
+tanpa jadwal → `TAWARKAN`; DITAWARI → `CATAT_JAWABAN`; DITERIMA dengan konversi
+`BELUM` → `JADIKAN_KARYAWAN` untuk KARYAWAN atau `MASUKKAN_POOL` untuk
+PEKERJA_HARIAN; keadaan lain → `null`. Perhatian HR menambahkan
+`wawancara_hari_ini` jika ada jadwal TERJADWAL hari ini WIB.
+
+Detail lamaran memuat seluruh `penawaran` terbaru dahulu. Setiap item mencakup `id`, `lamaran_id`,
+`versi`, `posisi`, `nomor_surat`, `rincian`, `nominal`, `satuan`, `tanggal_mulai`, `catatan`, `jawaban`, `jawaban_catatan`,
+`jawaban_at`, dan `berubah`. Nomor surat KARYAWAN berurutan per tahun dan rincian menyimpan snapshot komponen Training/Kontrak. Semua HR boleh mengubah `rekrutmenSuratPenawaran` bersama setelan alur wawancara lewat `PUT /hris/settings`; setelan ini memvalidasi semua kunci, teks, daftar butir, komponen, dan masa Training/Kontrak. Buat dan jawab penawaran hanya untuk HR/superadmin; tanggal mulai
+harus hari ini atau sesudahnya menurut WIB. Jawaban hanya dapat dicatat saat penawaran MENUNGGU.
+
+Semua HR boleh mengubah `rekrutmenTemplatePesan`, `rekrutmenKriteriaNilai`, dan
+`rekrutmenLokasiWawancara` lewat `PUT /hris/settings`; akses pengaturan ini tidak
+dibatasi ke Admin Modul.
+
 ## Endpoints
 
 | Method | Path | Lingkup | Notes |
@@ -1037,3 +1075,31 @@ login (name + PIN) → Beranda (`me/today` with `perhatian[]`) → enrol
 queue + decisions (send `berubah`, handle `409` by reloading), faces,
 locations, settings. Face photos and descriptors never leave the server
 except through the two HR photo streams.
+
+
+## Rekrutmen Fase 3: konversi lamaran
+
+`GET /hris/lamaran/{id}/konversi` memberi pratinjau kandidat, penawaran diterima,
+`akun_mirip`, `dw_mirip` (`{id, nama, status}` atau `null`), status konversi,
+langkah, dan `berubah` (versi Lamaran untuk POST). `dw_mirip` dicocokkan dengan nomor HP setelah normalisasi DW.
+
+| Method | Path | Body dan perilaku |
+|---|---|---|
+| GET | `/hris/lamaran/{id}/konversi` | HR/superadmin membaca pratinjau tanpa menulis |
+| POST | `/hris/lamaran/{id}/konversi` | KARYAWAN: `{jabatan_id, status_kerja, tanggal_mulai, pin?, pakai_user_id?, gaji_pokok?, berubah}`. PEKERJA_HARIAN: `{pakai_dw_id?, berubah}` |
+
+Karyawan dibuat dengan User, data Karyawan, gaji pokok dari penawaran BULAN, lalu
+onboarding. Langkah yang gagal dapat dilanjutkan lewat POST yang sama; User dan
+Karyawan yang sudah dibuat dipertahankan. Jika nama User telah dipakai, API
+mengembalikan `409 nama_dipakai` beserta `details.akun_mirip`; pilih akun itu
+dengan `pakai_user_id`. User yang sudah menjadi Karyawan menghasilkan `409
+sudah_karyawan`.
+
+Pekerja Harian ditulis melalui `DwService::savePekerja` tanpa id. Nomor HP
+terdaftar menghasilkan `409 hp_dw_dipakai` dengan `details.dw_mirip`; HR dapat
+memilih baris itu melalui `pakai_dw_id`, yang hanya menautkan lamaran dan tidak
+mengubah data DW. Status konversi adalah `BELUM`, `SELESAI`, atau
+`PERLU_DILANJUTKAN`. Langkah `akun_karyawan`, `gaji`, `onboarding`, dan `dw`
+menyimpan status `ok`/`gagal`, pesan, serta waktu. Sukses final mencatat audit
+`lamaran_bergabung`. Versi usang menghasilkan `409 version_conflict`; payload
+tidak valid menghasilkan `422 validation_failed`.

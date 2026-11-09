@@ -9,6 +9,7 @@ use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
+use App\Modules\Hris\Http\V1\HrisKonversiController as KV;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
 use App\Modules\Hris\Http\V1\HrisLamaranController as LM;
 use App\Modules\Hris\Http\V1\HrisLemburController as L;
@@ -19,6 +20,7 @@ use App\Modules\Hris\Http\V1\HrisOfficeController as O;
 use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
 use App\Modules\Hris\Http\V1\HrisPayrollRunController as PR;
 use App\Modules\Hris\Http\V1\HrisPayrollStrukturController as PS;
+use App\Modules\Hris\Http\V1\HrisPenawaranController as PN;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
 use App\Modules\Hris\Http\V1\HrisPolicyController as Z;
@@ -30,6 +32,7 @@ use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
 use App\Modules\Hris\Http\V1\HrisSlipController as SL;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
+use App\Modules\Hris\Http\V1\HrisWawancaraController as WW;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -202,8 +205,21 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('lowongan/{id}/tutup', [A::class, 'tutupLowongan'])->where('id', '[A-Za-z0-9-]+');
 
     Route::post('lowongan/{id}/lamaran', [LM::class, 'store'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('rekrutmen/jadwal', [WW::class, 'jadwal']);
+    Route::post('lamaran/{id}/wawancara/pratinjau', [WW::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/wawancara', [WW::class, 'store'])->where('id', '[A-Za-z0-9-]+');
+    Route::patch('wawancara/{id}', [WW::class, 'update'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('wawancara/{id}/hasil', [WW::class, 'hasil'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('wawancara/{id}/batal', [WW::class, 'batal'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/penawaran/pratinjau', [PN::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/penawaran', [PN::class, 'store'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('penawaran/{id}/jawaban', [PN::class, 'jawab'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('penawaran/{id}/surat', [PN::class, 'surat'])->where('id', '[A-Za-z0-9-]+');
+
     Route::get('lamaran', [LM::class, 'index']);
     Route::get('lamaran/{id}', [LM::class, 'show'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('lamaran/{id}/konversi', [KV::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/konversi', [KV::class, 'jalankan'])->where('id', '[A-Za-z0-9-]+');
     Route::patch('lamaran/{id}', [LM::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/tahap', [LM::class, 'tahap'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/batalkan', [LM::class, 'batalkan'])->where('id', '[A-Za-z0-9-]+');

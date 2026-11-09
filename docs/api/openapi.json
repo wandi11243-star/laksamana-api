@@ -1839,6 +1839,28 @@
           },
           "berubah": {
             "type": "integer"
+          },
+          "jadwal_berikut": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WawancaraRingkas"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "konversi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "aksi": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -1908,6 +1930,27 @@
                   "type": "integer"
                 }
               }
+            }
+          },
+          "wawancara": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Wawancara"
+            }
+          },
+          "aksi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "konversi": {
+            "$ref": "#/components/schemas/KonversiLamaran"
+          },
+          "penawaran": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Penawaran"
             }
           }
         }
@@ -2014,6 +2057,193 @@
           },
           "berubah": {
             "type": "integer"
+          }
+        }
+      },
+      "WawancaraRingkas": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mulai_at": {
+            "type": "integer"
+          },
+          "jenis": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "Wawancara": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lamaran_id": {
+            "type": "string"
+          },
+          "jenis": {
+            "type": "string",
+            "enum": [
+              "WAWANCARA",
+              "COBA_KERJA"
+            ]
+          },
+          "mulai_at": {
+            "type": "integer"
+          },
+          "lokasi": {
+            "type": "string"
+          },
+          "yang_dibawa": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "wa_dibuka_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kriteria": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object"
+            }
+          },
+          "catatan": {
+            "type": "string"
+          },
+          "kesimpulan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dinilai_oleh": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dinilai_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "batal_catatan": {
+            "type": "string"
+          },
+          "berubah": {
+            "type": "integer"
+          }
+        }
+      },
+      "KonversiLamaran": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onboarding_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dw_pekerja_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Penawaran": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lamaran_id": {
+            "type": "string"
+          },
+          "versi": {
+            "type": "integer"
+          },
+          "posisi": {
+            "type": "string"
+          },
+          "nominal": {
+            "type": "integer"
+          },
+          "satuan": {
+            "type": "string",
+            "enum": [
+              "BULAN",
+              "HARI",
+              "SHIFT"
+            ]
+          },
+          "tanggal_mulai": {
+            "type": "string",
+            "format": "date"
+          },
+          "catatan": {
+            "type": "string"
+          },
+          "jawaban": {
+            "type": "string",
+            "enum": [
+              "MENUNGGU",
+              "DITERIMA",
+              "DITOLAK",
+              "DIUBAH"
+            ]
+          },
+          "jawaban_catatan": {
+            "type": "string"
+          },
+          "jawaban_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "berubah": {
+            "type": "integer"
+          },
+          "nomor_surat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rincian": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           }
         }
       }
@@ -7275,7 +7505,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Save attendance settings (HR; hr, finance, cutiPencairanAktif, cutiBatasTerbawa require HRIS module admin)",
+        "summary": "Save HRIS settings; all HR may update recruitment message templates, scoring criteria and interview location",
         "operationId": "putApiV1HrisSettings",
         "security": [
           {
@@ -7341,7 +7571,8 @@
               }
             }
           }
-        }
+        },
+        "description": "rekrutmenTemplatePesan, rekrutmenKriteriaNilai, and rekrutmenLokasiWawancara are writable by every HR user."
       }
     },
     "/api/v1/hris/admin/import-locations": {
@@ -24047,6 +24278,1350 @@
                   "berubah",
                   "alasan"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/jadwal": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, including jadwal_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Recruitment schedules",
+        "operationId": "getHrisRekrutmenJadwal",
+        "parameters": [
+          {
+            "name": "rentang",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hari_ini",
+                "minggu_ini"
+              ],
+              "default": "hari_ini"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/wawancara": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, including jadwal_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Schedule an interview or trial shift",
+        "operationId": "postHrisLamaranWawancara",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jenis",
+                  "tanggal",
+                  "jam",
+                  "lokasi"
+                ],
+                "properties": {
+                  "jenis": {
+                    "type": "string",
+                    "enum": [
+                      "WAWANCARA",
+                      "COBA_KERJA"
+                    ]
+                  },
+                  "tanggal": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "jam": {
+                    "type": "string",
+                    "pattern": "^\\d{2}:\\d{2}$"
+                  },
+                  "lokasi": {
+                    "type": "string",
+                    "maxLength": 190
+                  },
+                  "yang_dibawa": {
+                    "type": "string"
+                  },
+                  "pesan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "buka_wa": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/wawancara/pratinjau": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, including jadwal_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Preview an interview message",
+        "operationId": "postHrisLamaranWawancaraPratinjau",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jenis",
+                  "tanggal",
+                  "jam",
+                  "lokasi"
+                ],
+                "properties": {
+                  "jenis": {
+                    "type": "string",
+                    "enum": [
+                      "WAWANCARA",
+                      "COBA_KERJA"
+                    ]
+                  },
+                  "tanggal": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "jam": {
+                    "type": "string",
+                    "pattern": "^\\d{2}:\\d{2}$"
+                  },
+                  "lokasi": {
+                    "type": "string",
+                    "maxLength": 190
+                  },
+                  "yang_dibawa": {
+                    "type": "string"
+                  },
+                  "pesan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/wawancara/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, including jadwal_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update an interview schedule",
+        "operationId": "patchHrisWawancaraId",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tanggal",
+                  "jam",
+                  "lokasi",
+                  "berubah"
+                ],
+                "properties": {
+                  "tanggal": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "jam": {
+                    "type": "string"
+                  },
+                  "lokasi": {
+                    "type": "string",
+                    "maxLength": 190
+                  },
+                  "yang_dibawa": {
+                    "type": "string"
+                  },
+                  "berubah": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/wawancara/{id}/hasil": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, including jadwal_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Record interview results",
+        "operationId": "postHrisWawancaraHasil",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "datang",
+                  "berubah"
+                ],
+                "properties": {
+                  "datang": {
+                    "type": "boolean"
+                  },
+                  "kriteria": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "label",
+                        "skor"
+                      ],
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "skor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 1,
+                          "maximum": 5
+                        }
+                      }
+                    }
+                  },
+                  "catatan": {
+                    "type": "string"
+                  },
+                  "kesimpulan": {
+                    "type": "string",
+                    "enum": [
+                      "LANJUT",
+                      "PERTIMBANGKAN",
+                      "TIDAK"
+                    ]
+                  },
+                  "berubah": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/wawancara/{id}/batal": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, including jadwal_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancel an interview schedule",
+        "operationId": "postHrisWawancaraBatal",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berubah"
+                ],
+                "properties": {
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "berubah": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/penawaran": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Create or revise a job offer",
+        "operationId": "postHrisLamaranPenawaran",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "satuan",
+                  "tanggal_mulai",
+                  "berubah"
+                ],
+                "properties": {
+                  "posisi": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "nominal": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Required for PEKERJA_HARIAN; optional for KARYAWAN when rincian is supplied or can be built from settings."
+                  },
+                  "satuan": {
+                    "type": "string",
+                    "enum": [
+                      "BULAN",
+                      "HARI",
+                      "SHIFT"
+                    ]
+                  },
+                  "tanggal_mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "pesan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "buka_wa": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "rincian": {
+                    "type": "object",
+                    "nullable": true,
+                    "description": "KARYAWAN offer snapshot: status_pegawai, training_bulan, waktu_kerja, waktu_libur, komponen_training, kontrak_bulan, waktu_libur_kontrak, komponen_kontrak."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/penawaran/pratinjau": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Preview an offer message",
+        "operationId": "postHrisLamaranPenawaranPratinjau",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "satuan",
+                  "tanggal_mulai"
+                ],
+                "properties": {
+                  "posisi": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "nominal": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Required for PEKERJA_HARIAN; optional for KARYAWAN when rincian is supplied or can be built from settings."
+                  },
+                  "satuan": {
+                    "type": "string",
+                    "enum": [
+                      "BULAN",
+                      "HARI",
+                      "SHIFT"
+                    ]
+                  },
+                  "tanggal_mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "pesan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "rincian": {
+                    "type": "object",
+                    "nullable": true,
+                    "description": "KARYAWAN offer snapshot: status_pegawai, training_bulan, waktu_kerja, waktu_libur, komponen_training, kontrak_bulan, waktu_libur_kontrak, komponen_kontrak."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/penawaran/{id}/jawaban": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Record an offer response",
+        "operationId": "postHrisPenawaranJawaban",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jawaban",
+                  "berubah"
+                ],
+                "properties": {
+                  "jawaban": {
+                    "type": "string",
+                    "enum": [
+                      "TERIMA",
+                      "TOLAK",
+                      "UBAH"
+                    ]
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "lewat_kuota": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/penawaran/{id}/surat": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Download an offer PDF",
+        "operationId": "getHrisPenawaranSurat",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF download; Cache-Control: no-store, private",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/konversi": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Preview recruitment conversion",
+        "operationId": "getHrisLamaranKonversi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Convert an accepted application",
+        "operationId": "postHrisLamaranKonversi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "jabatan_id",
+                      "status_kerja",
+                      "tanggal_mulai",
+                      "berubah"
+                    ],
+                    "properties": {
+                      "jabatan_id": {
+                        "type": "string"
+                      },
+                      "status_kerja": {
+                        "type": "string",
+                        "enum": [
+                          "PROBATION",
+                          "KONTRAK",
+                          "TETAP",
+                          "MAGANG"
+                        ]
+                      },
+                      "tanggal_mulai": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "pin": {
+                        "type": "string",
+                        "pattern": "^$|^\\\\d{4,6}$"
+                      },
+                      "pakai_user_id": {
+                        "type": "string"
+                      },
+                      "gaji_pokok": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "berubah": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "berubah"
+                    ],
+                    "properties": {
+                      "pakai_dw_id": {
+                        "type": "string"
+                      },
+                      "berubah": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Conversion status or resumable partial result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Name or DW phone conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation or invalid conversion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }

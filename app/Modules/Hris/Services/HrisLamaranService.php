@@ -9,6 +9,8 @@ use App\Modules\Hris\Models\HrisKandidat;
 use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLamaranRiwayat;
 use App\Modules\Hris\Models\HrisLowongan;
+use App\Modules\Hris\Models\HrisPenawaran;
+use App\Modules\Hris\Models\HrisWawancara;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -271,6 +273,17 @@ final class HrisLamaranService
             ->offset(($halaman - 1) * self::PER_HALAMAN)->limit(self::PER_HALAMAN)->get();
         $namaDivisi = $this->namaDivisi($rows->pluck('low_divisi')->all());
 
+        $jadwalByLamaran = [];
+        $lamaranIds = $rows->pluck('id')->all();
+        if ($lamaranIds !== []) {
+            foreach (HrisWawancara::query()->whereIn('lamaran_id', $lamaranIds)->where('status', 'TERJADWAL')
+                ->orderBy('mulai_at')->get() as $jadwal) {
+                $jadwalByLamaran[$jadwal->lamaran_id] ??= ['id' => $jadwal->id, 'mulai_at' => (int) $jadwal->mulai_at,
+                    'jenis' => $jadwal->jenis, 'status' => $jadwal->status];
+            }
+        }
+        $now = PunchRules::ms();
+
         $out = [];
         foreach ($rows as $r) {
             $out[] = ['id' => $r->id, 'kandidat_id' => $r->kandidat_id, 'nama' => $r->kandidat_nama,
@@ -278,7 +291,9 @@ final class HrisLamaranService
                 'divisi' => $r->low_divisi, 'divisi_nama' => $namaDivisi[$r->low_divisi] ?? null,
                 'jenis_kerja' => $r->low_jenis_kerja, 'tahap' => $r->tahap, 'sumber' => $r->sumber,
                 'ada_cv' => $r->cv_path !== null, 'dibuat' => $r->created_at?->getTimestampMs(),
-                'berubah' => (int) $r->version];
+                'berubah' => (int) $r->version, 'jadwal_berikut' => $jadwalByLamaran[$r->id] ?? null,
+                'konversi' => $r->konversi, 'aksi' => self::aksi((string) $r->tahap, (string) $r->low_jenis_kerja,
+                    $r->konversi, $jadwalByLamaran[$r->id] ?? null, $now)];
         }
 
         return [$out, ['ringkasan' => $ringkasan, 'halaman' => $halaman, 'per_halaman' => self::PER_HALAMAN, 'total' => $total]];
@@ -303,11 +318,34 @@ final class HrisLamaranService
                 'posisi' => HrisLowongan::query()->whereKey($x->lowongan_id)->value('posisi'), 'tahap' => $x->tahap];
         }
 
+        $wawancara = HrisWawancara::query()->where('lamaran_id', $l->id)->orderByDesc('mulai_at')->get()
+            ->map(fn (HrisWawancara $w) => HrisWawancara::bentuk($w))->all();
+        $penawaran = HrisPenawaran::query()->where('lamaran_id', $l->id)->orderByDesc('versi')->get()
+            ->map(fn (HrisPenawaran $p) => HrisPenawaran::bentuk($p))->all();
+        $jadwal = collect($wawancara)->first(fn (array $w) => $w['status'] === 'TERJADWAL');
+
         return $this->bentukLamaran($l, $low) + [
+            'wawancara' => $wawancara,
+            'penawaran' => $penawaran,
+            'aksi' => self::aksi((string) $l->tahap, (string) ($low?->jenis_kerja ?? ''), $l->konversi, $jadwal, PunchRules::ms()),
+            'konversi' => ['status' => $l->konversi, 'user_id' => $l->user_id, 'onboarding_id' => $l->onboarding_id, 'dw_pekerja_id' => $l->dw_pekerja_id],
             'kandidat' => $this->bentukKandidat($k, true),
             'lamaran_lain' => $lain,
             'riwayat' => $this->riwayatDari($l->id),
         ];
+    }
+
+    private static function aksi(string $tahap, string $jenisKerja, ?string $konversi, ?array $jadwal, int $now): ?string
+    {
+        return match ($tahap) {
+            'BARU' => 'SARING',
+            'DISARING' => 'PANGGIL',
+            'INTERVIEW' => $jadwal === null ? 'TAWARKAN' : ((int) $jadwal['mulai_at'] > $now ? 'LIHAT_JADWAL' : 'CATAT_HASIL'),
+            'DITAWARI' => 'CATAT_JAWABAN',
+            'DITERIMA' => $konversi === 'BELUM' ? ($jenisKerja === 'KARYAWAN' ? 'JADIKAN_KARYAWAN' : 'MASUKKAN_POOL')
+                : ($konversi === 'PERLU_DILANJUTKAN' ? 'LANJUTKAN_KONVERSI' : null),
+            default => null,
+        };
     }
 
     private function bentukLamaran(HrisLamaran $l, ?HrisLowongan $low): array
@@ -416,6 +454,9 @@ final class HrisLamaranService
         return DB::connection('core')->transaction(function () use ($me, $l, $in, $alasan) {
             $l = HrisLamaran::query()->lockForUpdate()->findOrFail($l->id);
             HrisDivisiService::assertVersion($l->version, $in);
+            if ($l->konversi !== 'BELUM') {
+                throw new HrisError('sudah_bergabung', 'Lamaran ini sudah dikonversi menjadi karyawan atau Pekerja Harian.', 409);
+            }
             if (! in_array($l->tahap, self::AKHIR, true)) {
                 throw new HrisError('validation_failed', 'Hanya keputusan akhir yang bisa dibatalkan.', 422);
             }
@@ -621,6 +662,9 @@ final class HrisLamaranService
             throw new HrisError('validation_failed', 'Tulis alasan penghapusan.', 422);
         }
         HrisDivisiService::assertVersion($k->version, $in);
+        if (HrisLamaran::query()->where('kandidat_id', $k->id)->where('konversi', '!=', 'BELUM')->exists()) {
+            throw new HrisError('kandidat_sudah_bergabung', 'Kandidat ini sudah menjadi karyawan atau Pekerja Harian. Datanya tidak bisa dihapus dari Arsip.', 409);
+        }
         $this->hapusTuntas($k);
         $this->audit->record(self::nama($me), 'kandidat_dihapus', 'hris_kandidat', $k->id, ['alasan' => $alasan]);
     }
@@ -646,6 +690,14 @@ final class HrisLamaranService
     /** A person with a running Lamaran is never due; otherwise last activity + N months. */
     public function hitungRetensi(HrisKandidat $k): void
     {
+        $lamaran = HrisLamaran::query()->where('kandidat_id', $k->id);
+        if ($lamaran->where('konversi', '!=', 'BELUM')->exists()) {
+            if ($k->hapus_setelah !== null) {
+                $k->fill(['hapus_setelah' => null])->save();
+            }
+
+            return;
+        }
         $aktif = HrisLamaran::query()->where('kandidat_id', $k->id)->whereIn('tahap', self::AKTIF)->exists();
         if ($aktif) {
             if ($k->hapus_setelah !== null) {
@@ -677,7 +729,7 @@ final class HrisLamaranService
         $n = 0;
         $calon = HrisKandidat::query()->whereNotNull('hapus_setelah')->where('hapus_setelah', '<', $today)->get();
         foreach ($calon as $k) {
-            if (HrisLamaran::query()->where('kandidat_id', $k->id)->whereIn('tahap', self::AKTIF)->exists()) {
+            if (HrisLamaran::query()->where('kandidat_id', $k->id)->where(fn ($q) => $q->whereIn('tahap', self::AKTIF)->orWhere('konversi', '!=', 'BELUM'))->exists()) {
                 continue;
             }
             $this->hapusTuntas($k);
@@ -725,12 +777,12 @@ final class HrisLamaranService
      * What a Kepala Divisi may see about their request: a label and two
      * numbers. No names, stages or cost.
      *
-     * @return array{label:string,terisi:int,jumlah:int}
+     * @return array{label:string,terisi:int,jumlah:int,mulai_kerja:?string}
      */
     public function pemenuhan(?HrisLowongan $low): array
     {
         if (! $low) {
-            return ['label' => 'SEDANG_DICARI', 'terisi' => 0, 'jumlah' => 0];
+            return ['label' => 'SEDANG_DICARI', 'terisi' => 0, 'jumlah' => 0, 'mulai_kerja' => null];
         }
         $jumlah = (int) $low->jumlah;
         $terisi = HrisLamaran::query()->where('lowongan_id', $low->id)->where('tahap', 'DITERIMA')->count();
@@ -741,6 +793,12 @@ final class HrisLamaranService
             default => 'SEDANG_DICARI',
         };
 
-        return ['label' => $label, 'terisi' => $terisi, 'jumlah' => $jumlah];
+        $mulai = HrisLamaran::query()->where('lowongan_id', $low->id)->where('tahap', 'DITERIMA')
+            ->where('konversi', 'SELESAI')->join('hris_penawaran', function ($join) {
+                $join->on('hris_penawaran.lamaran_id', '=', 'hris_lamaran.id')->where('hris_penawaran.jawaban', 'DITERIMA');
+            })->min('hris_penawaran.tanggal_mulai');
+
+        return ['label' => $label, 'terisi' => $terisi, 'jumlah' => $jumlah,
+            'mulai_kerja' => $mulai === null ? null : (string) $mulai];
     }
 }

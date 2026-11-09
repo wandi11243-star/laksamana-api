@@ -176,7 +176,7 @@ it('shows a head fulfilment without names or cost', function () {
     $t = hrisToken('u-arif');
     $rows = test()->getJson('/api/v1/hris/permintaan', ['Authorization' => 'Bearer '.$t])->assertOk()->json('data');
     $row = collect($rows)->firstWhere('id', $low->permintaan_id);
-    expect($row['pemenuhan'])->toBe(['label' => 'TERISI', 'terisi' => 1, 'jumlah' => 2]);
+    expect($row['pemenuhan'])->toBe(['label' => 'TERISI', 'terisi' => 1, 'jumlah' => 2, 'mulai_kerja' => null]);
     expect(json_encode($rows))->not->toContain('Rina')->not->toContain('biaya_per_orang');
 });
 
@@ -233,4 +233,19 @@ it('deletes a person with files on request', function () {
     lamaranSvc()->hapusKandidat(hrisMe('u-dwipa'), $k, ['alasan' => 'Diminta orangnya', 'berubah' => (int) $k->version]);
     expect(HrisKandidat::query()->find($k->id))->toBeNull();
     Storage::disk('local')->assertMissing($l->cv_path);
+});
+
+it('does not delete converted candidates manually or through retention', function () {
+    $l = lamarBaru(lowonganUji());
+    HrisLamaran::query()->whereKey($l->id)->update(['konversi' => 'SELESAI']);
+    $k = HrisKandidat::query()->findOrFail($l->kandidat_id);
+    expect(hrisError(fn () => lamaranSvc()->hapusKandidat(hrisMe('u-dwipa'), $k, [
+        'alasan' => 'Permintaan', 'berubah' => (int) $k->version,
+    ]))->status)->toBe(409);
+    HrisKandidat::query()->whereKey($k->id)->update(['hapus_setelah' => '2020-01-01']);
+    $k->refresh();
+    lamaranSvc()->hitungRetensi($k);
+    expect($k->fresh()->hapus_setelah)->toBeNull()
+        ->and(lamaranSvc()->hapusKedaluwarsa('2026-11-09'))->toBe(0)
+        ->and(HrisKandidat::query()->find($k->id))->not->toBeNull();
 });

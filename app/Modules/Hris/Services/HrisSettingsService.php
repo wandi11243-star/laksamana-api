@@ -68,9 +68,65 @@ final class HrisSettingsService
         'cutiPencairanAktif' => false,
         'cutiBatasTerbawa' => null,
         'rekrutmenPenyetuju' => [],
+        // Defaults copied from the company's real offering letter (owner, 2026-11-09).
+        'rekrutmenSuratPenawaran' => [
+            'perusahaan' => 'PT. LAKSAMANA MUDA BERSATU',
+            'alamat' => 'Jalan Soekarno Hatta No.39, Labuh Baru Tim., Kec. Payung Sekaki, Kota Pekanbaru, Riau 28291',
+            'kota' => 'Pekanbaru',
+            'kode_surat' => 'OL/HRD/LMB', 'lampiran' => 'SOP & Aturan Perusahaan', 'perihal' => 'Surat Penawaran Kerja',
+            'pembuka' => 'Sehubungan dengan proses rekrutmen yang telah dilaksanakan, yang melibatkan saudara sebagai kandidatnya, Kami dengan ini menyatakan bersedia menerima saudara sebagai karyawan melalui Surat Penawaran Kerja dengan rincian sebagai berikut :',
+            'ketentuan' => [
+                ['teks' => 'Gaji yang ditawarkan berbentuk gaji bersih _(Take-home pay)_.', 'sub' => []],
+                ['teks' => 'Karyawan bersedia untuk dilakukan masa training selama 2 (dua) bulan.', 'sub' => []],
+                ['teks' => 'Selama periode masa training, calon Pegawai dengan ini setuju bahwa akan dilakukan performance review secara berkala, dimana setelah melewati _performance review_ tersebut, calon pegawai akan :', 'sub' => [
+                    'Diberikan kontrak kerja dengan durasi 1 (satu) tahun.',
+                    'Tidak dilanjutkan, jika tidak memenuhi target dan indeks prestasi yang ditetapkan oleh Perusahaan.',
+                ]],
+                ['teks' => 'Karyawan akan mendapatkan tunjangan service charge setelah lulus masa training (Point diatur oleh perusahaan)', 'sub' => []],
+                ['teks' => 'Pada saat kontrak selama 1 (satu) tahun, karyawan akan mendapatkan penyesuaian berupa gaji pokok dan tunjangan lainnya sesuai ketentuan perusahaan.', 'sub' => []],
+                ['teks' => 'Ketentuan lainnya akan mengikuti Peraturan dan Tata Tertib Perusahaan yang berlaku.', 'sub' => []],
+            ],
+            'judul_sop' => 'STANDARD PROSEDUR SELAMA TRAINING',
+            'sop' => [
+                ['teks' => 'Upah dan tunjangan yang diberikan menyesuaikan dengan jumlah hari kerja karyawan.', 'sub' => []],
+                ['teks' => 'Karyawan akan menjalani masa training selama 2 (dua) bulan sejak tanggal mulai bekerja. Pada minggu pertama masa training, akan diberlakukan sebagai masa **trial/unpaid training**.', 'sub' => []],
+                ['teks' => 'Apabila Karyawan memutuskan untuk mengundurkan diri secara mendadak pada minggu pertama masa training tersebut, maka periode trial tersebut dikategorikan sebagai **unpaid training** dan Perusahaan tidak berkewajiban memberikan pembayaran upah maupun kompensasi dalam bentuk apapun atas periode tersebut.', 'sub' => []],
+                ['teks' => 'Selanjutnya, apabila Karyawan melanjutkan masa training setelah minggu pertama dan seterusnya, maka Karyawan akan berhak memperoleh upah sesuai dengan ketentuan yang berlaku di Perusahaan, dihitung secara proporsional berdasarkan kehadiran dan hari kerja.', 'sub' => []],
+                ['teks' => 'Waktu kerja PENERIMA KERJA adalah 6 hari kerja dalam seminggu dengan ketentuan shift perusahaan.', 'sub' => []],
+                ['teks' => 'Karyawan bersedia bekerja melebihi waktu yang telah ditetapkan oleh Perusahaan. Jam Kerja dan Hari Kerja akan ditentukan oleh HR sesuai kebutuhan perusahaan.', 'sub' => []],
+                ['teks' => 'Karyawan tidak diperbolehkan Alpha tanpa adanya keterangan, dan apabila terjadi maka karyawan dinyatakan gagal dalam proses training.', 'sub' => []],
+                ['teks' => 'Karyawan sakit wajib memberikan surat keterangan sakit dari rumah sakit/klinik paling lama 2 hari terhitung saat karyawan sudah masuk.', 'sub' => []],
+                ['teks' => 'Uang makan yang akan diberikan akan dibayarkan sesuai jumlah kehadiran, apabila karyawan izin maupun alpha, uang makan di hari tersebut tidak terhitung.', 'sub' => []],
+                ['teks' => 'Karyawan wajib menyelesaikan masa training sesuai waktu yang telah disepakati, apabila Karyawan ingin mengundurkan diri, wajib memberitahukan 1 (satu) bulan sebelum tanggal pengunduran diri.', 'sub' => []],
+                ['teks' => 'Karyawan bersedia untuk tidak diberikan sisa haknya jika resign tidak sesuai SOP yang telah ditetapkan.', 'sub' => []],
+                ['teks' => 'Karyawan diwajibkan menjaga kerahasiaan perusahaan selama proses training.', 'sub' => []],
+                ['teks' => 'Karyawan diwajibkan menjaga barang - barang yang ada di perusahaan, apabila barang rusak akibat kelalaian karyawan maka akan menjadi tanggung jawab yang merusakan.', 'sub' => []],
+                ['teks' => 'Selama periode training maupun kontrak kerjasama, Perusahaan memiliki kewenangan untuk memutus kontrak training sebelum masa training maupun kontrak kerjasama berakhir dengan tanpa ada ganti rugi dalam bentuk apapun bila ternyata Karyawan melakukan tindakan-tindakan sebagai berikut :', 'sub' => [
+                    'Karyawan melanggar ketentuan atau peraturan kerja yang berlaku di lingkungan PT. Laksamana Muda Bersatu',
+                    'Karyawan secara sadar maupun tidak melakukan tindakan yang merugikan Perusahaan secara langsung maupun tidak langsung, baik material maupun immateril',
+                    'Karyawan tidak mampu memenuhi standar pekerjaan  yang ditetapkan perusahaan',
+                ]],
+            ],
+            'training_bulan' => 2, 'kontrak_bulan' => 12,
+            'waktu_kerja' => '9 Jam Kerja - 6 (enam) Hari Kerja dalam seminggu',
+            'waktu_libur' => '1 Hari dalam seminggu',
+            'waktu_libur_kontrak' => '1 Hari dalam seminggu (Jadwal ditentukan oleh perusahaan)',
+            'komponen_training' => ['Gaji Pokok', 'Uang Makan', 'Tunjangan Project'],
+            'komponen_kontrak' => [['nama' => 'Gaji Pokok'], ['nama' => 'Uang Makan'], ['nama' => 'TJ Kesehatan'],
+                ['nama' => 'Tj Project'], ['nama' => 'TJ Kerajinan (Voucher Makan)'],
+                ['nama' => 'TJ Service Charge', 'teks' => '(Sesuai ketentuan perusahaan)']],
+        ],
         'rekrutmenRetensiBulan' => 12,
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
+        'rekrutmenTemplatePesan' => [
+            'panggil_wawancara' => 'Halo {nama}, terima kasih sudah melamar sebagai {posisi} di Laksamana Muda. Kami mengundang Anda wawancara pada {hari}, {tanggal} pukul {jam} di {lokasi}. {yang_dibawa}Mohon balas pesan ini untuk konfirmasi. Terima kasih.',
+            'panggil_coba_kerja' => 'Halo {nama}, kami mengajak Anda coba kerja sebagai {posisi} pada {hari}, {tanggal} pukul {jam} di {lokasi}. {yang_dibawa}Mohon balas untuk konfirmasi. Terima kasih.',
+            'ubah_jadwal' => 'Halo {nama}, jadwal {jenis} Anda kami ubah menjadi {hari}, {tanggal} pukul {jam} di {lokasi}. Mohon balas untuk konfirmasi. Terima kasih.',
+            'penawaran' => 'Halo {nama}, selamat! Kami menawarkan posisi {posisi} di Laksamana Muda dengan {gaji}, mulai {tanggal_mulai}. {catatan}Mohon balas apakah Anda menerima tawaran ini. Terima kasih.',
+        ],
+        'rekrutmenKriteriaNilai' => ['KARYAWAN' => ['Sikap', 'Komunikasi', 'Pengalaman', 'Kecocokan jadwal'], 'PEKERJA_HARIAN' => ['Kecepatan', 'Kerapian', 'Sikap']],
+        'rekrutmenLokasiWawancara' => '',
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -157,6 +213,10 @@ final class HrisSettingsService
             'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
+            'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
+            'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
+            'rekrutmenKriteriaNilai' => $this->cleanKriteriaNilai($v),
+            'rekrutmenLokasiWawancara' => $this->cleanText($v, $k, 190),
             'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
@@ -167,6 +227,150 @@ final class HrisSettingsService
             'cutiHariPerBulan' => $int($v, 1, 3, $k),
             'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
         };
+    }
+
+    private function cleanTemplatePesan(mixed $v): array
+    {
+        $allowedKeys = array_keys(self::DEFAULTS['rekrutmenTemplatePesan']);
+        $placeholders = ['nama', 'posisi', 'hari', 'tanggal', 'jam', 'lokasi', 'yang_dibawa', 'jenis', 'gaji', 'tanggal_mulai', 'catatan'];
+        if (! is_array($v) || array_diff($allowedKeys, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Semua template pesan rekrutmen wajib diisi.', 422);
+        }
+        $out = [];
+        foreach ($allowedKeys as $key) {
+            $text = $v[$key];
+            if (! is_string($text) || mb_strlen($text) < 1 || mb_strlen($text) > 1000) {
+                throw new HrisError('validation_failed', "Template {$key} harus 1–1000 huruf.", 422);
+            }
+            preg_match_all('/\{([^{}]+)\}/u', $text, $matches);
+            $unknown = array_diff($matches[1], $placeholders);
+            if ($unknown !== []) {
+                throw new HrisError('validation_failed', 'Placeholder tidak dikenal: '.implode(', ', array_map(fn ($x) => '{'.$x.'}', $unknown)).'.', 422);
+            }
+            $out[$key] = $text;
+        }
+
+        return $out;
+    }
+
+    private function cleanRekrutmenSurat(mixed $v): array
+    {
+        $keys = array_keys(self::DEFAULTS['rekrutmenSuratPenawaran']);
+        if (! is_array($v) || array_diff($keys, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Semua setelan surat penawaran wajib diisi.', 422);
+        }
+        $out = [];
+        foreach ($keys as $key) {
+            $value = $v[$key];
+            if (in_array($key, ['training_bulan', 'kontrak_bulan'], true)) {
+                $out[$key] = $this->cleanInt($value, 1, 24, $key);
+            } elseif (in_array($key, ['ketentuan', 'sop'], true)) {
+                $out[$key] = $this->cleanSuratButir($value, $key);
+            } elseif ($key === 'komponen_training') {
+                $out[$key] = $this->cleanSuratNamaList($value, $key);
+            } elseif ($key === 'komponen_kontrak') {
+                $out[$key] = $this->cleanSuratKomponen($value);
+            } else {
+                $max = in_array($key, ['perusahaan', 'kota', 'kode_surat', 'perihal', 'lampiran'], true) ? 190 : 1000;
+                if (is_string($value) && preg_match('/\{[^{}]+\}/u', $value)) {
+                    throw new HrisError('validation_failed', "Setelan {$key} tidak boleh memuat placeholder.", 422);
+                }
+                $out[$key] = $this->cleanText($value, $key, $max);
+            }
+        }
+
+        return $out;
+    }
+
+    private function cleanSuratButir(mixed $value, string $key): array
+    {
+        if (! is_array($value) || count($value) < 1 || count($value) > 40) {
+            throw new HrisError('validation_failed', "{$key} harus berisi 1–40 butir.", 422);
+        }
+        $out = [];
+        foreach ($value as $item) {
+            if (! is_array($item) || ! is_string($item['teks'] ?? null) || mb_strlen(trim($item['teks'])) < 1 || mb_strlen($item['teks']) > 1000
+                || ! is_array($item['sub'] ?? null) || count($item['sub']) > 10) {
+                throw new HrisError('validation_failed', "Setiap butir {$key} harus berisi teks dan maksimal 10 subbutir.", 422);
+            }
+            $sub = [];
+            foreach ($item['sub'] as $text) {
+                if (! is_string($text) || mb_strlen($text) > 1000) {
+                    throw new HrisError('validation_failed', "Subbutir {$key} maksimal 1000 huruf.", 422);
+                }
+                $sub[] = $text;
+            }
+            $out[] = ['teks' => trim($item['teks']), 'sub' => $sub];
+        }
+
+        return $out;
+    }
+
+    private function cleanSuratNamaList(mixed $value, string $key): array
+    {
+        if (! is_array($value) || count($value) < 1 || count($value) > 20) {
+            throw new HrisError('validation_failed', "{$key} harus berisi 1–20 nama.", 422);
+        }
+        foreach ($value as $name) {
+            if (! is_string($name) || mb_strlen(trim($name)) < 1 || mb_strlen($name) > 190) {
+                throw new HrisError('validation_failed', "Nama {$key} harus 1–190 huruf.", 422);
+            }
+        }
+
+        return array_map('trim', $value);
+    }
+
+    private function cleanSuratKomponen(mixed $value): array
+    {
+        if (! is_array($value) || count($value) < 1 || count($value) > 20) {
+            throw new HrisError('validation_failed', 'komponen_kontrak harus berisi 1–20 butir.', 422);
+        }
+        $out = [];
+        foreach ($value as $item) {
+            if (! is_array($item) || ! is_string($item['nama'] ?? null) || mb_strlen(trim($item['nama'])) < 1
+                || mb_strlen($item['nama']) > 190 || (isset($item['teks']) && (! is_string($item['teks']) || mb_strlen($item['teks']) > 1000))) {
+                throw new HrisError('validation_failed', 'Setiap komponen kontrak harus memiliki nama dan teks opsional.', 422);
+            }
+            $out[] = ['nama' => trim($item['nama']), 'teks' => $item['teks'] ?? null];
+        }
+
+        return $out;
+    }
+
+    private function cleanKriteriaNilai(mixed $v): array
+    {
+        if (! is_array($v) || array_diff(['KARYAWAN', 'PEKERJA_HARIAN'], array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Kriteria nilai KARYAWAN dan PEKERJA_HARIAN wajib diisi.', 422);
+        }
+        $out = [];
+        foreach (['KARYAWAN', 'PEKERJA_HARIAN'] as $jenis) {
+            $items = $v[$jenis];
+            if (! is_array($items) || count($items) < 3 || count($items) > 6) {
+                throw new HrisError('validation_failed', "Kriteria {$jenis} harus berisi 3–6 butir.", 422);
+            }
+            $out[$jenis] = [];
+            foreach ($items as $item) {
+                if (! is_string($item) || mb_strlen(trim($item)) < 1 || mb_strlen(trim($item)) > 40) {
+                    throw new HrisError('validation_failed', "Setiap kriteria {$jenis} harus 1–40 huruf.", 422);
+                }
+                $item = trim($item);
+                if (in_array($item, $out[$jenis], true)) {
+                    throw new HrisError('validation_failed', "Kriteria {$jenis} tidak boleh duplikat.", 422);
+                }
+                $out[$jenis][] = $item;
+            }
+        }
+
+        return $out;
+    }
+
+    private function cleanText(mixed $v, string $key, int $max): string
+    {
+        if (! is_string($v) || mb_strlen($v) > $max) {
+            throw new HrisError('validation_failed', "Pengaturan {$key} maksimal {$max} huruf.", 422);
+        }
+
+        return trim($v);
     }
 
     private function cleanStringList(mixed $value, string $key): array
