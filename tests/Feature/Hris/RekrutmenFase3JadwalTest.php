@@ -54,9 +54,11 @@ it('schedules, previews, edits, cancels and records interview results', function
     expect($w2->fresh()->status)->toBe('TIDAK_DATANG');
     $w3 = $svc->jadwalkan(hrisMe('u-dwipa'), $l2->fresh(), jadwalInputF3($l2->fresh(), ['tanggal' => '2026-11-13']))['wawancara'];
     $row = HrisWawancara::query()->findOrFail($w3['id']);
-    $criteria = array_map(fn ($i) => ['label' => $i['label'], 'skor' => 4], $row->kriteria);
+    // The web sends every criterion; unrated ones carry skor null (scoring is optional).
+    $criteria = array_map(fn ($i) => ['label' => $i['label'], 'skor' => $i['label'] === 'Sikap' ? 4 : null], $row->kriteria);
     $result = $svc->catatHasil(hrisMe('u-dwipa'), $row, ['datang' => true, 'kriteria' => $criteria, 'kesimpulan' => 'LANJUT', 'berubah' => (int) $row->version]);
     expect($result['status'])->toBe('HADIR')->and(HrisLamaran::query()->findOrFail($l2->id)->tahap)->toBe('INTERVIEW');
+    expect(collect($result['kriteria'])->pluck('skor', 'label')->all())->toMatchArray(['Sikap' => 4, 'Komunikasi' => null]);
     $row->refresh();
     expect(hrisError(fn () => $svc->catatHasil(hrisMe('u-dwipa'), $row, ['datang' => true, 'kriteria' => [['label' => 'Sikap', 'skor' => 6]], 'berubah' => (int) $row->version]))->status)->toBe(422);
     expect(hrisError(fn () => $svc->catatHasil(hrisMe('u-dwipa'), $row, ['datang' => true, 'kriteria' => [['label' => 'Asing', 'skor' => 4]], 'berubah' => (int) $row->version]))->status)->toBe(422);

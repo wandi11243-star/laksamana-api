@@ -121,7 +121,11 @@ final class HrisWawancaraService
                     if (! array_key_exists($label, array_column($snapshot, null, 'label'))) {
                         throw new HrisError('validation_failed', 'Label kriteria tidak dikenal.', 422);
                     }
-                    if (! is_int($item['skor'] ?? null) || $item['skor'] < 1 || $item['skor'] > 5) {
+                    // Scoring is optional: an unrated criterion arrives as null.
+                    if (($item['skor'] ?? null) === null) {
+                        continue;
+                    }
+                    if (! is_int($item['skor']) || $item['skor'] < 1 || $item['skor'] > 5) {
                         throw new HrisError('validation_failed', 'Skor harus bilangan 1 sampai 5.', 422);
                     }
                     $byLabel[$label] = $item['skor'];
