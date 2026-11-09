@@ -186,13 +186,19 @@ final class HrisPenawaranService
         $l = HrisLamaran::query()->findOrFail($p->lamaran_id);
         $candidate = HrisKandidat::query()->findOrFail($l->kandidat_id);
         $low = HrisLowongan::query()->findOrFail($l->lowongan_id);
+        if ($low->jenis_kerja === 'PEKERJA_HARIAN') {
+            throw new HrisError('validation_failed', 'Pekerja Harian tidak memakai surat penawaran.', 422);
+        }
         $division = HrisDivisi::query()->where('kode', $low->divisi)->value('nama') ?: (string) $low->divisi;
-        $tanggal = $p->tanggal_mulai->format('Y-m-d');
-        $jenis = $low->jenis_kerja === 'PEKERJA_HARIAN' ? 'Pekerja Harian' : 'Karyawan';
-        $html = view('hris.surat-penawaran', ['nama' => $candidate->nama, 'posisi' => $p->posisi, 'divisi' => $division,
-            'jenis' => $jenis, 'gaji' => PesanRekrutmen::gaji((int) $p->nominal, (string) $p->satuan),
-            'tanggalMulai' => PesanRekrutmen::tanggal($tanggal), 'catatan' => (string) $p->catatan,
-            'tanggalSurat' => PesanRekrutmen::tanggal((new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Y-m-d'))])->render();
+        $settings = $this->settings->get('rekrutmenSuratPenawaran');
+        $rincian = $p->rincian ?? SuratPenawaran::rincianBawaan($settings, (int) $p->nominal);
+        $training = SuratPenawaran::periodeTraining($p->tanggal_mulai->format('Y-m-d'), (int) $rincian['training_bulan']);
+        $kontrak = SuratPenawaran::periodeKontrak($training['selesai'], (int) $rincian['kontrak_bulan']);
+        $logoPath = resource_path('images/logo-laksamana-surat.jpg');
+        $logo = 'data:image/jpeg;base64,'.base64_encode((string) file_get_contents($logoPath));
+        $html = view('hris.surat-penawaran', ['settings' => $settings, 'nomor' => $p->nomor_surat, 'nama' => $candidate->nama,
+            'posisi' => $p->posisi, 'divisi' => $division, 'rincian' => $rincian, 'training' => $training, 'kontrak' => $kontrak,
+            'tanggalSurat' => $p->created_at->timezone('Asia/Jakarta')->translatedFormat('j F Y'), 'logo' => $logo])->render();
         $options = new Options;
         $options->set('defaultFont', 'DejaVu Sans');
         $options->set('isRemoteEnabled', false);
@@ -200,7 +206,7 @@ final class HrisPenawaranService
         $pdf->setPaper('A4', 'portrait');
         $pdf->loadHtml($html, 'UTF-8');
         $pdf->render();
-        $filename = 'surat-penawaran-'.Str::slug((string) $candidate->nama).'.pdf';
+        $filename = 'offering-letter-'.Str::slug((string) $candidate->nama).'.pdf';
 
         return response($pdf->output(), 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="'.$filename.'"',
             'Cache-Control' => 'no-store, private']);
