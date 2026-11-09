@@ -119,8 +119,36 @@ it('rejects dates before today and serves a private PDF', function () {
         penawaranInputF3($l, ['tanggal_mulai' => '2026-11-08'])))->status)->toBe(422);
     $offer = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l))['penawaran'];
     $token = hrisToken('u-dwipa');
-    test()->get('/api/v1/hris/penawaran/'.$offer['id'].'/surat', ['Authorization' => 'Bearer '.$token])
-        ->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
+    $response = test()->get('/api/v1/hris/penawaran/'.$offer['id'].'/surat', ['Authorization' => 'Bearer '.$token]);
+    $response->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
+    expect($response->getContent())->toStartWith('%PDF')
+        ->and(preg_match_all('#/Type\s*/Page[^s]#', $response->getContent()))->toBeGreaterThanOrEqual(2);
+});
+
+it('rejects a daily-worker offer letter', function () {
+    Carbon::setTestNow('2026-11-10 12:00:00');
+    $low = penawaranLowonganF3(['jenis_kerja' => 'PEKERJA_HARIAN']);
+    $lamaran = penawaranLamaranF3($low);
+    $offer = app(HrisPenawaranService::class)->buat(hrisMe('u-dwipa'), $lamaran,
+        penawaranInputF3($lamaran, ['nominal' => 2000000]))['penawaran'];
+    test()->getJson('/api/v1/hris/penawaran/'.$offer['id'].'/surat', ['Authorization' => 'Bearer '.hrisToken('u-dwipa')])
+        ->assertUnprocessable()->assertJsonPath('error.message', 'Pekerja Harian tidak memakai surat penawaran.');
+    Carbon::setTestNow();
+});
+
+it('escapes HR text while rendering bold and italic markers in the offer letter', function () {
+    $settings = app(HrisSettingsService::class)->get('rekrutmenSuratPenawaran');
+    $rincian = SuratPenawaran::rincianBawaan($settings, 2000000);
+    $html = view('hris.surat-penawaran', ['settings' => $settings, 'nomor' => '001/OL/HRD/LMB/XI/2026',
+        'nama' => 'Rina Pratiwi', 'posisi' => 'Barista', 'divisi' => 'Bar', 'rincian' => $rincian,
+        'training' => SuratPenawaran::periodeTraining('2026-11-17', (int) $rincian['training_bulan']),
+        'kontrak' => SuratPenawaran::periodeKontrak('2027-02-17', (int) $rincian['kontrak_bulan']),
+        'tanggalSurat' => '10 November 2026', 'logo' => 'data:image/jpeg;base64,', 'ketentuan' => [
+            ['teks' => '<script>x</script> **tebal** _miring_'],
+        ]])->render();
+
+    expect($html)->toContain('&lt;script&gt;', '<b>tebal</b>', '<i>miring</i>')
+        ->and($html)->not->toContain('<script>');
 });
 
 it('gates offer operations from division heads before request validation', function () {
