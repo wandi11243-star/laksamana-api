@@ -1081,7 +1081,7 @@ except through the two HR photo streams.
 
 `GET /hris/lamaran/{id}/konversi` memberi pratinjau kandidat, penawaran diterima,
 `akun_mirip`, `dw_mirip` (`{id, nama, status}` atau `null`), status konversi,
-dan langkah. `dw_mirip` dicocokkan dengan nomor HP setelah normalisasi DW.
+langkah, dan `berubah` (versi Lamaran untuk POST). `dw_mirip` dicocokkan dengan nomor HP setelah normalisasi DW.
 
 | Method | Path | Body dan perilaku |
 |---|---|---|

@@ -54,7 +54,7 @@ final class HrisKonversiService
             'email' => $kandidat?->email, 'domisili' => $kandidat?->domisili, 'divisi' => $low?->divisi,
             'divisi_id' => $d?->id, 'divisi_nama' => $d?->nama, 'posisi' => $p?->posisi ?? $low?->posisi,
             'tanggal_mulai' => $p?->tanggal_mulai?->format('Y-m-d'), 'nominal' => $p?->nominal,
-            'satuan' => $p?->satuan, 'konversi' => $l->konversi,
+            'satuan' => $p?->satuan, 'konversi' => $l->konversi, 'berubah' => (int) $l->version,
             'langkah' => $l->konversi_langkah ?? [], 'akun_mirip' => $mirip, 'jabatan' => $posisi,
             'status_kerja' => HrisKaryawan::STATUS_KERJA, 'dw_mirip' => $this->dwMirip($kandidat?->hp)];
     }

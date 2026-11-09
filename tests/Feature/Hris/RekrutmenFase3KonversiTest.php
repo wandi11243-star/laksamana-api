@@ -51,9 +51,9 @@ it('previews accepted offer fields and converts to user employee payroll and onb
     $l = konversiLamaranF3();
     $service = app(HrisKonversiService::class);
     $preview = $service->pratinjau($l);
-    expect($preview['tanggal_mulai'])->toBe('2026-11-17')->and($preview['divisi'])->toBe('bar');
+    expect($preview['tanggal_mulai'])->toBe('2026-11-17')->and($preview['divisi'])->toBe('bar')->and($preview['berubah'])->toBe((int) $l->version);
     $result = $service->jalankanKaryawan(hrisMe('u-dwipa'), $l, ['jabatan_id' => HrisJabatan::query()->where('nama', 'Barista Uji')->value('id'),
-        'status_kerja' => 'KONTRAK', 'tanggal_mulai' => '2026-11-17', 'pin' => '1234', 'berubah' => (int) $l->version]);
+        'status_kerja' => 'KONTRAK', 'tanggal_mulai' => '2026-11-17', 'pin' => '1234', 'berubah' => $preview['berubah']]);
     expect($result['konversi'])->toBe('SELESAI')->and($result['user_id'])->not->toBeEmpty()
         ->and(HrisKaryawan::query()->where('user_id', $result['user_id'])->exists())->toBeTrue()
         ->and(HrisGajiStruktur::query()->where('user_id', $result['user_id'])->value('pokok'))->toBe(3500000);
