@@ -38,7 +38,7 @@ it('creates offers with Indonesian messages and versions waiting offers', functi
     $l = penawaranLamaranF3($low);
     $service = app(HrisPenawaranService::class);
     $one = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l));
-    expect($one['pesan'])->toContain('Rp 3.500.000 per bulan', '17 November 2026')
+    expect($one['pesan'])->toContain('Rp 3.500.000 per bulan', 'Selasa, 17 November 2026')
         ->and(HrisLamaran::query()->findOrFail($l->id)->tahap)->toBe('DITAWARI');
     $l->refresh();
     $two = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l, ['nominal' => 120000, 'satuan' => 'HARI']));

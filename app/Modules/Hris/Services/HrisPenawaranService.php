@@ -135,7 +135,7 @@ final class HrisPenawaranService
         $template = (string) ($this->settings->get('rekrutmenTemplatePesan', [])['penawaran'] ?? '');
 
         return PesanRekrutmen::render($template, ['nama' => (string) $candidate->nama, 'posisi' => (string) $p->posisi,
-            'gaji' => PesanRekrutmen::gaji((int) $p->nominal, (string) $p->satuan), 'tanggal_mulai' => PesanRekrutmen::tanggal($p->tanggal_mulai->format('Y-m-d')),
+            'gaji' => PesanRekrutmen::gaji((int) $p->nominal, (string) $p->satuan), 'tanggal_mulai' => PesanRekrutmen::tanggalDenganHari($p->tanggal_mulai->format('Y-m-d')),
             'catatan' => PesanRekrutmen::catatan((string) $p->catatan)]);
     }
 

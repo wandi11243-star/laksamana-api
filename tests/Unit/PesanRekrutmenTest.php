@@ -6,6 +6,7 @@ it('renders recruitment messages and formats WIB values', function () {
     expect(PesanRekrutmen::render('Hai {nama} {asing}', ['nama' => 'Rina']))->toBe('Hai Rina {asing}')
         ->and(PesanRekrutmen::hari('2026-11-11'))->toBe('Rabu')
         ->and(PesanRekrutmen::tanggal('2026-11-11'))->toBe('11 November 2026')
+        ->and(PesanRekrutmen::tanggalDenganHari('2026-11-17'))->toBe('Selasa, 17 November 2026')
         ->and(PesanRekrutmen::jam(1794366000000))->toBe('10.00')
         ->and(PesanRekrutmen::yangDibawa('KTP.'))->toBe('Mohon membawa KTP. ')
         ->and(PesanRekrutmen::catatan('Bawa ijazah.'))->toBe('Bawa ijazah. ')

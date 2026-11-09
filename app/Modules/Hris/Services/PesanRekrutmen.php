@@ -31,6 +31,11 @@ final class PesanRekrutmen
         return (int) $date->format('j').' '.$bulan[(int) $date->format('n')].' '.$date->format('Y');
     }
 
+    public static function tanggalDenganHari(string $ymd): string
+    {
+        return self::hari($ymd).', '.self::tanggal($ymd);
+    }
+
     public static function jam(int $ms): string
     {
         return (new DateTimeImmutable('@'.(int) floor($ms / 1000)))->setTimezone(new DateTimeZone('Asia/Jakarta'))->format('H.i');
