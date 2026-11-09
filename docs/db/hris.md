@@ -207,7 +207,8 @@ and will be cleaned up later in a separate migration.
   `versi`, `posisi`, `nominal`, `satuan` (`BULAN|HARI|SHIFT`), `tanggal_mulai`,
   `catatan`, `jawaban` (`MENUNGGU|DITERIMA|DITOLAK|DIUBAH`), `jawaban_catatan`,
   nullable millisecond `jawaban_at`; unique `(lamaran_id, versi)` and standard
-  CoreRecord columns apply.
+  CoreRecord columns apply. The offer letter PDF is rendered on demand and is
+  not stored in the table.
 - `hris_lamaran` conversion fields: `konversi` (`BELUM|SELESAI|PERLU_DILANJUTKAN`),
   nullable `user_id`, `onboarding_id`, `dw_pekerja_id`, and JSON `konversi_langkah`.
 - Recruitment settings in `hris_pengaturan`: `rekrutmenTemplatePesan`,

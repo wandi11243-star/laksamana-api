@@ -117,6 +117,10 @@ Detail lamaran menambah `wawancara[]` (bentuk penuh, terbaru dulu), `aksi`, dan
 | PATCH | `/hris/wawancara/{id}` | `{tanggal, jam, lokasi, yang_dibawa?, berubah}`; ubah jadwal dan siapkan pesan perubahan |
 | POST | `/hris/wawancara/{id}/hasil` | `{datang, kriteria?: [{label, skor: 1..5}], catatan?, kesimpulan?: LANJUT\|PERTIMBANGKAN\|TIDAK, berubah}` |
 | POST | `/hris/wawancara/{id}/batal` | `{catatan?, berubah}` |
+| POST | `/hris/lamaran/{id}/penawaran` | `{posisi?, nominal, satuan: BULAN\|HARI\|SHIFT, tanggal_mulai: YYYY-MM-DD, catatan?, pesan?, buka_wa?, berubah}`; membuat versi baru, menandai penawaran menunggu sebelumnya DIUBAH, dan memajukan lamaran ke DITAWARI |
+| POST | `/hris/lamaran/{id}/penawaran/pratinjau` | Payload penawaran tanpa `buka_wa`/`berubah`; membalas `pesan` dan `wa_url` tanpa menyimpan |
+| POST | `/hris/penawaran/{id}/jawaban` | `{jawaban: TERIMA\|TOLAK\|UBAH, catatan?, lewat_kuota?, berubah}`; TERIMA memeriksa kuota, TOLAK memindahkan lamaran ke MUNDUR, UBAH menutup versi ini agar HR dapat membuat versi baru |
+| GET | `/hris/penawaran/{id}/surat` | Unduh surat penawaran PDF A4, `Cache-Control: no-store, private` |
 
 Lamaran hanya boleh memiliki satu jadwal TERJADWAL; jadwal kedua menghasilkan
 `409 jadwal_sudah_ada`. Kode `aksi`: BARU → `SARING`; DISARING → `PANGGIL`;
@@ -125,6 +129,11 @@ tanpa jadwal → `TAWARKAN`; DITAWARI → `CATAT_JAWABAN`; DITERIMA dengan konve
 `BELUM` → `JADIKAN_KARYAWAN` untuk KARYAWAN atau `MASUKKAN_POOL` untuk
 PEKERJA_HARIAN; keadaan lain → `null`. Perhatian HR menambahkan
 `wawancara_hari_ini` jika ada jadwal TERJADWAL hari ini WIB.
+
+Detail lamaran memuat seluruh `penawaran` terbaru dahulu. Setiap item mencakup `id`, `lamaran_id`,
+`versi`, `posisi`, `nominal`, `satuan`, `tanggal_mulai`, `catatan`, `jawaban`, `jawaban_catatan`,
+`jawaban_at`, dan `berubah`. Buat dan jawab penawaran hanya untuk HR/superadmin; tanggal mulai
+harus hari ini atau sesudahnya menurut WIB. Jawaban hanya dapat dicatat saat penawaran MENUNGGU.
 
 Semua HR boleh mengubah `rekrutmenTemplatePesan`, `rekrutmenKriteriaNilai`, dan
 `rekrutmenLokasiWawancara` lewat `PUT /hris/settings`; akses pengaturan ini tidak

@@ -1946,6 +1946,12 @@
           },
           "konversi": {
             "$ref": "#/components/schemas/KonversiLamaran"
+          },
+          "penawaran": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Penawaran"
+            }
           }
         }
       },
@@ -2169,6 +2175,62 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Penawaran": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lamaran_id": {
+            "type": "string"
+          },
+          "versi": {
+            "type": "integer"
+          },
+          "posisi": {
+            "type": "string"
+          },
+          "nominal": {
+            "type": "integer"
+          },
+          "satuan": {
+            "type": "string",
+            "enum": [
+              "BULAN",
+              "HARI",
+              "SHIFT"
+            ]
+          },
+          "tanggal_mulai": {
+            "type": "string",
+            "format": "date"
+          },
+          "catatan": {
+            "type": "string"
+          },
+          "jawaban": {
+            "type": "string",
+            "enum": [
+              "MENUNGGU",
+              "DITERIMA",
+              "DITOLAK",
+              "DIUBAH"
+            ]
+          },
+          "jawaban_catatan": {
+            "type": "string"
+          },
+          "jawaban_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "berubah": {
+            "type": "integer"
           }
         }
       }
@@ -24917,6 +24979,444 @@
                   "berubah": {
                     "type": "integer"
                   }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/penawaran": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Create or revise a job offer",
+        "operationId": "postHrisLamaranPenawaran",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "nominal",
+                  "satuan",
+                  "tanggal_mulai",
+                  "berubah"
+                ],
+                "properties": {
+                  "posisi": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "nominal": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "satuan": {
+                    "type": "string",
+                    "enum": [
+                      "BULAN",
+                      "HARI",
+                      "SHIFT"
+                    ]
+                  },
+                  "tanggal_mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "pesan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "buka_wa": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/penawaran/pratinjau": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Preview an offer message",
+        "operationId": "postHrisLamaranPenawaranPratinjau",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "nominal",
+                  "satuan",
+                  "tanggal_mulai"
+                ],
+                "properties": {
+                  "posisi": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "nominal": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "satuan": {
+                    "type": "string",
+                    "enum": [
+                      "BULAN",
+                      "HARI",
+                      "SHIFT"
+                    ]
+                  },
+                  "tanggal_mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "pesan": {
+                    "type": "string",
+                    "maxLength": 1000
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/penawaran/{id}/jawaban": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Record an offer response",
+        "operationId": "postHrisPenawaranJawaban",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jawaban",
+                  "berubah"
+                ],
+                "properties": {
+                  "jawaban": {
+                    "type": "string",
+                    "enum": [
+                      "TERIMA",
+                      "TOLAK",
+                      "UBAH"
+                    ]
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "lewat_kuota": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/penawaran/{id}/surat": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Download an offer PDF",
+        "operationId": "getHrisPenawaranSurat",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF download; Cache-Control: no-store, private",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

@@ -16,4 +16,14 @@ final class HrisPenawaran extends CoreRecord
     {
         return parent::casts() + ['tanggal_mulai' => 'immutable_date'];
     }
+
+    public static function bentuk(self $p): array
+    {
+        return ['id' => $p->id, 'lamaran_id' => $p->lamaran_id, 'versi' => (int) $p->versi,
+            'posisi' => $p->posisi, 'nominal' => (int) $p->nominal, 'satuan' => $p->satuan,
+            'tanggal_mulai' => $p->tanggal_mulai?->format('Y-m-d'), 'catatan' => $p->catatan,
+            'jawaban' => $p->jawaban, 'jawaban_catatan' => $p->jawaban_catatan,
+            'jawaban_at' => $p->jawaban_at === null ? null : (int) $p->jawaban_at,
+            'berubah' => (int) $p->version];
+    }
 }

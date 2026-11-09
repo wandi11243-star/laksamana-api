@@ -1,0 +1,90 @@
+<?php
+
+use App\Modules\Hris\Models\HrisLamaran;
+use App\Modules\Hris\Models\HrisLowongan;
+use App\Modules\Hris\Models\HrisPenawaran;
+use App\Modules\Hris\Models\HrisPermintaanTenaga;
+use App\Modules\Hris\Services\HrisLamaranService;
+use App\Modules\Hris\Services\HrisPenawaranService;
+
+require_once __DIR__.'/helpers.php';
+
+function penawaranLowonganF3(array $over = []): HrisLowongan
+{
+    $request = HrisPermintaanTenaga::query()->create(['divisi' => 'bar', 'posisi' => $over['posisi'] ?? 'Barista', 'jumlah' => 2,
+        'status' => 'DISETUJUI', 'pemohon_id' => 'u-arif']);
+
+    return HrisLowongan::query()->create($over + ['permintaan_id' => $request->id, 'divisi' => 'bar', 'posisi' => 'Barista',
+        'jenis_kerja' => 'KARYAWAN', 'jumlah' => 2, 'status' => 'BUKA']);
+}
+
+function penawaranLamaranF3(HrisLowongan $low): HrisLamaran
+{
+    return app(HrisLamaranService::class)->buatLamaran(hrisMe('u-dwipa'), $low, ['nama' => 'Rina Pratiwi',
+        'hp' => '081277881'.substr((string) random_int(1000, 9999), 0, 3), 'sumber' => 'WA']);
+}
+
+function penawaranInputF3(HrisLamaran $l, array $more = []): array
+{
+    return $more + ['nominal' => 3500000, 'satuan' => 'BULAN', 'tanggal_mulai' => '2026-11-17', 'berubah' => (int) $l->version];
+}
+
+beforeEach(function () {
+    hrisMakeHr('u-dwipa');
+});
+
+it('creates offers with Indonesian messages and versions waiting offers', function () {
+    $low = penawaranLowonganF3();
+    $l = penawaranLamaranF3($low);
+    $service = app(HrisPenawaranService::class);
+    $one = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l));
+    expect($one['pesan'])->toContain('Rp 3.500.000 per bulan', '17 November 2026')
+        ->and(HrisLamaran::query()->findOrFail($l->id)->tahap)->toBe('DITAWARI');
+    $l->refresh();
+    $two = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l, ['nominal' => 120000, 'satuan' => 'HARI']));
+    expect($two['pesan'])->toContain('upah Rp 120.000 per hari')
+        ->and(HrisPenawaran::query()->findOrFail($one['penawaran']['id'])->jawaban)->toBe('DIUBAH')
+        ->and($two['penawaran']['versi'])->toBe(2);
+});
+
+it('records acceptance, quota override, rejection and single answers', function () {
+    $service = app(HrisPenawaranService::class);
+    $low = penawaranLowonganF3(['jumlah' => 1]);
+    $l1 = penawaranLamaranF3($low);
+    $offer1 = $service->buat(hrisMe('u-dwipa'), $l1, penawaranInputF3($l1))['penawaran'];
+    $service->jawab(hrisMe('u-dwipa'), HrisPenawaran::query()->findOrFail($offer1['id']),
+        ['jawaban' => 'TERIMA', 'berubah' => $offer1['berubah']]);
+    expect(HrisLamaran::query()->findOrFail($l1->id)->tahap)->toBe('DITERIMA');
+
+    $l2 = penawaranLamaranF3($low);
+    $offer2 = $service->buat(hrisMe('u-dwipa'), $l2, penawaranInputF3($l2))['penawaran'];
+    expect(hrisError(fn () => $service->jawab(hrisMe('u-dwipa'), HrisPenawaran::query()->findOrFail($offer2['id']),
+        ['jawaban' => 'TERIMA', 'berubah' => $offer2['berubah']]))->errorCode)->toBe('kuota_penuh');
+    expect(HrisPenawaran::query()->findOrFail($offer2['id'])->jawaban)->toBe('MENUNGGU');
+    $service->jawab(hrisMe('u-dwipa'), HrisPenawaran::query()->findOrFail($offer2['id']),
+        ['jawaban' => 'TERIMA', 'lewat_kuota' => true, 'berubah' => $offer2['berubah']]);
+
+    $l3 = penawaranLamaranF3(penawaranLowonganF3());
+    $offer3 = $service->buat(hrisMe('u-dwipa'), $l3, penawaranInputF3($l3))['penawaran'];
+    $service->jawab(hrisMe('u-dwipa'), HrisPenawaran::query()->findOrFail($offer3['id']),
+        ['jawaban' => 'TOLAK', 'catatan' => 'Jadwal tidak cocok', 'berubah' => $offer3['berubah']]);
+    expect(HrisLamaran::query()->findOrFail($l3->id)->tahap)->toBe('MUNDUR');
+    expect(hrisError(fn () => $service->jawab(hrisMe('u-dwipa'), HrisPenawaran::query()->findOrFail($offer3['id']),
+        ['jawaban' => 'TOLAK', 'berubah' => $offer3['berubah']]))->status)->toBe(422);
+});
+
+it('rejects dates before today and serves a private PDF', function () {
+    $l = penawaranLamaranF3(penawaranLowonganF3());
+    $service = app(HrisPenawaranService::class);
+    expect(hrisError(fn () => $service->buat(hrisMe('u-dwipa'), $l,
+        penawaranInputF3($l, ['tanggal_mulai' => '2026-11-08'])))->status)->toBe(422);
+    $offer = $service->buat(hrisMe('u-dwipa'), $l, penawaranInputF3($l))['penawaran'];
+    $token = hrisToken('u-dwipa');
+    test()->get('/api/v1/hris/penawaran/'.$offer['id'].'/surat', ['Authorization' => 'Bearer '.$token])
+        ->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
+});
+
+it('gates offer operations from division heads before request validation', function () {
+    $token = hrisToken('u-arif');
+    test()->postJson('/api/v1/hris/lamaran/not-a-real-id/penawaran', [], ['Authorization' => 'Bearer '.$token])->assertForbidden();
+});

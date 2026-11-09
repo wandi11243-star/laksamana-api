@@ -9,6 +9,7 @@ use App\Modules\Hris\Models\HrisKandidat;
 use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLamaranRiwayat;
 use App\Modules\Hris\Models\HrisLowongan;
+use App\Modules\Hris\Models\HrisPenawaran;
 use App\Modules\Hris\Models\HrisWawancara;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -319,10 +320,13 @@ final class HrisLamaranService
 
         $wawancara = HrisWawancara::query()->where('lamaran_id', $l->id)->orderByDesc('mulai_at')->get()
             ->map(fn (HrisWawancara $w) => HrisWawancara::bentuk($w))->all();
+        $penawaran = HrisPenawaran::query()->where('lamaran_id', $l->id)->orderByDesc('versi')->get()
+            ->map(fn (HrisPenawaran $p) => HrisPenawaran::bentuk($p))->all();
         $jadwal = collect($wawancara)->first(fn (array $w) => $w['status'] === 'TERJADWAL');
 
         return $this->bentukLamaran($l, $low) + [
             'wawancara' => $wawancara,
+            'penawaran' => $penawaran,
             'aksi' => self::aksi((string) $l->tahap, (string) ($low?->jenis_kerja ?? ''), $l->konversi, $jadwal, PunchRules::ms()),
             'konversi' => ['status' => $l->konversi, 'user_id' => $l->user_id, 'onboarding_id' => $l->onboarding_id, 'dw_pekerja_id' => $l->dw_pekerja_id],
             'kandidat' => $this->bentukKandidat($k, true),
