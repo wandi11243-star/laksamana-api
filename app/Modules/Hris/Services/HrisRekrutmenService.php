@@ -5,49 +5,34 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Auth\OfficeAccess;
-use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisLowongan;
-use App\Modules\Hris\Models\HrisPelamar;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
-use App\Modules\Hris\Models\HrisScreening;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 /**
- * Recruitment (R1–R5): manpower requests with a configurable approval step,
- * vacancies, applicants with encrypted contacts and auto-expiry, AI
- * screening as advice, and hiring into draft Users.
+ * Recruitment: manpower requests with a configurable approval step and
+ * vacancies. Kandidat and Lamaran live in HrisLamaranService (Phase 2).
  */
 final class HrisRekrutmenService
 {
-    public const TAHAP = ['BARU', 'DISARING', 'INTERVIEW', 'DITAWARI', 'DITERIMA', 'DITOLAK'];
-
-    /** Forward-only stages; DITOLAK may land from anywhere but DITERIMA. */
-    public const PETA_TAHAP = [
-        'BARU' => ['DISARING', 'DITOLAK'],
-        'DISARING' => ['INTERVIEW', 'DITOLAK'],
-        'INTERVIEW' => ['DITAWARI', 'DITOLAK'],
-        'DITAWARI' => ['DITERIMA', 'DITOLAK'],
-        'DITERIMA' => [],
-        'DITOLAK' => [],
-    ];
-
     public function __construct(
         private readonly HrisLingkup $lingkup,
         private readonly OfficeAccess $access,
-        private readonly AccountService $account,
-        private readonly CvScreener $penapis,
         private readonly HrisAuditService $audit,
         private readonly HrisSettingsService $settings,
         private readonly HrisDivisiService $divisi,
+        private readonly HrisLamaranService $lamaran,
     ) {}
 
     private static function s(mixed $v): string
     {
         return is_array($v) || is_object($v) ? '' : trim((string) $v);
+    }
+
+    private static function ya(mixed $v): bool
+    {
+        return filter_var($v, FILTER_VALIDATE_BOOL);
     }
 
     private function assertHrAtauSuperadmin(array $me, string $apa): void
@@ -148,6 +133,7 @@ final class HrisRekrutmenService
             'penyetuju_oleh' => $r->owner_oleh, 'penyetuju_at' => (int) $r->owner_at, 'penyetuju_nota' => $r->owner_nota,
             'jumlah_final' => $r->jumlah_final ? (int) $r->jumlah_final : null,
             'alasan_ubah' => $r->alasan_ubah,
+            'pemenuhan' => $this->lamaran->pemenuhan(HrisLowongan::query()->where('permintaan_id', $r->id)->first()),
             'berubah' => (int) $r->version,
         ];
         if ($bolehBiaya) {
@@ -440,6 +426,8 @@ final class HrisRekrutmenService
             ? $r->divisi_nama
             : HrisDivisi::query()->where('kode', $r->divisi)->value('nama');
 
+        $hitung = $this->lamaran->hitungPerTahap($r->id);
+
         return ['id' => $r->id, 'permintaan_id' => $r->permintaan_id, 'posisi' => $r->posisi,
             'divisi' => $r->divisi, 'divisi_nama' => $divisiNama,
             'jenis_kerja' => $r->jenis_kerja, 'jumlah' => (int) $r->jumlah,
@@ -447,238 +435,22 @@ final class HrisRekrutmenService
             'deskripsi' => $r->deskripsi, 'tutup_tgl' => $r->tutup_tgl?->format('Y-m-d'),
             'terbit_at' => $r->terbit_at?->toISOString(), 'terbit_oleh' => $r->terbit_oleh,
             'kriteria' => $r->kriteria, 'status' => $r->status, 'berubah' => (int) $r->version,
-            'pelamar' => HrisPelamar::query()->where('lowongan_id', $r->id)->count()];
+            'hitung' => $hitung, 'diterima' => $hitung['DITERIMA']];
     }
 
     public function tutupLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan
     {
         $this->assertHrAtauSuperadmin($me, 'Menutup lowongan');
-        HrisDivisiService::assertVersion($row->version, $in);
-        $row->fill(['status' => 'TUTUP'])->save();
-        $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_ditutup', 'hris_lowongan', $row->id, []);
 
-        return $row->fresh();
-    }
+        return DB::connection('core')->transaction(function () use ($me, $row, $in) {
+            $row = HrisLowongan::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            $row->fill(['status' => 'TUTUP'])->save();
+            $ditolak = self::ya($in['tolak_sisa'] ?? false) ? $this->lamaran->tolakSisa($me, $row) : 0;
+            $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_ditutup', 'hris_lowongan', $row->id,
+                ['tolak_sisa' => $ditolak]);
 
-    // ---------------------------------------------------------------- applicants
-
-    /** @param  array{id:string,name:string}  $me */
-    public function unggahPelamar(array $me, array $in): HrisPelamar
-    {
-        $nama = self::s($in['nama'] ?? '');
-        if ($nama === '') {
-            throw new HrisError('validation_failed', 'Nama pelamar wajib diisi.', 422);
-        }
-        $low = HrisLowongan::query()->find(self::s($in['lowongan_id'] ?? ''));
-        if (! $low) {
-            throw new HrisError('not_found', 'Lowongan tidak ada.', 404);
-        }
-        if ($low->status !== 'BUKA') {
-            throw new HrisError('validation_failed', 'Lowongan ini sudah ditutup.', 422);
-        }
-        $b64 = is_string($in['cv'] ?? null) ? trim($in['cv']) : '';
-        if ($b64 === '') {
-            throw new HrisError('validation_failed', 'Berkas CV wajib diunggah.', 422);
-        }
-        if (str_starts_with($b64, 'data:')) {
-            $pos = strpos($b64, ',');
-            $b64 = $pos === false ? '' : substr($b64, $pos + 1);
-        }
-        $bytes = base64_decode($b64, true);
-        if ($bytes === false || $bytes === '') {
-            throw new HrisError('validation_failed', 'CV tidak valid (base64).', 422);
-        }
-        $cvNama = mb_substr(trim(self::s($in['cv_nama'] ?? 'cv')), 0, 180);
-        ['teks' => $teks, 'catatan' => $catatan] = EkstraksiCv::dariBerkas($cvNama, $bytes);
-        $redaksi = RedaksiPii::redact($teks);
-        $kontak = $in['kontak'] ?? null;
-        if ($kontak !== null && ! is_array($kontak)) {
-            throw new HrisError('validation_failed', 'Kontak harus objek.', 422);
-        }
-        $key = 'cv_'.strtolower((string) Str::ulid()).'.bin';
-        Storage::disk('local')->put('hris-cv/'.$key, $bytes);
-        $today = PunchRules::tglWib(PunchRules::ms());
-        $row = HrisPelamar::query()->create([
-            'lowongan_id' => $low->id, 'nama' => mb_substr($nama, 0, 120),
-            'kontak' => $kontak === null ? null : Crypt::encryptString(json_encode($kontak, JSON_UNESCAPED_UNICODE)),
-            'cv_path' => $key, 'cv_nama' => $cvNama,
-            'teks_cv' => $teks === '' ? null : $teks,
-            'teks_redaksi' => $redaksi['teks'] === '' ? null : $redaksi['teks'],
-            'tahap' => 'BARU', 'catatan' => trim($catatan) !== '' ? mb_substr('Ekstraksi: '.$catatan, 0, 500) : '',
-            'hapus_setelah' => HrisBalanceService::tambahBulan($today, 12),
-        ]);
-        $this->audit->record(self::s($me['name'] ?? ''), 'pelamar_diupload', 'hris_pelamar', $row->id,
-            ['lowongan_id' => $low->id, 'redaksi' => $redaksi['temuan']]);
-
-        return $row;
-    }
-
-    /** @param  array<int,string>|null  $lowonganIds  null = all (HR only anyway) */
-    public function daftarPelamar(string $lowonganId, ?string $tahap): array
-    {
-        $q = HrisPelamar::query()->orderByDesc('created_at');
-        if ($lowonganId !== '') {
-            $q->where('lowongan_id', $lowonganId);
-        }
-        if (self::s($tahap ?? '') !== '') {
-            $t = strtoupper(self::s($tahap));
-            if (! in_array($t, self::TAHAP, true)) {
-                throw new HrisError('validation_failed', 'Tahap tidak dikenal.', 422);
-            }
-            $q->where('tahap', $t);
-        }
-        $out = [];
-        foreach ($q->limit(200)->get() as $r) {
-            $out[] = $this->bentukPelamar($r, false);
-        }
-
-        return $out;
-    }
-
-    public function bentukPelamar(HrisPelamar $r, bool $bukaKontak): array
-    {
-        $kontak = null;
-        if ($bukaKontak && $r->kontak) {
-            try {
-                $kontak = json_decode(Crypt::decryptString($r->kontak), true);
-            } catch (\Throwable) {
-                $kontak = null;
-            }
-        }
-        $screening = HrisScreening::query()->where('pelamar_id', $r->id)->orderByDesc('waktu')->first();
-
-        return [
-            'id' => $r->id, 'lowongan_id' => $r->lowongan_id, 'nama' => $r->nama,
-            'kontak' => $kontak, 'ada_cv' => $r->cv_path ? true : false, 'cv_nama' => $r->cv_nama,
-            'tahap' => $r->tahap, 'catatan' => $r->catatan,
-            'draft_user_id' => $r->draft_user_id,
-            'hapus_setelah' => $r->hapus_setelah?->format('Y-m-d'),
-            'skrining' => $screening ? ['skor' => $screening->hasil['skor'] ?? null,
-                'ringkasan' => $screening->hasil['ringkasan'] ?? null,
-                'provider' => $screening->provider, 'model' => $screening->model,
-                'waktu' => (int) $screening->waktu] : null,
-            'berubah' => (int) $r->version,
-        ];
-    }
-
-    public function pindahTahap(array $me, HrisPelamar $row, string $tahap, string $catatan): HrisPelamar
-    {
-        $tahap = strtoupper(self::s($tahap));
-        if (! in_array($tahap, self::TAHAP, true)) {
-            throw new HrisError('validation_failed', 'Tahap tidak dikenal.', 422);
-        }
-        if (! in_array($tahap, self::PETA_TAHAP[$row->tahap] ?? [], true)) {
-            throw new HrisError('validation_failed', "Tahap {$row->tahap} tidak bisa ke {$tahap}.", 422);
-        }
-        if ($tahap === 'DITERIMA') {
-            return $this->terima($me, $row, $catatan);
-        }
-        $row->fill(['tahap' => $tahap, 'catatan' => mb_substr(self::s($catatan), 0, 500)])->save();
-        $this->audit->record(self::s($me['name'] ?? ''), 'pelamar_pindah', 'hris_pelamar', $row->id,
-            ['tahap' => $tahap]);
-
-        return $row->fresh();
-    }
-
-    /**
-     * Hire: the accepted applicant becomes a draft (nonaktif) User for HR to
-     * activate; B6 starts onboarding from draft_user_id.
-     */
-    public function terima(array $me, HrisPelamar $row, string $catatan): HrisPelamar
-    {
-        $nama = self::s($me['name'] ?? '');
-        $low = HrisLowongan::query()->find($row->lowongan_id);
-        $hasil = $this->account->saveUserCore([
-            'name' => $row->nama, 'active' => false,
-            'keterangan' => mb_substr('Calon: '.($low ? $low->posisi : ''), 0, 120),
-        ]);
-        if (empty($hasil['ok'])) {
-            $err = $hasil['error'] ?? 'gagal';
-            throw new HrisError('validation_failed',
-                $err === 'name_taken'
-                    ? 'Nama ini sudah dipakai User lain ('.($hasil['takenBy'] ?? '').'). Ganti nama pelamar dulu.'
-                    : 'Draft User gagal dibuat: '.$err, 422);
-        }
-        $row->fill(['tahap' => 'DITERIMA', 'draft_user_id' => (string) $hasil['id'],
-            'catatan' => mb_substr(self::s($catatan), 0, 500)])->save();
-        $this->audit->record($nama, 'pelamar_diterima', 'hris_pelamar', $row->id,
-            ['draft_user_id' => (string) $hasil['id']]);
-
-        return $row->fresh();
-    }
-
-    /** HR manual delete (R4): file + rows, gone for good. */
-    public function hapusPelamar(array $me, HrisPelamar $row): void
-    {
-        Storage::disk('local')->delete('hris-cv/'.$row->cv_path);
-        HrisScreening::query()->where('pelamar_id', $row->id)->delete();
-        $id = $row->id;
-        $row->delete();
-        $this->audit->record(self::s($me['name'] ?? ''), 'pelamar_dihapus', 'hris_pelamar', $id, ['manual' => true]);
-    }
-
-    /**
-     * Retention (R4): permanently delete applicants past hapus_setelah
-     * (file + screening + row). Runs in hris:harian.
-     */
-    public function hapusKedaluwarsa(string $today): int
-    {
-        $n = 0;
-        foreach (HrisPelamar::query()->where('hapus_setelah', '<', $today)->get() as $r) {
-            Storage::disk('local')->delete('hris-cv/'.$r->cv_path);
-            HrisScreening::query()->where('pelamar_id', $r->id)->delete();
-            $id = $r->id;
-            $r->delete();
-            $this->audit->record('scheduler', 'pelamar_dihapus', 'hris_pelamar', $id, ['otomatis' => true]);
-            $n++;
-        }
-
-        return $n;
-    }
-
-    // ---------------------------------------------------------------- screening
-
-    /**
-     * Screen one applicant: redacted text + vacancy criteria through the
-     * provider. The score is ADVICE with reasons — moving stages stays
-     * human. Every result is stored with its prompt and model version.
-     */
-    public function tapis(HrisPelamar $row, string $by): array
-    {
-        if (! $row->teks_redaksi) {
-            throw new HrisError('validation_failed', 'CV ini tidak punya teks untuk dinilai.', 422);
-        }
-        $low = HrisLowongan::query()->find($row->lowongan_id);
-        $kriteria = $low && trim((string) $low->kriteria) !== ''
-            ? [trim((string) $low->kriteria)] : ['Kesesuaian umum untuk posisi '.($low ? $low->posisi : '')];
-        $hasil = $this->penapis->screen($row->teks_redaksi, $kriteria);
-        HrisScreening::query()->create([
-            'pelamar_id' => $row->id, 'provider' => $this->penapis->provider(),
-            'model' => $hasil['model'], 'versi_prompt' => MetaMuseSparkScreener::VERSI_PROMPT,
-            'hasil' => ['skor' => $hasil['skor'], 'alasan' => $hasil['alasan'],
-                'ringkasan' => $hasil['ringkasan'],
-                'prompt' => MetaMuseSparkScreener::prompt($row->teks_redaksi, $kriteria)],
-            'waktu' => PunchRules::ms(),
-        ]);
-        if ($row->tahap === 'BARU') {
-            $row->fill(['tahap' => 'DISARING'])->save();
-        }
-        $this->audit->record($by, 'pelamar_ditapis', 'hris_pelamar', $row->id,
-            ['skor' => $hasil['skor'], 'provider' => $this->penapis->provider()]);
-
-        return $hasil + ['pelamar_id' => $row->id];
-    }
-
-    public function riwayatTapis(HrisPelamar $row): array
-    {
-        $out = [];
-        foreach (HrisScreening::query()->where('pelamar_id', $row->id)->orderByDesc('waktu')->get() as $s) {
-            $h = is_array($s->hasil) ? $s->hasil : [];
-            unset($h['prompt']);
-            $out[] = ['provider' => $s->provider, 'model' => $s->model,
-                'versi_prompt' => $s->versi_prompt, 'hasil' => $h, 'waktu' => (int) $s->waktu];
-        }
-
-        return $out;
+            return $row->fresh();
+        });
     }
 }

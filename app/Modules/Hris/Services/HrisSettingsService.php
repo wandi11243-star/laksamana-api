@@ -68,6 +68,9 @@ final class HrisSettingsService
         'cutiPencairanAktif' => false,
         'cutiBatasTerbawa' => null,
         'rekrutmenPenyetuju' => [],
+        'rekrutmenRetensiBulan' => 12,
+        'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
+        'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -152,6 +155,8 @@ final class HrisSettingsService
             'wajahAmbang' => $this->cleanAmbang($v),
             'hr' => $this->cleanHr($v),
             'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
+            'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
+            'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
             'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
@@ -162,6 +167,28 @@ final class HrisSettingsService
             'cutiHariPerBulan' => $int($v, 1, 3, $k),
             'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
         };
+    }
+
+    private function cleanStringList(mixed $value, string $key): array
+    {
+        if (! is_array($value)) {
+            throw new HrisError('validation_failed', "Pengaturan {$key} harus berupa daftar teks.", 422);
+        }
+        $items = [];
+        foreach ($value as $item) {
+            if (! is_string($item) || trim($item) === '') {
+                throw new HrisError('validation_failed', "Setiap nilai {$key} harus berupa teks.", 422);
+            }
+            $item = mb_substr(trim($item), 0, 64);
+            if (! in_array($item, $items, true)) {
+                $items[] = $item;
+            }
+        }
+        if ($items === [] || count($items) > 50) {
+            throw new HrisError('validation_failed', "Pengaturan {$key} harus berisi 1–50 nilai.", 422);
+        }
+
+        return $items;
     }
 
     private function cleanBulanMulai(mixed $v): string

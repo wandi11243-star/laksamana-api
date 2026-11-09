@@ -126,8 +126,8 @@ final class HrisOfficeController extends HrisBaseController
                 throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah setelan pencairan cuti.', 403);
             }
         }
-        if (in_array('rekrutmenPenyetuju', $kunci, true) && ! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {
-            throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah penyetuju rekrutmen.', 403);
+        if (count(array_intersect($kunci, ['rekrutmenPenyetuju', 'rekrutmenRetensiBulan', 'rekrutmenAlasanTolak', 'rekrutmenTag'])) > 0 && ! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {
+            throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah setelan rekrutmen.', 403);
         }
 
         return $this->run(function () use ($me, $d) {

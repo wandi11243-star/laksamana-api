@@ -10,14 +10,15 @@ use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
+use App\Modules\Hris\Http\V1\HrisLamaranController as LM;
 use App\Modules\Hris\Http\V1\HrisLemburController as L;
+use App\Modules\Hris\Http\V1\HrisLowonganController as A;
 use App\Modules\Hris\Http\V1\HrisMealController as E;
 use App\Modules\Hris\Http\V1\HrisMeController as M;
 use App\Modules\Hris\Http\V1\HrisOfficeController as O;
 use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
 use App\Modules\Hris\Http\V1\HrisPayrollRunController as PR;
 use App\Modules\Hris\Http\V1\HrisPayrollStrukturController as PS;
-use App\Modules\Hris\Http\V1\HrisPelamarController as A;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
 use App\Modules\Hris\Http\V1\HrisPolicyController as Z;
@@ -200,13 +201,18 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('lowongan/{id}/terbit', [A::class, 'terbitLowongan'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lowongan/{id}/tutup', [A::class, 'tutupLowongan'])->where('id', '[A-Za-z0-9-]+');
 
-    Route::get('pelamar', [A::class, 'index']);
-    Route::post('pelamar', [A::class, 'store']);
-    Route::get('pelamar/{id}', [A::class, 'show'])->where('id', '[A-Za-z0-9-]+');
-    Route::post('pelamar/{id}/tahap', [A::class, 'tahap'])->where('id', '[A-Za-z0-9-]+');
-    Route::post('pelamar/{id}/screen', [A::class, 'screen'])->where('id', '[A-Za-z0-9-]+');
-    Route::get('pelamar/{id}/screening', [A::class, 'riwayat'])->where('id', '[A-Za-z0-9-]+');
-    Route::delete('pelamar/{id}', [A::class, 'destroy'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lowongan/{id}/lamaran', [LM::class, 'store'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('lamaran', [LM::class, 'index']);
+    Route::get('lamaran/{id}', [LM::class, 'show'])->where('id', '[A-Za-z0-9-]+');
+    Route::patch('lamaran/{id}', [LM::class, 'update'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/tahap', [LM::class, 'tahap'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/batalkan', [LM::class, 'batalkan'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('lamaran/{id}/cv', [LM::class, 'cv'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('kandidat/cari', [LM::class, 'cari']);
+    Route::get('kandidat', [LM::class, 'kandidat']);
+    Route::get('kandidat/{id}', [LM::class, 'showKandidat'])->where('id', '[A-Za-z0-9-]+');
+    Route::patch('kandidat/{id}', [LM::class, 'updateKandidat'])->where('id', '[A-Za-z0-9-]+');
+    Route::delete('kandidat/{id}', [LM::class, 'destroyKandidat'])->where('id', '[A-Za-z0-9-]+');
 
     // Coordination tickets via BD + read-only design requests (B6: R6),
     // onboarding checklist (B6: O1).

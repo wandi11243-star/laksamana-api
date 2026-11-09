@@ -39,3 +39,10 @@ Facts checked on 2026-11-07, from local restores of backups (DW dump 2026-10-06,
 - **A direct Lowongan with no Permintaan Tenaga:** HR could then bypass a required approver.
 - **OCR worker before the model, redacting everything first:** no longer needed once the owner allowed original CVs at the provider. The two-step read keeps photo and identity out of scoring.
 - **Workers applying into core `pekerja_harian`:** it would create a second source of truth while DW still runs on the legacy database.
+
+## Amendment 2026-11-09
+
+- Phone numbers are no longer unique per Kandidat. Shared family numbers are allowed; a match only warns HR. HR searches by name.
+- Retention is one setting, 12 months by default, counted from the last activity.
+- Hiring past the quota is allowed after an explicit warning and confirmation.
+- Diterima is only a marker in Phase 2. Conversion happens in Phase 3.

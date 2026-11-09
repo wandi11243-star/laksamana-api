@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Services;
 use App\Modules\Akademi\Services\AkademiRecords;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisOnboarding;
 use App\Modules\Hris\Models\HrisOnboardingLangkah;
@@ -66,6 +67,13 @@ final class HrisPerhatianService
             $draft = HrisLowongan::query()->where('status', 'DRAF')->count();
             if ($draft > 0) {
                 $out[] = ['kode' => 'lowongan_draf', 'judul' => 'Lowongan siap dilengkapi', 'pesan' => "{$draft} draf lowongan belum diterbitkan.", 'layar' => '/kelola/rekrutmen/lowongan', 'tingkat' => 'info'];
+            }
+            $baru = HrisLamaran::query()
+                ->join('hris_lowongan', 'hris_lowongan.id', '=', 'hris_lamaran.lowongan_id')
+                ->whereIn('hris_lowongan.status', ['DRAF', 'BUKA'])
+                ->where('hris_lamaran.tahap', 'BARU')->count();
+            if ($baru > 0) {
+                $out[] = ['kode' => 'lamaran_baru', 'judul' => 'Lamaran baru belum dicek', 'pesan' => "{$baru} lamaran baru menunggu dicek.", 'layar' => '/kelola/rekrutmen/lamaran', 'tingkat' => 'info'];
             }
         }
         if ($this->lingkup->isPenyetujuRekrutmen($me)) {

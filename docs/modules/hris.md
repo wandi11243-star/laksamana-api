@@ -185,10 +185,12 @@ PR order: (1) schema + import, (2) kelola karyawan, (3) master shift + block pun
 | # | Decision | Value |
 |---|---|---|
 | R1 | Manpower request | Kepala Divisi submits: position, headcount, replacement or addition, reason, date needed, qualifications. Approval goes HR → Owner (superadmin). Once approved, it becomes a **vacancy** |
-| R2 | CVs in | HR uploads them first. A public application form comes later |
+| R2 | CVs in | Phase 2 replaces B5 Pelamar with Kandidat and Lamaran; HR records applications first. See [ADR-0013 amendment](../adr/0013-hris-rekrutmen-kandidat-lamaran-dan-ai-di-vps.md#amendment-2026-11-09). A public application form comes later |
 | R3 | AI screening | Behind a `CvScreener` interface (provider: Meta Muse Spark; API not yet verified — see research note below). PII is redacted server-side before sending (NIK, phone, email, address, photo). The key lives only in the server `.env`. The score is advice with reasons; HR decides. Every result is stored with its prompt and model version |
-| R4 | Retention | Applicant data is deleted automatically after 12 months, and HR can delete it manually |
+| R4 | Retention | Phase 2 uses one configurable retention setting (12 months by default) from the last activity; see [ADR-0013 amendment](../adr/0013-hris-rekrutmen-kandidat-lamaran-dan-ai-di-vps.md#amendment-2026-11-09). HR can also delete a Kandidat manually |
 | R5 | Hired | A hired applicant becomes a **draft User**, which HR activates. Onboarding then starts |
+
+**Amended 2026-11-09 by [ADR-0013 amendment](../adr/0013-hris-rekrutmen-kandidat-lamaran-dan-ai-di-vps.md#amendment-2026-11-09):** Phase 2 replaces B5 Pelamar with separate Kandidat and Lamaran records. Phone numbers may be shared, HR searches by name, and Diterima remains a marker until Phase 3.
 
 **Amended 2026-11-07 by ADR-0013:** R1's fixed HR → Owner approval is replaced by the `rekrutmenPenyetuju` setting and approval now creates a draft vacancy that HR publishes; HR may open a vacancy itself. R2's public form is planned as a separate website. R3's provider and redaction approach are replaced by the two-step read on a VPS worker. R4's fixed 12 months becomes a setting. R5 gains a Pekerja Harian path through DW. The table above records the original decisions until each phase ships.
 
