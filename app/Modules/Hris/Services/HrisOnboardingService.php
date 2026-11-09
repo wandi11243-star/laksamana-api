@@ -23,7 +23,7 @@ use Illuminate\Support\Carbon;
  * Auto-assignment of program progress rows is deliberately NOT done — no
  * invented row conventions in Akademi's store (see hris.md O1).
  */
-final class HrisOnboardingService
+class HrisOnboardingService
 {
     /** Fallback steps when the division has no template (O1). */
     public const LANGKAH_BAWAAN = [

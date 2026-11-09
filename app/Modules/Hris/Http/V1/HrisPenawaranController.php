@@ -43,7 +43,11 @@ final class HrisPenawaranController extends HrisBaseController
 
     public function store(Request $r, string $id): JsonResponse
     {
-        try { $me = $this->hr($r, 'Membuat penawaran'); } catch (\Throwable $e) { return $this->failure($e); }
+        try {
+            $me = $this->hr($r, 'Membuat penawaran');
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
         $d = $r->validate(['posisi' => ['sometimes', 'string', 'max:120'], 'nominal' => ['required', 'integer', 'min:1'],
             'satuan' => ['required', 'in:BULAN,HARI,SHIFT'], 'tanggal_mulai' => ['required', 'date_format:Y-m-d'],
             'catatan' => ['nullable', 'string', 'max:1000'], 'pesan' => ['nullable', 'string', 'max:1000'],
@@ -54,7 +58,11 @@ final class HrisPenawaranController extends HrisBaseController
 
     public function pratinjau(Request $r, string $id): JsonResponse
     {
-        try { $this->hr($r, 'Melihat pratinjau penawaran'); } catch (\Throwable $e) { return $this->failure($e); }
+        try {
+            $this->hr($r, 'Melihat pratinjau penawaran');
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
         $d = $r->validate(['posisi' => ['sometimes', 'string', 'max:120'], 'nominal' => ['required', 'integer', 'min:1'],
             'satuan' => ['required', 'in:BULAN,HARI,SHIFT'], 'tanggal_mulai' => ['required', 'date_format:Y-m-d'],
             'catatan' => ['nullable', 'string', 'max:1000'], 'pesan' => ['nullable', 'string', 'max:1000']]);
@@ -64,7 +72,11 @@ final class HrisPenawaranController extends HrisBaseController
 
     public function jawab(Request $r, string $id): JsonResponse
     {
-        try { $me = $this->hr($r, 'Mencatat jawaban penawaran'); } catch (\Throwable $e) { return $this->failure($e); }
+        try {
+            $me = $this->hr($r, 'Mencatat jawaban penawaran');
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
         $d = $r->validate(['jawaban' => ['required', 'in:TERIMA,TOLAK,UBAH'], 'catatan' => ['nullable', 'string', 'max:500'],
             'lewat_kuota' => ['sometimes', 'boolean'], 'berubah' => ['required', 'integer', 'min:1']]);
 
@@ -73,7 +85,15 @@ final class HrisPenawaranController extends HrisBaseController
 
     public function surat(Request $r, string $id): Response|JsonResponse
     {
-        try { $this->hr($r, 'Mengunduh surat penawaran'); } catch (\Throwable $e) { return $this->failure($e); }
-        try { return $this->penawaran->suratPdf($this->findPenawaran($id)); } catch (\Throwable $e) { return $this->failure($e); }
+        try {
+            $this->hr($r, 'Mengunduh surat penawaran');
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        try {
+            return $this->penawaran->suratPdf($this->findPenawaran($id));
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 }

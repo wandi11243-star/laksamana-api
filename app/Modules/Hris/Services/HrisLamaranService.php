@@ -342,7 +342,8 @@ final class HrisLamaranService
             'DISARING' => 'PANGGIL',
             'INTERVIEW' => $jadwal === null ? 'TAWARKAN' : ((int) $jadwal['mulai_at'] > $now ? 'LIHAT_JADWAL' : 'CATAT_HASIL'),
             'DITAWARI' => 'CATAT_JAWABAN',
-            'DITERIMA' => $konversi === 'BELUM' ? ($jenisKerja === 'KARYAWAN' ? 'JADIKAN_KARYAWAN' : 'MASUKKAN_POOL') : null,
+            'DITERIMA' => $konversi === 'BELUM' ? ($jenisKerja === 'KARYAWAN' ? 'JADIKAN_KARYAWAN' : 'MASUKKAN_POOL')
+                : ($konversi === 'PERLU_DILANJUTKAN' ? 'LANJUTKAN_KONVERSI' : null),
             default => null,
         };
     }
@@ -776,12 +777,12 @@ final class HrisLamaranService
      * What a Kepala Divisi may see about their request: a label and two
      * numbers. No names, stages or cost.
      *
-     * @return array{label:string,terisi:int,jumlah:int}
+     * @return array{label:string,terisi:int,jumlah:int,mulai_kerja:?string}
      */
     public function pemenuhan(?HrisLowongan $low): array
     {
         if (! $low) {
-            return ['label' => 'SEDANG_DICARI', 'terisi' => 0, 'jumlah' => 0];
+            return ['label' => 'SEDANG_DICARI', 'terisi' => 0, 'jumlah' => 0, 'mulai_kerja' => null];
         }
         $jumlah = (int) $low->jumlah;
         $terisi = HrisLamaran::query()->where('lowongan_id', $low->id)->where('tahap', 'DITERIMA')->count();
@@ -792,6 +793,12 @@ final class HrisLamaranService
             default => 'SEDANG_DICARI',
         };
 
-        return ['label' => $label, 'terisi' => $terisi, 'jumlah' => $jumlah];
+        $mulai = HrisLamaran::query()->where('lowongan_id', $low->id)->where('tahap', 'DITERIMA')
+            ->where('konversi', 'SELESAI')->join('hris_penawaran', function ($join) {
+                $join->on('hris_penawaran.lamaran_id', '=', 'hris_lamaran.id')->where('hris_penawaran.jawaban', 'DITERIMA');
+            })->min('hris_penawaran.tanggal_mulai');
+
+        return ['label' => $label, 'terisi' => $terisi, 'jumlah' => $jumlah,
+            'mulai_kerja' => $mulai === null ? null : (string) $mulai];
     }
 }

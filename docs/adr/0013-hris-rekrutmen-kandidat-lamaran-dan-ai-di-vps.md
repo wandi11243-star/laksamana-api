@@ -46,3 +46,9 @@ Facts checked on 2026-11-07, from local restores of backups (DW dump 2026-10-06,
 - Retention is one setting, 12 months by default, counted from the last activity.
 - Hiring past the quota is allowed after an explicit warning and confirmation.
 - Diterima is only a marker in Phase 2. Conversion happens in Phase 3.
+
+
+## Amendment 2026-11-10
+
+- Karyawan conversion creates the account, Karyawan record and base pay, then starts onboarding as one resumable action.
+- Pekerja Harian conversion calls `savePekerja` without an id; it links an existing DW row only when HR selects the row with the same normalized phone number.

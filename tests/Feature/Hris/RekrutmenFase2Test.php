@@ -176,7 +176,7 @@ it('shows a head fulfilment without names or cost', function () {
     $t = hrisToken('u-arif');
     $rows = test()->getJson('/api/v1/hris/permintaan', ['Authorization' => 'Bearer '.$t])->assertOk()->json('data');
     $row = collect($rows)->firstWhere('id', $low->permintaan_id);
-    expect($row['pemenuhan'])->toBe(['label' => 'TERISI', 'terisi' => 1, 'jumlah' => 2]);
+    expect($row['pemenuhan'])->toBe(['label' => 'TERISI', 'terisi' => 1, 'jumlah' => 2, 'mulai_kerja' => null]);
     expect(json_encode($rows))->not->toContain('Rina')->not->toContain('biaya_per_orang');
 });
 

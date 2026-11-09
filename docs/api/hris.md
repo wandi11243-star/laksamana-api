@@ -1075,3 +1075,31 @@ login (name + PIN) → Beranda (`me/today` with `perhatian[]`) → enrol
 queue + decisions (send `berubah`, handle `409` by reloading), faces,
 locations, settings. Face photos and descriptors never leave the server
 except through the two HR photo streams.
+
+
+## Rekrutmen Fase 3: konversi lamaran
+
+`GET /hris/lamaran/{id}/konversi` memberi pratinjau kandidat, penawaran diterima,
+`akun_mirip`, `dw_mirip` (`{id, nama, status}` atau `null`), status konversi,
+dan langkah. `dw_mirip` dicocokkan dengan nomor HP setelah normalisasi DW.
+
+| Method | Path | Body dan perilaku |
+|---|---|---|
+| GET | `/hris/lamaran/{id}/konversi` | HR/superadmin membaca pratinjau tanpa menulis |
+| POST | `/hris/lamaran/{id}/konversi` | KARYAWAN: `{jabatan_id, status_kerja, tanggal_mulai, pin?, pakai_user_id?, gaji_pokok?, berubah}`. PEKERJA_HARIAN: `{pakai_dw_id?, berubah}` |
+
+Karyawan dibuat dengan User, data Karyawan, gaji pokok dari penawaran BULAN, lalu
+onboarding. Langkah yang gagal dapat dilanjutkan lewat POST yang sama; User dan
+Karyawan yang sudah dibuat dipertahankan. Jika nama User telah dipakai, API
+mengembalikan `409 nama_dipakai` beserta `details.akun_mirip`; pilih akun itu
+dengan `pakai_user_id`. User yang sudah menjadi Karyawan menghasilkan `409
+sudah_karyawan`.
+
+Pekerja Harian ditulis melalui `DwService::savePekerja` tanpa id. Nomor HP
+terdaftar menghasilkan `409 hp_dw_dipakai` dengan `details.dw_mirip`; HR dapat
+memilih baris itu melalui `pakai_dw_id`, yang hanya menautkan lamaran dan tidak
+mengubah data DW. Status konversi adalah `BELUM`, `SELESAI`, atau
+`PERLU_DILANJUTKAN`. Langkah `akun_karyawan`, `gaji`, `onboarding`, dan `dw`
+menyimpan status `ok`/`gagal`, pesan, serta waktu. Sukses final mencatat audit
+`lamaran_bergabung`. Versi usang menghasilkan `409 version_conflict`; payload
+tidak valid menghasilkan `422 validation_failed`.
