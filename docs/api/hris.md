@@ -24,7 +24,7 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 | POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |
 | PATCH | `/hris/lowongan/{id}` | HR mengubah draf; wajib `berubah` |
 | POST | `/hris/lowongan/{id}/terbit` | HR menerbitkan draf; posisi dan jumlah wajib terisi; wajib `berubah` |
-| POST | `/hris/lowongan/{id}/tutup` | HR menutup lowongan; wajib `berubah` |
+| POST | `/hris/lowongan/{id}/tutup` | HR menutup lowongan; wajib `berubah`; `tolak_sisa: true` menolak semua lamaran aktif dengan alasan Kuota sudah penuh |
 
 Persetujuan dan pembuatan draf berada dalam satu transaksi. Setiap perubahan
 memeriksa `berubah`; versi usang menghasilkan `409`. Biaya per orang berlaku
@@ -33,8 +33,50 @@ berupa daftar id User pada `/hris/settings`; hanya Admin Modul HRIS yang dapat
 mengubahnya. `me/today` memuat `bolehSetujuRekrutmen`; perhatian menautkan
 permintaan yang menunggu HR/penyetuju dan lowongan draf.
 
+## Kandidat dan Lamaran (Fase 2)
+
+Semua endpoint di bawah hanya untuk HR dan superadmin. Kepala Divisi hanya
+menerima `pemenuhan` pada Permintaan Tenaga. Daftar permintaan memuat label,
+jumlah terisi, dan jumlah kebutuhan tanpa nama kandidat, tahap, atau biaya.
+Lowongan memuat `hitung` per tahap dan `diterima`.
+
+| Method | Path | Akses dan perilaku |
+|---|---|---|
+| POST | `/hris/lowongan/{id}/lamaran` | Catat kandidat lama (`kandidat_id`) atau baru (`nama`, `hp` wajib); `sumber` wajib; opsional `email`, `domisili`, `catatan`, `cv`, `cv_nama`, `pakai_cv_lama`, `tetap_baru` |
+| GET | `/hris/lamaran` | Daftar dengan filter `lowongan`, `tahap`, `halaman`; `meta.ringkasan` berisi jumlah tahap dan pemenuhan |
+| GET | `/hris/lamaran/{id}` | Detail lamaran, kandidat, lamaran lain, dan riwayat |
+| PATCH | `/hris/lamaran/{id}` | Ubah `catatan`, ganti CV (`cv`, `cv_nama`) atau hapus dengan `hapus_cv`; wajib `berubah` |
+| POST | `/hris/lamaran/{id}/tahap` | `{tahap, berubah, alasan?, catatan?, lewat_kuota?}` |
+| POST | `/hris/lamaran/{id}/batalkan` | Batalkan keputusan akhir; `{alasan, berubah}` |
+| GET | `/hris/lamaran/{id}/cv` | Unduh CV privat dengan `Cache-Control: no-store` |
+| GET | `/hris/kandidat/cari?q=` | Saran nama (awalan kata) atau nomor persis; maks. 8, HP tersamar |
+| GET | `/hris/kandidat` | Arsip; filter `q`, `posisi`, `jenis_kerja`, `hasil`, `sumber`, `tag`, `dari`, `sampai`, `halaman` |
+| GET | `/hris/kandidat/{id}` | Detail kandidat dan semua lamaran |
+| PATCH | `/hris/kandidat/{id}` | Ubah `nama`, `hp`, `email`, `domisili`, `tag`, `catatan`; wajib `berubah` |
+| DELETE | `/hris/kandidat/{id}` | Hapus kandidat, CV, lamaran, dan riwayat; `{alasan, berubah}` wajib |
+
+Tahap dapat maju langsung ke tahap yang lebih tinggi, tetapi tidak boleh
+mundur. Keputusan akhir (Diterima, Ditolak, Mundur) hanya dapat diperbaiki lewat
+**Batalkan keputusan** dengan alasan; sistem mengembalikan ke tahap sebelumnya
+dan mencatat riwayat serta audit. `Mundur` berarti kandidat membatalkan sendiri.
+
+Nomor HP wajib, dinormalisasi, dan boleh dipakai bersama. Jika sudah tercatat,
+API memberi `409 hp_sudah_ada`; `tetap_baru: true` mengizinkan kandidat baru.
+Lamaran ganda pada lowongan yang sama memberi `409 lamaran_sudah_ada`. Lowongan
+Tutup memberi `409 lowongan_tutup`. Diterima saat kuota penuh memberi `409
+kuota_penuh`; `lewat_kuota: true` mengizinkan keputusan setelah peringatan dan
+dicatat di audit. Versi `berubah` yang usang memberi `409 version_conflict`.
+Validasi memberi `422`, akses selain HR/superadmin `403`, dan id tidak ditemukan
+`404`.
+
+CV lamaran lama disalin otomatis ke lamaran baru kandidat yang sama. Setelan
+`rekrutmenRetensiBulan` bawaan 12 menghitung sejak aktivitas terakhir; kandidat
+aktif tidak dihapus. `hris:harian` menghapus kandidat kedaluwarsa beserta berkas,
+lamaran, dan riwayat. Admin Modul HRIS mengatur retensi, `rekrutmenAlasanTolak`,
+dan `rekrutmenTag` melalui `/hris/settings`.
+
 Talenta replacement, greenfield module on `core` (no legacy backend, no
-parity). Why a v1 module and not v2: [ADR-0009](../adr/0009-hris-greenfield-module-reading-v1.md).
+parity). Why it is a v1 module and not v2: [ADR-0009](../adr/0009-hris-greenfield-module-reading-v1.md).
 Decisions: [docs/modules/hris.md](../modules/hris.md) (Attendance A1–A9).
 Code: `app/Modules/Hris`.
 

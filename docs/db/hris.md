@@ -20,6 +20,7 @@ Migrations (all on the `core` connection, apply in order after reviewing
 | B3 people-score | `2026_10_15_110000_create_hris_b3_tables.php` | meal, discipline, KPI, score |
 | B4 attention | `2026_10_15_120000_create_hris_b4_tables.php` | reminders, geofence |
 | B5 manpower | `2026_10_15_130000_create_hris_b5_tables.php` | `hris_permintaan_tenaga`, `hris_lowongan`, `hris_pelamar`, `hris_screening` |
+| Recruitment Phase 2 | `2026_11_09_120000_create_hris_recruitment_phase_two.php` | `hris_kandidat`, `hris_lamaran`, `hris_lamaran_riwayat` |
 | B6 coordination | `2026_10_15_140000_create_hris_b6_tables.php` | tickets, onboarding |
 | faces | `2026_10_17_090000_add_info_to_hris_ketukan.php`, `2026_10_21_090000_add_blok_to_hris_ketukan.php`, `2026_10_21_100000_add_shift_bawaan_to_hris_karyawan.php` | ketukan info/blocks, `shift_bawaan` |
 | org | `2026_10_20_090000_create_hris_karyawan_tables.php` | `hris_karyawan`, `hris_karyawan_riwayat`, `hris_divisi`, `hris_divisi_kepala`, `hris_jabatan`, `hris_jabatan_level` |
@@ -159,8 +160,9 @@ edits (the cuti lock in `HrisRosterService::simpan()` tells them apart).
 - Disiplin/score: `hris_pelanggaran`, `hris_skor`, `hris_skor_formula`,
   KPI (`hris_kpi_template`, `hris_kpi_item`, `hris_kpi_realisasi`),
   `hris_penilaian_atasan` — B3.
-- Hiring: `hris_permintaan_tenaga`, `hris_lowongan`, `hris_pelamar`,
-  `hris_screening`, onboarding (`hris_onboarding`,
+- Hiring: `hris_permintaan_tenaga`, `hris_lowongan`, `hris_kandidat`,
+  `hris_lamaran`, `hris_lamaran_riwayat`, `hris_pelamar` and
+  `hris_screening` (unused since Phase 2; cleanup later), onboarding (`hris_onboarding`,
   `hris_onboarding_template`, `hris_onboarding_langkah`) — B5/B6.
 
 Recruitment Phase 1 adds `jenis_kerja`, `jumlah_final`, `alasan_ubah`, and
@@ -170,6 +172,28 @@ Recruitment Phase 1 adds `jenis_kerja`, `jumlah_final`, `alasan_ubah`, and
 migration `2026_11_07_120000_update_hris_recruitment_phase_one` maps existing
 `MENUNGGU_OWNER` rows to `MENUNGGU_SETUJU`. The `owner_oleh`, `owner_at`, and
 `owner_nota` columns remain as the stored approval history.
+Recruitment Phase 2 tables (migration `2026_11_09_120000_create_hris_recruitment_phase_two`):
+
+- `hris_kandidat`: `id` ULID PK; `nama` varchar(120), indexed; `hp` encrypted text;
+  `hp_hash` char(64), indexed and not unique; nullable encrypted `email`, nullable
+  `domisili` varchar(120), `catatan` varchar(1000), nullable JSON `tag`,
+  `sumber_awal` varchar(16), `terakhir_aktif_at` bigint indexed,
+  nullable `hapus_setelah` date indexed. Standard CoreRecord columns apply.
+- `hris_lamaran`: `id` ULID PK; `kandidat_id` ULID FK to `hris_kandidat.id`
+  (RESTRICT); `lowongan_id` ULID FK to `hris_lowongan.id` (RESTRICT);
+  `tahap` varchar(16), `sumber` varchar(16), `catatan` varchar(1000),
+  nullable `alasan_tolak` varchar(120), `alasan_catatan` varchar(500), nullable
+  `cv_path`/`cv_nama` varchar(190), nullable `teks_cv` long text,
+  nullable `diputus_at` bigint. Unique `(kandidat_id, lowongan_id)`; index
+  `(lowongan_id, tahap)`. Standard CoreRecord columns apply.
+- `hris_lamaran_riwayat`: `id` ULID PK; `lamaran_id` ULID FK to
+  `hris_lamaran.id` (CASCADE); `dari` varchar(16), `ke` varchar(16),
+  `alasan` varchar(120), `catatan` varchar(500), `oleh` varchar(120),
+  `waktu` bigint. Index `(lamaran_id, waktu)`. Standard CoreRecord columns apply.
+
+`hris_pelamar` and `hris_screening` are unused since Phase 2. They remain in place
+and will be cleaned up later in a separate migration.
+
 - Comms/profile: `hris_pengumuman` (+`_divisi`, +`_grant`),
   `hris_perubahan_profil` — announce/profile migrations.
 - Flows with their own tables: `hris_ubah_shift`, `hris_koreksi_absen`

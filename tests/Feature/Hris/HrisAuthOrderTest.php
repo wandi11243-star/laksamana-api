@@ -49,10 +49,10 @@ it('answers 403 for crew posting an invalid meal tarif', function () {
     expect($r['code'])->toBe('forbidden');
 });
 
-it('answers 403 for crew posting an invalid applicant', function () {
+it('answers 403 for crew posting an invalid application', function () {
     $t = hrisCrewToken();
 
-    $r = test()->postJson('/api/v1/hris/pelamar', [],
+    $r = test()->postJson('/api/v1/hris/lowongan/01HZZZZZZZZZZZZZZZZZZZZZZZ/lamaran', [],
         ['Authorization' => 'Bearer '.$t])->assertStatus(403)->json('error');
 
     expect($r['code'])->toBe('forbidden');

@@ -16,6 +16,9 @@ return [
     'ai_url' => env('HRIS_AI_URL', ''),
     'ai_key' => env('HRIS_AI_KEY', ''),
 
+    // HMAC key for the candidate phone index; empty derives one from APP_KEY.
+    'hp_kunci' => env('HRIS_HP_KUNCI', ''),
+
     /*
     | Signed face proof (S3). The VPS signs the on-device embedding; the
     | endpoints accept the descriptor from a valid proof instead of the

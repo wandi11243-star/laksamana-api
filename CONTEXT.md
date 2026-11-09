@@ -224,12 +224,20 @@ One position being recruited for, always born from a Permintaan Tenaga, first as
 _Avoid_: Vacancy, Job post
 
 **Kandidat**:
-One person who has applied or been recorded for recruitment, known by phone number. Not a User, and not a Pekerja Harian until hired as one.
+One person recorded for recruitment. HR searches by name. A phone number is required but may be shared by two Kandidat. Not a User, and not a Pekerja Harian until hired as one.
 _Avoid_: Pelamar (for the person), Calon
 
 **Lamaran**:
 One Kandidat applying to one Lowongan, carrying its stage and outcome. The same Kandidat may hold several over time.
 _Avoid_: Pelamar (for the application), Application
+
+**Mundur**:
+A Lamaran outcome where the Kandidat withdraws their own application. It is distinct from Ditolak, which HR decides.
+_Avoid_: Ditolak, Cancelled
+
+**Alasan tolak**:
+The required reason HR records when rejecting one Lamaran. It does not remove the Kandidat from the Arsip.
+_Avoid_: Alasan kandidat, Alasan hapus
 
 **Arsip Kandidat**:
 HR's searchable list of every Kandidat and their past Lamaran, kept for the period HR sets.
