@@ -194,6 +194,25 @@ Recruitment Phase 2 tables (migration `2026_11_09_120000_create_hris_recruitment
 `hris_pelamar` and `hris_screening` are unused since Phase 2. They remain in place
 and will be cleaned up later in a separate migration.
 
+## Recruitment Phase 3
+
+- `hris_wawancara`: ULID `id`; `lamaran_id` FK to `hris_lamaran.id` (CASCADE);
+  `jenis` (`WAWANCARA|COBA_KERJA`), millisecond `mulai_at`, `lokasi`,
+  `yang_dibawa`, `status` (`TERJADWAL|HADIR|TIDAK_DATANG|DIBATALKAN`), nullable
+  `wa_dibuka_at`, JSON `kriteria` snapshot, `catatan`, nullable `kesimpulan`,
+  `dinilai_oleh`, nullable millisecond `dinilai_at`, and `batal_catatan`.
+  Indexes `(lamaran_id, mulai_at)` and `(status, mulai_at)`; standard CoreRecord
+  columns apply.
+- `hris_penawaran`: ULID `id`; `lamaran_id` FK to `hris_lamaran.id` (CASCADE);
+  `versi`, `posisi`, `nominal`, `satuan` (`BULAN|HARI|SHIFT`), `tanggal_mulai`,
+  `catatan`, `jawaban` (`MENUNGGU|DITERIMA|DITOLAK|DIUBAH`), `jawaban_catatan`,
+  nullable millisecond `jawaban_at`; unique `(lamaran_id, versi)` and standard
+  CoreRecord columns apply.
+- `hris_lamaran` conversion fields: `konversi` (`BELUM|SELESAI|PERLU_DILANJUTKAN`),
+  nullable `user_id`, `onboarding_id`, `dw_pekerja_id`, and JSON `konversi_langkah`.
+- Recruitment settings in `hris_pengaturan`: `rekrutmenTemplatePesan`,
+  `rekrutmenKriteriaNilai`, and `rekrutmenLokasiWawancara`; all HR may update them.
+
 - Comms/profile: `hris_pengumuman` (+`_divisi`, +`_grant`),
   `hris_perubahan_profil` — announce/profile migrations.
 - Flows with their own tables: `hris_ubah_shift`, `hris_koreksi_absen`

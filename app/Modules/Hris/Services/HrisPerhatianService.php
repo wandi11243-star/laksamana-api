@@ -15,6 +15,7 @@ use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use App\Modules\Hris\Models\HrisSaldoMutasi;
+use App\Modules\Hris\Models\HrisWawancara;
 use App\Modules\Jadwal\Services\JadwalService;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
@@ -60,6 +61,16 @@ final class HrisPerhatianService
         $out = [];
         $uid = self::s($me['id'] ?? '');
         if ($this->lingkup->isHr($me)) {
+            $hariIni = new \DateTimeImmutable($tgl.' 00:00:00', new \DateTimeZone('Asia/Jakarta'));
+            $mulaiHari = (int) $hariIni->setTimezone(new \DateTimeZone('UTC'))->format('U') * 1000;
+            $akhirHari = (int) $hariIni->modify('+1 day')->setTimezone(new \DateTimeZone('UTC'))->format('U') * 1000;
+            $wawancaraHariIni = HrisWawancara::query()->where('status', 'TERJADWAL')
+                ->where('mulai_at', '>=', $mulaiHari)->where('mulai_at', '<', $akhirHari)->count();
+            if ($wawancaraHariIni > 0) {
+                $out[] = ['kode' => 'wawancara_hari_ini', 'judul' => 'Wawancara hari ini',
+                    'pesan' => "{$wawancaraHariIni} wawancara atau coba kerja hari ini.",
+                    'layar' => '/kelola/rekrutmen/lamaran', 'tingkat' => 'info'];
+            }
             $pending = HrisPermintaanTenaga::query()->where('status', 'MENUNGGU_HR')->count();
             if ($pending > 0) {
                 $out[] = ['kode' => 'permintaan_menunggu', 'judul' => 'Permintaan tenaga menunggu pemeriksaan', 'pesan' => "{$pending} permintaan perlu diperiksa HR.", 'layar' => '/kelola/rekrutmen/kebutuhan', 'tingkat' => 'penting'];

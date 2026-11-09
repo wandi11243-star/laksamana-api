@@ -30,6 +30,7 @@ use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
 use App\Modules\Hris\Http\V1\HrisSlipController as SL;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
+use App\Modules\Hris\Http\V1\HrisWawancaraController as WW;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -202,6 +203,13 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('lowongan/{id}/tutup', [A::class, 'tutupLowongan'])->where('id', '[A-Za-z0-9-]+');
 
     Route::post('lowongan/{id}/lamaran', [LM::class, 'store'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('rekrutmen/jadwal', [WW::class, 'jadwal']);
+    Route::post('lamaran/{id}/wawancara/pratinjau', [WW::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/wawancara', [WW::class, 'store'])->where('id', '[A-Za-z0-9-]+');
+    Route::patch('wawancara/{id}', [WW::class, 'update'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('wawancara/{id}/hasil', [WW::class, 'hasil'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('wawancara/{id}/batal', [WW::class, 'batal'])->where('id', '[A-Za-z0-9-]+');
+
     Route::get('lamaran', [LM::class, 'index']);
     Route::get('lamaran/{id}', [LM::class, 'show'])->where('id', '[A-Za-z0-9-]+');
     Route::patch('lamaran/{id}', [LM::class, 'update'])->where('id', '[A-Za-z0-9-]+');

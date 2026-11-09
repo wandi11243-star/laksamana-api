@@ -234,3 +234,18 @@ it('deletes a person with files on request', function () {
     expect(HrisKandidat::query()->find($k->id))->toBeNull();
     Storage::disk('local')->assertMissing($l->cv_path);
 });
+
+it('does not delete converted candidates manually or through retention', function () {
+    $l = lamarBaru(lowonganUji());
+    HrisLamaran::query()->whereKey($l->id)->update(['konversi' => 'SELESAI']);
+    $k = HrisKandidat::query()->findOrFail($l->kandidat_id);
+    expect(hrisError(fn () => lamaranSvc()->hapusKandidat(hrisMe('u-dwipa'), $k, [
+        'alasan' => 'Permintaan', 'berubah' => (int) $k->version,
+    ]))->status)->toBe(409);
+    HrisKandidat::query()->whereKey($k->id)->update(['hapus_setelah' => '2020-01-01']);
+    $k->refresh();
+    lamaranSvc()->hitungRetensi($k);
+    expect($k->fresh()->hapus_setelah)->toBeNull()
+        ->and(lamaranSvc()->hapusKedaluwarsa('2026-11-09'))->toBe(0)
+        ->and(HrisKandidat::query()->find($k->id))->not->toBeNull();
+});

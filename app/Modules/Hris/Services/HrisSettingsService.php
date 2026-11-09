@@ -71,6 +71,14 @@ final class HrisSettingsService
         'rekrutmenRetensiBulan' => 12,
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
+        'rekrutmenTemplatePesan' => [
+            'panggil_wawancara' => 'Halo {nama}, terima kasih sudah melamar sebagai {posisi} di Laksamana Muda. Kami mengundang Anda wawancara pada {hari}, {tanggal} pukul {jam} di {lokasi}. {yang_dibawa}Mohon balas pesan ini untuk konfirmasi. Terima kasih.',
+            'panggil_coba_kerja' => 'Halo {nama}, kami mengajak Anda coba kerja sebagai {posisi} pada {hari}, {tanggal} pukul {jam} di {lokasi}. {yang_dibawa}Mohon balas untuk konfirmasi. Terima kasih.',
+            'ubah_jadwal' => 'Halo {nama}, jadwal {jenis} Anda kami ubah menjadi {hari}, {tanggal} pukul {jam} di {lokasi}. Mohon balas untuk konfirmasi. Terima kasih.',
+            'penawaran' => 'Halo {nama}, selamat! Kami menawarkan posisi {posisi} di Laksamana Muda dengan {gaji}, mulai {tanggal_mulai}. {catatan}Mohon balas apakah Anda menerima tawaran ini. Terima kasih.',
+        ],
+        'rekrutmenKriteriaNilai' => ['KARYAWAN' => ['Sikap', 'Komunikasi', 'Pengalaman', 'Kecocokan jadwal'], 'PEKERJA_HARIAN' => ['Kecepatan', 'Kerapian', 'Sikap']],
+        'rekrutmenLokasiWawancara' => '',
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -157,6 +165,9 @@ final class HrisSettingsService
             'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
+            'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
+            'rekrutmenKriteriaNilai' => $this->cleanKriteriaNilai($v),
+            'rekrutmenLokasiWawancara' => $this->cleanText($v, $k, 190),
             'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
@@ -167,6 +178,66 @@ final class HrisSettingsService
             'cutiHariPerBulan' => $int($v, 1, 3, $k),
             'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
         };
+    }
+
+    private function cleanTemplatePesan(mixed $v): array
+    {
+        $allowedKeys = array_keys(self::DEFAULTS['rekrutmenTemplatePesan']);
+        $placeholders = ['nama', 'posisi', 'hari', 'tanggal', 'jam', 'lokasi', 'yang_dibawa', 'jenis', 'gaji', 'tanggal_mulai', 'catatan'];
+        if (! is_array($v) || array_diff($allowedKeys, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Semua template pesan rekrutmen wajib diisi.', 422);
+        }
+        $out = [];
+        foreach ($allowedKeys as $key) {
+            $text = $v[$key];
+            if (! is_string($text) || mb_strlen($text) < 1 || mb_strlen($text) > 1000) {
+                throw new HrisError('validation_failed', "Template {$key} harus 1–1000 huruf.", 422);
+            }
+            preg_match_all('/\{([^{}]+)\}/u', $text, $matches);
+            $unknown = array_diff($matches[1], $placeholders);
+            if ($unknown !== []) {
+                throw new HrisError('validation_failed', 'Placeholder tidak dikenal: '.implode(', ', array_map(fn ($x) => '{'.$x.'}', $unknown)).'.', 422);
+            }
+            $out[$key] = $text;
+        }
+
+        return $out;
+    }
+
+    private function cleanKriteriaNilai(mixed $v): array
+    {
+        if (! is_array($v) || array_diff(['KARYAWAN', 'PEKERJA_HARIAN'], array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Kriteria nilai KARYAWAN dan PEKERJA_HARIAN wajib diisi.', 422);
+        }
+        $out = [];
+        foreach (['KARYAWAN', 'PEKERJA_HARIAN'] as $jenis) {
+            $items = $v[$jenis];
+            if (! is_array($items) || count($items) < 3 || count($items) > 6) {
+                throw new HrisError('validation_failed', "Kriteria {$jenis} harus berisi 3–6 butir.", 422);
+            }
+            $out[$jenis] = [];
+            foreach ($items as $item) {
+                if (! is_string($item) || mb_strlen(trim($item)) < 1 || mb_strlen(trim($item)) > 40) {
+                    throw new HrisError('validation_failed', "Setiap kriteria {$jenis} harus 1–40 huruf.", 422);
+                }
+                $item = trim($item);
+                if (in_array($item, $out[$jenis], true)) {
+                    throw new HrisError('validation_failed', "Kriteria {$jenis} tidak boleh duplikat.", 422);
+                }
+                $out[$jenis][] = $item;
+            }
+        }
+
+        return $out;
+    }
+
+    private function cleanText(mixed $v, string $key, int $max): string
+    {
+        if (! is_string($v) || mb_strlen($v) > $max) {
+            throw new HrisError('validation_failed', "Pengaturan {$key} maksimal {$max} huruf.", 422);
+        }
+
+        return trim($v);
     }
 
     private function cleanStringList(mixed $value, string $key): array

@@ -12,6 +12,11 @@ final class HrisLamaran extends CoreRecord
 
     protected $guarded = [];
 
+    protected function casts(): array
+    {
+        return parent::casts() + ['konversi_langkah' => 'array'];
+    }
+
     public function kandidat()
     {
         return $this->belongsTo(HrisKandidat::class, 'kandidat_id');
@@ -25,5 +30,15 @@ final class HrisLamaran extends CoreRecord
     public function riwayat()
     {
         return $this->hasMany(HrisLamaranRiwayat::class, 'lamaran_id')->orderBy('waktu');
+    }
+
+    public function wawancara()
+    {
+        return $this->hasMany(HrisWawancara::class, 'lamaran_id');
+    }
+
+    public function penawaran()
+    {
+        return $this->hasMany(HrisPenawaran::class, 'lamaran_id');
     }
 }
