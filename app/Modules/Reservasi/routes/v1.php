@@ -39,6 +39,7 @@ Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent|cashier|f
     Route::get('reservations/{id}', [C::class, 'show']);
     Route::patch('reservations/{id}', [C::class, 'patch']);
     Route::get('master/{section}', [C::class, 'section']);
+    Route::get('master-sections', [C::class, 'sections']);
     Route::post('audit', [C::class, 'storeAudit']);
     Route::get('files/{key}', [C::class, 'file'])->where('key', '.+');
 });

@@ -15,6 +15,7 @@ return [
     'allowed_origins_patterns' => [],
     'allowed_headers' => ['*'],
     'exposed_headers' => ['ETag'],
-    'max_age' => 0,
+    // Browsers cache preflights (Chromium caps at 2 h), so each authorized GET is not preceded by an OPTIONS that also runs PHP.
+    'max_age' => 7200,
     'supports_credentials' => false,
 ];

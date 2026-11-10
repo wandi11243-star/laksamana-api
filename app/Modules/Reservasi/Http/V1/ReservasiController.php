@@ -239,6 +239,36 @@ class ReservasiController
         return ApiResponse::ok($value, ['version' => $version, 'ver' => $this->state->ver()], 200, ['ETag' => '"'.$version.'"']);
     }
 
+    /**
+     * One request for several master sections, each with its own version so
+     * writes keep using If-Match per section (#389).
+     */
+    public function sections(Request $r): JsonResponse
+    {
+        $raw = $r->query('names');
+        $names = is_string($raw)
+            ? array_values(array_unique(array_filter(array_map('trim', explode(',', $raw)), fn ($name) => $name !== ''))) : [];
+        if ($names === [] || count($names) > 30) {
+            return ApiResponse::error('validation_failed', 'Send names=a,b,c (1-30 master sections).', 422);
+        }
+        foreach ($names as $name) {
+            if ($bad = self::badSection($name)) {
+                return $bad;
+            }
+        }
+        if ($this->danaMasukOnly($r) && array_diff($names, DanaMasukGate::SECTIONS) !== []) {
+            return ApiResponse::error('module_not_granted', 'Your account has no access to module [reservasi|service_excellent].', 403);
+        }
+        $values = $this->records->sections($names);
+        $out = [];
+        foreach ($names as $name) {
+            $value = $values[$name];
+            $out[$name] = ['value' => $value, 'version' => ReservasiRecords::version($value)];
+        }
+
+        return ApiResponse::ok((object) $out, ['ver' => $this->state->ver()]);
+    }
+
     /** Body {value: …}; `null` removes the section. If-Match = that section's version. */
     public function putSection(Request $r, string $section): JsonResponse
     {

@@ -153,6 +153,18 @@ class ReservasiRecords
         return $this->state->readMaster()[$name] ?? null;
     }
 
+    /** @param list<string> $names @return array<string, mixed> requested sections from one master read */
+    public function sections(array $names): array
+    {
+        $master = $this->state->readMaster();
+        $out = [];
+        foreach ($names as $name) {
+            $out[$name] = $master[$name] ?? null;
+        }
+
+        return $out;
+    }
+
     /**
      * Replace ONE master section, guarded by that section's own content hash.
      * A write to one screen therefore never conflicts with another section.
