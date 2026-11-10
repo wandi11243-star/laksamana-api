@@ -572,7 +572,7 @@ drives it (docs/deploy.md).
 - Approving needs Jadwal write rights: the cells are written with the
   approving head's authority. An HRD who is neither a jadwal admin nor
   acting on a headed division gets `422 jadwal_tulis_ditolak`.
-- A `MASUK VALID` on a holiday earns +1 PH (also when a queued punch turns
+- `MASUK` and `PULANG` both `VALID` on a holiday earn +1 PH (also when a queued punch turns
   VALID late); expiry is the holiday + 3 months, first-to-expire first.
   PH is never paid out. Annual leave quota is the `jatahCuti` setting
   (default 12), granted manually by HR — TODO(mentor) for the per-contract
