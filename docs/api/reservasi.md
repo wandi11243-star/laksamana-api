@@ -4,9 +4,9 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 
 - **Base URL:** `/api/v1/reservasi`
 - **Auth:** `Authorization: Bearer <token>`, obtained from `POST /api/v1/auth/login {login, pin}`. The account needs the `reservasi` **or** `service_excellent` Modul: they are two Panels of the same Backend and the same master blob. Akses Halaman inside each Panel stays in `master.perms` / `master.sePerms`, as it is in the old client-side matrix.
-- **Dana Masuk door (G-14):** holders of `cashier` or `finance` also reach the endpoints the Dana Masuk (DP) page uses — `GET /reservations`, `GET /reservations/{id}`, `PATCH /reservations/{id}`, `GET /master/{section}`, `POST /audit`, `GET /files/{key}`, plus the compact reads `GET /analytics` and `GET /dps` (api#311) — as the old Office did through `deploy/reservasi/?embed=finance` (Cashier and Kas Kecil embed that page, with verify/reject rights). When such a User holds **neither** `reservasi` nor `service_excellent`, the API narrows it further:
+- **Dana Masuk door (G-14):** holders of `cashier` or `finance` also reach the endpoints the Dana Masuk (DP) page uses — `GET /reservations`, `GET /reservations/{id}`, `PATCH /reservations/{id}`, `GET /master/{section}` / `GET /master-sections?names=dpMethods`, `POST /audit`, `GET /files/{key}`, plus the compact reads `GET /analytics` and `GET /dps` (api#311) — as the old Office did through `deploy/reservasi/?embed=finance` (Cashier and Kas Kecil embed that page, with verify/reject rights). When such a User holds **neither** `reservasi` nor `service_excellent`, the API narrows it further:
   - `PATCH /reservations/{id}` may only write the DP fields (`dps`, `dpStatus`, `dpMethod`, `dpAmount`, `dpProofData`, `dpProofName`) and the transfer fields (`tf` + an upper-case letter: `tfDate`, `tfStatus`, `tfOcrText`, …), plus `status` for the one move Dana Masuk owns, `Pending` → `Confirmed`. A key sent back with its current value is not a write and passes. Anything else → **403 `forbidden`** with `details.fields` listing the refused keys, and nothing is written.
-  - `GET /master/{section}` answers only `dpMethods`; any other section → **403 `module_not_granted`**.
+  - `GET /master/{section}` and `GET /master-sections?names=...` answer only `dpMethods` (the batch endpoint only succeeds when every name is `dpMethods`); any other section → **403 `module_not_granted`**.
   - Everything else (`POST`/`PUT`/`DELETE /reservations`, `GET /master`, `GET /audit`, master writes, `PUT /files/{key}`) stays **403 `module_not_granted`**.
 - **Envelope:**
   - success: `{data, meta?}`
@@ -57,6 +57,7 @@ The whole master is shared with Service Excellent, but a screen owns **one secti
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/master/{section}` | The section's value, `meta.version` + `ETag`, and `meta.ver` (the global `_ver`) |
+| GET | `/master-sections?names=a,b,c` | Several section values in one read; each map entry has its own `value` and `version`, plus global `meta.ver` (1–30 names) |
 | PUT | `/master/{section}` | Body `{value: …}`; `null` removes the section. `If-Match` = that section's version |
 | PUT | `/master/{section}/{id}` | Body `{value: {…,"id":"<id>"}}`; the id must match the URL. `If-Match` = the section version. Allowed for `reviews`, `feedbacks`, `waitlist` |
 | DELETE | `/master/{section}/{id}` | `If-Match` = the section version. Proof files of the removed item are deleted |
@@ -158,6 +159,7 @@ Photos never stay inline. A `data:` URI in a photo field is written to `<RESERVA
 | PATCH | `/reservations/{id}` | Shallow merge of the top-level fields |
 | DELETE | `/reservations/{id}` | Also removes that reservation's photo files. **Gated (#241):** only a module admin of `reservasi` (counts as `admin`) or a role whose `master.perms.inputDelete` is 2 (default: manager, admin; viewer never) — the old `CAN.deleteReservation`. Otherwise **403 `forbidden`**, checked before the version |
 | GET / PUT | `/master` | Whole master blob. PUT body `{value: {...}}` with `If-Match` = its version |
+| GET | `/master-sections?names=a,b,c` | Several section values with individual versions in one request |
 | GET / PUT | `/master/{section}` | One independently versioned section |
 | PUT / DELETE | `/master/{section}/{id}` | One `reviews`, `feedbacks` or `waitlist` item |
 | GET | `/audit?page&perPage&q` | The newest 500 audit entries (`q` narrows, `page`/`perPage` cuts, `meta.total` counts) |
