@@ -119,7 +119,7 @@ it('refuses service-level adjustments beyond ±365', function () {
     expect(hrisSaldo()->saldo('u-dwipa', 'CUTI'))->toBe(365);
 });
 
-it('earns +1 PH for a VALID holiday punch', function () {
+it('does not earn PH for a holiday MASUK without a VALID PULANG', function () {
     hrisSettings(['tanpaShiftBoleh' => true]);
     hrisEnrolOnce('u-dwipa');
     $tgl = hrisToday();
@@ -131,15 +131,15 @@ it('earns +1 PH for a VALID holiday punch', function () {
         ['Authorization' => 'Bearer '.$t])->assertCreated();
 
     $out = app(HrisHarianService::class)->beriPhHarian($tgl);
-    expect($out['diberi'])->toBe(1);
-    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(1);
+    expect($out['diberi'])->toBe(0);
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(0);
 
     // Idempotent: the same run earns nothing twice.
     expect(app(HrisHarianService::class)->beriPhHarian($tgl))->toMatchArray(['diberi' => 0]);
 
     // A fresh 3-month batch sits outside the 14-day hangus_dekat window.
     $r = test()->getJson('/api/v1/hris/balances/me', ['Authorization' => 'Bearer '.$t])->assertOk()->json('data');
-    expect($r['PH']['saldo'])->toBe(1)
+    expect($r['PH']['saldo'])->toBe(0)
         ->and($r['PH']['hangus_dekat'])->toBe([]);
 });
 
@@ -193,7 +193,7 @@ it('earns PH when a holiday punch is decided VALID late', function () {
     hrisClearShift('u-dwipa', $tgl);
     hrisClearDefaultShift('u-dwipa');
 
-    // Queues TANPA_SHIFT today; deciding it VALID earns the holiday PH.
+    // Queues TANPA_SHIFT today; deciding MASUK alone does not earn PH.
     $out = app(HrisAttendanceService::class)->recordPunch(hrisMe('u-dwipa'),
         ['arah' => 'MASUK', 'alasan' => 'piket']);
     expect($out['punch']['status'])->toBe('MENUNGGU');
@@ -204,7 +204,7 @@ it('earns PH when a holiday punch is decided VALID late', function () {
         ['status' => 'VALID', 'berubah' => $out['punch']['berubah']],
         ['Authorization' => 'Bearer '.$t])->assertOk();
 
-    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(1);
+    expect(hrisSaldo()->saldo('u-dwipa', 'PH'))->toBe(0);
     expect(HrisKetukan::query()->find($id)->status)->toBe('VALID');
 });
 

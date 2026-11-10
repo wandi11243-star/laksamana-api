@@ -16,7 +16,7 @@ use Carbon\Carbon;
  * The daily HRIS jobs (L3–L4, L1 transition), run by `hris:harian` from the
  * scheduler (routes/console.php; the owner installs the cPanel cron):
  *
- *   - beriPhHarian: +1 PH for every MASUK VALID on a calendar holiday
+ *   - beriPhHarian: +1 PH for every MASUK and PULANG VALID on a calendar holiday
  *     (idempotent per user+date; also backfills punches decided VALID late).
  *   - hanguskanPh: expiry rows for PH batches past kedaluwarsa.
  *   - syncCutiJadwalLama: deduct approved CUTI from the old Jadwal panel.
@@ -44,7 +44,10 @@ final class HrisHarianService
         $masuk = HrisKetukan::query()->where('arah', 'MASUK')->where('status', 'VALID')
             ->whereBetween('tanggal_kerja', [$dari, $today])->get();
         foreach ($masuk as $m) {
-            if (! $this->calendar->isHoliday($m->tanggal_kerja)) {
+            $pulangValid = HrisKetukan::query()->where('user_id', $m->user_id)
+                ->where('tanggal_kerja', $m->tanggal_kerja)->where('arah', 'PULANG')
+                ->where('status', 'VALID')->exists();
+            if (! $pulangValid || ! $this->calendar->isHoliday($m->tanggal_kerja)) {
                 continue;
             }
             $key = $m->user_id.'|'.$m->tanggal_kerja;
@@ -52,7 +55,7 @@ final class HrisHarianService
                 ->where('sumber_id', $key)->exists();
             $this->saldo->earn($m->user_id, 'PH', 1, 'KETUKAN_LIBUR', $key, $m->tanggal_kerja,
                 HrisBalanceService::tambahBulan($m->tanggal_kerja, 3),
-                'Masuk hari libur '.$m->tanggal_kerja);
+                'Kerja hari libur '.$m->tanggal_kerja);
             if (! $sudah) {
                 $diberi++;
             }
@@ -156,20 +159,23 @@ final class HrisHarianService
         return ['diperiksa' => $diperiksa, 'hilang' => $hilang];
     }
 
-    /** Earn PH for one punch that just turned VALID (the decide hook). */
+    /** Earn PH when a VALID punch completes a VALID holiday MASUK/PULANG pair. */
     public function syncPhForKetukan(string $id): void
     {
         $m = HrisKetukan::query()->find(trim($id));
-        if (! $m || $m->arah !== 'MASUK' || $m->status !== 'VALID') {
+        if (! $m || ! in_array($m->arah, ['MASUK', 'PULANG'], true) || $m->status !== 'VALID') {
             return;
         }
-        if (! $this->calendar->isHoliday($m->tanggal_kerja)) {
+        $pasangan = $m->arah === 'MASUK' ? 'PULANG' : 'MASUK';
+        if (! HrisKetukan::query()->where('user_id', $m->user_id)
+            ->where('tanggal_kerja', $m->tanggal_kerja)->where('arah', $pasangan)
+            ->where('status', 'VALID')->exists() || ! $this->calendar->isHoliday($m->tanggal_kerja)) {
             return;
         }
         $this->saldo->earn($m->user_id, 'PH', 1, 'KETUKAN_LIBUR',
             $m->user_id.'|'.$m->tanggal_kerja, $m->tanggal_kerja,
             HrisBalanceService::tambahBulan($m->tanggal_kerja, 3),
-            'Masuk hari libur '.$m->tanggal_kerja);
+            'Kerja hari libur '.$m->tanggal_kerja);
     }
 
     /**
