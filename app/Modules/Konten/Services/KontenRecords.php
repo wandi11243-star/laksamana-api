@@ -372,6 +372,11 @@ class KontenRecords
             if ($this->find($resource, $id)) {
                 throw new RecordConflict('exists', null);
             }
+            if ($resource === 'content') {
+                $data = KontenImages::restoreContent($data, null);
+            } elseif ($resource === 'kols') {
+                $data = KontenImages::restoreKol($data, null);
+            }
             $now = self::nowMs();
             $data['id'] = $id;
             $data['createdAt'] = $data['createdAt'] ?? $now;
@@ -394,6 +399,11 @@ class KontenRecords
                 throw new RuntimeException('not_found');
             }
             $next = $merge ? array_replace($cur, $data) : $data;
+            if ($resource === 'content') {
+                $next = KontenImages::restoreContent($next, $cur);
+            } elseif ($resource === 'kols') {
+                $next = KontenImages::restoreKol($next, $cur);
+            }
             $next['id'] = $id;
             if (! isset($next['createdAt']) && isset($cur['createdAt'])) {
                 $next['createdAt'] = $cur['createdAt'];
