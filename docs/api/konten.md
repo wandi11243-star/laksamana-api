@@ -39,6 +39,18 @@ The server enforces module access. The in-module access matrix (`perms`) is data
 
 Resources: `users`, `brands`, `campaigns`, `content`, `prod-tasks`, `shootings`, `assets`, `bank`, `kols`, `visits`, `ads`, `ad-funds`, `notifications`.
 
+### Images in `/state` (#391)
+
+`GET /state` sends `content[].refs[]` image entries as `{t:"img", n, dipangkas:true}`
+without `v`, and data-URI `kols[].rateImage` as `""` with
+`rateImageDipangkas:true`. Links and plain URL rate images stay unchanged. Use
+`GET /content/{id}` or `GET /kols/{id}` for the full image.
+
+`POST`/`PUT`/`PATCH` for `content` and `kols` accept these stubs. Before checking
+the version, the write guard restores content photos from the stored row (by name,
+then position); KOL rate images are restored from the stored row. An unmatched
+content stub is dropped. The legacy `getAll` is unchanged.
+
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/{resource}` | Filters: `from`, `to` (on `tanggal`, else start date), `status`, `brand`, `pic`, `platform`, `campaign`, `kolId`, `updatedSince` (ms), `q` (free text), `page`, `perPage` (≤1000, default 100). Returns `meta.total`. Content extras (#282): `pillar`, `arsip=aktif\|arsip` (skipped when `status` is itself archived, F.2), `sort=deadline` (undated last), `facets=pic` (→ `meta.facets` counts per PIC + `__none__`, ignoring the `pic` filter itself, F.13), `ringkas=1` (slim table projection, no photo/detail blobs — full row stays on `GET /{resource}/{id}`). `platform` matches any of the row's platforms (F.27); `q` searches title + detailing only. |

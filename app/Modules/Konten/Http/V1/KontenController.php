@@ -4,6 +4,7 @@ namespace App\Modules\Konten\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Konten\Services\KontenFiles;
+use App\Modules\Konten\Services\KontenImages;
 use App\Modules\Konten\Services\KontenQueries;
 use App\Modules\Konten\Services\KontenRecords;
 use App\Modules\Konten\Services\KontenState;
@@ -90,7 +91,11 @@ class KontenController
     /** One-call bootstrap: the full state S (same as legacy getAll). */
     public function state(): JsonResponse
     {
-        return ApiResponse::ok($this->state->read());
+        $state = $this->state->read();
+        $state['content'] = KontenImages::trimContent($state['content'] ?? []);
+        $state['kols'] = KontenImages::trimKols($state['kols'] ?? []);
+
+        return ApiResponse::ok($state);
     }
 
     public function stats(): JsonResponse
