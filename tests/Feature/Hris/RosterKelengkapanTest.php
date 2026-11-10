@@ -48,18 +48,21 @@ it('marks complete, clears on a changing save but preserves it on a no-op save',
     app(HrisDivisiService::class)->list(false);
     app(HrisImporKaryawanService::class)->impor('test');
     $div = HrisDivisi::query()->where('kode', 'bar')->firstOrFail();
-    app(HrisRosterService::class)->simpan(null, [['u' => 'u-yuzaalfarel', 'd' => '2026-11-03', 't' => 'OFF']], [], 'HR');
+    // A head may only edit future dates and the clock is real, so use next month.
+    $bulan = date('Y-m', strtotime('first day of next month'));
+    $tgl = $bulan.'-03';
+    app(HrisRosterService::class)->simpan(null, [['u' => 'u-yuzaalfarel', 'd' => $tgl, 't' => 'OFF']], [], 'HR');
     $headers = rosterKelengkapanHeaders('u-arif');
-    $marked = test()->postJson('/api/v1/hris/kelola/roster/selesai', ['bulan' => '2026-11', 'divisi_id' => $div->id,
+    $marked = test()->postJson('/api/v1/hris/kelola/roster/selesai', ['bulan' => $bulan, 'divisi_id' => $div->id,
         'selesai' => true], $headers)->assertOk()->json('data');
     expect($marked['selesai'])->not->toBeNull();
-    app(HrisRosterService::class)->simpan(['bar'], [['u' => 'u-yuzaalfarel', 'd' => '2026-11-03', 't' => 'PAGI']], [], 'Arif', 'u-arif');
-    expect(HrisRosterStatus::query()->where('bulan', '2026-11')->where('divisi_id', $div->id)->value('selesai_at'))->toBeNull();
+    app(HrisRosterService::class)->simpan(['bar'], [['u' => 'u-yuzaalfarel', 'd' => $tgl, 't' => 'PAGI']], [], 'Arif', 'u-arif');
+    expect(HrisRosterStatus::query()->where('bulan', $bulan)->where('divisi_id', $div->id)->value('selesai_at'))->toBeNull();
 
-    test()->postJson('/api/v1/hris/kelola/roster/selesai', ['bulan' => '2026-11', 'divisi_id' => $div->id,
+    test()->postJson('/api/v1/hris/kelola/roster/selesai', ['bulan' => $bulan, 'divisi_id' => $div->id,
         'selesai' => true], $headers)->assertOk();
-    app(HrisRosterService::class)->simpan(['bar'], [['u' => 'u-yuzaalfarel', 'd' => '2026-11-03', 't' => 'PAGI']], [], 'Arif', 'u-arif');
-    expect(HrisRosterStatus::query()->where('bulan', '2026-11')->where('divisi_id', $div->id)->value('selesai_at'))->not->toBeNull();
+    app(HrisRosterService::class)->simpan(['bar'], [['u' => 'u-yuzaalfarel', 'd' => $tgl, 't' => 'PAGI']], [], 'Arif', 'u-arif');
+    expect(HrisRosterStatus::query()->where('bulan', $bulan)->where('divisi_id', $div->id)->value('selesai_at'))->not->toBeNull();
 });
 
 it('refuses completion changes inside a locked period', function () {

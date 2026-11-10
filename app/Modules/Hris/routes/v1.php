@@ -3,6 +3,7 @@
 use App\Modules\Hris\Http\V1\HrisBalanceController as B;
 use App\Modules\Hris\Http\V1\HrisCalendarController as K;
 use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
+use App\Modules\Hris\Http\V1\HrisDasborTimController as DT;
 use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
@@ -250,6 +251,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     $uid = '[A-Za-z0-9._-]+';
     $ulid = '[A-Za-z0-9]+';
     Route::get('kelola/karyawan', [W::class, 'index']);
+    Route::get('kelola/dasbor/tim', [DT::class, 'index']);
     Route::get('kelola/rekap', [RA::class, 'index']);
     Route::post('kelola/periode/{bulan}/kunci', [RA::class, 'lock'])->where('bulan', '\\d{4}-(0[1-9]|1[0-2])');
     Route::post('kelola/karyawan', [W::class, 'store']);
