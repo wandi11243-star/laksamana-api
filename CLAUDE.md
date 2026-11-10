@@ -32,7 +32,8 @@ Use the machine-local Docker PHP instead; prefix every `php ...` command in §4 
 `docker exec -e DB_HOST=127.0.0.1 -e DB_PORT=3307 -e DB_PASSWORD=root -e DB_LEGACY_PASSWORD=root lm-php`
 (verified: `... lm-php php --version` → PHP 8.4.26; `... lm-php php artisan --version` →
 Laravel Framework 12.69.2) against host-network MariaDB `lm-local-maria` on 127.0.0.1:3307.
-On another Linux machine, use system `php`/`mysql` from PATH when present.
+If `lm-php` is stopped, run `docker start lm-php` first.
+On another Linux machine (the second developer), use system `php`/`mysql` from PATH when present.
 
 Writing CODE that deletes is fine; executing deletes happens only on local copies.
 Laravel migrations run ONLY on the `core` connection. Never create a migration for a legacy table.
@@ -40,6 +41,8 @@ Laravel migrations run ONLY on the `core` connection. Never create a migration f
 `../laksamana-office` is READ-ONLY for this project: it is the old app, still in use and
 maintained by other developers. Read it as the spec; never edit, commit, branch or open PRs
 there. If a fix would need a change on that side, say so in the issue and stop.
+
+**No AI attribution.** Never add `Co-Authored-By: Claude …` (or any AI co-author trailer) to a commit, and never write "Generated with Claude Code", 🤖, or any other mention of Claude/AI in PR, issue or review text. Commits and PRs appear as the developer's own work.
 
 ---
 
@@ -67,9 +70,11 @@ tests/Feature/<Name>/   Pest tests
 tools/parity/           old PHP vs Laravel diff runner + cases/<module>.json
 ```
 
-Module keys (config/laksamana.php): account absensi akademi bd dw event ticketing finance
-hlife hr jadwal kompas konten marketing menu news homepage reservasi stock. event+ticketing
-share `lakk5493_db_ems`. `menu`, `news` and `homepage` are greenfield and live in `core`
+Module keys (config/laksamana.php is the source of truth): account absensi akademi bd dw event
+ticketing finance hlife hr jadwal kompas konten marketing menu news homepage hris infopagi
+reservasi stock automation radar. event+ticketing share `lakk5493_db_ems`. `menu`, `news`,
+`homepage`, `hris`, `infopagi` and `automation` are greenfield (no legacy); `radar` only reads
+other modules. `menu`, `news` and `homepage` live in `core`
 (docs/modules/menu.md, docs/modules/news.md, docs/modules/homepage.md).
 
 ## 2. Porting checklist (per module)
@@ -143,7 +148,9 @@ php artisan route:list --path=api/v1
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every push and PR: `php -l`, Pint `--test`,
-the DB-free Unit suite (`php artisan test --testsuite=Unit`), and `route:list`.
+`tools/anonymise.mjs --self-check`, the DB-free Unit suite (`php artisan test --testsuite=Unit`),
+`route:list`, `tools/openapi-check.php`, and a second `migrate` job (core migrate → rollback 1
+→ migrate on MariaDB 10.11).
 Feature tests need the restored dumps (§0), so CI skips them explicitly until
 the anonymised set from #9 can be restored in CI.
 
@@ -211,7 +218,6 @@ two agents cannot end up sharing a checkout. Details: `docs/agents/worktrees.md`
 | homepage | n/a (greenfield) | event & promo slider, public + office (docs/api/homepage.md) | n/a — no legacy |
 | hris | n/a (greenfield) | B1–B6 backend (docs/api/hris.md); clients in laksamana-hris, mobile face + punch not working yet | n/a — no legacy · Pest 121 passed, 1 skipped |
 | radar | n/a (no backend; reads 4 modules) | read-only board (docs/api/radar.md) | n/a — no legacy backend |
-| (others) | pending — see docs/modules/README.md | | |
 
 ## 6. Two teams (since 2026-10-02)
 
