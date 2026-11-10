@@ -1,5 +1,14 @@
 # HRIS API (`/api/v1/hris`) — attendance (B1)
 
+## Dasbor Tim
+
+`GET /hris/kelola/dasbor/tim?divisi=<kode>&jenis=SEMUA|KARYAWAN|PEKERJA_HARIAN`
+merangkum jumlah orang aktif hari ini, gender, lama kerja, job level, dan status
+kerja. `jenis` bawaan `SEMUA`; `divisi` opsional. Hanya HR dan superadmin yang
+dapat membaca. Respons berisi hitungan tanpa nama atau nomor telepon, daftar
+divisi aktif, dan `peringatan` (array kosong jika DW tersedia). Divisi atau jenis
+yang tidak dikenal menghasilkan `422 validation_failed`.
+
 ## Rekrutmen Fase 1
 
 Permintaan Tenaga dan Lowongan dikelola lewat endpoint berikut. Kepala Divisi

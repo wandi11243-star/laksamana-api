@@ -14984,6 +14984,23 @@
         }
       }
     },
+    "/api/v1/hris/kelola/dasbor/tim": {
+      "get": {
+        "tags": ["hris"],
+        "summary": "Ringkasan anonim orang aktif hari ini menurut divisi dan jenis; HR/superadmin",
+        "operationId": "getApiV1HrisKelolaDasborTim",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "divisi", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "jenis", "in": "query", "required": false, "schema": {"type": "string", "enum": ["SEMUA", "KARYAWAN", "PEKERJA_HARIAN"], "default": "SEMUA"}}
+        ],
+        "responses": {
+          "200": {"description": "Ringkasan hitungan tanpa data pribadi", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Success"}}}},
+          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "422": {"description": "Unknown divisi or jenis", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+        }
+      }
+    },
     "/api/v1/hris/kelola/karyawan": {
       "get": {
         "tags": [
