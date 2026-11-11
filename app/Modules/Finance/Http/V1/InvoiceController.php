@@ -142,9 +142,20 @@ class InvoiceController
 
     // ─────────────────────────── Finance: settings & signatories ──
 
-    public function settings(): JsonResponse
+    /**
+     * `?ringan=1` blanks the `ttd`/`cap` images and adds `ttdAda`/`capAda`
+     * (the settings screen only shows whether they exist). The version is
+     * still taken from the full row, so If-Match on PUT is unchanged.
+     */
+    public function settings(Request $r): JsonResponse
     {
-        return self::withVersion($this->inv->settings());
+        $data = $this->inv->settings();
+        if (! $r->boolean('ringan')) {
+            return self::withVersion($data);
+        }
+        $v = KasKecilRecords::version($data);
+
+        return ApiResponse::ok(self::tanpaGambar($data, ['ttd', 'cap']), ['version' => $v], 200, ['ETag' => '"'.$v.'"']);
     }
 
     /** Body: any of prefix, prefixInvoice, cap, penandaDefault, penandaDefaultInvoice (+ legacy ttd/penandaNama/penandaJabatan). */
@@ -157,11 +168,33 @@ class InvoiceController
         return self::withVersion($this->inv->saveSettings($r->json()->all()));
     }
 
-    public function signatories(): JsonResponse
+    /** `?ringan=1` blanks each `ttd` image and adds `ttdAda`; versions come from the full rows. */
+    public function signatories(Request $r): JsonResponse
     {
         $rows = $this->inv->signatories(true);
+        $versions = (object) array_combine(array_column($rows, 'id'), array_map([KasKecilRecords::class, 'version'], $rows));
+        if ($r->boolean('ringan')) {
+            $rows = array_map(fn (array $row) => self::tanpaGambar($row, ['ttd']), $rows);
+        }
 
-        return ApiResponse::ok($rows, ['versions' => (object) array_combine(array_column($rows, 'id'), array_map([KasKecilRecords::class, 'version'], $rows))]);
+        return ApiResponse::ok($rows, ['versions' => $versions]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  list<string>  $keys
+     * @return array<string, mixed>
+     */
+    private static function tanpaGambar(array $row, array $keys): array
+    {
+        foreach ($keys as $k) {
+            if (array_key_exists($k, $row)) {
+                $row[$k.'Ada'] = is_string($row[$k]) && $row[$k] !== '';
+                $row[$k] = '';
+            }
+        }
+
+        return $row;
     }
 
     /** Body {nama, jabatan?, ttd? (data URI), urut?, aktif?}. */
