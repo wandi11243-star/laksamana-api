@@ -221,10 +221,23 @@ class MarketingFiles
         }
     }
 
-    /** Keys still referenced anywhere inside events (read from the DB, never from a payload). */
+    /**
+     * Keys still referenced anywhere inside events or the settings table (read
+     * from the DB, never from a payload). Settings hold the Galeri Venue
+     * (`settings.venueGallery`), the katalog document and the collections that
+     * live there; the legacy key_terpakai() scanned events only, so those files
+     * were trashed after 7 days and purged after 60 (api#395).
+     */
     public function keysInUse(): array
     {
         $live = [];
+        $s = MarketingSchema::table('settings');
+        foreach (Modules::db('marketing')->select("SELECT v FROM `$s`") as $row) {
+            $v = json_decode((string) $row->v, true);
+            if (is_array($v)) {
+                self::collectKeys($v, $live);
+            }
+        }
         $t = MarketingSchema::table('events');
         foreach (Modules::db('marketing')->select("SELECT data FROM `$t`") as $row) {
             $e = json_decode((string) $row->data, true);
