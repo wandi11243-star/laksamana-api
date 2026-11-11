@@ -52,7 +52,7 @@ A PUT needs `If-Match: "<part version>"` → `428` / `409` with `details.current
 
 | Method | Path | Modules | Notes |
 |---|---|---|---|
-| GET | `/state` | kompas, finance or cashier | The whole omset blob (`daily[]`, `reports{}`, `rekap_setoran[]`, `employees{}`, `compliments[]`, `settings`, …). `meta.version` = `updated_at` (ms) + `ETag`. |
+| GET | `/state` | kompas, finance or cashier | The whole omset blob (`daily[]`, `reports{}`, `rekap_setoran[]`, `employees{}`, `compliments[]`, `settings`, …). `meta.version` = `updated_at` (ms) + `ETag`; matching `If-None-Match` returns an empty `304 Not Modified`. |
 | PUT | `/state` | kompas, finance or cashier | `{data: <the whole blob>}`. **Needs the version** (`If-Match` / `?version=`): a newer stored blob returns `409 version_conflict` with `{version, savedBy}`. The author is the session user. |
 | PUT | `/targets` | kompas, finance or cashier | `{companyMonthlyTarget?, useWorkingDays?, workingDaysPerMonth?, target?: {picId: amount}}`. Patches only those fields; `workingDaysPerMonth` 0 becomes 26. → `{saved, ubah, hilang: [unknown PIC ids]}` |
 | PUT | `/rekap` | kompas, finance or cashier | `{hari: {date: {setor?, mdr?, aktual?, mdrManual?, esb?}}, setoran?: {tambah?: [{tgl, tujuan?, catatan?, hari: [dates], jumlah?: {date: amount}}], hapus?: [id]}}`. See the rules below. → `{saved, ubah, hari, takDikenal, setoran}` |

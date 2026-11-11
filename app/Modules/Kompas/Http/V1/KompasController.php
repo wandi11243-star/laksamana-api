@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 /**
  * /api/v1/kompas — revenue core (see docs/api/kompas.md).
@@ -35,14 +36,28 @@ class KompasController
         private readonly OfficeAccess $access,
     ) {}
 
-    public function state(Request $r): JsonResponse
+    public function state(Request $r): SymfonyResponse
     {
         if ($denied = $this->anyOf($r, self::OMSET)) {
             return $denied;
         }
         $ts = $this->kompas->ts();
+        $etag = '"'.$ts.'"';
+        if (in_array($etag, $r->getEtags(), true)) {
+            $response = response('', Response::HTTP_NOT_MODIFIED);
+            $response->headers->set('ETag', $etag);
+            $response->headers->set('Cache-Control', 'private, no-cache');
+            $response->setVary('Authorization', false);
 
-        return ApiResponse::ok($this->kompas->read(), ['version' => $ts], 200, ['ETag' => '"'.$ts.'"']);
+            return $response;
+        }
+
+        $response = ApiResponse::ok($this->kompas->read(), ['version' => $ts], 200, ['ETag' => $etag]);
+        $response->headers->set('Cache-Control', 'private, no-cache');
+        $response->setVary('Authorization', false);
+        $response->isNotModified($r);
+
+        return $response;
     }
 
     /** Body {data: <the whole blob>}; If-Match required. */
