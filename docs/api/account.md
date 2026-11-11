@@ -84,6 +84,14 @@ The Office screens (`deploy/index.html`: Kelola User / Kelola Akses; `deploy/jad
 | PUT | `/account/roster/{id}/active` | `jadwal` admin | Legacy `rosterSetActive`. Anything but an explicit `false` means active. → `{id, active}`. Self → 422 `cannot_deactivate_self`; Superadmin → 422 `cannot_deactivate_admin`. |
 | DELETE | `/account/roster/{id}` | `jadwal` admin | Legacy `rosterHapusUser`. Only a **deactivated** non-Superadmin, non-self row. → `{id, nama}`. Refusals: 422 `must_deactivate_first`, `cannot_delete_self`, `cannot_delete_admin`; on core 409 `is_kepala_divisi`. |
 
+## Conditional GET (all `/api/v1` reads, api#397)
+
+A `200` JSON answer to a GET that has no ETag of its own carries a weak `ETag` (hash of the body),
+`Cache-Control: private, no-cache` and `Vary: Authorization`. Sending that value back as
+`If-None-Match` returns an empty `304`. Browsers do this by themselves, so `fetch()` callers need
+no change. Answers that already carry a version `ETag` (the `If-Match` value for writes) are left
+as they are.
+
 ## Errors
 
 | Status | code |
