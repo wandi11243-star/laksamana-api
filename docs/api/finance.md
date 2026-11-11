@@ -143,8 +143,8 @@ One request per reservation or marketing deal (`resId`, unique). A decision move
 | GET | `/queue` | `{total, perJenis}`, the menu badge |
 | GET | `/{id}` | One request + version |
 | POST | `/{id}/decision` | `{aksi: buat\|tolak\|batal, catatan?, penanda?: [signatoryId…], materai?: bool}`. `penanda` absent = the kind's default signatories; `[]` = deliberately unsigned. `tolak` requires a `catatan`. `buat` on a KWITANSI may set `materai` (the sheet prints plain). `putusOleh` is the **session user**. Needs the request's version. |
-| GET / PUT | `/settings` | `prefix`, `prefixInvoice`, `cap` (stamp image), `penandaDefault`, `penandaDefaultInvoice` (comma-separated signatory ids). Only the keys sent are written. PUT needs the version. |
-| GET / POST | `/signatories` | `{nama, jabatan?, ttd? (data URI), urut?, aktif?}`. POST → `201` |
+| GET / PUT | `/settings` | `prefix`, `prefixInvoice`, `cap` (stamp image), `penandaDefault`, `penandaDefaultInvoice` (comma-separated signatory ids). Only the keys sent are written. PUT needs the version. GET `?ringan=1` blanks `ttd`/`cap` and adds `ttdAda`/`capAda` (booleans); `meta.version` is still the full row's, so PUT is unchanged. |
+| GET / POST | `/signatories` | `{nama, jabatan?, ttd? (data URI), urut?, aktif?}`. POST → `201`. GET `?ringan=1` blanks each `ttd` and adds `ttdAda`; `meta.versions` stay those of the full rows. |
 | PATCH / DELETE | `/signatories/{id}` | PATCH writes `ttd` only when sent. DELETE is refused (`422`) once the signatory is used. Both need the version. |
 
 Validation errors keep the legacy messages (`resId kosong`, `alasan penolakan wajib diisi`, `nama penanda tangan wajib diisi`, …) → `422 invalid_request`. Versions are content hashes (`If-Match` / `?version=`; `428` / `409`).
