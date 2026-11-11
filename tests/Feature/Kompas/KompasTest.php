@@ -73,6 +73,27 @@ it('v1: finance reads the blob with its version; a stale whole-blob PUT is refus
         ->assertJsonStructure(['data' => [['date', 'net', 'tagihan', 'netSales']]]);
 });
 
+it('v1: state supports conditional requests while preserving access checks', function () {
+    $token = loginAs(officeUser('u-novi'));
+    $first = $this->withToken($token)->getJson('/api/v1/kompas/state')->assertOk();
+    $etag = $first->headers->get('ETag');
+    expect($etag)->toBe('"'.kpTs().'"')
+        ->and($first->headers->get('Cache-Control'))->toContain('private')->toContain('no-cache');
+
+    $this->withToken($token)->withHeader('If-None-Match', $etag)
+        ->get('/api/v1/kompas/state')->assertStatus(304)->assertContent('');
+
+    $this->withToken($token)->putJson('/api/v1/kompas/targets', ['companyMonthlyTarget' => '2.000.000.001'])->assertOk();
+    $this->withToken($token)->withHeader('If-None-Match', $etag)
+        ->getJson('/api/v1/kompas/state')->assertOk();
+});
+
+it('v1: state still refuses a user without the module even with a matching If-None-Match', function () {
+    // One auth identity per test: the guard caches the first user it resolves.
+    $this->withToken(loginAs(officeUser('u-adit')))->withHeader('If-None-Match', '"'.kpTs().'"')
+        ->get('/api/v1/kompas/state')->assertForbidden();
+});
+
 it('v1: a narrow target write records the session user and returns the new version', function () {
     $token = loginAs(officeUser('u-novi'));
     $res = $this->withToken($token)->putJson('/api/v1/kompas/targets', ['companyMonthlyTarget' => '2.000.000.000', 'by' => 'spoof'])
