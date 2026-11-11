@@ -4,6 +4,7 @@ use App\Auth\Middleware\RequireModule;
 use App\Modules\Automation\Http\Middleware\RequireAutomationToken;
 use App\Modules\Hris\Services\HrisError;
 use App\Support\Api\ApiResponse;
+use App\Support\Api\ConditionalGet;
 use App\Support\Legacy\LegacyCors;
 use App\Support\Maintenance\RejectModuleWrites;
 use Illuminate\Auth\AuthenticationException;
@@ -31,6 +32,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // No `login` route exists: API guests never redirect there (they get a
         // JSON 401 via shouldRenderJsonWhen below); web guests fall back to `/`.
         $middleware->redirectGuestsTo(fn (Request $request) => '/');
+        // v1 reads answer 304 when the body is unchanged (api#397).
+        $middleware->appendToGroup('api', ConditionalGet::class);
         // Old `<modul>-api-mysql/api.php` URLs: open CORS, no session, no CSRF.
         $middleware->group('legacy', [
             LegacyCors::class,

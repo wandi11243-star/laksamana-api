@@ -61,7 +61,7 @@ The server keeps the product rules of the old backend: Central Kitchen goods (`s
 
 | Method | Path | Modul | Notes |
 |---|---|---|---|
-| GET | `/orders` | any | Ordered by `rowIndex`. Filters (exact): `status`, `tim`, `batchId`, `tglDatang`, `kedatangan`, `item`; `from`/`to` on `tglDatang`. `meta.versions` = `{nomorOrder: version}`. Optional server-side paging: `page` (min 1, default 1) + `per_page` (min 1, max 100, default 50). Without both params every row is returned (Monitor Order + legacy compat). With either param only that page is returned and `meta` adds `total` (all matching rows), `page`, `per_page`; `versions` covers the page only. |
+| GET | `/orders` | any | Ordered by `rowIndex`. Filters (exact): `status`, `tim`, `batchId`, `tglDatang`, `kedatangan`, `item`; `from`/`to` on `tglDatang`; `waktuDari`/`waktuSampai` (YYYY-MM-DD, inclusive) on the submit time `timestamp`. `meta.versions` = `{nomorOrder: version}`. Optional server-side paging: `page` (min 1, default 1) + `per_page` (min 1, max 100, default 50). Without both params every row is returned (Monitor Order + legacy compat). With either param only that page is returned and `meta` adds `total` (all matching rows), `page`, `per_page`; `versions` covers the page only. |
 | GET | `/orders/{nomorOrder}` | any | One order + version. |
 | GET | `/orders/batches?tim=&tgl=` | any | Batches still joinable (nothing arrived yet), archived ones included with `terarsip: true`. |
 | GET | `/orders/stats` | any | `{orders, vendors, products, users, orders_aktif, env, db}` |

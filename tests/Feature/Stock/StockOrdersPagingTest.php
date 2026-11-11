@@ -123,3 +123,17 @@ it('scopes the data sync to the target rows for the legacy rows path', function 
 
     app(StockOrders::class)->setStatus((object) ['orderIds' => [$ra['nomor_order'], $rb['nomor_order']]], 'Aktif');
 });
+
+it('filters orders by submit time with waktuDari / waktuSampai (api#397)', function () {
+    $tim = 'WK'.substr(uniqid(), -8);
+    pgSeed($tim, 2);
+    $today = date('Y-m-d');
+    $yesterday = date('Y-m-d', strtotime('-1 day'));
+    $get = fn (string $qs) => test()->withToken(loginAs(officeUser('u-andry')))
+        ->getJson('/api/v1/stock/orders?tim='.rawurlencode($tim).$qs)->assertOk()->json('data');
+
+    expect($get("&waktuDari=$today&waktuSampai=$today"))->toHaveCount(2)
+        ->and($get("&waktuSampai=$yesterday"))->toHaveCount(0)
+        ->and($get('&waktuDari='.date('Y-m-d', strtotime('+1 day'))))->toHaveCount(0)
+        ->and($get('&waktuDari=bukan-tanggal'))->toHaveCount(2);
+});

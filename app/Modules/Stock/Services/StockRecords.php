@@ -196,6 +196,16 @@ class StockRecords
                 $par[] = $f[$k];
             }
         }
+        // Submit time (`waktu`, "YYYY-MM-DD HH:MM:SS"): Rekap Per Bulan reads a
+        // window of months instead of the whole history (api#397).
+        if (isset($f['waktuDari']) && is_string($f['waktuDari']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $f['waktuDari'])) {
+            $where .= ' AND `waktu` >= ?';
+            $par[] = $f['waktuDari'];
+        }
+        if (isset($f['waktuSampai']) && is_string($f['waktuSampai']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $f['waktuSampai'])) {
+            $where .= ' AND `waktu` <= ?';
+            $par[] = $f['waktuSampai'].' 23:59:59';
+        }
 
         return [$where, $par];
     }
