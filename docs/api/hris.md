@@ -683,6 +683,79 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); renders allowances from `komponen` if present, with separate single line for meal allowance from `uang_makan` and `hari_makan`. Legacy slips without `komponen` render from old columns. Missing slip is `404 not_found` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
 
+### Upah harian (weekly Pekerja Harian pay)
+
+Pembayaran mingguan Pekerja Harian (DW module) per minggu, Senin sampai Minggu. Penanda transfer (`bayarLunas`) tersimpan di `dw_setting` (kunci `<senin>|<kunciTujuan>`) dan berbagi data dengan Panel DW di Office.
+
+| Method | Path | Lingkup | Notes |
+|---|---|---|---|
+| GET | `/hris/upah-harian/{senin}` | HR atau DW-HRD | Ringkasan dan daftar tujuan transfer mingguan. Non-HR menghasilkan `403`. Tanggal bukan hari Senin menghasilkan `422 validation_failed` |
+| POST | `/hris/upah-harian/{senin}/tandai` | DW-HRD | `{kunci, nyala}`. Menandai atau membatalkan status transfer. Hanya DW-HRD (`403` jika bukan DW-HRD). Kunci tidak dikenal menghasilkan `422 validation_failed` |
+| GET | `/hris/upah-harian/{senin}/export` | HR atau DW-HRD | Unduhan berkas CSV (`upah-harian-<senin>.csv`, BOM UTF-8) dengan neutralisasi formula injection |
+
+#### GET `/hris/upah-harian/{senin}`
+
+`senin` wajib berupa tanggal valid dan jatuh pada hari Senin (`YYYY-MM-DD`), selain itu menghasilkan `422 validation_failed`.
+
+```json
+{
+  "data": {
+    "senin": "2026-11-09",
+    "sampai": "2026-11-15",
+    "boleh_tandai": true,
+    "jam_dasar": 6,
+    "tambahan_panjang": 20000,
+    "tarif_kosong": ["Barista"],
+    "ringkasan": {
+      "orang": 5, "transfer": 4, "shift": 12, "total": 1460000,
+      "sudah_transfer": 1, "sisa": 1100000, "alfa": 1, "belum_dikonfirmasi": 3
+    },
+    "tujuan": [
+      {
+        "kunci": "BANK|1234567890",
+        "jenis": "BANK",
+        "bank": "BCA",
+        "nomor": "1234 5678 90",
+        "atas_nama": "Budi",
+        "lengkap": true,
+        "total": 360000,
+        "shift": 3,
+        "lunas": { "at": 1762750000000, "oleh": "Rina HR" },
+        "orang": [
+          {
+            "dw_id": "dw1", "nama": "Budi", "shift": 3, "jam": 21.0, "total": 360000,
+            "alfa": 0, "belum": 1,
+            "rincian": [
+              { "id": "a1", "tgl": "2026-11-09", "m": "17:00", "s": "01:00", "divisi": "FNB",
+                "posisi": "Waiter/Waitress", "jam": 8.0, "tarif": 100000, "tambahan": 20000,
+                "upah": 120000, "hadir": "HADIR", "dibayar": true }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### POST `/hris/upah-harian/{senin}/tandai`
+
+Body `{ "kunci": "BANK|1234567890", "nyala": true }`. Kunci harus merupakan salah satu tujuan transfer minggu tersebut dengan `total > 0`, selain itu menghasilkan `422 validation_failed`.
+
+```json
+{
+  "data": {
+    "kunci": "BANK|1234567890",
+    "nyala": true,
+    "lunas": { "at": 1762750000000, "oleh": "Rina HR" }
+  }
+}
+```
+
+#### GET `/hris/upah-harian/{senin}/export`
+
+Unduhan berkas CSV (`text/csv; charset=UTF-8`, BOM UTF-8, filename `upah-harian-<senin>.csv`), satu baris per tujuan dengan `total > 0`: `No,Jenis,Bank,Nomor,Atas nama,Untuk,Shift,Jumlah,Status`.
+
 ### Slip item (contoh Rp 3jt)
 
 ```json
