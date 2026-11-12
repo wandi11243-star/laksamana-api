@@ -33,6 +33,7 @@ use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
 use App\Modules\Hris\Http\V1\HrisSlipController as SL;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
+use App\Modules\Hris\Http\V1\HrisUpahHarianController as UH;
 use App\Modules\Hris\Http\V1\HrisWawancaraController as WW;
 use Illuminate\Support\Facades\Route;
 
@@ -189,6 +190,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('payroll/run/{bulan}/rapel', [PR::class, 'rapel'])->where('bulan', $runBulan);
     Route::get('payroll/run/{bulan}/bank', [PR::class, 'bank'])->where('bulan', $runBulan);
     Route::get('payroll/run/{bulan}/export', [PR::class, 'export'])->where('bulan', $runBulan);
+
+    // Upah harian (DW weekly pay).
+    Route::get('upah-harian/{senin}', [UH::class, 'baca'])->where('senin', '\d{4}-\d{2}-\d{2}');
+    Route::post('upah-harian/{senin}/tandai', [UH::class, 'tandai'])->where('senin', '\d{4}-\d{2}-\d{2}');
+    Route::get('upah-harian/{senin}/export', [UH::class, 'export'])->where('senin', '\d{4}-\d{2}-\d{2}');
 
     // Recruitment (B5: R1–R5).
     Route::get('permintaan', [N::class, 'index']);
