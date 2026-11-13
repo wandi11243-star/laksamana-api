@@ -240,16 +240,29 @@ class StockLegacyController
             actionless: true);
     }
 
-    /** ck.php: `saldo` ignores the date range (a balance is "now"); only `mutasi` is filtered. */
+    /**
+     * ck.php: `saldo` ignores the date range (a balance is "now"); only `mutasi` is filtered.
+     * `?gudang=bar` (GET) or body/query `gudang` (POST) = Gudang Bar, otherwise Central Kitchen.
+     */
     public function ck(Request $r): Response
     {
         return $this->serve($r, 'ck',
-            fn (array $q) => ['saldo' => $this->ck->balance(), 'mutasi' => $this->ck->movements(...self::range($q))],
-            fn (string $a, stdClass $b) => match ($a) {
-                'simpan' => $this->ck->save($b),
-                'hapus' => $this->ck->delete($b->id ?? ''),
-                'kirim' => $this->ck->send($b),
-                default => null,
+            function (array $q) {
+                $g = StockCk::gudang($q['gudang'] ?? 'ck');
+
+                return ['gudang' => $g, 'saldo' => $this->ck->balance($g), 'mutasi' => $this->ck->movements(...[...self::range($q), null, $g])];
+            },
+            function (string $a, stdClass $b) use ($r) {
+                parse_str((string) $r->server('QUERY_STRING', ''), $q);
+                $g = StockCk::gudang($b->gudang ?? ($q['gudang'] ?? 'ck'));
+                $b->gudang = $g;
+
+                return match ($a) {
+                    'simpan' => $this->ck->save($b),
+                    'hapus' => $this->ck->delete($b->id ?? '', $g),
+                    'kirim' => $this->ck->send($b),
+                    default => null,
+                };
             });
     }
 

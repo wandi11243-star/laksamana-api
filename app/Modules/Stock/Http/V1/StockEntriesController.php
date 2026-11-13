@@ -39,7 +39,11 @@ class StockEntriesController
 
     public function index(Request $r, string $kind): JsonResponse
     {
-        $rows = $this->records->list($kind, $this->teams(), self::q($r, 'from'), self::q($r, 'to'));
+        $gudang = StockCk::gudang(self::q($r, 'gudang'));
+        if ($kind === 'ck' && ($tak = StockCk::gudangTakSiap($gudang))) {
+            return ApiResponse::error('validation_failed', $tak['message'], 422);
+        }
+        $rows = $this->records->list($kind, $this->teams(), self::q($r, 'from'), self::q($r, 'to'), $gudang);
 
         return ApiResponse::ok(array_column($rows, 'record'), [
             'total' => count($rows),
@@ -99,12 +103,18 @@ class StockEntriesController
 
     // ─────────────────────────── central kitchen ──
 
-    public function ckBalance(): JsonResponse
+    /** `?gudang=bar` = Gudang Bar; anything else = Central Kitchen. */
+    public function ckBalance(Request $r): JsonResponse
     {
-        return ApiResponse::ok($this->ck->balance());
+        $gudang = StockCk::gudang(self::q($r, 'gudang'));
+        if ($tak = StockCk::gudangTakSiap($gudang)) {
+            return ApiResponse::error('validation_failed', $tak['message'], 422);
+        }
+
+        return ApiResponse::ok($this->ck->balance($gudang), ['gudang' => $gudang]);
     }
 
-    /** Outlet → CK delivery (the Ordering "Kirim ke CK"): the balance rises at once. */
+    /** Outlet → warehouse delivery (Ordering "Kirim ke CK / Gudang Bar", body `gudang`): the balance rises at once. */
     public function ckDeliver(Request $r): JsonResponse
     {
         if (($b = self::body($r)) === null) {

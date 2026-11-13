@@ -12,12 +12,94 @@ use stdClass;
  * Two rules that keep the balance right: the balance is never stored (always
  * SUM(masuk) - SUM(keluar) of ck_stock), and every qty is stored in the base
  * unit, converted once at the door (keDasar).
+ *
+ * Two warehouses, one engine (legacy 10 Oct 2026, "DUA GUDANG, SATU MESIN"):
+ * every call takes a `gudang` — 'ck' (Central Kitchen, the default and the
+ * old behaviour) or 'bar' (Gudang Bar). One table, told apart by the
+ * `gudang` column (DEFAULT 'ck'). Gudang Bar goods are products with
+ * sumber 'bar' ("Vendor & Gudang Bar"); their requests are batches named
+ * "Gudang Bar". Legacy adds the column itself at runtime (pur_ck_pastikan);
+ * this port never runs that DDL: it checks information_schema read-only.
+ * Without the column Central Kitchen works as before and Gudang Bar is refused.
  */
 class StockCk
 {
-    /** pur_ck_produk(): name => {sumber, packIsi, packSatuan, kategori, satuan, diOutlet, satuanDasar, isi, satuanTampil}. */
-    public function products(): array
+    public const GUDANG_NAMA = ['ck' => 'Central Kitchen', 'bar' => 'Gudang Bar'];
+
+    /** @var array<string, bool> connection|database => has the `gudang` column */
+    private static array $kolomGudang = [];
+
+    /** pur_ck_gudang(): 'bar', or 'ck' for anything else. */
+    public static function gudang(mixed $g): string
     {
+        return strtolower(trim(StockSupport::str($g ?? ''))) === 'bar' ? 'bar' : 'ck';
+    }
+
+    public static function namaGudang(mixed $g): string
+    {
+        return self::GUDANG_NAMA[self::gudang($g)];
+    }
+
+    /** Batch name of a warehouse request ("Central Kitchen" / "Gudang Bar") => gudang; '' for any other batch. */
+    public static function gudangDariBatch(mixed $batchName): string
+    {
+        return match (strtolower(trim(StockSupport::str($batchName ?? '')))) {
+            'central kitchen' => 'ck',
+            'gudang bar' => 'bar',
+            default => '',
+        };
+    }
+
+    /** Does this connection's ck_stock carry the `gudang` column? Read-only check, cached per connection. */
+    public static function adaKolomGudang(): bool
+    {
+        $db = StockSupport::db();
+        $key = $db->getName().'|'.$db->getDatabaseName();
+        if (! array_key_exists($key, self::$kolomGudang)) {
+            self::$kolomGudang[$key] = (int) $db->selectOne(
+                'SELECT COUNT(*) AS c FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                [StockSupport::table('ck_stock'), 'gudang'])->c > 0;
+        }
+
+        return self::$kolomGudang[$key];
+    }
+
+    /** Forget the cached column check (tests). */
+    public static function lupakanKolomGudang(): void
+    {
+        self::$kolomGudang = [];
+    }
+
+    /** ' AND `gudang` = ?' for the warehouse; nothing when the column does not exist (every row is then CK). */
+    private static function saringGudang(string $gudang, array &$par): string
+    {
+        if (! self::adaKolomGudang()) {
+            return '';
+        }
+        $par[] = $gudang;
+
+        return ' AND `gudang` = ?';
+    }
+
+    /** The error for Gudang Bar on a database that cannot hold it yet; null when fine. */
+    public static function gudangTakSiap(string $gudang): ?array
+    {
+        return $gudang === 'bar' && ! self::adaKolomGudang()
+            ? ['status' => 'error', 'message' => 'Gudang Bar belum aktif di database ini']
+            : null;
+    }
+
+    /** The warehouse a stored row belongs to. */
+    private static function gudangBaris(object $row): string
+    {
+        return self::gudang($row->gudang ?? 'ck');
+    }
+
+    /** pur_ck_produk(): name => {sumber, packIsi, packSatuan, kategori, satuan, diOutlet, satuanDasar, isi, satuanTampil}. */
+    public function products(string $gudang = 'ck'): array
+    {
+        $gudang = self::gudang($gudang);
         $out = [];
         foreach (StockSupport::db()->select(StockSupport::q('SELECT `nama`,`data` FROM {products} ORDER BY `nama`')) as $r) {
             $d = json_decode((string) $r->data);
@@ -25,7 +107,7 @@ class StockCk
                 continue;
             }
             $sumber = isset($d->sumber) ? StockSupport::str($d->sumber) : '';
-            if ($sumber !== 'ck' && $sumber !== 'both') {
+            if ($gudang === 'bar' ? $sumber !== 'bar' : ($sumber !== 'ck' && $sumber !== 'both')) {
                 continue;
             }
             $out[$r->nama] = (object) [
@@ -34,7 +116,8 @@ class StockCk
                 'packSatuan' => isset($d->packSatuan) ? StockSupport::str($d->packSatuan) : '',
                 'kategori' => isset($d->kategori) ? StockSupport::str($d->kategori) : '',
                 'satuan' => isset($d->satuan) && is_array($d->satuan) ? $d->satuan : [],
-                'diOutlet' => ($sumber === 'both') || ! empty($d->diOutlet),
+                // 'both' and 'bar' goods are bought from a vendor, so they always pass the outlet.
+                'diOutlet' => ($sumber === 'both' || $sumber === 'bar') || ! empty($d->diOutlet),
                 'satuanDasar' => isset($d->satuanDasar) ? StockSupport::str($d->satuanDasar) : '',
                 'isi' => StockCatalog::isi($d->isi ?? null),
                 'satuanTampil' => isset($d->satuanTampil) ? StockSupport::str($d->satuanTampil) : '',
@@ -99,9 +182,11 @@ class StockCk
     }
 
     /**
-     * pur_ck_sinkron_order(): an order from the Central Kitchen tab (batch_name
-     * 'Central Kitchen') marked Datang writes one 'keluar' row (ref = nomor_order,
-     * idempotent through UNIQUE(ref, arah)); a cancelled arrival deletes it.
+     * pur_ck_sinkron_order(): an order from a warehouse form (batch_name
+     * 'Central Kitchen' or 'Gudang Bar') marked Datang writes one 'keluar' row
+     * in that warehouse (ref = nomor_order, idempotent through UNIQUE(ref,
+     * arah)); a cancelled arrival deletes it. Master and name map are per
+     * warehouse: a "Gudang Bar" request is matched against the bar goods only.
      */
     public function syncOrders(array $rowIndexes): array
     {
@@ -109,24 +194,33 @@ class StockCk
         if (! $rows) {
             return ['disinkron' => 0];
         }
-        $produk = $this->products();
-        if (! $produk) {
+        $adaKolom = self::adaKolomGudang();
+        $produkG = ['ck' => $this->products('ck'), 'bar' => $adaKolom ? $this->products('bar') : []];
+        if (! $produkG['ck'] && ! $produkG['bar']) {
             return ['disinkron' => 0];
         }
-        $petaLower = [];
-        foreach ($produk as $nama => $p) {
-            $petaLower[StockSupport::lower((string) $nama)] = $nama;
+        $petaG = [];
+        foreach ($produkG as $g => $daftar) {
+            $petaG[$g] = [];
+            foreach ($daftar as $nama => $p) {
+                $petaG[$g][StockSupport::lower((string) $nama)] = $nama;
+            }
         }
 
         $db = StockSupport::db();
         $ph = implode(',', array_fill(0, count($rows), '?'));
         $n = 0;
         foreach ($db->select('SELECT `nomor_order`,`row_index`,`item`,`qty`,`unit`,`tgl_datang`,
-                                     `kedatangan`,`tim`,`pic`,`batch_name`
+                                     `kedatangan`,`tim`,`pic`,`batch_name`,`batch_id`
                                 FROM `'.StockSupport::table('orders')."` WHERE `row_index` IN ($ph)", $rows) as $o) {
-            if (strtolower(trim((string) ($o->batch_name ?? ''))) !== 'central kitchen') {
-                continue; // only the Central Kitchen tab touches CK stock
+            // Only the warehouse forms touch warehouse stock: the way it was
+            // requested (batch_name) decides, never the kind of goods.
+            $gudang = self::gudangDariBatch($o->batch_name ?? '');
+            if ($gudang === '' || ! $produkG[$gudang]) {
+                continue;
             }
+            $produk = $produkG[$gudang];
+            $petaLower = $petaG[$gudang];
             $namaMaster = isset($produk[$o->item]) ? $o->item : ($petaLower[StockSupport::lower((string) $o->item)] ?? '');
             if ($namaMaster === '') {
                 continue;
@@ -147,21 +241,27 @@ class StockCk
             if ($qty === null) {
                 continue; // an unconvertible order unit writes no stock rather than a wrong number
             }
-            $rec = (object) ['catatan' => 'Pengajuan '.$ref, 'packIsi' => $p->packIsi, 'packSatuan' => $p->packSatuan];
+            // batchId lets the Gudang Bar history group the pick-ups per batch.
+            $rec = (object) ['catatan' => 'Pengajuan '.$ref, 'packIsi' => $p->packIsi, 'packSatuan' => $p->packSatuan,
+                'batchId' => (string) ($o->batch_id ?? '')];
+            $par = [
+                StockSupport::uid('CKO'),
+                (string) $o->tgl_datang ?: StockSupport::now('Y-m-d'),
+                $namaMaster, $qty, $qtyInput, $unit, $ref,
+                (string) $o->tim, (string) $o->pic, StockSupport::now(),
+                StockSupport::enc($rec),
+            ];
+            if ($adaKolom) {
+                $par[] = $gudang;
+            }
             $db->statement(
-                StockSupport::q("INSERT INTO {ck_stock}
-                   ({id},`tanggal`,`item`,`arah`,`qty`,`qty_input`,`unit_input`,`sebab`,`ref`,`tim`,`pic`,`waktu`,`data`)
-                 VALUES (?,?,?,'keluar',?,?,?,'pengajuan',?,?,?,?,?)
+                StockSupport::q('INSERT INTO {ck_stock}
+                   ({id},`tanggal`,`item`,`arah`,`qty`,`qty_input`,`unit_input`,`sebab`,`ref`,`tim`,`pic`,`waktu`,`data`'.($adaKolom ? ',`gudang`' : '').")
+                 VALUES (?,?,?,'keluar',?,?,?,'pengajuan',?,?,?,?,?".($adaKolom ? ',?' : '').')
                  ON DUPLICATE KEY UPDATE
                    `tanggal`=VALUES(`tanggal`), `item`=VALUES(`item`), `qty`=VALUES(`qty`),
                    `qty_input`=VALUES(`qty_input`), `unit_input`=VALUES(`unit_input`),
-                   `tim`=VALUES(`tim`), `pic`=VALUES(`pic`), `data`=VALUES(`data`)"), [
-                    StockSupport::uid('CKO'),
-                    (string) $o->tgl_datang ?: StockSupport::now('Y-m-d'),
-                    $namaMaster, $qty, $qtyInput, $unit, $ref,
-                    (string) $o->tim, (string) $o->pic, StockSupport::now(),
-                    StockSupport::enc($rec),
-                ]);
+                   `tim`=VALUES(`tim`), `pic`=VALUES(`pic`), `data`=VALUES(`data`)'.($adaKolom ? ', `gudang`=VALUES(`gudang`)' : '')), $par);
             $n++;
         }
 
@@ -175,15 +275,21 @@ class StockCk
      * movements of items no longer CK products, flagged `hilang`. Every row counts,
      * whatever its `status` (the pending step was dropped 31 July 2026).
      */
-    public function balance(): array
+    public function balance(string $gudang = 'ck'): array
     {
-        $produk = $this->products();
+        $gudang = self::gudang($gudang);
+        if (self::gudangTakSiap($gudang)) {
+            return [];
+        }
+        $produk = $this->products($gudang);
         $agg = [];
+        $par = [];
+        $where = self::saringGudang($gudang, $par);
         foreach (StockSupport::db()->select(StockSupport::q("SELECT `item`,
                  SUM(CASE WHEN `arah`='masuk'  THEN `qty` ELSE 0 END) AS masuk,
                  SUM(CASE WHEN `arah`='keluar' THEN `qty` ELSE 0 END) AS keluar,
                  MAX(`tanggal`) AS terakhir
-            FROM {ck_stock} GROUP BY `item`")) as $r) {
+            FROM {ck_stock} WHERE 1=1".$where.' GROUP BY `item`'), $par) as $r) {
             $agg[$r->item] = $r;
         }
 
@@ -225,16 +331,26 @@ class StockCk
         return array_values($out);
     }
 
-    /** pur_ck_mutasi_ambil(): newest first, optional ?dari=&ke= on tanggal. */
-    public function movements(string $dari = '', string $ke = '', ?string $id = null): array
+    /**
+     * pur_ck_mutasi_ambil(): newest first, optional ?dari=&ke= on tanggal.
+     * $gudang null = every warehouse (the single-record read by id).
+     */
+    public function movements(string $dari = '', string $ke = '', ?string $id = null, ?string $gudang = 'ck'): array
     {
+        if ($gudang !== null && self::gudangTakSiap(self::gudang($gudang))) {
+            return [];
+        }
+        $adaKolom = self::adaKolomGudang();
         $sql = StockSupport::q('SELECT {id} AS `id`,`tanggal`,`item`,`arah`,`qty`,`qty_input`,`unit_input`,
-                       `sebab`,`status`,`ref`,`tim`,`pic`,`waktu`,`data`
+                       `sebab`,`status`,`ref`,`tim`,`pic`,`waktu`,`data`'.($adaKolom ? ',`gudang`' : '').'
                   FROM {ck_stock} WHERE 1=1');
         $par = [];
         if ($id !== null) {
             $sql .= StockSupport::q(' AND {id} = ?');
             $par[] = $id;
+        }
+        if ($gudang !== null) {
+            $sql .= self::saringGudang(self::gudang($gudang), $par);
         }
         StockSupport::dateFilter($sql, $par, $dari, $ke);
         $out = [];
@@ -244,6 +360,7 @@ class StockCk
             $akhir = $diubah ? $diubah[count($diubah) - 1] : null;
             $out[] = [
                 'id' => $r->id,
+                'gudang' => self::gudangBaris($r),
                 'tanggal' => $r->tanggal,
                 'item' => $r->item,
                 'arah' => $r->arah,
@@ -264,6 +381,8 @@ class StockCk
                 'diubahOleh' => $akhir ? StockSupport::str($akhir->oleh ?? '') : '',
                 'diubahAt' => $akhir ? StockSupport::str($akhir->at ?? '') : '',
                 'nUbah' => count($diubah),
+                // one Minta / Kirim submission = one batch (the Gudang Bar history)
+                'batchId' => isset($d->batchId) ? StockSupport::str($d->batchId) : '',
             ];
         }
 
@@ -282,6 +401,10 @@ class StockCk
      */
     public function save(stdClass $b, bool $verified = false): array
     {
+        $gudang = self::gudang($b->gudang ?? 'ck');
+        if ($tak = self::gudangTakSiap($gudang)) {
+            return $tak;
+        }
         $id = trim(StockSupport::str($b->id ?? ''));
         $item = StockSupport::fit('ck_stock', 'item', trim(StockSupport::str($b->item ?? '')));
         $arah = strtolower(trim(StockSupport::str($b->arah ?? '')));
@@ -297,9 +420,9 @@ class StockCk
         if ($qtyInput <= 0) {
             return ['status' => 'error', 'message' => 'jumlah harus lebih dari 0'];
         }
-        $p = $this->products()[$item] ?? null;
+        $p = $this->products($gudang)[$item] ?? null;
         if (! $p) {
-            return ['status' => 'error', 'message' => 'barang bukan barang Central Kitchen: '.$item];
+            return ['status' => 'error', 'message' => 'barang bukan barang '.self::namaGudang($gudang).': '.$item];
         }
         $unitInput = StockSupport::fit('ck_stock', 'unit_input', trim(StockSupport::str($b->unitInput ?? '')));
         if ($unitInput === '') {
@@ -309,7 +432,9 @@ class StockCk
         if ($qty === null) {
             return ['status' => 'error', 'message' => 'satuan '.$unitInput.' tidak bisa dikonversi ke '.($p->satuanDasar !== '' ? $p->satuanDasar : 'satuan dasar').' untuk '.$item];
         }
-        if (! in_array($sebab, ['produksi', 'penyesuaian', 'rusak', 'pengajuan'], true)) {
+        // 'terima' = goods received from a purchase. Gudang Bar produces nothing,
+        // so its manual "in" is a receipt; legacy allows it in both warehouses.
+        if (! in_array($sebab, ['produksi', 'terima', 'penyesuaian', 'rusak', 'pengajuan'], true)) {
             $sebab = $arah === 'masuk' ? 'produksi' : 'penyesuaian';
         }
         $rec = (object) ['catatan' => trim(StockSupport::str($b->catatan ?? '')), 'packIsi' => $p->packIsi, 'packSatuan' => $p->packSatuan];
@@ -324,7 +449,13 @@ class StockCk
             if (! $verified && ! StockSupport::exists('ck_stock', $id)) {
                 return ['status' => 'error', 'message' => 'mutasi tidak ditemukan'];
             }
-            if ((string) $db->selectOne(StockSupport::q('SELECT `ref` FROM {ck_stock} WHERE {id}=?'), [$id])?->ref !== '') {
+            $lama = $db->selectOne(StockSupport::q('SELECT * FROM {ck_stock} WHERE {id}=?'), [$id]);
+            // A row of the other warehouse is never edited from this one: one
+            // click would silently move stock between CK and Gudang Bar.
+            if ($lama && self::gudangBaris($lama) !== $gudang) {
+                return ['status' => 'error', 'message' => 'mutasi ini milik '.self::namaGudang(self::gudangBaris($lama))];
+            }
+            if ((string) ($lama?->ref ?? '') !== '') {
                 return ['status' => 'error', 'message' => 'mutasi dari pengajuan hanya berubah lewat check-in'];
             }
             $db->update(StockSupport::q('UPDATE {ck_stock} SET `tanggal`=?,`item`=?,`arah`=?,`qty`=?,`qty_input`=?,
@@ -334,26 +465,36 @@ class StockCk
             return ['status' => 'success', 'id' => $id];
         }
 
-        $id = StockSupport::uid('CK');
+        $id = StockSupport::uid($gudang === 'bar' ? 'GB' : 'CK');
+        $par = [$id, $tanggal, $item, $arah, $qty, $qtyInput, $unitInput, $sebab, $tim, $pic, $waktu, $dataJson];
+        $adaKolom = self::adaKolomGudang();
+        if ($adaKolom) {
+            $par[] = $gudang;
+        }
         $db->insert(StockSupport::q('INSERT INTO {ck_stock}
                        ({id},`tanggal`,`item`,`arah`,`qty`,`qty_input`,`unit_input`,
-                        `sebab`,`ref`,`tim`,`pic`,`waktu`,`data`)
-                     VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,?)'),
-            [$id, $tanggal, $item, $arah, $qty, $qtyInput, $unitInput, $sebab, $tim, $pic, $waktu, $dataJson]);
+                        `sebab`,`ref`,`tim`,`pic`,`waktu`,`data`'.($adaKolom ? ',`gudang`' : '').')
+                     VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,?'.($adaKolom ? ',?' : '').')'), $par);
 
         return ['status' => 'success', 'id' => $id];
     }
 
-    /** pur_ck_hapus(): order-sync rows (with a ref) only go away when the check-in is undone. */
-    public function delete(mixed $id): array
+    /**
+     * pur_ck_hapus(): order-sync rows (with a ref) only go away when the check-in
+     * is undone. $gudang null = no warehouse guard (v1 deletes by id + version).
+     */
+    public function delete(mixed $id, ?string $gudang = null): array
     {
         $id = trim(StockSupport::str($id));
         if ($id === '') {
             return ['status' => 'error', 'message' => 'id kosong'];
         }
-        $row = StockSupport::db()->selectOne(StockSupport::q('SELECT `ref` FROM {ck_stock} WHERE {id}=?'), [$id]);
+        $row = StockSupport::db()->selectOne(StockSupport::q('SELECT * FROM {ck_stock} WHERE {id}=?'), [$id]);
         if (! $row) {
             return ['status' => 'error', 'message' => 'mutasi tidak ditemukan'];
+        }
+        if ($gudang !== null && self::gudangBaris($row) !== self::gudang($gudang)) {
+            return ['status' => 'error', 'message' => 'mutasi ini milik '.self::namaGudang(self::gudangBaris($row))];
         }
         if ((string) $row->ref !== '') {
             return ['status' => 'error', 'message' => 'mutasi dari pengajuan hanya hilang bila check-in dibatalkan'];
@@ -371,9 +512,8 @@ class StockCk
      * Guards: only a `kiriman` row, never an order-sync row (a `ref` belongs
      * to the check-in), and the item is fixed — a wrong item is corrected
      * through a penyesuaian, not by rewriting this row into another product.
-     * (There is no gudang column on this backend's ck_stock, so "same
-     * warehouse" is vacuous here; legacy kept the column but this port
-     * dropped it.)
+     * The warehouse is fixed too: the row's own `gudang` picks the master,
+     * and a body naming the other warehouse is refused.
      *
      * Audit: the previous values join `data.diubah` (last 20: who + when), and
      * movements() exposes diubahOleh/diubahAt/nUbah for the history line
@@ -405,10 +545,14 @@ class StockCk
         if ($itemBaru !== '' && $itemBaru !== (string) $row->item) {
             return ['status' => 'error', 'message' => 'barang kiriman tidak bisa diganti — salah barang dicatat lewat penyesuaian'];
         }
+        $gudang = self::gudangBaris($row);
+        if (isset($b->gudang) && trim(StockSupport::str($b->gudang)) !== '' && self::gudang($b->gudang) !== $gudang) {
+            return ['status' => 'error', 'message' => 'kiriman ini milik '.self::namaGudang($gudang)];
+        }
         $item = (string) $row->item;
-        $p = $this->products()[$item] ?? null;
+        $p = $this->products($gudang)[$item] ?? null;
         if (! $p) {
-            return ['status' => 'error', 'message' => 'barang bukan barang Central Kitchen: '.$item];
+            return ['status' => 'error', 'message' => 'barang bukan barang '.self::namaGudang($gudang).': '.$item];
         }
         $qtyInput = (float) ($b->qtyInput ?? $row->qty_input);
         if ($qtyInput <= 0) {
@@ -441,6 +585,9 @@ class StockCk
             'packSatuan' => $p->packSatuan,
             'diubah' => $diubah,
         ];
+        if (isset($lama->batchId) && StockSupport::str($lama->batchId) !== '') {
+            $rec->batchId = StockSupport::str($lama->batchId); // an edit stays in its delivery batch
+        }
         $db->update(StockSupport::q('UPDATE {ck_stock} SET `tanggal`=?,`qty`=?,`qty_input`=?,
                          `unit_input`=?,`tim`=?,`pic`=?,`data`=? WHERE {id}=?'),
             [
@@ -457,9 +604,15 @@ class StockCk
     /**
      * pur_ck_kiriman_simpan(): an outlet sends goods back to CK; the balance rises at
      * once (one step since 31 July 2026). Only for goods kept at the outlet (diOutlet).
+     * `gudang` picks the warehouse; `batchId` (one "Catat Kiriman" = one batch,
+     * made by the browser) groups the delivery history.
      */
     public function send(stdClass $b): array
     {
+        $gudang = self::gudang($b->gudang ?? 'ck');
+        if ($tak = self::gudangTakSiap($gudang)) {
+            return $tak;
+        }
         $item = trim(StockSupport::str($b->item ?? ''));
         if ($item === '') {
             return ['status' => 'error', 'message' => 'barang kosong'];
@@ -468,12 +621,12 @@ class StockCk
         if ($qtyInput <= 0) {
             return ['status' => 'error', 'message' => 'jumlah harus lebih dari 0'];
         }
-        $p = $this->products()[$item] ?? null;
+        $p = $this->products($gudang)[$item] ?? null;
         if (! $p) {
-            return ['status' => 'error', 'message' => 'barang bukan barang Central Kitchen: '.$item];
+            return ['status' => 'error', 'message' => 'barang bukan barang '.self::namaGudang($gudang).': '.$item];
         }
         if (! $p->diOutlet) {
-            return ['status' => 'error', 'message' => 'barang ini tidak disimpan di outlet, jadi tidak bisa dikirim ke CK'];
+            return ['status' => 'error', 'message' => 'barang ini tidak disimpan di outlet, jadi tidak bisa dikirim ke '.($gudang === 'bar' ? 'Gudang Bar' : 'CK')];
         }
         $unitInput = StockSupport::fit('ck_stock', 'unit_input', trim(StockSupport::str($b->unitInput ?? '')));
         if ($unitInput === '') {
@@ -484,12 +637,17 @@ class StockCk
             return ['status' => 'error', 'message' => 'satuan '.$unitInput.' tidak bisa dikonversi ke '.($p->satuanDasar !== '' ? $p->satuanDasar : 'satuan dasar').' untuk '.$item];
         }
         $rec = (object) ['catatan' => trim(StockSupport::str($b->catatan ?? '')), 'packIsi' => $p->packIsi, 'packSatuan' => $p->packSatuan];
+        $bid = (string) preg_replace('/[^A-Za-z0-9_-]/', '', StockSupport::str($b->batchId ?? ''));
+        if ($bid !== '') {
+            $rec->batchId = substr($bid, 0, 40);
+        }
 
-        $id = StockSupport::uid('CKK');
-        StockSupport::db()->insert(StockSupport::q("INSERT INTO {ck_stock}
+        $id = StockSupport::uid($gudang === 'bar' ? 'GBK' : 'CKK');
+        $adaKolom = self::adaKolomGudang();
+        StockSupport::db()->insert(StockSupport::q('INSERT INTO {ck_stock}
                        ({id},`tanggal`,`item`,`arah`,`qty`,`qty_input`,`unit_input`,
-                        `sebab`,`status`,`ref`,`tim`,`pic`,`waktu`,`data`)
-                     VALUES (?,?,?,'masuk',?,?,?,'kiriman','',NULL,?,?,?,?)"), [
+                        `sebab`,`status`,`ref`,`tim`,`pic`,`waktu`,`data`'.($adaKolom ? ',`gudang`' : '').")
+                     VALUES (?,?,?,'masuk',?,?,?,'kiriman','',NULL,?,?,?,?".($adaKolom ? ',?' : '').')'), [
             $id,
             StockSupport::fit('ck_stock', 'tanggal', trim(StockSupport::str($b->tanggal ?? '')) ?: StockSupport::now('Y-m-d')),
             $item, $qty, $qtyInput, $unitInput,
@@ -497,6 +655,7 @@ class StockCk
             StockSupport::fit('ck_stock', 'pic', trim(StockSupport::str($b->pic ?? ''))),
             StockSupport::now(),
             StockSupport::enc($rec),
+            ...($adaKolom ? [$gudang] : []),
         ]);
 
         return ['status' => 'success', 'id' => $id];
