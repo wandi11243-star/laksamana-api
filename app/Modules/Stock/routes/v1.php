@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Stock\Http\PeranPurchasing as PP;
 use App\Modules\Stock\Http\V1\BreakLossController as BL;
 use App\Modules\Stock\Http\V1\HppController as H;
 use App\Modules\Stock\Http\V1\StockAccController as ACC;
@@ -44,7 +45,7 @@ Route::middleware(['auth:sanctum', $any])->prefix('stock')->group(function () us
 // Literal paths + ->defaults('kind'): route values reach the controller in order
 // (URI params first, then defaults), hence the ($r, $nama, $kind) signatures.
 // Product database: Purchasing, and HPP (its ingredient editor saves products).
-Route::middleware(['auth:sanctum', 'module:purchasing|hpp'])->prefix('stock')->group(function () {
+Route::middleware(['auth:sanctum', 'module:purchasing|hpp', PP::class.':database,hpp'])->prefix('stock')->group(function () {
     Route::post('products', [C::class, 'catalogStore'])->defaults('kind', 'products');
     Route::patch('products/{nama}', [C::class, 'catalogUpdate'])->where('nama', '.+')->defaults('kind', 'products');
     Route::delete('products/{nama}', [C::class, 'catalogDestroy'])->where('nama', '.+')->defaults('kind', 'products');
@@ -58,19 +59,20 @@ Route::middleware(['auth:sanctum', 'module:ordering|purchasing'])->prefix('stock
     Route::get('approvals', [ACC::class, 'index']);
     Route::post('approvals/{id}/decision', [ACC::class, 'decide']);
     Route::post('approvals/{id}/cancel', [ACC::class, 'cancel']);
-    Route::patch('orders/{nomor}', [C::class, 'orderUpdate']);
-    Route::delete('orders/{nomor}', [C::class, 'orderDestroy']);
+    // Purchasing view may not change orders (Ordering holders check in through the same route).
+    Route::patch('orders/{nomor}', [C::class, 'orderUpdate'])->middleware(PP::class.':dashboard|jemput,ordering');
+    Route::delete('orders/{nomor}', [C::class, 'orderDestroy'])->middleware(PP::class.':dashboard,ordering');
     Route::put('stock-today', [C::class, 'putStockToday']);
 });
 
 // Purchasing only: vendor database, the monitor's archive/restore, the migration import.
 Route::middleware(['auth:sanctum', 'module:purchasing'])->prefix('stock')->group(function () {
-    Route::post('vendors', [C::class, 'catalogStore'])->defaults('kind', 'vendors');
-    Route::patch('vendors/{nama}', [C::class, 'catalogUpdate'])->where('nama', '.+')->defaults('kind', 'vendors');
-    Route::delete('vendors/{nama}', [C::class, 'catalogDestroy'])->where('nama', '.+')->defaults('kind', 'vendors');
-    Route::post('vendors-import', [C::class, 'catalogImport'])->defaults('kind', 'vendors');
-    Route::post('orders/archive', [C::class, 'archive'])->defaults('to', 'archive');
-    Route::post('orders/unarchive', [C::class, 'archive'])->defaults('to', 'unarchive');
+    Route::post('vendors', [C::class, 'catalogStore'])->defaults('kind', 'vendors')->middleware(PP::class.':database');
+    Route::patch('vendors/{nama}', [C::class, 'catalogUpdate'])->where('nama', '.+')->defaults('kind', 'vendors')->middleware(PP::class.':database');
+    Route::delete('vendors/{nama}', [C::class, 'catalogDestroy'])->where('nama', '.+')->defaults('kind', 'vendors')->middleware(PP::class.':database');
+    Route::post('vendors-import', [C::class, 'catalogImport'])->defaults('kind', 'vendors')->middleware(PP::class.':database');
+    Route::post('orders/archive', [C::class, 'archive'])->defaults('to', 'archive')->middleware(PP::class.':dashboard');
+    Route::post('orders/unarchive', [C::class, 'archive'])->defaults('to', 'unarchive')->middleware(PP::class.':dashboard');
     Route::post('orders/import', [C::class, 'import']);
 });
 
@@ -83,7 +85,7 @@ Route::middleware(['auth:sanctum', $any])->prefix('stock/ck')->group(function ()
     Route::get('movements', [E::class, 'index'])->defaults('kind', 'ck');
     Route::get('movements/{id}', [E::class, 'show'])->defaults('kind', 'ck');
 });
-Route::middleware(['auth:sanctum', 'module:purchasing'])->prefix('stock/ck')->group(function () {
+Route::middleware(['auth:sanctum', 'module:purchasing', PP::class.':ck'])->prefix('stock/ck')->group(function () {
     Route::post('movements', [E::class, 'store'])->defaults('kind', 'ck');
     Route::patch('movements/{id}', [E::class, 'update'])->defaults('kind', 'ck');
     Route::delete('movements/{id}', [E::class, 'destroy'])->defaults('kind', 'ck');

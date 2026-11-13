@@ -71,6 +71,32 @@ class StockPeran
         return ($this->perms('ordering', $this->roleKru($u, 'ordering_users'))[$page] ?? 0) >= 2;
     }
 
+    /**
+     * Server-side guard of a Purchasing write: true unless the caller's
+     * Purchasing role (e.g. `view`) may edit none of $pages ('a|b').
+     * Purchasing admins pass; so does anyone holding one of $lolos (another
+     * Panel that does the same write: HPP saves products, Ordering checks in).
+     */
+    public function bolehUbahPurchasing(?array $u, string $pages, array $lolos = []): bool
+    {
+        if (! $u || ! Sesi::hasModule($u, 'purchasing') || Sesi::isModuleAdmin($u, 'purchasing')) {
+            return true;
+        }
+        foreach ($lolos as $m) {
+            if ($m !== '' && Sesi::hasModule($u, $m)) {
+                return true;
+            }
+        }
+        $perms = $this->perms('purchasing', $this->roleKru($u, 'users'));
+        foreach (explode('|', $pages) as $p) {
+            if (($perms[$p] ?? 0) >= 2) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** The screen of an Ordering batch submission, from its batch name. */
     public static function halamanBatch(mixed $batchName): string
     {

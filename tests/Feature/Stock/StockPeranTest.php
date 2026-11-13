@@ -34,3 +34,18 @@ it('maps a Check-in Saja crew row to its narrower Ordering screens', function ()
         ->and($p->bolehUbahOrdering(array_merge($orderingOnly, ['modules' => ['ordering', 'purchasing']]), 'order'))->toBeTrue()
         ->and($p->bolehUbahOrdering(['adminModules' => ['ordering']] + $orderingOnly, 'order'))->toBeTrue();
 });
+
+it('keeps a Purchasing view role read-only unless another Panel does the same write', function () {
+    $u = officeUser('u-andry');
+    Modules::db('stock')->statement(StockSupport::q('DELETE FROM {users} WHERE {id} = ?'), [$u['id']]);
+    Modules::db('stock')->insert(StockSupport::q('INSERT INTO {users} ({id},`nama`,`pin`,`role`,`keterangan`,`data`) VALUES (?,?,?,?,?,?)'),
+        [$u['id'], $u['name'], '', 'view', '', '{}']);
+
+    $view = ['id' => $u['id'], 'name' => $u['name'], 'modules' => ['purchasing'], 'adminModules' => []];
+    $p = app(StockPeran::class);
+    expect($p->untuk($view)['purchasing']['perms']['database'])->toBe(1)
+        ->and($p->bolehUbahPurchasing($view, 'database'))->toBeFalse()
+        ->and($p->bolehUbahPurchasing($view, 'dashboard|jemput'))->toBeFalse()
+        ->and($p->bolehUbahPurchasing(array_merge($view, ['modules' => ['purchasing', 'hpp']]), 'database', ['hpp']))->toBeTrue()
+        ->and($p->bolehUbahPurchasing(['adminModules' => ['purchasing']] + $view, 'database'))->toBeTrue();
+});
