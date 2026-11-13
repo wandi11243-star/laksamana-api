@@ -71,6 +71,18 @@ The server keeps the product rules of the old backend: Central Kitchen goods (`s
 | POST | `/orders/archive`, `/orders/unarchive` | purchasing | `{orderIds:[…]}` → `{updated}` |
 | POST | `/orders/import` | purchasing | Migration tool: keeps numbers, row indexes and statuses; idempotent by `nomorOrder`. |
 
+## Approval Order (ACC Head)
+
+A shopping order made by a **member** of a division that has a head (Kitchen / Bar / Floor) waits for that head before it reaches Purchasing (old backend `lib_stock_acc.php`, 3 Nov 2026). Only the shopping form asks for it: send **`accHead: true`** on `POST /orders/batches`. The member's division is read from the account's keterangan, heads from the Jadwal head list. Orders by the head itself, by an Ordering admin, or by someone without a division go straight in. **Fails open**: no session, no head list, or no `order_acc` table (the old backend creates it; this API never runs DDL, and core has none) = the order goes in as before. A held submission answers `201` → `{menungguAcc: true, accId, divisi, created: 0, merged: 0, jumlah}`; the orders are born only on approval, through the same batch submit (joining `batchId` when it still exists, else a new batch).
+
+| Method | Path | Modul | Notes |
+|---|---|---|---|
+| GET | `/approvals` | ordering, purchasing | `{head, admin, tersedia, menunggu, riwayat, milik}`. `menunggu`: waiting requests of the divisions the caller heads (admin: all). `riwayat`: decided ones of those divisions, newest decision first (≤ 200). `milik`: the caller's own requests (≤ 50). Window: waiting ones plus the last 60 days. Request: `{id, waktu, pemohonId, pemohon, divisi[], tim, tglDatang, status (menunggu\|diproses\|disetujui\|ditolak\|dibatalkan), putusOleh, putusAt, alasan, orders[{item, qty, unit, note, tglDatang, pic}], batchId, batchName, hasil, ordersAcc}` (`ordersAcc` = what was approved, for "5 → 3"). |
+| POST | `/approvals/{id}/decision` | ordering, purchasing | `{keputusan: "setuju"\|"tolak", alasan?, orders?: [{qty}]}`. Head of the request's division or an Ordering admin, else `403`. Rejecting needs `alasan` (`422`). Approving may change quantities by row position (0 drops a row; the note gains "diubah head 5→3"); nothing left = `422`. Decided already = `409 already_decided`. Approval → `{keputusan, created, merged, batchId}`. |
+| POST | `/approvals/{id}/cancel` | ordering, purchasing | The requester withdraws a waiting request; otherwise `409`. |
+
+Legacy `orders.php` answers the same through `GET ?action=accList`, POST `accPutus` / `accBatal`, and `batchOrder` with `accHead`.
+
 ## Stock Today
 
 | Method | Path | Modul | Notes |

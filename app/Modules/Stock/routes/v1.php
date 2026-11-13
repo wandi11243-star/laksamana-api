@@ -2,6 +2,7 @@
 
 use App\Modules\Stock\Http\V1\BreakLossController as BL;
 use App\Modules\Stock\Http\V1\HppController as H;
+use App\Modules\Stock\Http\V1\StockAccController as ACC;
 use App\Modules\Stock\Http\V1\StockAdminController as A;
 use App\Modules\Stock\Http\V1\StockController as C;
 use App\Modules\Stock\Http\V1\StockEntriesController as E;
@@ -50,6 +51,10 @@ Route::middleware(['auth:sanctum', 'module:purchasing|hpp'])->prefix('stock')->g
 // Crew ordering and check-in happen in both Ordering and Purchasing.
 Route::middleware(['auth:sanctum', 'module:ordering|purchasing'])->prefix('stock')->group(function () {
     Route::post('orders/batches', [C::class, 'submitBatch']);
+    // Approval Order (ACC Head): the head (or an Ordering admin) decides, the requester may withdraw.
+    Route::get('approvals', [ACC::class, 'index']);
+    Route::post('approvals/{id}/decision', [ACC::class, 'decide']);
+    Route::post('approvals/{id}/cancel', [ACC::class, 'cancel']);
     Route::patch('orders/{nomor}', [C::class, 'orderUpdate']);
     Route::delete('orders/{nomor}', [C::class, 'orderDestroy']);
     Route::put('stock-today', [C::class, 'putStockToday']);

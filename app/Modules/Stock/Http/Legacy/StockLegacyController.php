@@ -2,6 +2,8 @@
 
 namespace App\Modules\Stock\Http\Legacy;
 
+use App\Modules\Jadwal\Services\HeadDirectory;
+use App\Modules\Stock\Services\StockAcc;
 use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockCk;
 use App\Modules\Stock\Services\StockEntries;
@@ -15,6 +17,8 @@ use App\Modules\Stock\Services\StockTeamScope;
 use App\Modules\Stock\Services\StockTraining;
 use App\Modules\Stock\Services\StockTrainingError;
 use App\Modules\Stock\Services\StockUsers;
+use App\Support\Legacy\LegacyRequest;
+use App\Support\Legacy\Sesi;
 use App\Support\Modules;
 use Closure;
 use Illuminate\Database\QueryException;
@@ -213,13 +217,17 @@ class StockLegacyController
                 $aksi = $get['action'] ?? '';
 
                 return match ($aksi) {
+                    'accList' => ($u = self::sesiUser()) ? ['status' => 'success'] + app(StockAcc::class)->daftar($u)
+                        : ['status' => 'error', 'message' => 'sesi_tidak_sah'],
                     'stats' => $this->orders->stats(),
                     'batches' => $this->orders->batches(trim(StockSupport::str($get['tim'] ?? '')), trim(StockSupport::str($get['tgl'] ?? ''))),
                     default => $this->orders->all(), // a bare array, like Apps Script
                 };
             },
             fn (string $a, stdClass $b) => match ($a) {
-                'batchOrder' => $this->orders->batchOrder($b->orders ?? [], $b),
+                'batchOrder' => $this->batchOrderAcc($b),
+                'accPutus' => $this->accDenganSesi(fn (array $u) => app(StockAcc::class)->putus($u, StockSupport::str($b->id ?? ''), $b)),
+                'accBatal' => $this->accDenganSesi(fn (array $u) => app(StockAcc::class)->batal($u, StockSupport::str($b->id ?? ''))),
                 'import' => $this->orders->import($b->orders ?? []),
                 'archive' => $this->orders->setStatus($b, 'Arsip'),
                 'unarchive' => $this->orders->setStatus($b, 'Aktif'),
@@ -229,6 +237,37 @@ class StockLegacyController
                 'deleteRow' => $this->orders->deleteRow($b->rowIndex ?? 0),
                 default => null,
             });
+    }
+
+    /** The Office session of a legacy call: `?sesi=` or `body.sesi` (pur_token_sesi), or the Bearer user. */
+    private static function sesiUser(): ?array
+    {
+        return app(Sesi::class)->user(LegacyRequest::from(request()));
+    }
+
+    /** orders.php batchOrder: `accHead: true` (shopping form only) may hold a member's order for its head. */
+    private function batchOrderAcc(stdClass $b): array
+    {
+        if (! empty($b->accHead)) {
+            $u = self::sesiUser();
+            $div = StockAcc::perlu($u, app(HeadDirectory::class)->map());
+            if ($u && $div) {
+                return app(StockAcc::class)->simpan($u, $div, $b);
+            }
+        }
+
+        return $this->orders->batchOrder($b->orders ?? [], $b);
+    }
+
+    /** accPutus / accBatal: legacy answers a missing session in the body, not as an HTTP error. */
+    private function accDenganSesi(Closure $fn): array
+    {
+        $u = self::sesiUser();
+        if (! $u) {
+            return ['status' => 'error', 'message' => 'sesi_tidak_sah: Sesi tidak dikenali. Muat ulang halaman (Ctrl+F5).'];
+        }
+
+        return array_diff_key($fn($u), ['code' => 1]);
     }
 
     /** stock.php: POST has no action — it always replaces the snapshot. */
