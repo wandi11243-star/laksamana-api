@@ -192,12 +192,19 @@ Numbers are read like the old screen sends them: everything but digits, `.` and 
 
 **Training is a file store**, not a spreadsheet service: the Panel POSTs a raw POS `.xlsx`/`.xls` export as base64, the server stores it and answers the archive status. Nothing parses the workbook; the forecast model is a separate process. The old `training.php` keeps its own rules — `list`/`get` need `API_TOKEN` (`403` when it is empty, "unduh arsip butuh API_TOKEN diatur di config.php") and it accepts any base64 with the right extension, while v1 also checks the size and the magic bytes.
 
+## My role — `GET /me`
+
+Any stock Modul. The caller's own role inside Ordering and Purchasing (only the Modul it holds) and what each screen allows: `{ordering?: {role, perms}, purchasing?: {role, perms}}`, `perms` = `{page: 0|1|2}` (Tak terlihat / Lihat / Boleh ubah). Role as the old Panels resolved it: Modul admin = `admin` (everything 2); else the crew list row matched by Office id, then by name (case-insensitive); not listed = `full`. Ordering roles `full` / `checkin`, pages `order, ck, gb, checkin, restock, forecast` (defaults: `checkin` sees no `order`/`ck`, only views `gb`). Purchasing roles `full` / `view`, pages `dashboard, jemput, ck, overview, database, users`. The saved Akses Halaman matrix overrides the defaults when `stock_settings` exists.
+
+**Server guard (v1 only):** for a caller holding Ordering but not Purchasing, `POST /orders/batches` (page `order`, `ck` for a "Central Kitchen" batch, `gb` for "Gudang Bar"), `POST /ck/deliveries` and `PATCH /ck/deliveries/{id}` (page `ck` / `gb` by warehouse) need 2 on that page, else `403 forbidden`. Legacy endpoints keep the old browser-only guard.
+
 ## Errors
 
 | Status | `error.code` | When |
 |---|---|---|
 | 401 | `unauthenticated` | No or bad token |
 | 403 | `module_not_granted` | None of the required Modul |
+| 403 | `forbidden` | The caller's Ordering role may not edit that screen (below) |
 | 404 | `not_found` | Unknown name / order number |
 | 409 | `already_exists` / `batch_not_found` / `hpp_not_empty` / `last_admin` / `version_conflict` | See above |
 | 422 | `validation_failed` | Bad body; legacy reasons are passed through (`nama produk kosong`, `newQty bukan angka`, `format tanggal jemput harus YYYY-MM-DD`, `stock kosong`, `tanggal wajib diisi`, `foto bukti wajib diunggah`, `barang bukan barang Central Kitchen: …`, `Hanya berkas .xlsx/.xls.`, `Isi berkas tidak terbaca.`, …) |
