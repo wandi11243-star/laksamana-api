@@ -6,6 +6,7 @@ use App\Modules\Stock\Http\V1\StockAccController as ACC;
 use App\Modules\Stock\Http\V1\StockAdminController as A;
 use App\Modules\Stock\Http\V1\StockController as C;
 use App\Modules\Stock\Http\V1\StockEntriesController as E;
+use App\Modules\Stock\Http\V1\StockPeranController as P;
 use Illuminate\Support\Facades\Route;
 
 // One Backend, several Panels (Office Modul): ordering, purchasing, hpp, usage.
@@ -36,6 +37,8 @@ Route::middleware(['auth:sanctum', $any])->prefix('stock')->group(function () us
     Route::get('orders/{nomor}', [C::class, 'orderShow']);
 
     Route::get('stock-today', [C::class, 'stockToday']);
+    // The caller's own Ordering / Purchasing role + screen permissions (crew lists stay admin-only).
+    Route::get('me', [P::class, 'show']);
 });
 
 // Literal paths + ->defaults('kind'): route values reach the controller in order

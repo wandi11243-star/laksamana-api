@@ -6,9 +6,11 @@ use App\Modules\Stock\Services\StockCk;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockEntryRecords;
 use App\Modules\Stock\Services\StockLog;
+use App\Modules\Stock\Services\StockPeran;
 use App\Modules\Stock\Services\StockSupport;
 use App\Modules\Stock\Services\StockTeamScope;
 use App\Support\Api\ApiResponse;
+use App\Support\Legacy\Sesi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use stdClass;
@@ -120,6 +122,9 @@ class StockEntriesController
         if (($b = self::body($r)) === null) {
             return self::badBody();
         }
+        if ($tolak = $this->tolakPeran(StockCk::gudang($b->gudang ?? 'ck'))) {
+            return $tolak;
+        }
         $b->pic = (string) $r->user()->name;
         $res = $this->ck->send($b);
         if ($res['status'] !== 'success') {
@@ -145,6 +150,10 @@ class StockEntriesController
         if (($v = self::version($r)) === null) {
             return self::versionRequired();
         }
+        $row = StockSupport::db()->selectOne(StockSupport::q('SELECT * FROM {ck_stock} WHERE {id} = ?'), [$id]);
+        if ($row && ($tolak = $this->tolakPeran(StockCk::gudang($row->gudang ?? 'ck')))) {
+            return $tolak;
+        }
         $name = (string) $r->user()->name;
         try {
             $row = StockSupport::db()->transaction(function () use ($id, $b, $v, $name) {
@@ -167,6 +176,14 @@ class StockEntriesController
         }
 
         return self::withVersion($row, 200);
+    }
+
+    /** A pure Ordering crew member whose role may only view this warehouse ("Check-in Saja") — 403, else null. */
+    private function tolakPeran(string $gudang): ?JsonResponse
+    {
+        return app(StockPeran::class)->bolehUbahOrdering(app(Sesi::class)->user(), $gudang === 'bar' ? 'gb' : 'ck')
+            ? null
+            : ApiResponse::error('forbidden', 'Peran Ordering kamu tidak boleh mencatat kiriman ke gudang ini.', 403);
     }
 
     private static function conflict(StockConflict $e): JsonResponse

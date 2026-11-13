@@ -7,6 +7,7 @@ use App\Modules\Stock\Services\StockAcc;
 use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockOrders;
+use App\Modules\Stock\Services\StockPeran;
 use App\Modules\Stock\Services\StockRecords;
 use App\Support\Api\ApiResponse;
 use App\Support\Legacy\Sesi;
@@ -186,6 +187,10 @@ class StockController
             if ($o instanceof stdClass) {
                 $o->pic = $name;
             }
+        }
+        // Role guard: a "Check-in Saja" crew member cannot submit orders (StockPeran).
+        if (! app(StockPeran::class)->bolehUbahOrdering(app(Sesi::class)->user(), StockPeran::halamanBatch($b->batchName ?? ''))) {
+            return ApiResponse::error('forbidden', 'Peran Ordering kamu tidak boleh mengajukan dari halaman ini.', 403);
         }
         // Approval Order (legacy orders.php, 3 Nov 2026): only the shopping form
         // asks (`accHead: true`); a member's order of a division with a head
