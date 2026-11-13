@@ -2,11 +2,14 @@
 
 namespace App\Modules\Stock\Http\V1;
 
+use App\Modules\Jadwal\Services\HeadDirectory;
+use App\Modules\Stock\Services\StockAcc;
 use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockOrders;
 use App\Modules\Stock\Services\StockRecords;
 use App\Support\Api\ApiResponse;
+use App\Support\Legacy\Sesi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use stdClass;
@@ -182,6 +185,21 @@ class StockController
         foreach ($b->orders as $o) {
             if ($o instanceof stdClass) {
                 $o->pic = $name;
+            }
+        }
+        // Approval Order (legacy orders.php, 3 Nov 2026): only the shopping form
+        // asks (`accHead: true`); a member's order of a division with a head
+        // waits in order_acc instead (201 with menungguAcc). Fails open.
+        if (! empty($b->accHead)) {
+            $u = app(Sesi::class)->user();
+            $div = StockAcc::perlu($u, app(HeadDirectory::class)->map());
+            if ($u && $div) {
+                $res = app(StockAcc::class)->simpan($u, $div, $b);
+                if ($res['status'] !== 'success') {
+                    return ApiResponse::error('validation_failed', $res['message'], 422);
+                }
+
+                return ApiResponse::ok(array_diff_key($res, ['status' => 1]), [], 201);
             }
         }
         $res = $this->orders->batchOrder($b->orders, $b);
