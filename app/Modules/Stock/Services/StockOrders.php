@@ -237,20 +237,69 @@ class StockOrders
             }
 
             $db->commit();
-
-            return ['status' => 'success',
-                'created' => count($dibuat),
-                'merged' => count($digabung),
-                'batchId' => $batchId,
-                'batchName' => $batchName,
-                'orders' => $dibuat,
-                'mergedItems' => $digabung];
         } catch (Throwable $e) {
             if ($db->transactionLevel() > 0) {
                 $db->rollBack();
             }
             throw $e;
         }
+
+        $hasil = ['status' => 'success',
+            'created' => count($dibuat),
+            'merged' => count($digabung),
+            'batchId' => $batchId,
+            'batchName' => $batchName,
+            'orders' => $dibuat,
+            'mergedItems' => $digabung];
+        // Gudang Bar skips Check-in (legacy orders.php, 3 Nov 2026): the bar team
+        // holds that warehouse itself, so what is requested is what is taken.
+        // The batch still exists — it is the history.
+        if (StockCk::gudangDariBatch($batchName) === 'bar' && StockCk::adaKolomGudang()) {
+            $hasil['langsung'] = $this->terimaBatch($batchId);
+        }
+
+        return $hasil;
+    }
+
+    /**
+     * pur_orders_terima_batch(): every row of the batch becomes Datang (actual
+     * qty = requested qty) and Arsip (nothing for Purchasing to forward), then
+     * the warehouse stock follows through syncOrders — the same door as a
+     * check-in, so the stock rules stay one. The WHOLE batch, not only the new
+     * rows: a joined row raised its qty and the sync must read the latest
+     * number. A failing stock sync never fails the request (rows are saved;
+     * a difference is fixed through a Penyesuaian).
+     */
+    public function terimaBatch(string $batchId): array
+    {
+        $batchId = trim($batchId);
+        if ($batchId === '') {
+            return ['diterima' => 0];
+        }
+        $db = StockSupport::db();
+        $baris = $db->select(StockSupport::q('SELECT `row_index`, `qty` FROM {orders} WHERE `batch_id` = ?'), [$batchId]);
+        if (! $baris) {
+            return ['diterima' => 0];
+        }
+        $rows = [];
+        foreach ($baris as $r) {
+            $q = (float) $r->qty;
+            $db->update(StockSupport::q("UPDATE {orders}
+                    SET `kedatangan` = 'Datang', `status` = 'Arsip',
+                        `data` = JSON_SET(IF(JSON_VALID(`data`), `data`, '{}'),
+                                   '$.kedatangan', 'Datang', '$.catatan', ?, '$.status', 'Arsip')
+                  WHERE `row_index` = ?"), [(string) (floor($q) == $q ? (int) $q : $q), (int) $r->row_index]);
+            $rows[] = (int) $r->row_index;
+        }
+        $hasil = ['diterima' => count($rows)];
+        try {
+            $hasil['ck'] = $this->ck->syncOrders($rows);
+        } catch (Throwable $e) {
+            Log::warning('[stock/orders] sinkron Gudang Bar gagal: '.$e->getMessage());
+            $hasil['ck'] = ['error' => 'sinkron stok Gudang Bar gagal'];
+        }
+
+        return $hasil;
     }
 
     /** pur_orders_import(): migration tool, idempotent by nomor_order, keeps numbers and statuses. */

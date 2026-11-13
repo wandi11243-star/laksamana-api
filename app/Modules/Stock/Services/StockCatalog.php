@@ -355,15 +355,17 @@ class StockCatalog
             $caraBeli = '';
         }
         $sumber = strtolower(trim(StockSupport::str($sumber)));
-        if ($sumber !== 'ck' && $sumber !== 'both') {
+        // 'bar' (legacy 10 Oct 2026) = Vendor & Gudang Bar: the 'both' of the second
+        // warehouse. Pack, units and diOutlet are treated exactly like 'both'.
+        if ($sumber !== 'ck' && $sumber !== 'both' && $sumber !== 'bar') {
             $sumber = '';
         }
-        $adaDiCK = ($sumber === 'ck' || $sumber === 'both');
+        $adaDiCK = ($sumber === 'ck' || $sumber === 'both' || $sumber === 'bar');
 
         $packIsi = (float) (is_array($packIsi) ? (bool) $packIsi : $packIsi);
         $packSatuan = trim(StockSupport::str($packSatuan));
         $diOutlet = (bool) $diOutlet;
-        if ($sumber === 'both') {
+        if ($sumber === 'both' || $sumber === 'bar') {
             $diOutlet = true;
         }
         if (! $adaDiCK) {
@@ -375,10 +377,10 @@ class StockCatalog
             $packIsi = 0;
         }
 
-        // Pure CK goods are forced to [Pack, base unit]; 'both' only gets them added.
+        // Pure CK goods are forced to [Pack, base unit]; 'both' and 'bar' only get them added.
         if ($sumber === 'ck' && $packSatuan !== '') {
             $satuan = $packIsi > 0 ? ['Pack', $packSatuan] : [$packSatuan];
-        } elseif ($sumber === 'both' && $packSatuan !== '' && $satuan) {
+        } elseif (($sumber === 'both' || $sumber === 'bar') && $packSatuan !== '' && $satuan) {
             foreach ($packIsi > 0 ? ['Pack', $packSatuan] : [$packSatuan] as $w) {
                 if (! in_array($w, $satuan, true)) {
                     $satuan[] = $w;

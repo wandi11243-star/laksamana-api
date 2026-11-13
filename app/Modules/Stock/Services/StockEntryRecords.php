@@ -37,7 +37,8 @@ class StockEntryRecords
         return self::KINDS[$kind][3];
     }
 
-    private function records(string $kind, ?array $teams, string $from, string $to, ?string $id): array
+    /** $gudang only narrows the CK list; a read by id finds the row in either warehouse. */
+    private function records(string $kind, ?array $teams, string $from, string $to, ?string $id, string $gudang = 'ck'): array
     {
         $teams = self::KINDS[$kind][2] ? $teams : null;
 
@@ -46,7 +47,7 @@ class StockEntryRecords
             'waste' => $this->entries->wasteList($teams, $from, $to, $id),
             'handovers' => $this->entries->handoverList($teams, $from, $to, $id),
             'opname' => $this->entries->opnameList($from, $to, $id),
-            'ck' => $this->ck->movements($from, $to, $id),
+            'ck' => $this->ck->movements($from, $to, $id, $id === null ? $gudang : null),
         };
     }
 
@@ -73,7 +74,7 @@ class StockEntryRecords
     }
 
     /** @return list<array{record:array, version:string}> */
-    public function list(string $kind, ?array $teams, string $from, string $to): array
+    public function list(string $kind, ?array $teams, string $from, string $to, string $gudang = 'ck'): array
     {
         $versions = [];
         foreach (StockSupport::db()->select(StockSupport::q(self::KINDS[$kind][1])) as $r) {
@@ -81,7 +82,7 @@ class StockEntryRecords
         }
 
         return array_map(fn ($rec) => ['record' => $rec, 'version' => $versions[$rec['id']] ?? ''],
-            $this->records($kind, $teams, $from, $to, null));
+            $this->records($kind, $teams, $from, $to, null, $gudang));
     }
 
     /** @return array{record:array, version:string}|null  null also when outside the caller's teams */

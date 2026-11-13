@@ -55,7 +55,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 | POST | `/products-import` | purchasing, hpp | `{rows:[{nama, …}]}` upsert by name, nothing deleted, never renames. → `{baru, diubah, dilewati, galat}`. |
 | POST / PATCH / DELETE | `/vendors…`, `/vendors-import` | purchasing | Same rules. Renaming a vendor does not touch products that name it (free text, as legacy). |
 
-The server keeps the product rules of the old backend: Central Kitchen goods (`sumber: 'ck'`) get their units forced to `[Pack, packSatuan]`; `both` goods get them added; `isi` keeps positive numbers only and needs `satuanDasar`; units that have a size join the unit list; `caraBeli` is `''`, `online` or `jemput`. `satuanTampil` names the good's stock on screen and only lives on Central Kitchen goods (`ck`/`both`): saving it on any other good stores `''`, and leaving it out of a PATCH keeps the old value (the preserve-if-null rule).
+The server keeps the product rules of the old backend: Central Kitchen goods (`sumber: 'ck'`) get their units forced to `[Pack, packSatuan]`; `both` and `bar` (Vendor & Gudang Bar) goods get them added and are always `diOutlet`; `isi` keeps positive numbers only and needs `satuanDasar`; units that have a size join the unit list; `caraBeli` is `''`, `online` or `jemput`. `satuanTampil` names the good's stock on screen and only lives on warehouse goods (`ck`/`both`/`bar`): saving it on any other good stores `''`, and leaving it out of a PATCH keeps the old value (the preserve-if-null rule).
 
 ## Orders
 
@@ -65,7 +65,7 @@ The server keeps the product rules of the old backend: Central Kitchen goods (`s
 | GET | `/orders/{nomorOrder}` | any | One order + version. |
 | GET | `/orders/batches?tim=&tgl=` | any | Batches still joinable (nothing arrived yet), archived ones included with `terarsip: true`. |
 | GET | `/orders/stats` | any | `{orders, vendors, products, users, orders_aktif, env, db}` |
-| POST | `/orders/batches` | ordering, purchasing | `{orders:[{item, qty, unit, note, tglDatang}], batchId?, batchName?, tim?}`. No `batchId` = a new batch (id and order numbers made by the server, in WIB). With `batchId` = join: the batch's arrival date wins, and the same item + unit is added to the existing line (which goes back to Aktif). `pic` is **the acting user's name**. `201` → `{created, merged, batchId, batchName, orders, mergedItems}`. `409 batch_not_found` when the batch is gone. |
+| POST | `/orders/batches` | ordering, purchasing | `{orders:[{item, qty, unit, note, tglDatang}], batchId?, batchName?, tim?}`. No `batchId` = a new batch (id and order numbers made by the server, in WIB). With `batchId` = join: the batch's arrival date wins, and the same item + unit is added to the existing line (which goes back to Aktif). `pic` is **the acting user's name**. `201` → `{created, merged, batchId, batchName, orders, mergedItems}`. A batch named **`Gudang Bar`** skips Check-in: every row of the batch is set `Datang` (actual = requested) + `Arsip` at once and the Gudang Bar stock drops, reported as `langsung: {diterima, ck}` (a failing stock sync never fails the request). `409 batch_not_found` when the batch is gone. |
 | PATCH | `/orders/{nomorOrder}` | ordering, purchasing | Any of: `qty`; `kedatangan` (+ `catatanAktual`, `tglTerima` YYYY-MM-DD, `catatanTerima` ≤ 300 chars) — a Central Kitchen order marked `Datang` writes the CK stock-out, cancelling removes it (`meta.ck`); `tglJemput` (YYYY-MM-DD or `''`); `status` (`Aktif`/`Arsip`). Version required. |
 | DELETE | `/orders/{nomorOrder}` | ordering, purchasing | A real delete (the Ordering delete button). Version required. |
 | POST | `/orders/archive`, `/orders/unarchive` | purchasing | `{orderIds:[…]}` → `{updated}` |
@@ -78,22 +78,24 @@ The server keeps the product rules of the old backend: Central Kitchen goods (`s
 | GET | `/stock-today` | any | `{stock: {nama: {stock_now, stock_unit}}, as_of, count}` + version |
 | PUT | `/stock-today` | ordering, purchasing | `{as_of, stock:{…}}` replaces the whole snapshot in one transaction. An empty map is refused (`422`, "stock kosong"). Version required. |
 
-## Central Kitchen
+## Central Kitchen & Gudang Bar
+
+Two warehouses, one ledger (the old backend's "dua gudang, satu mesin"). Every endpoint below takes **`gudang`**: `bar` = Gudang Bar, anything else (or nothing) = Central Kitchen — `?gudang=` on reads, in the body on writes. Central Kitchen goods are products with `sumber` `ck`/`both`; Gudang Bar goods have `sumber: bar`. Requests to a warehouse are order batches named `Central Kitchen` / `Gudang Bar`. A read by id finds a movement in either warehouse; an edit or delete from the other warehouse is refused (`422`, "mutasi ini milik …"). The warehouse is the `gudang` column of `ck_stock` (added by the old backend at runtime, DEFAULT `ck`). On a database without that column Central Kitchen works as before and every Gudang Bar call answers `422` "Gudang Bar belum aktif di database ini".
 
 The balance is never stored: it is always SUM(masuk) − SUM(keluar) of the movements, and every quantity is stored in the item's base unit, converted once when written. Conversion understands `Pack` (× `packIsi`), the product's own `satuanDasar` + `isi` sizes (so `25 Botol` of a good stocked per `Dus` with `1 Dus = 50 Botol` stores `0.5`), and Kg↔Gram / Liter↔ML both ways. A unit that converts to nothing is refused (`422`) instead of stored wrong. Without a `satuanDasar` anything but `Pack` passes through, as the old backend did.
 
 | Method | Path | Modul | Notes |
 |---|---|---|---|
-| GET | `/ck/balance` | any | One row per CK product (`sumber` `ck`/`both`), 0 when it has no movement yet: `{item, sumber, packIsi, packSatuan, kategori, satuanTampil, masuk, keluar, saldo, terakhir}`. Movements of items that are no longer CK products stay, flagged `hilang: true`. Not date-filtered (a balance is "now"). |
-| GET | `/ck/movements?from=&to=` | any | Newest first: `{id, tanggal, item, arah, qty (base unit), qtyInput, unitInput, sebab, status, ref, tim, pic, waktu, catatan, packIsi, packSatuan, diubahOleh, diubahAt, nUbah}` (pack size at the time; `diubah*` trace delivery edits, last one wins). `meta.versions` = `{id: version}`. |
+| GET | `/ck/balance?gudang=` | any | One row per product of the warehouse (`sumber` `ck`/`both`, or `bar`; `meta.gudang`), 0 when it has no movement yet: `{item, sumber, packIsi, packSatuan, kategori, satuanTampil, masuk, keluar, saldo, terakhir}`. Movements of items that are no longer CK products stay, flagged `hilang: true`. Not date-filtered (a balance is "now"). |
+| GET | `/ck/movements?from=&to=&gudang=` | any | Newest first: `{id, gudang, tanggal, item, arah, qty (base unit), qtyInput, unitInput, sebab, status, ref, tim, pic, waktu, catatan, packIsi, packSatuan, diubahOleh, diubahAt, nUbah, batchId}` (`batchId`: the order batch of a check-in row, or the delivery batch sent with a delivery; pack size at the time; `diubah*` trace delivery edits, last one wins). `meta.versions` = `{id: version}`. |
 | GET | `/ck/movements/{id}` | any | One movement + version. |
-| POST | `/ck/movements` | purchasing | Manual movement `{item, arah: masuk\|keluar, qtyInput, unitInput?, sebab? (produksi\|penyesuaian\|rusak), tanggal?, tim?, catatan?}`. The item must be a CK product. `pic` = the acting user. `201`. |
+| POST | `/ck/movements` | purchasing | Manual movement `{item, arah: masuk\|keluar, qtyInput, unitInput?, sebab? (produksi\|terima\|penyesuaian\|rusak), tanggal?, tim?, catatan?, gudang?}`. The item must be a product of that warehouse. `pic` = the acting user. `201`. |
 | PATCH | `/ck/movements/{id}` | purchasing | Same fields, any subset. Version required. A movement written by an order check-in (`ref` set) is refused (`422`, "mutasi dari pengajuan hanya berubah lewat check-in"). |
 | DELETE | `/ck/movements/{id}` | purchasing | Version required. Check-in rows are refused (`422`). |
-| POST | `/ck/deliveries` | ordering, purchasing | Outlet → CK `{item, qtyInput, unitInput?, tanggal?, tim?, catatan?}`: a `masuk` row with `sebab: kiriman`, counted at once. Only goods also kept at the outlet (`diOutlet`). `201`. |
+| POST | `/ck/deliveries` | ordering, purchasing | Outlet → warehouse `{item, qtyInput, unitInput?, tanggal?, tim?, catatan?, gudang?, batchId?}` (`batchId`: one "Catat Kiriman" submission, made by the app, `[A-Za-z0-9_-]` ≤ 40): a `masuk` row with `sebab: kiriman`, counted at once. Only goods also kept at the outlet (`diOutlet`). `201`. |
 | PATCH | `/ck/deliveries/{id}` | ordering, purchasing | Change a delivery's `tanggal`, `qtyInput`, `unitInput`, `tim`, `catatan` (any subset; the item is fixed — a wrong item is corrected through a penyesuaian). The stock is recomputed with today's master, so typing back identical numbers still saves (a unit change after the delivery legitimately moves the stored qty). Only `sebab: kiriman` rows without a `ref`. The previous values join `data.diubah` (last 20: who + when); the row answers `diubahOleh`/`diubahAt`/`nUbah` for the "diubah \<nama\>" history line. Version required. |
 
-Order check-ins write and remove the `keluar` rows of Central Kitchen orders by themselves (`PATCH /orders/{nomor}` with `kedatangan`).
+Order check-ins write and remove the `keluar` rows of Central Kitchen and Gudang Bar orders (each in its own warehouse) by themselves (`PATCH /orders/{nomor}` with `kedatangan`).
 
 ## Usage Panel records
 
