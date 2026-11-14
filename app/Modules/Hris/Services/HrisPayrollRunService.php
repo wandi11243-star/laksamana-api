@@ -375,7 +375,7 @@ final class HrisPayrollRunService
         };
     }
 
-    private static function jumlahSetuju(HrisPayrollRun $run): int
+    public static function jumlahSetuju(HrisPayrollRun $run): int
     {
         return count(array_filter(self::PERAN, fn (string $p) => self::sudahSetuju($run, $p)));
     }
@@ -1480,7 +1480,7 @@ final class HrisPayrollRunService
     }
 
     /** @return array<int,string> */
-    private function peranSaya(HrisPayrollRun $run, array $me): array
+    public function peranSaya(HrisPayrollRun $run, array $me): array
     {
         if (strtoupper((string) $run->status) === 'TERKUNCI') {
             return [];
