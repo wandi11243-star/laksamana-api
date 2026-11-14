@@ -154,7 +154,7 @@ dibatasi ke Admin Modul.
 |---|---|---|---|
 | GET | `/hris/me/today` | all | Punch-screen bootstrap: shift today, MASUK/PULANG rows, nearest locations, server time, enrolment flag + face count (`wajahJumlah`), `perhatian[]`, and `bolehSetujuRekrutmen` |
 | GET | `/hris/direktori` | all | Read-only active employee directory for crew: `[{id, nama, jabatan, divisi}]` sorted by `nama`. Missing `jabatan` or `divisi` is `null` (never synthesized); exited/inactive employees and all PII/contact/phone fields are excluded |
-| POST | `/hris/punches` | self | Punch in/out. Repeated MASUK → `200 {duplikat:true}`; repeated PULANG overwrites. `201` otherwise. Optional `buktiWajah` (signed proof, replaces the client `descriptor`) |
+| POST | `/hris/punches` | self | Punch in/out. Repeated MASUK → `200 {duplikat:true}` (a DITOLAK MASUK is instead replaced in place and retried); repeated PULANG overwrites until HR decides it (then `409 sudah_diputus`). MASUK is `409 belum_pulang` while an earlier work date (within `koreksiMaksHari`) has a MASUK with no PULANG and no PULANG correction MENUNGGU/DISETUJUI; `details` = the `sisaKemarin` row. `201` otherwise. Optional `buktiWajah` (signed proof, replaces the client `descriptor`) |
 | GET | `/hris/punches?from&to&user` | scoped | History. Crew are forced to their own rows; heads to their divisions |
 | GET | `/hris/riwayat?bulan&user` | scoped | Monthly log for one user: daily rows + summary (Riwayat screen). `bulan` is `YYYY-MM`; `user` defaults to self |
 | GET | `/hris/punches/{id}/photo` | scoped | Audit photo (self, HR, head of division) |
@@ -363,15 +363,20 @@ so the PWA needs no `jadwal` module grant for the log screen:
   "aturan": {"akurasiMaks": 100, "awalMenit": 180, "pulangLewatMenit": 180, "toleransiTelat": 5},
   "targetMenit": 540, "targetAsal": "ROSTER", "bolehPulang": "17:00",
   "lingkup": "sendiri",
-  "sisaKemarin": {"tanggal_kerja": "2026-10-19", "arah": "PULANG", "masuk_jam": "22:04", "masuk_waktu": 1760898240000},
+  "sisaKemarin": {"tanggal_kerja": "2026-10-19", "arah": "PULANG", "blok": 1, "masuk_jam": "22:04", "masuk_waktu": 1760898240000, "perlu_koreksi": true},
   "perhatian": [{"kode": "belum_masuk", "judul": "Belum absen masuk", "pesan": "Shift PAGI mulai 08:00.", "layar": "/absen", "tingkat": "penting"}]
 }
 ```
 
-`sisaKemarin` is the unclosed MASUK of a past work date (within 7 days):
-the next PULANG tap auto-pairs to it while within 18h, silently. The crew
-screen warns and offers a correction request instead of tapping blind.
-`null` when nothing is open.
+`sisaKemarin` is the OLDEST unclosed MASUK of a past work date within
+`koreksiMaksHari` days (no PULANG, and no PULANG correction MENUNGGU or
+DISETUJUI for that date+block). While it is set, `POST /hris/punches` MASUK
+answers `409 belum_pulang` (message "Kamu belum clock out untuk Sab, 14 Nov
+2026 (masuk 22:04). Clock out dulu sebelum clock in.", `details` = this same
+object minus `arah`). `perlu_koreksi` is false only while a normal PULANG now
+still pairs to that MASUK (≤ 18 h and not past shift end + `pulangLewatMenit`);
+otherwise the crew files Koreksi absen (arah PULANG, real time, reason) and
+clock-in unlocks as soon as it is submitted. `null` when nothing is open.
 
 `shift` is `null` when unscheduled, `false` when the roster is unreadable.
 

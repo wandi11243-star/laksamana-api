@@ -119,18 +119,21 @@ it('holds MASUK to the shift window and stamps telat_menit', function () {
     $pagi = hrisPunch($me, hrisWajahPunch('u-dwipa'), hrisMs(2026, 10, 20, 7, 55));
     expect($pagi['punch'])->toMatchArray(['status' => 'VALID', 'shift_kode' => 'PAGI']);
     expect($pagi['punch']['telat_menit'])->toBe(0);
+    hrisTutup('u-dwipa', hrisMs(2026, 10, 20, 7, 55));
 
     // 08:10 is late inside the shift: still VALID, stamped telat_menit 5.
     hrisPlantShift('u-dwipa', hrisDate(2026, 10, 21), 'PAGI', '08:00', '17:00');
     $telat = hrisPunch($me, hrisWajahPunch('u-dwipa'), hrisMs(2026, 10, 21, 8, 10));
     expect($telat['punch'])->toMatchArray(['status' => 'VALID']);
     expect($telat['punch']['telat_menit'])->toBe(5);
+    hrisTutup('u-dwipa', hrisMs(2026, 10, 21, 8, 10));
 
     // 04:59 is earlier than the window, 17:01 is past selesai: LUAR_SHIFT.
     hrisPlantShift('u-dwipa', hrisDate(2026, 10, 22), 'PAGI', '08:00', '17:00');
     $kepagian = hrisPunch($me, hrisWajahPunch('u-dwipa', 'MASUK', ['alasan' => 'lembur pagi']),
         hrisMs(2026, 10, 22, 4, 59));
     expect($kepagian['punch'])->toMatchArray(['status' => 'MENUNGGU', 'alasan_antrean' => ['LUAR_SHIFT']]);
+    hrisTutup('u-dwipa', hrisMs(2026, 10, 22, 4, 59));
 
     hrisPlantShift('u-dwipa', hrisDate(2026, 10, 23), 'PAGI', '08:00', '17:00');
     $kesorean = hrisPunch($me, hrisWajahPunch('u-dwipa', 'MASUK', ['alasan' => 'datang sore']),

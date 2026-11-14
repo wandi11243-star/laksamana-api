@@ -18,6 +18,7 @@ function hrisHadir(string $uid, int $day, int $h = 9, int $mi = 0): void
     hrisEnrolOnce($uid);
     app(HrisAttendanceService::class)->recordPunch(['id' => $uid, 'name' => $uid],
         hrisWajahPunch($uid, 'MASUK', []), hrisMs(2026, 9, $day, $h, $mi));
+    hrisTutup($uid, hrisMs(2026, 9, $day, $h, $mi));
 }
 
 it('manages rates as HR', function () {

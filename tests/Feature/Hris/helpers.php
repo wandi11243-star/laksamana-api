@@ -317,6 +317,17 @@ function hrisMe(string $uid): array
     return ['id' => $uid, 'name' => $u['name']];
 }
 
+/**
+ * Close an earlier MASUK with a PULANG `$menit` minutes later (default 9 h).
+ * A MASUK left open on a previous work date now locks the next clock-in
+ * (belum_pulang), so tests that punch MASUK on several dates close each day.
+ */
+function hrisTutup(string $uid, int $masukMs, int $menit = 540): array
+{
+    return app(HrisAttendanceService::class)->recordPunch(hrisMe($uid),
+        hrisWajahPunch($uid, 'PULANG', ['alasan' => 'tutup uji']), $masukMs + $menit * 60000);
+}
+
 /** Today's WIB date on the server clock. */
 function hrisToday(): string
 {

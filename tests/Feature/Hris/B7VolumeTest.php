@@ -77,6 +77,7 @@ function volHadir(string $uid, int $day): void
     hrisPlantShift($uid, hrisDate(2026, 9, $day), 'PAGI', '08:00', '17:00');
     app(HrisAttendanceService::class)->recordPunch(['id' => $uid, 'name' => $uid],
         hrisWajahPunch($uid, 'MASUK', []), hrisMs(2026, 9, $day, 7, 55));
+    hrisTutup($uid, hrisMs(2026, 9, $day, 7, 55), 545);
 }
 
 it('mendaftar wajah dengan query tetap pada bulk audit', function () {
