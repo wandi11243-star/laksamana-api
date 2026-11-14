@@ -6594,6 +6594,16 @@
               }
             }
           },
+          "409": {
+            "description": "belum_pulang (an earlier work date within koreksiMaksHari has a MASUK without PULANG; details = {tanggal_kerja, blok, masuk_jam, masuk_waktu, perlu_koreksi}) or sudah_diputus (the PULANG of that date was already decided by HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation failed",
             "content": {

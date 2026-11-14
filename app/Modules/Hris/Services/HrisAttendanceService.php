@@ -9,6 +9,7 @@ use App\Modules\Absensi\Services\AbsensiService;
 use App\Modules\Hris\Models\HrisAudit;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Hris\Models\HrisLokasi;
 use App\Modules\Hris\Models\HrisWajah;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -281,7 +282,8 @@ final class HrisAttendanceService
                 $e = PunchRules::jamKeMenit($akhir['selesai']);
                 if ($m >= 0 && $e >= 0 && $e < $m && $menit <= $e
                     && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
-                        ->where('arah', 'MASUK')->where('blok', max(1, count($blok)))->exists()) {
+                        ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+                        ->where('blok', max(1, count($blok)))->exists()) {
                     return [$kemarin, $s];
                 }
             }
@@ -327,6 +329,89 @@ final class HrisAttendanceService
         }
 
         return $this->jadwalUntukMasuk($uid, $now);
+    }
+
+    /**
+     * The OLDEST previous work date whose MASUK was never closed: no PULANG
+     * (any status but DITOLAK) and no PULANG correction still MENUNGGU or
+     * DISETUJUI for that date+block. Looks back koreksiMaksHari days (the
+     * same setting the Koreksi absen request uses) from the WIB day of $now.
+     * Only dates before $tglTarget count: an open earlier block of the same
+     * date never blocks a later block's MASUK.
+     *
+     * `perlu_koreksi` is false only while a normal PULANG tapped now would
+     * still pair to that MASUK (≤ 18 h old) and not be late for its shift;
+     * otherwise the crew must file a Koreksi absen with the real time.
+     *
+     * @return array{tanggal_kerja:string,blok:int,masuk_jam:string,masuk_waktu:int,perlu_koreksi:bool}|null
+     */
+    public function masukTerbuka(string $uid, string $tglTarget, int $now): ?array
+    {
+        $set = $this->settings->all();
+        $maks = max(1, (int) ($set['koreksiMaksHari'] ?? 7));
+        $batas = date('Y-m-d', strtotime(PunchRules::tglWib($now).' -'.$maks.' days'));
+        if ($batas >= $tglTarget) {
+            return null;
+        }
+
+        $masukPerTgl = [];
+        $pulang = [];
+        foreach (HrisKetukan::query()->where('user_id', $uid)->whereIn('arah', ['MASUK', 'PULANG'])
+            ->where('status', '!=', 'DITOLAK')
+            ->where('tanggal_kerja', '<', $tglTarget)->where('tanggal_kerja', '>=', $batas)
+            ->orderBy('tanggal_kerja')->orderBy('blok')->get() as $r) {
+            $d = self::tglDari($r->tanggal_kerja);
+            if ($r->arah === 'PULANG') {
+                $pulang[$d.'|'.(int) $r->blok] = true;
+            } else {
+                $masukPerTgl[$d] = $r; // ascending blok: the last one is the highest
+            }
+        }
+        if ($masukPerTgl === []) {
+            return null;
+        }
+        foreach (HrisKoreksiAbsen::query()->where('user_id', $uid)->where('arah', 'PULANG')
+            ->whereIn('status', [HrisKoreksiAbsen::MENUNGGU, HrisKoreksiAbsen::DISETUJUI])
+            ->where('tanggal_kerja', '<', $tglTarget)->where('tanggal_kerja', '>=', $batas)
+            ->get(['tanggal_kerja', 'blok']) as $k) {
+            $pulang[self::tglDari($k->tanggal_kerja).'|'.(int) $k->blok] = true;
+        }
+
+        ksort($masukPerTgl);
+        foreach ($masukPerTgl as $d => $m) {
+            if (isset($pulang[$d.'|'.(int) $m->blok])) {
+                continue;
+            }
+            $waktu = (int) $m->waktu;
+            $perlu = true;
+            if ($waktu >= $now - 18 * 3600 * 1000) {
+                $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
+                $info = is_array($m->info) ? $m->info : [];
+                if (max((int) ($info['jumlah_blok'] ?? 1), (int) $m->blok) >= 2) {
+                    $durasiKerja = ['default' => (int) ($durasiKerja['default'] ?? 540), 'orang' => []];
+                }
+                $tujuan = PunchRules::tujuanPulang(['waktu' => $waktu, 'tanggal_kerja' => $d,
+                    'shift_sumber' => (string) $m->shift_sumber, 'shift_mulai' => (string) $m->shift_mulai,
+                    'shift_selesai' => (string) $m->shift_selesai], $durasiKerja, $uid);
+                $perlu = PunchRules::nilaiPulangPada($now, $tujuan['boleh_pulang_ms'],
+                    (int) $set['pulangLewatMenit'])['terlambat'];
+            }
+
+            return ['tanggal_kerja' => $d, 'blok' => max(1, (int) $m->blok),
+                'masuk_jam' => PunchRules::jamWib($waktu), 'masuk_waktu' => $waktu, 'perlu_koreksi' => $perlu];
+        }
+
+        return null;
+    }
+
+    /** "Sab, 14 Nov 2026" for a Y-m-d work date. */
+    private static function tglIndo(string $ymd): string
+    {
+        $t = strtotime($ymd.' 12:00:00 UTC');
+        $hari = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+        return $hari[(int) gmdate('w', $t)].', '.gmdate('j', $t).' '
+            .HrisRequestService::BULAN_ID[(int) gmdate('n', $t) - 1].' '.gmdate('Y', $t);
     }
 
     /** @return array<int,array{mulai:string,selesai:string}> blocks of one shift code ([] = plain) */
@@ -798,6 +883,15 @@ final class HrisAttendanceService
         [$tgl, $shift] = $arah === 'MASUK' ? $this->jadwalUntukMasuk($uid, $now) : $this->jadwalUntukPulang($uid, $now);
         $shiftArr = is_array($shift) ? $shift : null;
         $adaShift = $shiftArr !== null && empty($shiftArr['libur']);
+        if ($arah === 'MASUK') {
+            // A forgotten clock-out of an earlier work date locks clock-in
+            // until it is closed (a PULANG correction counts once submitted).
+            $buka = $this->masukTerbuka($uid, $tgl, $now);
+            if ($buka !== null) {
+                throw new HrisError('belum_pulang', 'Kamu belum clock out untuk '.self::tglIndo($buka['tanggal_kerja'])
+                    .' (masuk '.$buka['masuk_jam'].'). Clock out dulu sebelum clock in.', 409, $buka);
+            }
+        }
         $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
 
         // Block shifts (J4): a MASUK belongs to the block its time falls in
@@ -819,6 +913,7 @@ final class HrisAttendanceService
         $dalamShift = false;
         $tanpaMasuk = false;
         $masuk = null;
+        $masukDitolak = null;
 
         if ($arah === 'MASUK') {
             // VALID inside [mulai - awalMenit, selesai]; late inside the
@@ -869,6 +964,17 @@ final class HrisAttendanceService
             }
         }
 
+        // A PULANG already decided by HR is final for the crew: only a
+        // correction can change it. Checked before any photo is stored.
+        if ($arah === 'PULANG') {
+            $lama = HrisKetukan::query()->where('user_id', $uid)
+                ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->first();
+            if ($lama !== null && ((int) $lama->diputus_at > 0 || trim((string) $lama->diputus_oleh) !== '')) {
+                throw new HrisError('sudah_diputus',
+                    'Clock out tanggal ini sudah diputus HR. Ajukan koreksi absen kalau perlu diubah.', 409);
+            }
+        }
+
         // ALWAYS matched, even when no descriptor was sent: skipping the check
         // for a missing descriptor lets anyone through as "unenrolled".
         $stored = $this->storedFace($uid);
@@ -911,15 +1017,18 @@ final class HrisAttendanceService
         if ($arah === 'MASUK') {
             $ada = HrisKetukan::query()->where('user_id', $uid)
                 ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')->where('blok', $blok)->first();
-            if ($ada) {
+            if ($ada && $ada->status !== 'DITOLAK') {
                 return ['duplikat' => true, 'punch' => $this->shape($ada), 'wajahTerdaftar' => $w['terdaftar']];
             }
+            // A rejected MASUK is retried in place (the unique index keeps
+            // one row per date+block).
+            $masukDitolak = $ada;
         }
 
         // Suspicion flags (A16): computed now, stored in info, never a queue
         // reason. A PULANG overwrite excludes the row it replaces (the same
         // submission being corrected is not "the previous punch").
-        $gantiId = null;
+        $gantiId = $masukDitolak?->id;
         if ($arah === 'PULANG') {
             $gantiId = HrisKetukan::query()->where('user_id', $uid)
                 ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->value('id');
@@ -970,7 +1079,7 @@ final class HrisAttendanceService
             $row = HrisKetukan::query()->where('user_id', $uid)
                 ->where('tanggal_kerja', $tgl)->where('arah', 'PULANG')->where('blok', $blok)->first();
             if ($row) {
-                $row = self::timpaPulang($row, $data);
+                $row = self::timpaKetukan($row, $data);
             } else {
                 try {
                     $row = HrisKetukan::query()->create($data);
@@ -984,9 +1093,11 @@ final class HrisAttendanceService
                         self::deletePhoto($data['foto_path'] ?? null);
                         throw $e;
                     }
-                    $row = self::timpaPulang($row, $data);
+                    $row = self::timpaKetukan($row, $data);
                 }
             }
+        } elseif ($masukDitolak !== null) {
+            $row = self::timpaKetukan($masukDitolak, $data);
         } else {
             try {
                 $row = HrisKetukan::query()->create($data);
@@ -1445,36 +1556,14 @@ final class HrisAttendanceService
                 break;
             }
         }
-        // Unclosed MASUK from a past work date (forgot clock-out): the next
-        // PULANG tap auto-pairs to it while within 18h, silently. Surface it
-        // so the crew screen can warn and offer a correction request.
-        // ONE query for the 7-day window (was: latest MASUK, then a PULANG
-        // exists check): the newest non-rejected MASUK whose date has no
-        // PULANG of any status — the same row the two queries found.
+        // Oldest unclosed MASUK of a past work date (forgot clock-out): it
+        // locks clock-in until closed through a PULANG correction.
         $sisaKemarin = null;
-        $batasSisa = date('Y-m-d', strtotime($tgl.' -7 days'));
-        $masukTerbuka = null;
-        $sudahTutup = [];
-        foreach (HrisKetukan::query()->where('user_id', $uid)
-            ->where('tanggal_kerja', '<', $tgl)->where('tanggal_kerja', '>=', $batasSisa)
-            ->orderByDesc('waktu')->get(['arah', 'status', 'tanggal_kerja', 'waktu']) as $r) {
-            $d = self::tglDari($r->tanggal_kerja);
-            if ($r->arah === 'PULANG') {
-                $sudahTutup[$d] = true;
-            } elseif ($masukTerbuka === null && $r->arah === 'MASUK' && $r->status !== 'DITOLAK') {
-                $masukTerbuka = $r;
-            }
-        }
-        if ($masukTerbuka !== null) {
-            $tglTerbuka = self::tglDari($masukTerbuka->tanggal_kerja);
-            if (empty($sudahTutup[$tglTerbuka])) {
-                $sisaKemarin = [
-                    'tanggal_kerja' => $tglTerbuka,
-                    'arah' => 'PULANG',
-                    'masuk_jam' => PunchRules::jamWib((int) $masukTerbuka->waktu),
-                    'masuk_waktu' => (int) $masukTerbuka->waktu,
-                ];
-            }
+        $buka = $this->masukTerbuka($uid, $tgl, $now);
+        if ($buka !== null) {
+            $sisaKemarin = ['tanggal_kerja' => $buka['tanggal_kerja'], 'arah' => 'PULANG', 'blok' => $buka['blok'],
+                'masuk_jam' => $buka['masuk_jam'], 'masuk_waktu' => $buka['masuk_waktu'],
+                'perlu_koreksi' => $buka['perlu_koreksi']];
         }
 
         // ONE face row for both flags below (was: exists + first).
@@ -1588,11 +1677,11 @@ final class HrisAttendanceService
     }
 
     /**
-     * Overwrite a PULANG row. The replaced photo is deleted only after the
+     * Overwrite a PULANG row (or a rejected MASUK retried). The replaced photo is deleted only after the
      * save lands, so a failed save keeps the old evidence; a newly stored
      * photo of a failed save is removed instead of orphaned.
      */
-    private static function timpaPulang(HrisKetukan $row, array $data): HrisKetukan
+    private static function timpaKetukan(HrisKetukan $row, array $data): HrisKetukan
     {
         $lama = $row->foto_path;
         try {

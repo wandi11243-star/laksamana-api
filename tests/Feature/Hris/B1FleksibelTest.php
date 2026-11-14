@@ -33,6 +33,7 @@ it('gates the area on GPS accuracy', function () {
     $bersih = app(HrisAttendanceService::class)->recordPunch($me,
         hrisWajahPunch('u-dwipa', 'MASUK', ['lat' => -6.2, 'lng' => 106.8, 'akurasi' => 12]),
         hrisMs(2026, 10, 20, 9, 0));
+    hrisTutup('u-dwipa', hrisMs(2026, 10, 20, 9, 0));
     expect($bersih['punch'])->toMatchArray(['status' => 'VALID', 'dalam_area' => true]);
 
     // Same point without accuracy: outside (no jarak-akurasi slack).
@@ -40,6 +41,7 @@ it('gates the area on GPS accuracy', function () {
     $kosong = app(HrisAttendanceService::class)->recordPunch($me,
         hrisWajahPunch('u-dwipa', 'MASUK', ['lat' => -6.2, 'lng' => 106.8, 'alasan' => 'gps mati']),
         hrisMs(2026, 10, 21, 9, 0));
+    hrisTutup('u-dwipa', hrisMs(2026, 10, 21, 9, 0));
     expect($kosong['punch'])->toMatchArray(['status' => 'MENUNGGU', 'alasan_antrean' => ['LUAR_AREA']]);
 
     // Worse than akurasiMaks (100): outside too.
@@ -47,6 +49,7 @@ it('gates the area on GPS accuracy', function () {
     $buram = app(HrisAttendanceService::class)->recordPunch($me,
         hrisWajahPunch('u-dwipa', 'MASUK', ['lat' => -6.2, 'lng' => 106.8, 'akurasi' => 250, 'alasan' => 'gps buram']),
         hrisMs(2026, 10, 22, 9, 0));
+    hrisTutup('u-dwipa', hrisMs(2026, 10, 22, 9, 0));
     expect($buram['punch'])->toMatchArray(['status' => 'MENUNGGU', 'alasan_antrean' => ['LUAR_AREA']]);
 
     foreach ([20, 21, 22] as $d) {
