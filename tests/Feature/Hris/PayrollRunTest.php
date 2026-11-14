@@ -678,21 +678,6 @@ it('bolehFinance muncul di today untuk Finance, bukan untuk HR', function () {
     expect($fin['bolehFinance'])->toBeTrue()->and($fin['bolehKelola'])->toBeFalse();
 });
 
-it('perhatian payroll: Finance menunggu pemeriksaan, HR melihat catatan kembalian', function () {
-    runSiap();
-    hrisMakeFinance('u-arif');
-    app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
-
-    $svc = app(HrisPerhatianService::class);
-    $fin = collect($svc->untuk(hrisMe('u-arif')))->firstWhere('kode', 'draf_gaji_menunggu');
-    expect($fin['judul'])->toContain('November');
-
-    app(HrisPayrollRunService::class)->kembalikan(hrisMe('u-arif'), '2026-11', ['catatan' => 'Cek bonus Fani']);
-    $hr = collect($svc->untuk(hrisMe('u-admin')))->firstWhere('kode', 'draf_gaji_dikembalikan');
-    expect($hr['pesan'])->toContain('Cek bonus Fani');
-    expect(collect($svc->untuk(hrisMe('u-arif')))->firstWhere('kode', 'draf_gaji_menunggu'))->toBeNull();
-});
-
 // ------------------------------------------------- persetujuan paralel (HR + Finance + pemilik)
 
 function paralelSiap(): array
@@ -890,4 +875,73 @@ it('GET run memuat persetujuan dan peran_saya tanpa peran penyusun yang terlaran
     $d = test()->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
     expect($d['peran_saya'])->toBe([])->and($d['persetujuan']['hr']['oleh'])->toBe(hrisMe('u-cindy')['name'])
         ->and($d['persetujuan']['hr']['at'])->toBeString();
+});
+
+// ------------------------------------------------- perhatian payroll (paralel)
+
+function perhatianPayroll(string $uid): ?array
+{
+    $semua = app(HrisPerhatianService::class)->untuk(hrisMe($uid));
+
+    return collect($semua)->first(fn ($i) => in_array($i['kode'], ['draf_gaji_menunggu', 'draf_gaji_dikembalikan'], true));
+}
+
+it('perhatian payroll: Finance dan Owner diingatkan, hitungan persetujuan ikut naik', function () {
+    paralelSiap();
+
+    $fin = perhatianPayroll('u-arif');
+    expect($fin['kode'])->toBe('draf_gaji_menunggu')
+        ->and($fin['judul'])->toBe('Draf gaji November menunggu persetujuan Anda')
+        ->and($fin['pesan'])->toBe('Setujui sebagai Finance, atau kembalikan ke HR. Sudah 0 dari 3 persetujuan.')
+        ->and($fin['layar'])->toBe('/kelola/payroll/run?bulan=2026-11')
+        ->and($fin['tingkat'])->toBe('penting');
+
+    hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+
+    expect(perhatianPayroll('u-arif'))->toBeNull();
+    $owner = perhatianPayroll('u-novi');
+    expect($owner['kode'])->toBe('draf_gaji_menunggu')
+        ->and($owner['pesan'])->toBe('Setujui sebagai HR dan Owner, atau kembalikan ke HR. Sudah 1 dari 3 persetujuan.');
+    // The owner is a superadmin, so also counts as HR (same rule as peran_saya).
+});
+
+it('perhatian payroll: HR bukan penyusun hanya ditawari peran HR tanpa kembalikan', function () {
+    paralelSiap();
+
+    expect(perhatianPayroll('u-cindy')['pesan'])->toBe('Setujui sebagai HR. Sudah 0 dari 3 persetujuan.');
+});
+
+it('perhatian payroll: penyusun hanya pernah ditawari HR', function () {
+    paralelSiap();
+
+    $adm = perhatianPayroll('u-admin');
+    expect($adm['pesan'])->toStartWith('Setujui sebagai HR.')->not->toContain('Finance')->not->toContain('Owner')
+        ->not->toContain('kembalikan');
+
+    hrisSetujuPeran('2026-11', 'hr', 'u-admin');
+    expect(perhatianPayroll('u-admin'))->toBeNull();
+});
+
+it('perhatian payroll: draf dikembalikan Owner hanya sampai ke HR', function () {
+    paralelSiap();
+    app(HrisPayrollRunService::class)->kembalikan(hrisMe('u-novi'), '2026-11', ['catatan' => 'Cek bonus Fani']);
+
+    foreach (['u-admin', 'u-cindy', 'u-novi'] as $uid) {
+        $hr = perhatianPayroll($uid);
+        expect($hr['kode'])->toBe('draf_gaji_dikembalikan')
+            ->and($hr['judul'])->toBe('Draf gaji November dikembalikan')
+            ->and($hr['pesan'])->toBe('Catatan: Cek bonus Fani')
+            ->and($hr['tingkat'])->toBe('penting');
+    }
+    // Finance is not HR, so it gets nothing; the owner (a superadmin) counts as HR and is covered above.
+    expect(perhatianPayroll('u-arif'))->toBeNull();
+});
+
+it('perhatian payroll: run terkunci tidak memunculkan apa pun', function () {
+    paralelSiap();
+    hrisKunciRun('2026-11');
+
+    foreach (['u-admin', 'u-cindy', 'u-arif', 'u-novi'] as $uid) {
+        expect(perhatianPayroll($uid))->toBeNull();
+    }
 });

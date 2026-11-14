@@ -39,6 +39,7 @@ final class HrisPerhatianService
         private readonly AkademiRecords $akademi,
         private readonly HrisRosterKelengkapanService $rosterKelengkapan,
         private readonly HrisRekapAbsensiService $rekap,
+        private readonly HrisPayrollRunService $payroll,
     ) {}
 
     private static function s(mixed $v): string
@@ -304,33 +305,47 @@ final class HrisPerhatianService
     }
 
     /**
-     * 4b. Payroll draft waiting on the other side of the HR/Finance handoff:
-     * Finance is nudged while it is unapproved, HR while Finance's note is
-     * still attached. Only the newest run matters — older open drafts are
-     * already superseded.
+     * 4b. Payroll draft under parallel approval (HR + Finance + Owner each
+     * approve; the third locks the run). Only the newest run matters, and a
+     * locked one raises nothing.
+     *
+     * A returned draft (catatan_finance set by kembalikan(), which also voids
+     * every approval) waits on HR alone: only HR is told, nobody else.
+     * Otherwise each caller is nudged for the peran they hold and can still
+     * approve (same rule as HrisPayrollRunService::peranSaya), with the count
+     * of approvals already in.
      */
     private function pemeriksaanPayroll(array $me): ?array
     {
         $run = HrisPayrollRun::query()->orderByDesc('bulan')->first();
-        if (! $run || strtoupper((string) $run->status) === 'TERKUNCI' || (bool) $run->setuju_finance) {
+        if (! $run || strtoupper((string) $run->status) === 'TERKUNCI') {
             return null;
         }
         $bulan = (string) $run->bulan;
         $nama = self::namaBulan($bulan);
+        $layar = '/kelola/payroll/run?bulan='.$bulan;
         $catatan = self::s($run->catatan_finance ?? '');
-        // A returned draft waits on HR, so Finance is not nudged until it is redrafted.
-        if ($catatan === '' && $this->lingkup->isFinance($me)) {
-            return ['kode' => 'draf_gaji_menunggu', 'judul' => 'Draf gaji '.$nama.' menunggu pemeriksaan',
-                'pesan' => 'Periksa draf lalu setujui atau kembalikan ke HR.',
-                'layar' => '/kelola/payroll/run?bulan='.$bulan, 'tingkat' => 'penting'];
-        }
-        if ($this->lingkup->isHr($me) && $catatan !== '') {
-            return ['kode' => 'draf_gaji_dikembalikan', 'judul' => 'Draf gaji '.$nama.' dikembalikan Finance',
-                'pesan' => 'Catatan Finance: '.$catatan,
-                'layar' => '/kelola/payroll/run?bulan='.$bulan, 'tingkat' => 'penting'];
-        }
+        if ($catatan !== '') {
+            if (! $this->lingkup->isHr($me)) {
+                return null;
+            }
 
-        return null;
+            return ['kode' => 'draf_gaji_dikembalikan', 'judul' => 'Draf gaji '.$nama.' dikembalikan',
+                'pesan' => 'Catatan: '.$catatan, 'layar' => $layar, 'tingkat' => 'penting'];
+        }
+        $peran = $this->payroll->peranSaya($run, $me);
+        if ($peran === []) {
+            return null;
+        }
+        $label = ['hr' => 'HR', 'finance' => 'Finance', 'owner' => 'Owner'];
+        $pesan = 'Setujui sebagai '.implode(' dan ', array_map(fn (string $p) => $label[$p], $peran));
+        if (array_intersect($peran, ['finance', 'owner']) !== []) {
+            $pesan .= ', atau kembalikan ke HR';
+        }
+        $pesan .= '. Sudah '.HrisPayrollRunService::jumlahSetuju($run).' dari 3 persetujuan.';
+
+        return ['kode' => 'draf_gaji_menunggu', 'judul' => 'Draf gaji '.$nama.' menunggu persetujuan Anda',
+            'pesan' => $pesan, 'layar' => $layar, 'tingkat' => 'penting'];
     }
 
     /** 4. Requests waiting for your approval (approvers only: heads and HR). */
