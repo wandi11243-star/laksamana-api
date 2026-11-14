@@ -160,7 +160,7 @@ it('kunci tolak antrean non-kosong 422; bank dari snapshot', function () {
 
     test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
     hrisSetujuFinance('2026-11');
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)
+    hrisKunciHttp('2026-11', $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'antrean_belum_kosong');
 
     // Settle the queue, then re-draft + re-approve: the settled overtime
@@ -175,7 +175,7 @@ it('kunci tolak antrean non-kosong 422; bank dari snapshot', function () {
         ->assertOk()->json('data');
     expect($susunUlang['disetujui_finance'])->toBeFalse();
     hrisSetujuFinance('2026-11');
-    $kunci = test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)
+    $kunci = hrisKunciHttp('2026-11', $h)
         ->assertOk()->json('data');
     expect($kunci)->toMatchArray(['bulan' => '2026-11', 'status' => 'TERKUNCI']);
 
@@ -193,14 +193,6 @@ it('kunci tolak antrean non-kosong 422; bank dari snapshot', function () {
         ->assertStatus(409)->assertJsonPath('error.code', 'run_terkunci');
 });
 
-it('kunci tanpa setuju ditolak 422', function () {
-    ['h' => $h] = runSiap();
-    test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', [], $h)->assertOk();
-
-    test()->postJson('/api/v1/hris/payroll/run/2026-09/kunci', [], $h)
-        ->assertStatus(422)->assertJsonPath('error.code', 'belum_disetujui');
-});
-
 it('kru ditolak menyentuh run 403', function () {
     ['crew' => $crew] = runSiap();
     // First HTTP identity in this test is the crew member (the guard caches
@@ -209,21 +201,21 @@ it('kru ditolak menyentuh run 403', function () {
     hrisMakeFinance('u-arif');
 
     test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', [], $kru)->assertStatus(403);
-    test()->postJson('/api/v1/hris/payroll/run/2026-09/setuju', [], $kru)->assertStatus(403);
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/setuju', ['peran' => 'hr', 'sidik' => 'x'], $kru)->assertStatus(403);
 });
 
-it('HR tanpa kunci pemilik ditolak mengunci 403', function () {
+it('HR tanpa kunci pemilik ditolak menyetujui sebagai owner 403', function () {
     runSiap();
-    // Draft + approval run service-level as plain HR; the single HTTP
-    // identity of this test is the non-owner HR.
+    // Draft run service-level as plain HR; the single HTTP identity of this
+    // test is the non-owner HR.
     hrisMakeHr('u-admin');
     app(HrisPayrollRunService::class)
         ->susun(hrisMe('u-admin'), '2026-09', []);
-    hrisSetujuFinance('2026-09');
 
     $hrBiasa = 'u-arif';
     hrisMakeHr($hrBiasa);
-    test()->postJson('/api/v1/hris/payroll/run/2026-09/kunci', [],
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/setuju',
+        ['peran' => 'owner', 'sidik' => hrisSidikRun('2026-09')],
         ['Authorization' => 'Bearer '.hrisToken($hrBiasa)])->assertStatus(403);
 });
 
@@ -246,9 +238,10 @@ it('perubahan input gugurkan setuju + audit', function () {
     expect(HrisAudit::query()->where('aksi', 'persetujuan_gugur')
         ->where('ref_id', '2026-11')->exists())->toBeTrue();
 
-    // Without a fresh approval the lock is refused.
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)
-        ->assertStatus(422)->assertJsonPath('error.code', 'belum_disetujui');
+    // The re-draft voided every approval.
+    $baru = test()->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+    expect($baru['status'])->toBe('DRAF')
+        ->and($baru['persetujuan'])->toBe(['hr' => null, 'finance' => null, 'owner' => null]);
 });
 
 it('rapel ke bulan berikut; target terkunci ditolak', function () {
@@ -280,7 +273,7 @@ it('bank dan export dari snapshot; sebelum kunci ditolak', function () {
         ->assertStatus(409)->assertJsonPath('error.code', 'run_belum_terkunci');
 
     hrisSetujuFinance('2026-11');
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk();
+    hrisKunciHttp('2026-11', $h)->assertOk();
 
     $bank = test()->get('/api/v1/hris/payroll/run/2026-11/bank', $h)->assertOk();
     expect($bank->headers->get('Content-Type'))->toContain('text/csv');
@@ -295,7 +288,7 @@ it('export xlsx unzips to header + one row per frozen slip (no LibreOffice)', fu
     ['h' => $h] = runSiap();
     test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
     hrisSetujuFinance('2026-11');
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk();
+    hrisKunciHttp('2026-11', $h)->assertOk();
 
     $bytes = test()->get('/api/v1/hris/payroll/run/2026-11/export', $h)->assertOk()->getContent();
     $xml = xlsxLembar($bytes, 'xl/worksheets/sheet1.xml');
@@ -308,7 +301,7 @@ it('kolom bank bisa dijumlahkan menjadi THP sebelum pembulatan', function () {
     ['h' => $h] = runSiap();
     test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
     hrisSetujuFinance('2026-11');
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk();
+    hrisKunciHttp('2026-11', $h)->assertOk();
 
     $baris = array_values(array_filter(explode("\n", test()->get('/api/v1/hris/payroll/run/2026-11/bank', $h)->assertOk()->getContent())));
     $kepala = str_getcsv($baris[0]);
@@ -358,7 +351,7 @@ it('setuju tanpa draf 404', function () {
     hrisMakeFinance('u-arif');
 
     try {
-        app(HrisPayrollRunService::class)->setuju(hrisMe('u-arif'), '2026-11');
+        app(HrisPayrollRunService::class)->setuju(hrisMe('u-arif'), '2026-11', ['peran' => 'finance', 'sidik' => 'x']);
         test()->fail('setuju tanpa draf seharusnya gagal');
     } catch (HrisError $e) {
         expect($e->errorCode)->toBe('not_found')->and($e->status)->toBe(404);
@@ -409,7 +402,7 @@ it('serves the frozen snapshot for a locked month', function () {
     ['crew' => $crew, 'h' => $h] = runSiap();
     $this->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $h)->assertOk();
     hrisSetujuFinance('2026-11');
-    $thp = (int) collect($this->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)->assertOk()->json('data'))['total_thp'];
+    $thp = (int) collect(hrisKunciHttp('2026-11', $h)->assertOk()->json('data'))['total_thp'];
     app(HrisPayrollStrukturService::class)->simpanStruktur($crew, ['pokok' => 3500000], 'test');
 
     $d = $this->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
@@ -570,7 +563,7 @@ it('karyawan keluar: usulan kompensasi cuti, dan kunci memotong saldo', function
     expect(array_column($lagi['prasyarat'], 'kode'))->toBe([]);
 
     hrisSetujuFinance('2026-09');
-    test()->postJson('/api/v1/hris/payroll/run/2026-09/kunci', [], $h)->assertOk();
+    hrisKunciHttp('2026-09', $h)->assertOk();
     expect($saldo->saldo($crew, 'CUTI'))->toBe(0);
     $slip = HrisPayrollSlip::query()->where('user_id', $crew)->firstOrFail()->isi;
     expect($slip['total_tambahan'])->toBe($orang['usulan_kompensasi'])
@@ -586,7 +579,8 @@ it('HR ditolak menyetujui draf 403', function () {
     app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
     hrisMakeFinance('u-arif');
 
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju',
+        ['peran' => 'finance', 'sidik' => hrisSidikRun('2026-11')], $h)
         ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
 });
 
@@ -595,7 +589,8 @@ it('daftar Finance kosong menolak setuju 422 finance_belum_ditunjuk', function (
     app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
     app(HrisSettingsService::class)->save(['finance' => []]);
 
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $h)
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju',
+        ['peran' => 'finance', 'sidik' => hrisSidikRun('2026-11')], $h)
         ->assertStatus(422)->assertJsonPath('error.code', 'finance_belum_ditunjuk')
         ->assertJsonPath('error.message', 'Tunjuk Finance dulu di Pengaturan payroll.');
 });
@@ -605,12 +600,12 @@ it('penyusun draf yang juga Finance ditolak menyetujui 403', function () {
     hrisMakeFinance('u-admin');
     app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
 
-    $e = hrisError(fn () => app(HrisPayrollRunService::class)->setuju(hrisMe('u-admin'), '2026-11'));
+    $e = hrisError(fn () => app(HrisPayrollRunService::class)->setuju(hrisMe('u-admin'), '2026-11', ['peran' => 'finance', 'sidik' => hrisSidikRun('2026-11')]));
     expect($e->errorCode)->toBe('penyusun_tidak_boleh_setuju')->and($e->status)->toBe(403);
 });
 
-it('kembalikan menggugurkan persetujuan, menyimpan catatan, dan kunci ditolak', function () {
-    ['h' => $h] = runSiap();
+it('kembalikan menggugurkan persetujuan dan menyimpan catatan', function () {
+    runSiap();
     app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
     hrisSetujuFinance('2026-11');
 
@@ -620,13 +615,10 @@ it('kembalikan menggugurkan persetujuan, menyimpan catatan, dan kunci ditolak', 
         'catatan_finance' => 'Angka bonus Fani belum lengkap']);
     expect(HrisAudit::query()->where('aksi', 'draf_dikembalikan')->where('ref_id', '2026-11')->exists())->toBeTrue();
 
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h)
-        ->assertStatus(422)->assertJsonPath('error.code', 'belum_disetujui');
-
     // HR re-drafts: the note is consumed, Finance may approve again.
     $lagi = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
     expect($lagi['catatan_finance'])->toBe('');
-    expect(app(HrisPayrollRunService::class)->setuju(hrisMe('u-arif'), '2026-11')['disetujui_finance'])->toBeTrue();
+    expect(hrisSetujuPeran('2026-11', 'finance', 'u-arif')['disetujui_finance'])->toBeTrue();
 });
 
 it('kembalikan menolak bulan terkunci 409 dan catatan kosong 422', function () {
@@ -647,8 +639,7 @@ it('Finance membaca run, laporan, bank dan export tetapi tidak menulis payroll',
     hrisMakeFinance('u-arif');
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), '2026-11', []);
-    $svc->setuju(hrisMe('u-arif'), '2026-11');
-    $svc->kunci(hrisMe('u-admin'), '2026-11');
+    hrisKunciRun('2026-11');
 
     test()->getJson('/api/v1/hris/payroll/run/2026-11', $hf)->assertOk()->assertJsonPath('data.status', 'TERKUNCI');
     test()->getJson('/api/v1/hris/payroll/laporan?bulan=2026-11', $hf)->assertOk();
@@ -667,10 +658,10 @@ it('kru biasa ditolak di semua endpoint payroll 403', function () {
 
     test()->getJson('/api/v1/hris/payroll/run/2026-11', $hk)->assertStatus(403);
     test()->postJson('/api/v1/hris/payroll/run/2026-11/susun', [], $hk)->assertStatus(403);
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', [], $hk)->assertStatus(403);
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju',
+        ['peran' => 'hr', 'sidik' => 'x'], $hk)->assertStatus(403);
     test()->postJson('/api/v1/hris/payroll/run/2026-11/kembalikan',
         ['catatan' => 'x'], $hk)->assertStatus(403);
-    test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $hk)->assertStatus(403);
     test()->postJson('/api/v1/hris/payroll/run/2026-11/rapel',
         ['user_id' => $crew, 'selisih' => 10000], $hk)->assertStatus(403);
     test()->getJson('/api/v1/hris/payroll/laporan?bulan=2026-11', $hk)->assertStatus(403);
@@ -700,4 +691,203 @@ it('perhatian payroll: Finance menunggu pemeriksaan, HR melihat catatan kembalia
     $hr = collect($svc->untuk(hrisMe('u-admin')))->firstWhere('kode', 'draf_gaji_dikembalikan');
     expect($hr['pesan'])->toContain('Cek bonus Fani');
     expect(collect($svc->untuk(hrisMe('u-arif')))->firstWhere('kode', 'draf_gaji_menunggu'))->toBeNull();
+});
+
+// ------------------------------------------------- persetujuan paralel (HR + Finance + pemilik)
+
+function paralelSiap(): array
+{
+    $siap = runSiap();
+    app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
+    hrisMakeFinance('u-arif');
+    hrisMakeOwner('u-novi');
+    hrisMakeHr('u-cindy');
+
+    return $siap;
+}
+
+function paralelStatus(string $bulan = '2026-11'): string
+{
+    return strtoupper((string) HrisPayrollRun::query()->where('bulan', $bulan)->value('status'));
+}
+
+it('tiga persetujuan dalam urutan apa pun mengunci pada yang ketiga', function (array $urutan) {
+    paralelSiap();
+    $pelaku = ['hr' => 'u-cindy', 'finance' => 'u-arif', 'owner' => 'u-novi'];
+
+    $hasil = [];
+    foreach ($urutan as $peran) {
+        $hasil[] = hrisSetujuPeran('2026-11', $peran, $pelaku[$peran]);
+    }
+
+    expect($hasil[0]['status'])->toBe('REVIEW')->and($hasil[1]['status'])->toBe('REVIEW')
+        ->and($hasil[2]['status'])->toBe('TERKUNCI')
+        ->and(paralelStatus())->toBe('TERKUNCI')
+        ->and($hasil[2]['kunci_oleh'])->toBe(hrisMe($pelaku[$urutan[2]])['name'])
+        ->and($hasil[2]['persetujuan']['hr']['oleh'])->toBe(hrisMe('u-cindy')['name'])
+        ->and($hasil[2]['persetujuan']['finance']['oleh'])->toBe(hrisMe('u-arif')['name'])
+        ->and($hasil[2]['persetujuan']['owner']['oleh'])->toBe(hrisMe('u-novi')['name'])
+        ->and($hasil[2]['peran_saya'])->toBe([]);
+    expect(HrisPayrollSlip::query()->count())->toBeGreaterThan(0);
+    expect(HrisAudit::query()->where('aksi', 'draf_disetujui')->where('ref_id', '2026-11')->count())->toBe(3)
+        ->and(HrisAudit::query()->where('aksi', 'run_dikunci')->where('ref_id', '2026-11')->count())->toBe(1);
+})->with([
+    'hr finance owner' => [['hr', 'finance', 'owner']],
+    'owner hr finance' => [['owner', 'hr', 'finance']],
+    'finance owner hr' => [['finance', 'owner', 'hr']],
+]);
+
+it('dua persetujuan tetap REVIEW dan tidak mengunci', function () {
+    paralelSiap();
+    hrisSetujuPeran('2026-11', 'hr', 'u-cindy');
+    $r = hrisSetujuPeran('2026-11', 'owner', 'u-novi');
+
+    expect($r['status'])->toBe('REVIEW')->and($r['kunci_oleh'])->toBe('')
+        ->and($r['persetujuan']['finance'])->toBeNull()
+        ->and(HrisPayrollSlip::query()->count())->toBe(0);
+});
+
+it('penyusun boleh menyetujui sebagai hr tetapi tidak sebagai finance atau owner', function () {
+    paralelSiap();
+    hrisMakeFinance('u-admin');
+    $sidik = hrisSidikRun('2026-11');
+
+    expect(hrisSetujuPeran('2026-11', 'hr', 'u-admin')['persetujuan']['hr']['oleh'])->toBe(hrisMe('u-admin')['name']);
+    foreach (['finance', 'owner'] as $peran) {
+        $e = hrisError(fn () => hrisSetujuPeran('2026-11', $peran, 'u-admin', $sidik));
+        expect($e->errorCode)->toBe('penyusun_tidak_boleh_setuju')->and($e->status)->toBe(403);
+    }
+});
+
+it('satu orang dua peran lewat dua panggilan; satu panggilan hanya satu peran', function () {
+    paralelSiap();
+    hrisMakeHr('u-novi');
+
+    $satu = hrisSetujuPeran('2026-11', 'owner', 'u-novi');
+    expect($satu['persetujuan']['owner'])->not->toBeNull()->and($satu['persetujuan']['hr'])->toBeNull()
+        ->and($satu['status'])->toBe('REVIEW');
+
+    $dua = hrisSetujuPeran('2026-11', 'hr', 'u-novi');
+    expect($dua['persetujuan']['hr']['oleh'])->toBe($dua['persetujuan']['owner']['oleh'])
+        ->and($dua['persetujuan']['finance'])->toBeNull()->and($dua['status'])->toBe('REVIEW');
+
+    $tiga = hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    expect($tiga['status'])->toBe('TERKUNCI');
+});
+
+it('sidik usang ditolak 409 sidik_berubah dan tidak menyimpan apa pun', function () {
+    ['h' => $h] = paralelSiap();
+    $sidik = hrisSidikRun('2026-11');
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', ['peran' => 'hr', 'sidik' => 'usang'], $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'sidik_berubah')
+        ->assertJsonPath('error.message', 'Draf sudah berubah. Muat ulang lalu tinjau lagi.');
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', ['peran' => 'hr'], $h)->assertStatus(422);
+    expect(paralelStatus())->toBe('DRAF');
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju', ['peran' => 'hr', 'sidik' => $sidik], $h)
+        ->assertOk()->assertJsonPath('data.persetujuan.hr.oleh', hrisMe('u-admin')['name'])
+        ->assertJsonPath('data.status', 'REVIEW');
+});
+
+it('susun ulang dengan input berubah menggugurkan ketiga persetujuan', function () {
+    ['crew' => $crew] = paralelSiap();
+    hrisSetujuPeran('2026-11', 'hr', 'u-cindy');
+    hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    $sidik = hrisSidikRun('2026-11');
+
+    $r = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11',
+        ['baris' => [['user_id' => $crew, 'hadir' => 20]]]);
+
+    expect($r['sidik_draf'])->not->toBe($sidik)->and($r['status'])->toBe('DRAF')
+        ->and($r['persetujuan'])->toBe(['hr' => null, 'finance' => null, 'owner' => null])
+        ->and($r['disetujui_finance'])->toBeFalse();
+    expect(HrisAudit::query()->where('aksi', 'persetujuan_gugur')->where('ref_id', '2026-11')->count())->toBe(1);
+
+    // The same inputs keep the approvals (sidik unchanged).
+    hrisSetujuPeran('2026-11', 'owner', 'u-novi');
+    $sama = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11',
+        ['baris' => [['user_id' => $crew, 'hadir' => 20]]]);
+    expect($sama['persetujuan']['owner'])->not->toBeNull()->and($sama['status'])->toBe('REVIEW');
+});
+
+it('kembalikan oleh finance atau pemilik menggugurkan semua persetujuan', function () {
+    paralelSiap();
+    hrisSetujuPeran('2026-11', 'hr', 'u-cindy');
+    hrisSetujuPeran('2026-11', 'owner', 'u-novi');
+
+    $r = app(HrisPayrollRunService::class)->kembalikan(hrisMe('u-novi'), '2026-11',
+        ['catatan' => 'Cek lagi', 'peran' => 'owner']);
+    expect($r['status'])->toBe('DRAF')->and($r['catatan_finance'])->toBe('Cek lagi')
+        ->and($r['persetujuan'])->toBe(['hr' => null, 'finance' => null, 'owner' => null]);
+    expect(HrisAudit::query()->where('aksi', 'draf_dikembalikan')->where('ref_id', '2026-11')->exists())->toBeTrue();
+
+    hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    $f = app(HrisPayrollRunService::class)->kembalikan(hrisMe('u-arif'), '2026-11', ['catatan' => 'Salah']);
+    expect($f['status'])->toBe('DRAF')->and($f['persetujuan']['finance'])->toBeNull();
+
+    // HR that is neither finance nor owner may not return it.
+    $e = hrisError(fn () => app(HrisPayrollRunService::class)->kembalikan(hrisMe('u-cindy'), '2026-11', ['catatan' => 'x']));
+    expect($e->errorCode)->toBe('forbidden')->and($e->status)->toBe(403);
+});
+
+it('persetujuan ketiga dengan antrean lembur tidak kosong ditolak dan tidak tersimpan', function () {
+    ['crew' => $crew] = runSiap();
+    hrisMakeFinance('u-arif');
+    hrisMakeOwner('u-novi');
+    app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', []);
+    app(HrisLemburService::class)->create(hrisMe($crew), [
+        'tanggal' => '2026-11-05', 'mulai' => '18:00', 'selesai' => '19:00',
+        'alasan' => 'tutup kasir', 'pra_setuju' => true,
+    ]);
+    hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    hrisSetujuPeran('2026-11', 'owner', 'u-novi');
+
+    $e = hrisError(fn () => hrisSetujuPeran('2026-11', 'hr', 'u-admin'));
+    expect($e->errorCode)->toBe('antrean_belum_kosong')->and($e->status)->toBe(422);
+
+    $run = HrisPayrollRun::query()->where('bulan', '2026-11')->firstOrFail();
+    expect(strtoupper((string) $run->status))->toBe('REVIEW')
+        ->and($run->setuju_hr_at)->toBeNull()->and($run->setuju_hr_oleh)->toBeNull()
+        ->and(HrisPayrollSlip::query()->count())->toBe(0)
+        ->and(HrisAudit::query()->where('aksi', 'run_dikunci')->exists())->toBeFalse()
+        ->and(HrisAudit::query()->where('aksi', 'draf_disetujui')->where('ref_id', '2026-11')->count())->toBe(2);
+});
+
+it('persetujuan ganda untuk peran yang sama idempoten', function () {
+    ['h' => $h] = paralelSiap();
+    $a = hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    $b = hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    expect($b['persetujuan']['finance'])->toBe($a['persetujuan']['finance']);
+    expect(HrisAudit::query()->where('aksi', 'draf_disetujui')->where('ref_id', '2026-11')->count())->toBe(1);
+
+    // Another finance person re-approving does not overwrite the first.
+    hrisMakeFinance('u-cindy');
+    $c = hrisSetujuPeran('2026-11', 'finance', 'u-cindy');
+    expect($c['persetujuan']['finance']['oleh'])->toBe(hrisMe('u-arif')['name']);
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju',
+        ['peran' => 'hr', 'sidik' => hrisSidikRun('2026-11')], $h)->assertOk();
+    test()->postJson('/api/v1/hris/payroll/run/2026-11/setuju',
+        ['peran' => 'hr', 'sidik' => hrisSidikRun('2026-11')], $h)->assertOk()->assertJsonPath('data.status', 'REVIEW');
+});
+
+it('route kunci lama sudah hilang', function () {
+    ['h' => $h] = paralelSiap();
+    $r = test()->postJson('/api/v1/hris/payroll/run/2026-11/kunci', [], $h);
+    expect($r->status())->toBeIn([404, 405]);
+});
+
+it('GET run memuat persetujuan dan peran_saya tanpa peran penyusun yang terlarang', function () {
+    ['h' => $h] = paralelSiap();
+    $d = test()->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+
+    // u-admin drafted: HR yes, owner (superadmin) and finance are barred for the drafter.
+    expect($d['peran_saya'])->toBe(['hr'])
+        ->and($d['persetujuan'])->toBe(['hr' => null, 'finance' => null, 'owner' => null]);
+
+    hrisSetujuPeran('2026-11', 'hr', 'u-cindy');
+    $d = test()->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+    expect($d['peran_saya'])->toBe([])->and($d['persetujuan']['hr']['oleh'])->toBe(hrisMe('u-cindy')['name'])
+        ->and($d['persetujuan']['hr']['at'])->toBeString();
 });

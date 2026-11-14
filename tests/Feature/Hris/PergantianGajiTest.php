@@ -459,7 +459,7 @@ it('slip terkunci membeku: satu baris per komponen, penanda tanggal, kotor dikur
     $url = '/api/v1/hris/payroll/run/2026-10';
     pgSusun($h);
     hrisSetujuFinance('2026-10', $finance);
-    $this->postJson($url.'/kunci', [], $h)->assertOk()->assertJsonPath('data.status', 'TERKUNCI');
+    hrisKunciHttp('2026-10', $h)->assertOk()->assertJsonPath('data.status', 'TERKUNCI');
 
     $slip = app(HrisPayrollRunService::class)->slipBeku('2026-10', $pia);
     expect($slip['pergantian_gaji'])->toBe(['tanggal' => '2026-10-22'])

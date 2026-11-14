@@ -180,14 +180,14 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('slip', [SL::class, 'slip']);
     Route::get('payroll/laporan', [SL::class, 'laporan']);
 
-    // Payroll runs (Task 5): HR drafts + approves bound to sidik_draf, the
-    // owner locks with an immutable snapshot; bank + export read the freeze.
+    // Payroll runs (Task 5): HR drafts; HR, Finance and the owner each approve
+    // bound to sidik_draf (any order), the third approval locks the run with an
+    // immutable snapshot; bank + export read the freeze.
     $runBulan = '\\d{4}-(0[1-9]|1[0-2])';
     Route::get('payroll/run/{bulan}', [PR::class, 'baca'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/kembalikan', [PR::class, 'kembalikan'])->where('bulan', $runBulan);
-    Route::post('payroll/run/{bulan}/kunci', [PR::class, 'kunci'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/rapel', [PR::class, 'rapel'])->where('bulan', $runBulan);
     Route::get('payroll/run/{bulan}/bank', [PR::class, 'bank'])->where('bulan', $runBulan);
     Route::get('payroll/run/{bulan}/export', [PR::class, 'export'])->where('bulan', $runBulan);

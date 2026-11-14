@@ -229,8 +229,8 @@ it('deducts the balance once at lock, after HR adds the proposal to the draft', 
     expect(collect($run->pencairanCuti('2027-01', $masukan))->firstWhere('user_id', $uid)['ditambahkan'])->toBeTrue()
         ->and(cutiSaldo($uid))->toBe(7);
 
-    $run->setuju(hrisMe($finance), '2027-01');
-    $run->kunci(hrisMe($hr), '2027-01');
+    hrisSetujuFinance('2027-01', $finance);
+    hrisKunciRun('2027-01', $hr, $finance);
 
     expect(cutiSaldo($uid))->toBe(1)
         ->and(HrisPayrollRun::query()->where('bulan', '2027-01')->value('status'))->toBe('TERKUNCI');

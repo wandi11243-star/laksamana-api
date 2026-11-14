@@ -14,8 +14,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /**
  * /api/v1/hris/payroll/run — monthly payroll runs: HR drafts from
  * structures + approved overtime/claims + per-line attendance + rapel + THR
- * window, HR approves bound to sidik_draf, the owner locks with an immutable
- * per-(run,user) snapshot, and the bank file + xlsx export read that frozen
+ * window, HR, Finance and the owner each approve bound to sidik_draf
+ * (any order; the third approval locks with an immutable per-(run,user)
+ * snapshot), and the bank file + xlsx export read that frozen
  * snapshot only. Controllers validate shapes; the service owns the rules.
  */
 final class HrisPayrollRunController extends HrisBaseController
@@ -62,26 +63,24 @@ final class HrisPayrollRunController extends HrisBaseController
 
     public function setuju(Request $r, string $bulan): JsonResponse
     {
+        $d = $r->validate([
+            'peran' => ['required', 'string', 'in:hr,finance,owner'],
+            'sidik' => ['required', 'string', 'max:64'],
+        ]);
         $me = $this->me($r);
 
-        return $this->run(fn () => $this->payroll->setuju($me, $bulan));
+        return $this->run(fn () => $this->payroll->setuju($me, $bulan, $d));
     }
 
     public function kembalikan(Request $r, string $bulan): JsonResponse
     {
         $d = $r->validate([
             'catatan' => ['required', 'string', 'max:255'],
+            'peran' => ['nullable', 'string', 'in:finance,owner'],
         ]);
         $me = $this->me($r);
 
         return $this->run(fn () => $this->payroll->kembalikan($me, $bulan, $d));
-    }
-
-    public function kunci(Request $r, string $bulan): JsonResponse
-    {
-        $me = $this->me($r);
-
-        return $this->run(fn () => $this->payroll->kunci($me, $bulan));
     }
 
     public function rapel(Request $r, string $bulan): JsonResponse

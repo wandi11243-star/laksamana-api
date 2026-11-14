@@ -459,9 +459,10 @@ refused either way (`409 periode_terkunci`).
   test to propose a threshold.
 - `hr`: extra HR staff by User id; module admins of `hris` are always HR.
 - `finance`: Finance staff by User id. They examine payroll drafts and open
-  any slip, but never draft, lock, or edit salary structures. Being HR does
-  not make someone Finance; Finance alone approves or returns a drafted run.
-  An empty list makes `setuju` answer `422 finance_belum_ditunjuk`.
+  any slip, but never draft or edit salary structures. Being HR does
+  not make someone Finance; only Finance gives the `finance` approval of a
+  drafted run (HR gives `hr`, the owner gives `owner`; the third locks).
+  An empty list makes a `finance` approval answer `422 finance_belum_ditunjuk`.
 
 ## Errors
 
@@ -470,7 +471,8 @@ refused either way (`409 periode_terkunci`).
 | 401 | `unauthenticated` | No/bad token |
 | 403 | `module_not_granted` | Token without `hris` |
 | 403 | `forbidden` | Outside Lingkup (foreign rows, crew in queue, non-HR writes) |
-| 403 | `penyusun_tidak_boleh_setuju` | The person who drafted the last version tries to approve it |
+| 403 | `penyusun_tidak_boleh_setuju` | The person who drafted the last version approves as `finance` or `owner` (as `hr` is allowed) |
+| 409 | `sidik_berubah` | Payroll approval bound to a `sidik` that no longer matches the stored draft (the lock's own `sidik_berubah` for inputs that drifted after approval is `422`) |
 | 404 | `not_found` | Unknown punch/face/photo/request/attachment |
 | 409 | `already_enrolled` | Enrol while AKTIF (needs HR reset first) |
 | 409 | `wajah_lengkap` | Top-up at 3 descriptors (needs HR reset to replace the face) |
@@ -484,11 +486,11 @@ refused either way (`409 periode_terkunci`).
 | 422 | `rejected` | Other rule rejections (legacy tone) |
 | 422 | `saldo_kurang` | Request/adjustment exceeds the balance (`details.saldo/butuh`) |
 | 422 | `semua_hari_libur` | A CUTI/PH whose dates are all scheduled days off or office holidays (nothing to charge) |
-| 409 | `sudah_terkunci` | Locking an already-locked payroll run (`details.bulan`) |
+| 409 | `sudah_terkunci` | Locking an already-locked payroll run (`details.bulan`; normally `run_terkunci` first) |
 | 409 | `run_terkunci` | Drafting/approving a locked payroll run, or rapel into a locked target month |
-| 409 | `run_belum_terkunci` | Bank file, export or laporan before the owner locks the month |
+| 409 | `run_belum_terkunci` | Bank file, export or laporan before the third approval locks the month |
 | 422 | `antrean_belum_kosong` | Locking payroll while overtime/claims await decision (`details.antrean`) |
-| 422 | `belum_disetujui` | Locking a draft finance has not approved yet |
+| 422 | `belum_disetujui` | Lock attempted without all three approvals (internal guard) |
 | 422 | `finance_belum_ditunjuk` | Approving while the Finance list in settings is empty |
 | 422 | `sidik_berubah` | Locking after inputs changed post-approval (re-draft, then re-approve) |
 | 422 | `plafon_terlampaui` | Claim over the monthly `plafonKlaim` (`details.terpakai/plafon`) |
@@ -689,15 +691,27 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/payroll/struktur/saya` | kru | Own structure (ESS read-only) |
 | GET | `/hris/payroll/run/{bulan}` | HR, Finance | Read-only. Locked month: frozen snapshot (`keluar_bulan_ini: []`, `pencairan_cuti: []`). Open month: live computation from stored inputs, `draf_berubah: true` when it no longer matches `sidik_draf`. No run yet: `status: BELUM`. Returns `masukan`, `keluar_bulan_ini`, and `pencairan_cuti` (January runs when `cutiPencairanAktif` is on: `[{user_id, nama, sisa_akhir_tahun, batas, hari_usulan, upah_harian, usulan, ditambahkan}]`, otherwise `[]`) |
 | POST | `/hris/payroll/run/{bulan}/susun` | HR | `{hari_raya?, baris?[{user_id, hadir?, hari_kerja?, prorata_hari?, telat_kali?, alpa_hari?, masa_kerja_bulan?, thr_manual?, tambahan?[{nama, nominal, kompensasi_cuti_hari?}], potongan_lain?[{nama, nominal}]}]}` — drafts from structures + approved overtime/claims; locked months are `409 run_terkunci` | A key left out of the body keeps its stored value.
-| POST | `/hris/payroll/run/{bulan}/setuju` | Finance | Approve the draft, binding `sidik_draf`; missing draft is `404`, the last drafter is `403 penyusun_tidak_boleh_setuju`, an empty Finance list is `422 finance_belum_ditunjuk` |
-| POST | `/hris/payroll/run/{bulan}/kembalikan` | Finance | `{catatan}` (required) — returns the draft to HR: `status: DRAF`, approval cleared, `catatan_finance` stored; works on approved drafts too, a locked month is `409 run_terkunci` |
-| POST | `/hris/payroll/run/{bulan}/kunci` | owner | Freeze the month into immutable snapshots. Refused without approval (`422 belum_disetujui`) or with a non-empty queue (`422 antrean_belum_kosong`); locking twice is `409 sudah_terkunci` |
+| POST | `/hris/payroll/run/{bulan}/setuju` | HR, Finance, owner | `{peran: "hr"\|"finance"\|"owner", sidik}` — one call approves ONE peran, bound to the `sidik_draf` the client saw. Three approvals, any order; the third **locks the run in the same transaction** (overtime/claim queue empty, inputs unchanged, prerequisites, snapshot, leave compensation, attendance period — all as the old lock). Body `peran` outside the set is `422`; the peran must be one the caller holds (`403 forbidden`); `finance`: empty Finance list `422 finance_belum_ditunjuk`; the drafter may approve as `hr` but gets `403 penyusun_tidak_boleh_setuju` for `finance`/`owner`; missing draft `404`; locked `409 run_terkunci`; `sidik` differing from the stored one `409 sidik_berubah` ("Draf sudah berubah. Muat ulang lalu tinjau lagi."). Approving a peran twice is a no-op (`200`, first approver kept). One person holding several roles calls once per peran. If the third approval's lock fails, the whole call rolls back (nothing stored, status unchanged) with the lock's error: `422 antrean_belum_kosong` / `prasyarat_kunci` / `sidik_berubah` (inputs drifted since approval) / `saldo_kurang`. Answer: the run header; after the locking approval also `baris` (count) and `total_thp` |
+| POST | `/hris/payroll/run/{bulan}/kembalikan` | Finance, owner | `{catatan, peran?: "finance"\|"owner"}` — `catatan` required; returns the draft to HR: `status: DRAF`, **all** approvals cleared (hr, finance, owner), note stored in `catatan_finance` (the column name predates the owner; the audit row `draf_dikembalikan` records `peran`). `peran` is optional, must be one the caller holds, default finance else owner; HR who is neither is `403`; a locked month is `409 run_terkunci` |
 | POST | `/hris/payroll/run/{bulan}/rapel` | HR | `{user_id, selisih, alasan?}` — signed correction (`selisih` ≠ 0) paid out in the next month; a locked target month is `409 run_terkunci` |
 | GET | `/hris/payroll/run/{bulan}/bank` | HR, Finance | Transfer file CSV bytes (bukan JSON; `bank-{bulan}.csv`) from the frozen snapshot; unlocked months are `409 run_belum_terkunci` |
 | GET | `/hris/payroll/run/{bulan}/export` | HR, Finance | Snapshot workbook XLSX bytes (bukan JSON; `payroll-{bulan}.xlsx`) from the frozen snapshot; appends one column per component present in the month after old columns |
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
 | GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); renders allowances from `komponen` if present, with separate single line for meal allowance from `uang_makan` and `hari_makan`. Legacy slips without `komponen` render from old columns. Missing slip is `404 not_found` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
+
+Run header (`GET run/{bulan}`, `susun`, `setuju`, `kembalikan`): `bulan`, `status`
+(`BELUM` no run, `DRAF` no approvals, `REVIEW` at least one, `TERKUNCI`),
+`sidik_draf`, `disetujui_finance`, `disetujui_finance_oleh`, `catatan_finance`,
+`kunci_oleh` (whoever gave the locking approval), plus
+`persetujuan: {hr, finance, owner}` where each is `{oleh, at}` (`at` ISO 8601, or
+`null` for a finance approval given before the parallel flow) or `null`, and
+`peran_saya: string[]` — which of `hr`/`finance`/`owner` the caller holds AND may
+still approve on this draft (`finance`/`owner` are left out for the drafter;
+empty once locked). The standalone `POST run/{bulan}/kunci` is removed (`404`):
+the third approval locks. A re-draft that changes `sidik_draf` voids all approvals
+(audit `persetujuan_gugur`); every approval writes `draf_disetujui` (with `peran`),
+the lock writes `run_dikunci`; no rupiah in audit.
 
 ### Upah harian (weekly Pekerja Harian pay)
 
