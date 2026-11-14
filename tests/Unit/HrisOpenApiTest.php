@@ -116,7 +116,7 @@ it('pins the payroll components to the service structures', function () {
 
     expect($schemas['HrisLembur']['required'])->toBe(
         ['id', 'user_id', 'nama', 'tanggal', 'mulai', 'selesai', 'jam',
-            'tarif_per_jam', 'nominal', 'alasan', 'pra_setuju', 'status',
+            'tarif_per_jam', 'nominal', 'alasan', 'pra_setuju', 'dispensasi', 'status',
             'bulan_run', 'disetujui_kepala_oleh', 'disetujui_hr_oleh',
             'diajukan_at', 'berubah'])
         ->and(array_keys($schemas['HrisLembur']['properties']))
