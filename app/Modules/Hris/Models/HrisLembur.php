@@ -19,7 +19,7 @@ final class HrisLembur extends CoreRecord
     protected function casts(): array
     {
         return parent::casts() + [
-            'tanggal' => 'immutable_date', 'jam' => 'float', 'pra_setuju' => 'boolean',
+            'tanggal' => 'immutable_date', 'jam' => 'float', 'pra_setuju' => 'boolean', 'dispensasi' => 'boolean',
         ];
     }
 }

@@ -102,7 +102,7 @@ final class HrisLemburService
         $this->pastikanRunTerbuka($tanggal, $bulan);
 
         $row = HrisLembur::query()->getConnection()->transaction(function () use (
-            $uid, $tanggal, $mulai, $selesai, $jam, $alasan, $kunci) {
+            $uid, $tanggal, $mulai, $selesai, $jam, $alasan, $kunci, $dispensasi) {
             if ($kunci !== '') {
                 $sama = HrisLembur::query()->where('user_id', $uid)
                     ->where('idempotency_key', $kunci)->lockForUpdate()->first();
@@ -113,7 +113,8 @@ final class HrisLemburService
                     $cocok = in_array($sama->status, [self::MENUNGGU_KEPALA, self::MENUNGGU_HR], true)
                         && (string) $sama->tanggal->format('Y-m-d') === $tanggal
                         && (string) $sama->mulai === $mulai && (string) $sama->selesai === $selesai
-                        && (string) $sama->alasan === $alasan && (bool) $sama->pra_setuju;
+                        && (string) $sama->alasan === $alasan && (bool) $sama->pra_setuju
+                        && (bool) $sama->dispensasi === $dispensasi;
                     if (! $cocok) {
                         throw new HrisError('idempotency_bentrok',
                             'Kunci ini sudah dipakai lembur lain. Pakai kunci baru.', 409);
@@ -126,7 +127,7 @@ final class HrisLemburService
 
             return HrisLembur::query()->create([
                 'user_id' => $uid, 'tanggal' => $tanggal, 'mulai' => $mulai, 'selesai' => $selesai,
-                'jam' => $jam, 'alasan' => $alasan, 'pra_setuju' => true,
+                'jam' => $jam, 'alasan' => $alasan, 'pra_setuju' => true, 'dispensasi' => $dispensasi,
                 'status' => self::MENUNGGU_KEPALA,
                 'idempotency_key' => $kunci === '' ? null : $kunci,
             ]);
@@ -292,6 +293,7 @@ final class HrisLemburService
             // Task 1 engine, explicit configured rate — never a hard-coded guess.
             'nominal' => HrisPayrollHitung::tarifLemburFlat($jam, $tarif),
             'alasan' => (string) $row->alasan, 'pra_setuju' => (bool) $row->pra_setuju,
+            'dispensasi' => (bool) $row->dispensasi,
             'status' => $row->status,
             'bulan_run' => HrisPayrollHitung::bulanRun($tanggal),
             'disetujui_kepala_oleh' => (string) $row->disetujui_kepala_oleh,

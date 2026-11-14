@@ -821,6 +821,7 @@
           "nominal",
           "alasan",
           "pra_setuju",
+          "dispensasi",
           "status",
           "bulan_run",
           "disetujui_kepala_oleh",
@@ -866,6 +867,10 @@
           },
           "pra_setuju": {
             "type": "boolean"
+          },
+          "dispensasi": {
+            "type": "boolean",
+            "description": "The filer asked for a dispensation to work a holiday date; approvers see the flag and approving the filing grants it."
           },
           "status": {
             "type": "string",
@@ -8343,6 +8348,144 @@
                   "dari",
                   "alasan"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/requests/preview": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Dry run of filing a CUTI/PH/IZIN request for the caller: the days it would charge and whether the balance covers them",
+        "operationId": "getApiV1HrisRequestsPreview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "jenis",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CUTI",
+                "PH",
+                "IZIN"
+              ]
+            }
+          },
+          {
+            "name": "dari",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "sampai",
+            "in": "query",
+            "required": false,
+            "description": "Defaults to dari; at most 31 days.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": [
+                            "hari",
+                            "hari_saldo",
+                            "tanggal_libur",
+                            "saldo",
+                            "cukup"
+                          ],
+                          "properties": {
+                            "hari": {
+                              "type": "integer",
+                              "description": "Calendar days in the range."
+                            },
+                            "hari_saldo": {
+                              "type": "integer",
+                              "description": "Days that would be charged to the balance."
+                            },
+                            "tanggal_libur": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "description": "Dates in the range that are not charged (day off, or holiday for office divisions)."
+                            },
+                            "saldo": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "description": "Current balance of the kind; null for IZIN."
+                            },
+                            "cukup": {
+                              "type": "boolean",
+                              "description": "True when a filing would pass the balance check (always true for IZIN); false when every day is off or the balance is short."
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }

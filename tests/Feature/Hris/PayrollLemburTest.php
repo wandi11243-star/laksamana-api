@@ -3,6 +3,7 @@
 use App\Modules\Hris\Models\HrisJabatanLevel;
 use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRun;
+use App\Modules\Hris\Services\HrisCalendarService;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
 use App\Modules\Hris\Services\HrisJabatanService;
 use App\Modules\Hris\Services\HrisKaryawanService;
@@ -239,4 +240,50 @@ it('scopes the list to the divisions a Kepala Divisi heads', function () {
 
     $data = $this->getJson('/api/v1/hris/lembur?bulan=2026-11', lemburHead())->assertOk()->json('data');
     expect(array_column($data, 'user_id'))->toBe([$crew]);
+});
+
+/** Like lemburAjukan, but the overrides win over the defaults (tanggal, selesai, …). */
+function lemburAjukanSusun(string $uid, array $over = []): HrisLembur
+{
+    return app(HrisLemburService::class)->create(hrisMe($uid), $over + [
+        'tanggal' => '2026-11-05', 'mulai' => '18:00', 'selesai' => '20:00',
+        'alasan' => 'Kebut event malam', 'pra_setuju' => true,
+    ]);
+}
+
+it('stores the dispensasi flag and shows it to the approvers', function () {
+    $crew = lemburSiap();
+    hrisHoliday('2026-11-10', 'Libur uji');
+    $biasa = lemburAjukanSusun($crew);
+    $libur = lemburAjukanSusun($crew, ['tanggal' => '2026-11-10', 'dispensasi' => true]);
+
+    expect((bool) $biasa->fresh()->dispensasi)->toBeFalse()
+        ->and((bool) $libur->fresh()->dispensasi)->toBeTrue();
+
+    $daftar = test()->getJson('/api/v1/hris/lembur?bulan=2026-11', lemburHead())->assertOk()->json('data');
+    $rows = collect($daftar['data'] ?? $daftar);
+    expect($rows->firstWhere('id', $libur->id)['dispensasi'])->toBeTrue()
+        ->and($rows->firstWhere('id', $biasa->id)['dispensasi'])->toBeFalse();
+
+    $r = test()->postJson("/api/v1/hris/lembur/{$libur->id}/kepala", ['status' => 'DISETUJUI'], lemburHead())
+        ->assertOk()->json('data');
+    expect($r['dispensasi'])->toBeTrue();
+});
+
+it('still refuses a company holiday filing without dispensasi', function () {
+    $crew = lemburSiap();
+    app(HrisCalendarService::class)
+        ->save(['tanggal' => '2026-11-11', 'nama' => 'Libur perusahaan uji', 'jenis' => 'PERUSAHAAN'], 'test');
+
+    $e = hrisError(fn () => lemburAjukanSusun($crew, ['tanggal' => '2026-11-11']));
+    expect($e->errorCode)->toBe('validation_failed');
+    expect(lemburAjukanSusun($crew, ['tanggal' => '2026-11-11', 'dispensasi' => true])->fresh()->dispensasi)->toBeTrue();
+});
+
+it('does not replay a lembur filing when the dispensasi flag differs', function () {
+    $crew = lemburSiap();
+    lemburAjukanSusun($crew, ['dispensasi' => true, 'idempotency_key' => 'disp-1']);
+
+    $e = hrisError(fn () => lemburAjukanSusun($crew, ['dispensasi' => false, 'idempotency_key' => 'disp-1']));
+    expect($e->errorCode)->toBe('idempotency_bentrok');
 });

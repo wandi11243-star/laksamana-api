@@ -411,3 +411,21 @@ it('dry-runs a balance import without writing, then applies it', function () {
     $r = test()->postJson('/api/v1/hris/balances/import', $body, $h)->assertOk()->json('data');
     expect($r['dibuat'])->toBe(0)->and($r['dilewati'])->toBe(2)->and($r['galat'])->toHaveCount(1);
 });
+
+it('defaults a blank PH expiry on import to tanggal + 3 months and leaves CUTI unexpiring', function () {
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+    $body = ['mutasi' => [
+        ['user' => 'u-dwipa', 'jenis' => 'PH', 'jumlah' => 1, 'tanggal' => '2026-10-31', 'kunci' => 'uji-exp-ph'],
+        ['user' => 'u-dwipa', 'jenis' => 'PH', 'jumlah' => 1, 'tanggal' => '2026-10-01', 'kedaluwarsa' => '2027-06-30', 'kunci' => 'uji-exp-ph2'],
+        ['user' => 'u-dwipa', 'jenis' => 'CUTI', 'jumlah' => 1, 'tanggal' => '2026-10-01', 'kunci' => 'uji-exp-cuti'],
+    ]];
+
+    test()->postJson('/api/v1/hris/balances/import', $body, $h)->assertOk()->assertJsonPath('data.dibuat', 3);
+
+    $exp = fn (string $k) => HrisSaldoMutasi::query()->where('sumber_tipe', 'IMPOR')->where('sumber_id', $k)->first()->kedaluwarsa?->format('Y-m-d');
+    expect($exp('uji-exp-ph'))->toBe('2027-01-31')
+        ->and($exp('uji-exp-ph2'))->toBe('2027-06-30')
+        ->and($exp('uji-exp-cuti'))->toBeNull();
+});

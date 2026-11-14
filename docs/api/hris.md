@@ -308,8 +308,9 @@ Transition rules:
   queues, an admin chore; the punch screen locks until Daftar Wajah).
   A `MENUNGGU` row always carries the crew's `alasan_kru`.
   `HARI_LIBUR` means the person's own schedule says off that day. A public
-  holiday in the HRIS calendar never queues a punch; a VALID MASUK on it
-  earns PH.
+  holiday in the HRIS calendar never queues a punch; PH is earned only
+  when both a VALID MASUK and a VALID PULANG exist for that work date (see
+  the PH rules under B2).
 - `berubah` is the ADR-0007 `version` column (the build prompt's `berubah`
   name maps to it; see the migration note). Send it back on decisions.
 - A night-shift PULANG within 18 h of MASUK belongs to the MASUK date.
@@ -394,7 +395,7 @@ carries `{kode, judul, pesan, layar, tingkat: 'info'|'penting'}`:
    default 15).
 2. MASUK without PULANG X minutes after the shift ends
    (`perhatianPulangMenit`, default 60).
-3. PH expiring within 14 days.
+3. PH batches with a remaining balance whose expiry falls from today through 14 days ahead (the same window as `hangus_dekat` in `GET /hris/balances/me`).
 4. Requests waiting for your approval (Kepala Divisi or HR only).
 5. Your request or queue decisions from the last 3 days.
 6. A near Akademi or onboarding deadline.
@@ -517,6 +518,7 @@ drives it (docs/deploy.md).
 | POST | `/hris/balances/koreksi-kedaluwarsa` | HR | `{mutasi_id, kedaluwarsa?, catatan}` — PH earn rows only; a move that would reorder consumed FIFO history is `422` |
 | POST | `/hris/balances/import` | HR | `{mutasi: [{user, jenis, jumlah, tanggal, kedaluwarsa?, catatan?, kunci?}]}` or multipart `file` (.json/.csv); `coba: true` dry-runs (validates + reports, writes nothing). Idempotent per `kunci`: `{dibuat, dilewati, galat, coba}` |
 | GET | `/hris/requests?user&status&jenis&page?&per_page?` | scoped | Request list, newest first; rows carry the requester's `nama`. No paging params → bare list (max 500, legacy shape, no `meta`). With `page?`/`per_page?` (`page` ≥ 1, `per_page` 1–500, default `per_page` 500) → `{data, meta{total,page,per_page}}` |
+| GET | `/hris/requests/preview?jenis&dari&sampai?` | self | Dry run of the filing below for the caller, so the crew form shows what the server will charge: `{hari, hari_saldo, tanggal_libur[], saldo, cukup}`. `jenis` CUTI/PH/IZIN, `sampai` defaults to `dari`, max 31 days. `saldo` is the current balance (`null` for IZIN); `cukup` is `false` when every day is off (`hari_saldo` 0) or the balance is short, and always `true` for IZIN. It runs the same calculation as filing, so the two cannot differ. Writes nothing; only input errors are `422` |
 | POST | `/hris/requests` | self | `{jenis, izin_jenis_id?, dari, sampai?, alasan, lampiran?, lampiran_nama?, idempotency_key?}` — IZIN needs an active `izin_jenis_id`, and proof when that kind requires it; CUTI/PH need balance. `201` new, `200` replay of the same key + payload, `409` on key reuse with a different payload |
 | GET | `/hris/requests/{id}` | scoped | One request |
 | GET | `/hris/requests/{id}/lampiran` | scoped | Attachment download |
@@ -552,6 +554,12 @@ drives it (docs/deploy.md).
   read as `hari`. A CUTI/PH whose charged days are 0 is rejected at filing
   with `422 semua_hari_libur`; approval recomputes it because the roster may
   have changed. IZIN skips the balance check but still records it.
+  `GET /hris/requests/preview` returns the same numbers before filing.
+- A PH request pays only the days it charged. Approval writes an `OFF` cell
+  noted `PH 25 Des` on each charged day; a day inside the span that was not
+  charged (the person's roster day off, or a calendar holiday for office
+  divisions) keeps showing `LIBUR` in the recap and is not paid as PH. A
+  CUTI behaves the same way.
 - `tahapan` is the frozen policy snapshot for this request (empty for legacy
   rows filed before policies existed). Each step carries `urutan`, `peran`
   (`ATASAN_LANGSUNG`/`KEPALA_DIVISI`/`HR`/`FINANCE`/`ORANG_TERTENTU`),
@@ -582,7 +590,15 @@ drives it (docs/deploy.md).
   approving head's authority. An HRD who is neither a jadwal admin nor
   acting on a headed division gets `422 jadwal_tulis_ditolak`.
 - `MASUK` and `PULANG` both `VALID` on a holiday earn +1 PH (also when a queued punch turns
-  VALID late); expiry is the holiday + 3 months, first-to-expire first.
+  VALID late: the decision grants it at once, and if that step fails it is logged and the
+  decision stands). The daily job rescans punches by work date and by decision time within
+  the last 8 days, so a punch decided long after its holiday is still picked up; it is
+  idempotent per user + date. PH before 10 Nov 2026 followed the old rule (MASUK alone);
+  `php artisan hris:audit-ph [--dari=] [--sampai=2026-11-09]` lists those rows read-only
+  (no write option). Expiry is the holiday + 3 months, first-to-expire first. Every PH
+  earn path defaults to date + 3 months: holiday work, `adjust`, and `balances/import`
+  rows with a blank `kedaluwarsa`. CUTI never expires. `koreksi-kedaluwarsa` can still
+  clear a PH expiry explicitly.
   PH is never paid out. Annual leave quota is the `jatahCuti` setting
   (default 12), granted manually by HR — TODO(mentor) for the per-contract
   rule.
@@ -643,7 +659,7 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 | GET | `/hris/payroll/pengaturan/kru` | kru | Figures for crew forms only: `tarifLemburJam`, `maksLemburJamHari`, `overtimeLeaveJam`, `overtimeLeaveBerlakuBulan`, `plafonKlaim` |
 | GET | `/hris/lembur?bulan=` | HR, Kepala Divisi | One run month, newest first: HR sees everyone, a Kepala Divisi the divisions they head; anyone else `403`; `bulan` wajib |
 | GET | `/hris/lembur/saya?bulan?` | kru | Own filings, newest first (max 200) |
-| POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan` |
+| POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan`. A date on the HRIS calendar (any `jenis`) is refused with `422 validation_failed` unless `dispensasi: true`. The flag is stored and returned as `dispensasi` in every lembur row, so the Kepala Divisi and HR see it when deciding; approving the filing is the dispensation. A replay with a different `dispensasi` is `409 idempotency_bentrok` |
 | POST | `/hris/lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
 | POST | `/hris/lembur/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — settles; deciding again is `409 already_decided` |
 | GET | `/hris/klaim?bulan=` | HR, Kepala Divisi | Same scope as `GET /hris/lembur` |

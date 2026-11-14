@@ -156,6 +156,20 @@ class HrisRekapAbsensiService
         $requests = HrisPengajuan::query()->where('status', 'DISETUJUI')->where('tgl_mulai', '<=', $akhir)->where('tgl_selesai', '>=', $bulan.'-01')->get();
         $leave = [];
         $izinDibayar = [];
+        // PH approval writes an OFF cell noted "PH 25 Des" on the days it
+        // charged and none elsewhere, so that note tells a charged PH day from
+        // a day off or holiday the span merely covers. Null = roster unreadable.
+        $catatanPh = null;
+        if ($requests->contains(fn ($r) => $r->jenis === 'PH')) {
+            try {
+                $catatanPh = [];
+                foreach ($this->jadwal->readAll($bulan.'-01', $akhir)['sel'] ?? [] as $c) {
+                    $catatanPh[trim((string) ($c['u'] ?? '')).'|'.(string) ($c['d'] ?? '')] = trim((string) ($c['n'] ?? ''));
+                }
+            } catch (\Throwable) {
+                $catatanPh = null;
+            }
+        }
         foreach ($requests as $r) {
             $mulaiCuti = $r->tgl_mulai->format('Y-m-d');
             $selesaiCuti = $r->tgl_selesai->format('Y-m-d');
@@ -282,9 +296,19 @@ class HrisRekapAbsensiService
                     $st = 'LUAR_MASA';
                 } elseif (isset($leave[$uid][$day])) {
                     $jenis = strtoupper((string) $leave[$uid][$day]);
-                    // A day off in the roster stays LIBUR even when a CUTI
-                    // covers it; PH writes its own OFF cell and stays PH.
-                    $st = $liburJadwal && $jenis !== 'PH' ? 'LIBUR' : $jenis;
+                    // A day off in the roster (or, for office divisions, a
+                    // calendar holiday) stays LIBUR when a CUTI covers it: the
+                    // request did not charge that day. A PH day stays PH only
+                    // when its own "PH ..." cell is there; an uncharged day off
+                    // inside the span is LIBUR, not paid.
+                    $liburHari = $liburJadwal || ($nonshift && isset($kal[$day]));
+                    if ($jenis === 'PH') {
+                        $phDitulis = $catatanPh === null
+                            || ($catatanPh[$uidKunci.'|'.$day] ?? '') === HrisRequestService::catatanPh($day);
+                        $st = $liburHari && ! $phDitulis ? 'LIBUR' : 'PH';
+                    } else {
+                        $st = $liburHari ? 'LIBUR' : $jenis;
+                    }
                 } elseif (! $nonshift && $def === null) {
                     $st = 'BELUM_DIJADWALKAN';
                 } elseif (! $nonshift && ($code === 'OFF' || ($def['libur'] ?? false))) {
