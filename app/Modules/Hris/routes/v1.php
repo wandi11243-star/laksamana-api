@@ -105,6 +105,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
 
     Route::get('requests', [R::class, 'index']);
     Route::post('requests', [R::class, 'store']);
+    Route::get('requests/preview', [R::class, 'preview']);
     Route::get('requests/{id}', [R::class, 'show'])->where('id', '[A-Za-z0-9-]+');
     Route::get('requests/{id}/lampiran', [R::class, 'lampiran'])->where('id', '[A-Za-z0-9-]+');
     Route::delete('requests/{id}', [R::class, 'destroy'])->where('id', '[A-Za-z0-9-]+');

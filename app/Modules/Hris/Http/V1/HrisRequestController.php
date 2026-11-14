@@ -54,6 +54,22 @@ final class HrisRequestController extends HrisBaseController
         }
     }
 
+    public function preview(Request $r): JsonResponse
+    {
+        $d = $r->validate([
+            'jenis' => ['required', 'string', 'max:8'],
+            'dari' => ['required', 'date_format:Y-m-d'],
+            'sampai' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $me = $this->me($r);
+
+        try {
+            return ApiResponse::ok($this->pengajuan->preview($me, $d));
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+    }
+
     public function store(Request $r): JsonResponse
     {
         $d = $r->validate([

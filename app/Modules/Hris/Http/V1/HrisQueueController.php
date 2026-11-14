@@ -13,6 +13,7 @@ use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisPeriodeKunci;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 /**
  * /api/v1/hris — the decision queue. HR sees everything; a Kepala Divisi
@@ -74,13 +75,14 @@ final class HrisQueueController extends HrisBaseController
             if (! $out['ok']) {
                 throw new HrisError('already_decided', 'Ketukan ini sudah diputus.', 409);
             }
-            // Post-decision hook, swallowed on failure: the decision itself
-            // already stands and PH backfills in the daily job.
+            // Post-decision hook: a failure never undoes the decision. It is
+            // logged, and the daily job picks the punch up by its decision time.
             try {
                 if (strtoupper(self::s($d['status'] ?? '')) === 'VALID') {
                     $this->harian->syncPhForKetukan($id);
                 }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                Log::warning('hris: PH sync after punch decision failed', ['ketukan_id' => $id, 'error' => $e->getMessage()]);
             }
 
             return ['berubah' => 1];

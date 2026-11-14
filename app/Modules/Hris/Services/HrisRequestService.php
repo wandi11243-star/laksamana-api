@@ -90,19 +90,7 @@ final class HrisRequestService
         if ($uid === '') {
             throw new HrisError('unauthenticated', 'Login required.', 401);
         }
-        $jenis = self::assertJenis(Teks::s($in['jenis'] ?? ''));
-        $dari = PunchRules::tglValid($in['dari'] ?? '');
-        $sampai = PunchRules::tglValid($in['sampai'] ?? $in['dari'] ?? '');
-        if ($dari === '' || $sampai === '') {
-            throw new HrisError('validation_failed', 'Pengajuan butuh dari & sampai (YYYY-MM-DD).', 422);
-        }
-        if ($sampai < $dari) {
-            [$dari, $sampai] = [$sampai, $dari];
-        }
-        $hari = self::hariInclusive($dari, $sampai);
-        if ($hari > 31) {
-            throw new HrisError('validation_failed', 'Satu pengajuan maksimal 31 hari.', 422);
-        }
+        [$jenis, $dari, $sampai, $hari] = $this->rentang($in);
         $alasan = mb_substr(trim(Teks::s($in['alasan'] ?? '')), 0, 500);
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan pengajuan wajib diisi.', 422);
@@ -145,16 +133,15 @@ final class HrisRequestService
                     return $sama;
                 }
             }
-            $hariSaldo = $hari - count($this->tanggalLibur($uid, $dari, $sampai));
+            $beban = $this->bebanSaldo($uid, $jenis, $dari, $sampai, $hari);
+            $hariSaldo = $beban['hari_saldo'];
             if ($jenis !== 'IZIN' && $hariSaldo === 0) {
                 throw new HrisError('semua_hari_libur', 'Semua tanggal yang dipilih adalah hari libur.', 422);
             }
-            if ($jenis !== 'IZIN') {
-                $sisa = $this->saldo->saldo($uid, $jenis);
-                if ($sisa < $hariSaldo) {
-                    throw new HrisError('saldo_kurang', "Saldo {$jenis} kurang: sisa {$sisa}, butuh {$hariSaldo}.", 422,
-                        ['saldo' => $sisa, 'butuh' => $hariSaldo]);
-                }
+            if ($jenis !== 'IZIN' && ! $beban['cukup']) {
+                $sisa = (int) $beban['saldo'];
+                throw new HrisError('saldo_kurang', "Saldo {$jenis} kurang: sisa {$sisa}, butuh {$hariSaldo}.", 422,
+                    ['saldo' => $sisa, 'butuh' => $hariSaldo]);
             }
             // Stored only on the create branch, so a replay never orphans a file.
             $lampiran = $adaLampiran
@@ -185,6 +172,67 @@ final class HrisRequestService
         $row->loadMissing('tahapan');
 
         return $row;
+    }
+
+    /**
+     * Validate jenis and dates the way a filing does: dates swapped into
+     * order, at most 31 days.
+     *
+     * @return array{0:string,1:string,2:string,3:int} jenis, dari, sampai, hari
+     */
+    private function rentang(array $in): array
+    {
+        $jenis = self::assertJenis(Teks::s($in['jenis'] ?? ''));
+        $dari = PunchRules::tglValid($in['dari'] ?? '');
+        $sampai = PunchRules::tglValid($in['sampai'] ?? $in['dari'] ?? '');
+        if ($dari === '' || $sampai === '') {
+            throw new HrisError('validation_failed', 'Pengajuan butuh dari & sampai (YYYY-MM-DD).', 422);
+        }
+        if ($sampai < $dari) {
+            [$dari, $sampai] = [$sampai, $dari];
+        }
+        $hari = self::hariInclusive($dari, $sampai);
+        if ($hari > 31) {
+            throw new HrisError('validation_failed', 'Satu pengajuan maksimal 31 hari.', 422);
+        }
+
+        return [$jenis, $dari, $sampai, $hari];
+    }
+
+    /**
+     * What a request over these dates would charge: the single source for
+     * both filing (create) and the crew form preview, so they cannot diverge.
+     *
+     * @return array{hari:int,hari_saldo:int,tanggal_libur:array<int,string>,saldo:int|null,cukup:bool}
+     */
+    private function bebanSaldo(string $uid, string $jenis, string $dari, string $sampai, int $hari): array
+    {
+        $libur = $this->tanggalLibur($uid, $dari, $sampai);
+        $hariSaldo = $hari - count($libur);
+        $saldo = $jenis === 'IZIN' ? null : $this->saldo->saldo($uid, $jenis);
+
+        return ['hari' => $hari, 'hari_saldo' => $hariSaldo, 'tanggal_libur' => $libur, 'saldo' => $saldo,
+            'cukup' => $saldo === null || ($hariSaldo > 0 && $saldo >= $hariSaldo)];
+    }
+
+    /**
+     * Dry run of create() for the logged-in user: the days a request would
+     * charge and whether the balance covers them. Writes nothing. Only input
+     * errors throw; "all days off" and "not enough balance" come back as
+     * `cukup: false`.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @return array{hari:int,hari_saldo:int,tanggal_libur:array<int,string>,saldo:int|null,cukup:bool}
+     */
+    public function preview(array $me, array $in): array
+    {
+        $uid = Teks::s($me['id'] ?? '');
+        if ($uid === '') {
+            throw new HrisError('unauthenticated', 'Login required.', 401);
+        }
+        [$jenis, $dari, $sampai, $hari] = $this->rentang($in);
+
+        return $this->bebanSaldo($uid, $jenis, $dari, $sampai, $hari);
     }
 
     // ---------------------------------------------------------------- read
@@ -682,12 +730,18 @@ final class HrisRequestService
         return $rows;
     }
 
+    /** The Jadwal cell note approval writes on a charged PH day, e.g. "PH 25 Des". */
+    public static function catatanPh(string $d): string
+    {
+        $c = Carbon::parse($d, 'Asia/Jakarta');
+
+        return 'PH '.$c->day.' '.self::BULAN_ID[$c->month - 1];
+    }
+
     private function cellNote(HrisPengajuan $row, string $d): string
     {
         if ($row->jenis === 'PH') {
-            $c = Carbon::parse($d, 'Asia/Jakarta');
-
-            return 'PH '.$c->day.' '.self::BULAN_ID[$c->month - 1];
+            return self::catatanPh($d);
         }
 
         return $row->jenis === 'CUTI' ? 'Cuti' : 'Izin';

@@ -379,6 +379,11 @@ final class HrisBalanceService
         if ($mentahHangus !== '' && $kedaluwarsa === null) {
             throw new HrisError('validation_failed', "Baris {$baris}: tanggal hangus harus YYYY-MM-DD.", 422);
         }
+        // A PH row without an expiry gets the same default as earns and
+        // adjustments (tanggal + 3 months); CUTI never expires.
+        if ($kedaluwarsa === null && $jenis === 'PH') {
+            $kedaluwarsa = self::tambahBulan($tanggal, 3);
+        }
         $kunci = self::s($r['kunci'] ?? '');
         $sumberId = $kunci !== '' ? mb_substr($kunci, 0, 96) : 'IMPOR-'.strtolower((string) Str::ulid());
         if (HrisSaldoMutasi::query()->where('sumber_tipe', 'IMPOR')->where('sumber_id', $sumberId)->exists()) {

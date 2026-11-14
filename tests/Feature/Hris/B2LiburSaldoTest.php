@@ -162,3 +162,91 @@ it('keeps an approved PH day as PH in the recap', function () {
     $b = collect(app(HrisRekapAbsensiService::class)->rekap('2026-10')['baris'])->firstWhere('user_id', $uid);
     expect($b['total']['ph'])->toBe(1)->and($b['total']['libur'])->toBe(1);
 });
+
+it('pays only the charged PH days in the recap, not a day off inside the span', function () {
+    $uid = liburKru('Kru Libur PH Rekap');
+    hrisPlantShift($uid, '2026-10-20', 'OFF', '', '');
+
+    $req = liburAjukan(hrisMe($uid),
+        ['jenis' => 'PH', 'dari' => '2026-10-19', 'sampai' => '2026-10-21', 'alasan' => 'Ganti libur']);
+    expect((int) $req->hari)->toBe(3)->and((int) $req->hari_saldo)->toBe(2);
+    $row = liburPutuskan($req);
+
+    $b = collect(app(HrisRekapAbsensiService::class)->rekap('2026-10')['baris'])->firstWhere('user_id', $uid);
+    expect((int) $row->hari_saldo)->toBe(2)
+        ->and(app(HrisBalanceService::class)->saldo($uid, 'PH'))->toBe(3)
+        ->and($b['hari']['2026-10-19']['status'])->toBe('PH')
+        ->and($b['hari']['2026-10-20']['status'])->toBe('LIBUR')
+        ->and($b['hari']['2026-10-21']['status'])->toBe('PH')
+        ->and($b['total']['ph'])->toBe(2)
+        ->and(HrisRekapAbsensiService::ringkasTotal($b['total'])['ph'])->toBe(2);
+});
+
+it('shows a calendar holiday inside a PH span as LIBUR for an office division', function () {
+    $uid = liburKru('Kru Libur PH Kantor');
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'kantor']);
+    hrisHoliday('2026-10-20');
+
+    $req = liburAjukan(hrisMe($uid),
+        ['jenis' => 'PH', 'dari' => '2026-10-19', 'sampai' => '2026-10-21', 'alasan' => 'Ganti libur']);
+    expect((int) $req->hari_saldo)->toBe(2);
+    liburPutuskan($req);
+
+    $b = collect(app(HrisRekapAbsensiService::class)->rekap('2026-10')['baris'])->firstWhere('user_id', $uid);
+    expect($b['hari']['2026-10-19']['status'])->toBe('PH')
+        ->and($b['hari']['2026-10-20']['status'])->toBe('LIBUR')
+        ->and($b['hari']['2026-10-21']['status'])->toBe('PH')
+        ->and($b['total']['ph'])->toBe(2);
+});
+
+it('previews a request exactly as filing would charge it (shift crew)', function () {
+    $uid = liburKru('Kru Preview Shift');
+    hrisHoliday('2026-10-20');
+    $h = ['Authorization' => 'Bearer '.hrisToken($uid)];
+
+    // A holiday that is a working shift day is charged for shift crew; only the roster OFF is not.
+    $p = test()->getJson('/api/v1/hris/requests/preview?jenis=CUTI&dari=2026-10-17&sampai=2026-10-20', $h)
+        ->assertOk()->json('data');
+    expect($p)->toBe(['hari' => 4, 'hari_saldo' => 3, 'tanggal_libur' => ['2026-10-18'], 'saldo' => 10, 'cukup' => true]);
+
+    $filed = test()->postJson('/api/v1/hris/requests',
+        ['jenis' => 'CUTI', 'dari' => '2026-10-17', 'sampai' => '2026-10-20', 'alasan' => 'Keluarga'], $h)
+        ->assertCreated()->json('data');
+    expect($filed['hari_saldo'])->toBe($p['hari_saldo'])->and($filed['hari'])->toBe($p['hari']);
+});
+
+it('previews with sampai defaulting to dari, IZIN without a balance, and flags a short balance', function () {
+    $uid = liburKru('Kru Preview Dua');
+    $h = ['Authorization' => 'Bearer '.hrisToken($uid)];
+
+    expect(test()->getJson('/api/v1/hris/requests/preview?jenis=PH&dari=2026-10-19', $h)->assertOk()->json('data'))
+        ->toBe(['hari' => 1, 'hari_saldo' => 1, 'tanggal_libur' => [], 'saldo' => 5, 'cukup' => true]);
+    expect(test()->getJson('/api/v1/hris/requests/preview?jenis=IZIN&dari=2026-10-19', $h)->assertOk()->json('data'))
+        ->toBe(['hari' => 1, 'hari_saldo' => 1, 'tanggal_libur' => [], 'saldo' => null, 'cukup' => true]);
+    $p = test()->getJson('/api/v1/hris/requests/preview?jenis=CUTI&dari=2026-10-01&sampai=2026-10-16', $h)
+        ->assertOk()->json('data');
+    expect($p['hari_saldo'])->toBeGreaterThan(10)->and($p['saldo'])->toBe(10)->and($p['cukup'])->toBeFalse();
+});
+
+it('previews all-days-off as 200 with cukup false and rejects bad input with 422', function () {
+    $uid = liburKru('Kru Preview Tiga');
+    $h = ['Authorization' => 'Bearer '.hrisToken($uid)];
+
+    expect(test()->getJson('/api/v1/hris/requests/preview?jenis=CUTI&dari=2026-10-18', $h)->assertOk()->json('data'))
+        ->toBe(['hari' => 1, 'hari_saldo' => 0, 'tanggal_libur' => ['2026-10-18'], 'saldo' => 10, 'cukup' => false]);
+    test()->getJson('/api/v1/hris/requests/preview?jenis=CUTI&dari=2026-10-01&sampai=2026-11-15', $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+    test()->getJson('/api/v1/hris/requests/preview?jenis=LAIN&dari=2026-10-01', $h)->assertStatus(422);
+    test()->getJson('/api/v1/hris/requests/preview?jenis=CUTI', $h)->assertStatus(422);
+});
+
+it('does not charge a calendar holiday in the preview for an office division', function () {
+    $uid = liburKru('Kru Preview Kantor');
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'kantor']);
+    hrisHoliday('2026-10-20');
+    $h = ['Authorization' => 'Bearer '.hrisToken($uid)];
+
+    expect(test()->getJson('/api/v1/hris/requests/preview?jenis=PH&dari=2026-10-19&sampai=2026-10-21', $h)
+        ->assertOk()->json('data'))
+        ->toBe(['hari' => 3, 'hari_saldo' => 2, 'tanggal_libur' => ['2026-10-20'], 'saldo' => 5, 'cukup' => true]);
+});

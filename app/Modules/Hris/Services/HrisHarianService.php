@@ -40,22 +40,33 @@ final class HrisHarianService
             throw new HrisError('validation_failed', 'Tanggal harus YYYY-MM-DD.', 422);
         }
         $dari = date('Y-m-d', strtotime($today.' -8 days'));
+        // A punch can be decided long after its work date (queue, koreksi), so
+        // the scan covers recent work dates AND any VALID punch decided in the
+        // same window. Re-runs stay harmless: the KETUKAN_LIBUR key is unique.
+        $sejak = Carbon::parse($dari, 'Asia/Jakarta')->startOfDay()->getTimestamp() * 1000;
+        $calon = HrisKetukan::query()->whereIn('arah', ['MASUK', 'PULANG'])->where('status', 'VALID')
+            ->where(fn ($q) => $q->whereBetween('tanggal_kerja', [$dari, $today])->orWhere('diputus_at', '>=', $sejak))
+            ->get(['user_id', 'tanggal_kerja']);
         $diberi = 0;
-        $masuk = HrisKetukan::query()->where('arah', 'MASUK')->where('status', 'VALID')
-            ->whereBetween('tanggal_kerja', [$dari, $today])->get();
-        foreach ($masuk as $m) {
-            $pulangValid = HrisKetukan::query()->where('user_id', $m->user_id)
-                ->where('tanggal_kerja', $m->tanggal_kerja)->where('arah', 'PULANG')
-                ->where('status', 'VALID')->exists();
-            if (! $pulangValid || ! $this->calendar->isHoliday($m->tanggal_kerja)) {
+        $dilihat = [];
+        foreach ($calon as $m) {
+            $tanggal = substr((string) $m->tanggal_kerja, 0, 10);
+            $key = $m->user_id.'|'.$tanggal;
+            if (isset($dilihat[$key])) {
                 continue;
             }
-            $key = $m->user_id.'|'.$m->tanggal_kerja;
+            $dilihat[$key] = true;
+            $valid = HrisKetukan::query()->where('user_id', $m->user_id)->where('tanggal_kerja', $tanggal)
+                ->where('status', 'VALID')->pluck('arah')->all();
+            if (! in_array('MASUK', $valid, true) || ! in_array('PULANG', $valid, true)
+                || ! $this->calendar->isHoliday($tanggal)) {
+                continue;
+            }
             $sudah = HrisSaldoMutasi::query()->where('sumber_tipe', 'KETUKAN_LIBUR')
                 ->where('sumber_id', $key)->exists();
-            $this->saldo->earn($m->user_id, 'PH', 1, 'KETUKAN_LIBUR', $key, $m->tanggal_kerja,
-                HrisBalanceService::tambahBulan($m->tanggal_kerja, 3),
-                'Kerja hari libur '.$m->tanggal_kerja);
+            $this->saldo->earn($m->user_id, 'PH', 1, 'KETUKAN_LIBUR', $key, $tanggal,
+                HrisBalanceService::tambahBulan($tanggal, 3),
+                'Kerja hari libur '.$tanggal);
             if (! $sudah) {
                 $diberi++;
             }
