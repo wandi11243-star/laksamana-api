@@ -71,7 +71,7 @@ it('kunci siklus gaji oktober total 21795000 per orang pada draf slip dan bank',
     hrisSetujuFinance(Skenario::BULAN, $finance);
 
     // Owner locks
-    $this->postJson($url.'/kunci', [], $h)->assertOk()->assertJsonPath('data.status', 'TERKUNCI');
+    hrisKunciHttp(Skenario::BULAN, $h)->assertOk()->assertJsonPath('data.status', 'TERKUNCI');
 
     // Locked run verification
     $beku = $this->getJson($url, $h)->assertOk()->json('data');

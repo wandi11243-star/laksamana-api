@@ -4,6 +4,7 @@ use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Models\HrisIzinJenis;
+use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisCalendarService;
 use App\Modules\Hris\Services\HrisError;
@@ -13,6 +14,7 @@ use App\Modules\Hris\Services\PunchRules;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\JsonDoc;
 use Carbon\CarbonImmutable;
+use Illuminate\Testing\TestResponse;
 
 /*
  * Shared fixtures for the HRIS B1 tests. HRIS is greenfield on `core`;
@@ -80,6 +82,27 @@ function hrisError(callable $fn): HrisError
     return new HrisError('uji', 'tidak tercapai', 500);
 }
 
+/** The stored sidik_draf a client would send with its approval. */
+function hrisSidikRun(string $bulan): string
+{
+    return (string) HrisPayrollRun::query()->where('bulan', $bulan)->value('sidik_draf');
+}
+
+/** One approval (one peran) at service level, binding the stored sidik. */
+function hrisSetujuPeran(string $bulan, string $peran, string $uid, ?string $sidik = null): array
+{
+    return app(HrisPayrollRunService::class)->setuju(hrisMe($uid), $bulan,
+        ['peran' => $peran, 'sidik' => $sidik ?? hrisSidikRun($bulan)]);
+}
+
+/** Make the user a second owner (superadmin) so the drafter need not fill the owner role. */
+function hrisMakeOwner(string $uid): void
+{
+    app(AccountService::class)->setModuleAccessCore('test', $uid, 'hris', true);
+    app(AccountRepository::class)->grantAdmin($uid, '*');
+    app(OfficeAccess::class)->forgetUser($uid);
+}
+
 /**
  * Approve a draft as Finance at service level. HR drafts and Finance
  * approves, and one test may hold only one Sanctum identity, so cross-role
@@ -89,7 +112,52 @@ function hrisSetujuFinance(string $bulan, string $uid = 'u-arif'): array
 {
     hrisMakeFinance($uid);
 
-    return app(HrisPayrollRunService::class)->setuju(hrisMe($uid), $bulan);
+    return hrisSetujuPeran($bulan, 'finance', $uid);
+}
+
+/**
+ * Give the owner approval (a second superadmin, never the drafter) and, when
+ * `$hrOleh` is null, stop there so the test's own HR call lands last. With an
+ * HR user id the HR approval follows and the run locks (the third approval).
+ * Finance must already have approved (hrisSetujuFinance).
+ */
+function hrisSetujuOwner(string $bulan, string $owner = 'u-novi', ?string $hrOleh = null): array
+{
+    hrisMakeOwner($owner);
+    $hasil = hrisSetujuPeran($bulan, 'owner', $owner);
+    if ($hrOleh !== null) {
+        $hasil = hrisSetujuPeran($bulan, 'hr', $hrOleh);
+    }
+
+    return $hasil;
+}
+
+/**
+ * Lock a drafted run through the three approvals at service level: Finance
+ * and a second owner first, then HR as the third (which locks). Replaces the
+ * old standalone lock call; a failing lock precondition throws from here.
+ */
+function hrisKunciRun(string $bulan, string $hrOleh = 'u-admin', string $finance = 'u-arif', string $owner = 'u-novi'): array
+{
+    $run = HrisPayrollRun::query()->where('bulan', $bulan)->first();
+    if (! $run || ! (bool) $run->setuju_finance) {
+        hrisSetujuFinance($bulan, $finance);
+    }
+
+    return hrisSetujuOwner($bulan, $owner, $hrOleh);
+}
+
+/**
+ * Final approval over HTTP as the token holder (HR; the drafter may approve as
+ * hr): the owner approval goes in first through the service, so this call is
+ * the third one and carries the lock. Finance must already have approved.
+ */
+function hrisKunciHttp(string $bulan, array $h, string $owner = 'u-novi'): TestResponse
+{
+    hrisSetujuOwner($bulan, $owner);
+
+    return test()->postJson("/api/v1/hris/payroll/run/{$bulan}/setuju",
+        ['peran' => 'hr', 'sidik' => hrisSidikRun($bulan)], $h);
 }
 
 /**

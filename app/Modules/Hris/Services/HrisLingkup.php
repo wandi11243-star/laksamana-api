@@ -226,6 +226,20 @@ final class HrisLingkup
         }
     }
 
+    /** Finance or the owner may return a payroll draft to HR. */
+    public function assertFinanceAtauPemilik(array $me, string $apa): void
+    {
+        if (! $this->isFinance($me) && ! $this->isPemilik($me)) {
+            throw new HrisError('forbidden', $apa.' hanya bisa dilakukan Finance atau pemilik.', 403);
+        }
+    }
+
+    /** Whether the user is the payroll owner (superadmin). */
+    public function isPemilik(array $me): bool
+    {
+        return $this->access->isSuperadmin(self::id($me));
+    }
+
     /** @return array<int,string> the nominated Finance user ids */
     public function financeIds(): array
     {
@@ -245,12 +259,12 @@ final class HrisLingkup
     }
 
     /**
-     * The payroll owner (superadmin) alone locks a run. HR drafts and
-     * approves; the lock that freezes money movement needs the owner key.
+     * The owner's approval (one of the three that lock a run) needs the
+     * owner key (superadmin).
      */
     public function assertPemilik(array $me, string $apa): void
     {
-        if (! $this->access->isSuperadmin(self::id($me))) {
+        if (! $this->isPemilik($me)) {
             throw new HrisError('forbidden', $apa.' hanya bisa dilakukan pemilik.', 403);
         }
     }

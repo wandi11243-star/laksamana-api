@@ -79,7 +79,7 @@ function slipKunci(string $bulan): void
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe('u-admin'), $bulan, []);
     hrisSetujuFinance($bulan);
-    $svc->kunci(hrisMe('u-admin'), $bulan);
+    hrisKunciRun($bulan);
 }
 
 it('kru membuka slip sendiri; slip orang lain 403; audit tanpa nominal', function () {

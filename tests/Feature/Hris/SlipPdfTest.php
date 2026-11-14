@@ -41,7 +41,7 @@ function pdfKunciBulan(string $bulan, array $orang, string $hrId): void
     $svc = app(HrisPayrollRunService::class);
     $svc->susun(hrisMe($hrId), $bulan, ['baris' => Skenario::barisHr($orang)]);
     hrisSetujuFinance($bulan);
-    $svc->kunci(hrisMe($hrId), $bulan);
+    hrisKunciRun($bulan, $hrId);
 }
 
 it('pemilik 200 dan benar-benar diawali %PDF dengan header aman', function () {
