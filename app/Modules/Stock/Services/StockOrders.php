@@ -515,6 +515,46 @@ class StockOrders
         return ['status' => 'success', 'updated' => $n];
     }
 
+    /**
+     * v1 only: change an order's unit (Check-in "ubah jumlah & satuan", when
+     * the goods came in another unit than ordered). Column and JSON mirror.
+     */
+    public function updateUnit(int $row, mixed $unit): array
+    {
+        if ($row <= 0) {
+            return ['status' => 'error', 'message' => 'rowIndex tidak sah'];
+        }
+        $u = trim(StockSupport::str($unit));
+        if ($u === '') {
+            return ['status' => 'error', 'message' => 'satuan kosong'];
+        }
+        $u = StockSupport::fit('orders', 'unit', $u);
+        $n = StockSupport::db()->update('UPDATE `'.StockSupport::table('orders')."`
+               SET `unit` = ?,
+                   `data` = JSON_SET(IF(JSON_VALID(`data`), `data`, '{}'), '$.unit', ?)
+             WHERE `row_index` = ?", [$u, $u, $row]);
+
+        return ['status' => 'success', 'updated' => $n];
+    }
+
+    /**
+     * Re-write the warehouse stock of rows whose qty or unit changed: a
+     * warehouse order already marked Datang holds a stock-out computed from
+     * the old numbers. Rows that are not warehouse orders are skipped by
+     * syncOrders itself. Never fails the caller (a difference is fixed
+     * through a Penyesuaian), like terimaBatch.
+     */
+    public function sinkronGudang(array $rows): array
+    {
+        try {
+            return $this->ck->syncOrders($rows);
+        } catch (Throwable $e) {
+            Log::warning('[stock/orders] sinkron gudang gagal: '.$e->getMessage());
+
+            return ['error' => 'sinkron stok gudang gagal'];
+        }
+    }
+
     /** pur_orders_delete_row(): a real DELETE (the Ordering delete button). */
     public function deleteRow(mixed $rowIndex): array
     {
