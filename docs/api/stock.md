@@ -15,7 +15,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 |---|---|
 | Ordering › Form Order (belanja & Central Kitchen tab) | `GET /products`, `GET /orders/batches?tim=&tgl=` (joinable batches), `POST /orders/batches` |
 | Ordering › Check-in Penerimaan | `GET /orders?batchId=` / `?tim=&status=Aktif`, `PATCH /orders/{nomor}` (`kedatangan`, `catatanAktual`) |
-| Ordering › edit / delete a pending line | `PATCH /orders/{nomor}` (`qty`), `DELETE /orders/{nomor}` |
+| Ordering › edit / delete a pending line | `PATCH /orders/{nomor}` (`qty`, `unit`), `DELETE /orders/{nomor}` |
 | Ordering & Purchasing › Stock Today (xlsx upload, forecasting) | `GET /stock-today`, `PUT /stock-today` |
 | Purchasing › Monitor Order | `GET /orders`, `POST /orders/archive`, `POST /orders/unarchive`, `PATCH /orders/{nomor}` (`tglJemput`, `status`) |
 | Purchasing › Barang Online / Selesai Dijemput | `PATCH /orders/{nomor}` (`kedatangan`, `tglTerima`, `catatanTerima`) |
@@ -66,7 +66,7 @@ The server keeps the product rules of the old backend: Central Kitchen goods (`s
 | GET | `/orders/batches?tim=&tgl=` | any | Batches still joinable (nothing arrived yet), archived ones included with `terarsip: true`. |
 | GET | `/orders/stats` | any | `{orders, vendors, products, users, orders_aktif, env, db}` |
 | POST | `/orders/batches` | ordering, purchasing | `{orders:[{item, qty, unit, note, tglDatang}], batchId?, batchName?, tim?}`. No `batchId` = a new batch (id and order numbers made by the server, in WIB). With `batchId` = join: the batch's arrival date wins, and the same item + unit is added to the existing line (which goes back to Aktif). `pic` is **the acting user's name**. `201` → `{created, merged, batchId, batchName, orders, mergedItems}`. A batch named **`Gudang Bar`** skips Check-in: every row of the batch is set `Datang` (actual = requested) + `Arsip` at once and the Gudang Bar stock drops, reported as `langsung: {diterima, ck}` (a failing stock sync never fails the request). `409 batch_not_found` when the batch is gone. |
-| PATCH | `/orders/{nomorOrder}` | ordering, purchasing | Any of: `qty`; `kedatangan` (+ `catatanAktual`, `tglTerima` YYYY-MM-DD, `catatanTerima` ≤ 300 chars) — a Central Kitchen order marked `Datang` writes the CK stock-out, cancelling removes it (`meta.ck`); `tglJemput` (YYYY-MM-DD or `''`); `status` (`Aktif`/`Arsip`). Version required. |
+| PATCH | `/orders/{nomorOrder}` | ordering, purchasing | Any of: `qty`; `unit` (non-empty; v1 only — Check-in changes the unit when goods came in another one); a `qty`/`unit` change on a warehouse order already marked `Datang` re-writes its stock-out (`meta.ck`); `kedatangan` (+ `catatanAktual`, `tglTerima` YYYY-MM-DD, `catatanTerima` ≤ 300 chars) — a Central Kitchen order marked `Datang` writes the CK stock-out, cancelling removes it (`meta.ck`); `tglJemput` (YYYY-MM-DD or `''`); `status` (`Aktif`/`Arsip`). Version required. |
 | DELETE | `/orders/{nomorOrder}` | ordering, purchasing | A real delete (the Ordering delete button). Version required. |
 | POST | `/orders/archive`, `/orders/unarchive` | purchasing | `{orderIds:[…]}` → `{updated}` |
 | POST | `/orders/import` | purchasing | Migration tool: keeps numbers, row indexes and statuses; idempotent by `nomorOrder`. |
