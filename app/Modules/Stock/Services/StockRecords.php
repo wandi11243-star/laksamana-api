@@ -224,8 +224,10 @@ class StockRecords
 
     /**
      * Change one order. Accepted fields (any subset):
-     *   qty; kedatangan (+ catatanAktual, tglTerima, catatanTerima) — runs the CK sync;
+     *   qty; unit; kedatangan (+ catatanAktual, tglTerima, catatanTerima) — runs the CK sync;
      *   tglJemput; status ('Aktif' | 'Arsip').
+     * A qty/unit change on a warehouse order already marked Datang re-writes
+     * its warehouse stock-out (`meta.ck`).
      */
     public function orderPatch(string $nomor, array $f, string $version): array
     {
@@ -237,6 +239,16 @@ class StockRecords
                 if ($res['status'] === 'error') {
                     throw new StockConflict('invalid', $res['message']);
                 }
+            }
+            if (array_key_exists('unit', $f)) {
+                $res = $this->orders->updateUnit($row, $f['unit']);
+                if ($res['status'] === 'error') {
+                    throw new StockConflict('invalid', $res['message']);
+                }
+            }
+            if ((array_key_exists('qty', $f) || array_key_exists('unit', $f)) && ! array_key_exists('kedatangan', $f)
+                && (string) ($cur['record']->kedatangan ?? '') === 'Datang') {
+                $report['ck'] = $this->orders->sinkronGudang([$row]);
             }
             if (array_key_exists('tglJemput', $f)) {
                 $res = $this->orders->updateTglJemput([(object) ['rowIndex' => $row, 'tglJemput' => $f['tglJemput']]]);

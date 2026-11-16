@@ -108,6 +108,16 @@ it('submits a batch with the acting user as pic, then patches and deletes an ord
         ->assertOk()->assertJsonPath('data.qty', 5)->assertJsonPath('data.kedatangan', 'Datang')->assertJsonPath('data.tglJemput', '2031-02-03')
         ->assertJsonPath('meta.ck.disinkron', 0);
     $this->flushHeaders();
+    // The unit can change too (goods came in another unit); empty is refused.
+    $o2 = $this->withToken($token)->getJson('/api/v1/stock/orders/'.$nomor)->assertOk();
+    $this->withToken($token)->withHeader('If-Match', $o2->json('meta.version'))
+        ->patchJson('/api/v1/stock/orders/'.$nomor, ['qty' => 3, 'unit' => 'Dus'])
+        ->assertOk()->assertJsonPath('data.qty', 3)->assertJsonPath('data.unit', 'Dus');
+    $this->flushHeaders();
+    $o3 = $this->withToken($token)->getJson('/api/v1/stock/orders/'.$nomor)->assertOk();
+    $this->withToken($token)->withHeader('If-Match', $o3->json('meta.version'))
+        ->patchJson('/api/v1/stock/orders/'.$nomor, ['unit' => ' '])->assertStatus(409);
+    $this->flushHeaders();
     $this->withToken($token)->withHeader('If-Match', $o->json('meta.version'))->deleteJson('/api/v1/stock/orders/'.$nomor)
         ->assertStatus(409)->assertJsonPath('error.code', 'version_conflict');
     $this->flushHeaders();
