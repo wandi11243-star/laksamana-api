@@ -331,11 +331,13 @@ final class HrisKoreksiAbsenService
         if ($row->status === HrisKoreksiAbsen::DITOLAK) {
             $this->audit->record($nama, 'koreksi_absen_ditolak', 'hris_koreksi_absen', $row->id,
                 ['status' => HrisKoreksiAbsen::DITOLAK,
-                    'tanggal' => (string) $row->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $row->arah]);
+                    'tanggal' => (string) $row->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $row->arah]
+                + $this->metaMewakili());
         } else {
             $this->audit->record($nama, 'koreksi_absen_disetujui', 'hris_koreksi_absen', $row->id,
                 ['status' => HrisKoreksiAbsen::DISETUJUI,
-                    'tanggal' => (string) $row->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $row->arah]);
+                    'tanggal' => (string) $row->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $row->arah]
+                + $this->metaMewakili());
         }
 
         return $this->detail($row->fresh());

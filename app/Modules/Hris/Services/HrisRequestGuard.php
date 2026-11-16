@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisDelegasi;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Support\Teks;
 
@@ -28,8 +29,19 @@ use App\Support\Teks;
  */
 trait HrisRequestGuard
 {
+    /** Kepala a wakil (F12) represented in the last assertBolehPutusInti(); null for a real head or HR. */
+    protected ?HrisDelegasi $mewakiliTerakhir = null;
+
     /** @var array<string,string> user_id → display name (best-effort, per request) */
     protected array $namaCache = [];
+
+    /** @return array<string,string> audit meta naming the Kepala a wakil (F12) decided for, or [] */
+    protected function metaMewakili(): array
+    {
+        $d = $this->mewakiliTerakhir;
+
+        return $d === null ? [] : ['mewakili' => (string) $d->kepala_nama, 'mewakili_id' => (string) $d->kepala_user_id];
+    }
 
     protected function namaUser(string $userId): string
     {
@@ -118,9 +130,17 @@ trait HrisRequestGuard
         if (Teks::s($requesterUserId) === $uid) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }
+        $this->mewakiliTerakhir = null;
         $k = HrisKaryawan::query()->where('user_id', $requesterUserId)->first();
         $peta = $this->divisi->petaKepala();
         if ($k && in_array((string) $k->divisi_id, $peta[$uid] ?? [], true)) {
+            return;
+        }
+        // F12: a wakil takes the Kepala step of the delegated Divisi, but
+        // never for a request filed by a head (that stays with HR).
+        if ($k && ($d = $this->divisi->mewakiliUntuk($uid, $k->divisi_id === null ? null : (string) $k->divisi_id, $requesterUserId)) !== null) {
+            $this->mewakiliTerakhir = $d;
+
             return;
         }
         if ($this->access->isModuleAdmin($uid, 'hris') && $hrPengganti) {
@@ -151,7 +171,7 @@ trait HrisRequestGuard
         if ($uid === '') {
             return [];
         }
-        $milik = $this->divisi->petaKepala()[$uid] ?? [];
+        $milik = $this->divisi->divisiPutus($uid);
         $rows = $model::query()->whereIn('status', $statuses)->orderBy('tanggal_kerja')->orderBy('created_at')->get();
         $nama = $this->users->namesByIds($rows->pluck('user_id')->unique()->all());
         $out = [];
@@ -173,7 +193,8 @@ trait HrisRequestGuard
                 continue;
             }
             $k = HrisKaryawan::query()->with('divisi')->where('user_id', $r->user_id)->first();
-            if (! $k || ! in_array((string) $k->divisi_id, $milik, true)) {
+            if (! $k || ! in_array((string) $k->divisi_id, $milik, true)
+                || ! $this->divisi->bolehPutus($uid, (string) $k->divisi_id, $r->user_id)) {
                 continue;
             }
             $out[] = $this->ringkas($r, (string) ($nama[$r->user_id] ?? $r->user_id),

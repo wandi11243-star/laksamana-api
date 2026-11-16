@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Models\HrisDelegasi;
 use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 
@@ -130,7 +131,11 @@ final class HrisLingkup
             return null;
         }
         if ($this->isHead($me)) {
-            return $this->divisionMemberIds($me);
+            return array_values(array_unique(array_merge($this->divisionMemberIds($me), $this->delegatedMemberIds($me))));
+        }
+        // A wakil (F12) decides the queue of the delegated Divisi only.
+        if ($this->delegasiAktif($me) !== []) {
+            return array_values(array_unique(array_merge([self::id($me)], $this->delegatedMemberIds($me))));
         }
         throw new HrisError('forbidden', 'Antrean hanya untuk HR dan Kepala Divisi.', 403);
     }
@@ -139,19 +144,28 @@ final class HrisLingkup
      * May $me decide the punch of $punchUserId? HR may decide any punch,
      * their own included (owner decision 2026-10-17: a small team often has
      * no second HR); the decision is still recorded under their name. Heads
-     * decide their divisions' punches, never their own.
+     * decide their divisions' punches, never their own. Returns the
+     * `mewakili` identity when a wakil decided, else null.
+     *
+     * @return array{kepala_user_id:string,kepala_nama:string,divisi:string}|null
      */
-    public function assertMayDecide(array $me, string $punchUserId): void
+    public function assertMayDecide(array $me, string $punchUserId): ?array
     {
         if ($this->isHr($me)) {
-            return;
+            return null;
         }
         if ($punchUserId === self::id($me)) {
             throw new HrisError('forbidden', 'Absen sendiri tidak bisa diputus sendiri; minta HR atau Kepala Divisi lain.', 403);
         }
         if ($this->isHead($me)
             && in_array($punchUserId, $this->divisionMemberIds($me), true)) {
-            return;
+            return null;
+        }
+        // F12: a wakil decides the punches of the delegated Divisi crew,
+        // never the represented Kepala's own punch (that stays with HR).
+        $wakil = $this->delegasiAnggota($me, $punchUserId);
+        if ($wakil !== null) {
+            return $wakil;
         }
         throw new HrisError('forbidden', 'Keputusan antrean hanya oleh HR atau Kepala Divisi yang bersangkutan.', 403);
     }
@@ -267,6 +281,170 @@ final class HrisLingkup
         if (! $this->isPemilik($me)) {
             throw new HrisError('forbidden', $apa.' hanya bisa dilakukan pemilik.', 403);
         }
+    }
+
+    // ------------------------------------------------------------- delegation (F12)
+
+    /**
+     * Divisions where $me may DECIDE the Kepala step: the ones they head plus
+     * the ones a wakil delegation covers today. A decision seam only: read
+     * scope (lingkup(), scopeUsers, team views) stays on headDivisi().
+     *
+     * @return array<int,string>
+     */
+    public function divisiPutus(array $me): array
+    {
+        $out = $this->headDivisi($me);
+        foreach ($this->delegasiAktif($me) as $d) {
+            $out[] = (string) $d['divisi'];
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * May $me decide the Kepala step of $div? A real head always; a wakil
+     * only while the delegation covers today, and never for a request filed
+     * by the Kepala they represent ($requesterId), which stays with HR.
+     */
+    public function bolehPutusDivisi(array $me, string $div, ?string $requesterId = null): bool
+    {
+        if (in_array($div, $this->headDivisi($me), true)) {
+            return true;
+        }
+
+        return $this->mewakiliUntuk($me, $div, $requesterId) !== null;
+    }
+
+    /**
+     * The delegation $me acts under for $div, or null (a real head acts for
+     * themself, so null as well).
+     *
+     * @return array{kepala_user_id:string,kepala_nama:string,divisi:string}|null
+     */
+    public function mewakiliUntuk(array $me, string $div, ?string $requesterId = null): ?array
+    {
+        if (in_array($div, $this->headDivisi($me), true)) {
+            return null;
+        }
+        foreach ($this->delegasiAktif($me) as $d) {
+            if ($d['divisi'] === $div && ($requesterId === null || $d['kepala_user_id'] !== $requesterId)) {
+                return $d;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the Kepala step of $div has someone to decide it: the Divisi
+     * has a head AND (some head is not on approved leave today OR a wakil
+     * covers today). When false HR takes the step, like a Divisi without head.
+     */
+    public function kepalaTersedia(string $div, ?string $today = null): bool
+    {
+        $today ??= self::hariIni();
+        $heads = [];
+        foreach ($this->divisi->headMap() as $uid => $daftar) {
+            if (is_array($daftar) && in_array($div, $daftar, true)) {
+                $heads[] = (string) $uid;
+            }
+        }
+
+        return HrisKetersediaanKepala::tersedia($heads, $div, $today);
+    }
+
+    public static function hariIni(): string
+    {
+        return PunchRules::tglWib(PunchRules::ms());
+    }
+
+    /** @var array<string,array<int,array{kepala_user_id:string,kepala_nama:string,divisi:string,sampai:string,divisi_nama:string}>> */
+    private array $delegasiCache = [];
+
+    /**
+     * Active delegations where $me is the wakil today. A delegation whose
+     * Kepala no longer heads that Divisi has lapsed (never chains, never
+     * represents a non-head).
+     *
+     * @return array<int,array{kepala_user_id:string,kepala_nama:string,divisi:string,sampai:string,divisi_nama:string}>
+     */
+    private function delegasiAktif(array $me): array
+    {
+        $id = self::id($me);
+        if ($id === '') {
+            return [];
+        }
+        $today = self::hariIni();
+        $key = $id.'|'.$today.'|'.HrisDelegasi::$rev;
+        if (isset($this->delegasiCache[$key])) {
+            return $this->delegasiCache[$key];
+        }
+        $out = [];
+        foreach (HrisDelegasi::aktif($today)->where('wakil_user_id', $id)->orderBy('mulai')->get() as $d) {
+            if (! in_array($d->divisi, $this->divisi->headDivisi((string) $d->kepala_user_id), true)) {
+                continue;
+            }
+            $out[] = ['kepala_user_id' => (string) $d->kepala_user_id, 'kepala_nama' => (string) $d->kepala_nama,
+                'divisi' => (string) $d->divisi, 'divisi_nama' => (string) $d->divisi_nama,
+                'sampai' => $d->sampai->format('Y-m-d')];
+        }
+
+        return $this->delegasiCache[$key] = $out;
+    }
+
+    /** @return array<int,array{kepala_user_id:string,kepala_nama:string,divisi:string,sampai:string,divisi_nama:string}> */
+    public function mewakili(array $me): array
+    {
+        return $this->delegasiAktif($me);
+    }
+
+    /** Members of the delegated divisions, minus the represented Kepala (HR's). @return array<int,string> */
+    private function delegatedMemberIds(array $me): array
+    {
+        $delegasi = $this->delegasiAktif($me);
+        if ($delegasi === []) {
+            return [];
+        }
+        $dewasa = $this->headDivisi($me);
+        $divs = [];
+        $kecuali = [];
+        foreach ($delegasi as $d) {
+            if (in_array($d['divisi'], $dewasa, true)) {
+                continue;
+            }
+            $divs[] = $d['divisi'];
+            $kecuali[] = $d['kepala_user_id'];
+        }
+        $out = [];
+        try {
+            foreach ($this->jadwal->rosterWithDivisi() as $r) {
+                $r = (array) $r;
+                $uid = trim((string) ($r['id'] ?? $r['user_id'] ?? ''));
+                if ($uid !== '' && in_array((string) ($r['divisi'] ?? ''), $divs, true) && ! in_array($uid, $kecuali, true)) {
+                    $out[] = $uid;
+                }
+            }
+        } catch (\Throwable) {
+            // Roster unreadable: the wakil sees nothing extra.
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /** @return array{kepala_user_id:string,kepala_nama:string,divisi:string}|null */
+    private function delegasiAnggota(array $me, string $userId): ?array
+    {
+        if ($userId === self::id($me) || ! in_array($userId, $this->delegatedMemberIds($me), true)) {
+            return null;
+        }
+        try {
+            $div = $this->jadwal->divisiUser($userId);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $this->mewakiliUntuk($me, $div, $userId);
     }
 
     /** @var array<string,array<int,string>> me id → division members + self (per request) */

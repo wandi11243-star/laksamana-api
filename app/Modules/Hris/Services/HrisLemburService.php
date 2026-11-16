@@ -161,7 +161,7 @@ final class HrisLemburService
         if ($row->status !== self::MENUNGGU_KEPALA) {
             throw new HrisError('already_decided', 'Lembur ini sudah diputus.', 409);
         }
-        $this->pastikanKepala($me, $row->user_id);
+        $mewakili = $this->pastikanKepala($me, $row->user_id);
         $this->pastikanRunTerbuka((string) $row->tanggal->format('Y-m-d'),
             HrisPayrollHitung::bulanRun((string) $row->tanggal->format('Y-m-d')));
         $nota = mb_substr(trim($nota), 0, 255);
@@ -174,7 +174,8 @@ final class HrisLemburService
             'status' => $status === self::DISETUJUI ? self::MENUNGGU_HR : self::DITOLAK,
         ])->save();
         $this->audit->record($nama, 'lembur_diputus_kepala', 'hris_lembur', $row->id,
-            ['status' => $row->status]);
+            ['status' => $row->status] + ($mewakili === null ? []
+                : ['mewakili' => $mewakili['kepala_nama'], 'mewakili_id' => $mewakili['kepala_user_id']]));
 
         return $row->fresh();
     }
@@ -239,7 +240,7 @@ final class HrisLemburService
     public function daftar(array $me, string $bulan): array
     {
         $hr = $this->lingkup->isHr($me);
-        $kepala = $this->lingkup->isHead($me) ? $this->lingkup->headDivisi($me) : [];
+        $kepala = $this->lingkup->divisiPutus($me);
         if (! $hr && $kepala === []) {
             throw new HrisError('forbidden', 'Daftar lembur hanya untuk HR dan Kepala Divisi.', 403);
         }
@@ -249,7 +250,7 @@ final class HrisLemburService
         $rows = $this->barisBulan($bulan, null, null);
         if (! $hr) {
             $rows = array_filter($rows,
-                fn (HrisLembur $r) => in_array($this->requesterDivisi($r->user_id), $kepala, true));
+                fn (HrisLembur $r) => $this->lingkup->bolehPutusDivisi($me, $this->requesterDivisi($r->user_id), $r->user_id));
         }
 
         return array_values(array_map(fn (HrisLembur $r) => $this->shape($r), $rows));
@@ -362,24 +363,26 @@ final class HrisLemburService
         }
     }
 
-    private function pastikanKepala(array $me, string $requesterId): void
+    /** @return array{kepala_user_id:string,kepala_nama:string,divisi:string}|null who a wakil (F12) represents */
+    private function pastikanKepala(array $me, string $requesterId): ?array
     {
         $uid = Teks::s($me['id'] ?? '');
         if ($uid === $requesterId) {
             throw new HrisError('forbidden', 'Lembur sendiri tidak bisa diputus sendiri.', 403);
         }
         $div = $this->requesterDivisi($requesterId);
-        if ($this->lingkup->isHead($me) && in_array($div, $this->lingkup->headDivisi($me), true)) {
-            return;
+        if ($this->lingkup->bolehPutusDivisi($me, $div, $requesterId)) {
+            return $this->lingkup->mewakiliUntuk($me, $div, $requesterId);
         }
-        // No head for this division: HR takes the head step too.
+        // No head for this division, or none can take the step (all on
+        // approved leave, no wakil): HR takes the head step too.
         try {
-            $adaKepala = $div !== Divisi::NONSHIFT && $this->jadwal->divHasHead($div);
+            $adaKepala = $div !== Divisi::NONSHIFT && $this->lingkup->kepalaTersedia($div);
         } catch (\Throwable) {
             $adaKepala = false;
         }
         if ($this->lingkup->isHr($me) && ! $adaKepala) {
-            return;
+            return null;
         }
         throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);
     }

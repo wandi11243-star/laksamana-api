@@ -291,7 +291,8 @@ final class HrisRequestService
             foreach ($r->tahapan->sortBy('urutan') as $t) {
                 $tahapan[] = ['id' => $t->id, 'urutan' => (int) $t->urutan, 'peran' => $t->peran,
                     'aturan' => $t->aturan, 'status' => $t->status,
-                    'oleh_id' => $t->oleh_id, 'nota' => $t->nota, 'diputus_at' => (int) $t->diputus_at];
+                    'oleh_id' => $t->oleh_id, 'nota' => $t->nota, 'diputus_at' => (int) $t->diputus_at,
+                    'mewakili_id' => $t->mewakili_id, 'mewakili' => $t->mewakili];
             }
         }
 
@@ -431,14 +432,14 @@ final class HrisRequestService
         $isHr = $this->lingkup->isHr($me);
 
         if ($row->status === HrisPengajuan::MENUNGGU) {
-            $this->assertHeadStep($me, $row, $isHr);
+            $mewakili = $this->assertHeadStep($me, $row, $isHr);
             $row->fill([
                 'head_oleh_id' => Teks::s($me['id'] ?? ''), 'head_oleh' => mb_substr($nama, 0, 120),
                 'head_at' => $now, 'head_nota' => $nota,
                 'status' => $status === HrisPengajuan::DISETUJUI ? HrisPengajuan::MENUNGGU_HRD : HrisPengajuan::DITOLAK,
             ])->save();
             $this->audit->record($nama, 'pengajuan_diputus_kepala', 'hris_pengajuan', $row->id,
-                ['status' => $row->status]);
+                ['status' => $row->status] + self::metaWakil($mewakili));
 
             return $row->fresh();
         }
@@ -492,16 +493,17 @@ final class HrisRequestService
         if ($tahapId !== null && $tahapId !== '' && $tahapId !== $tahap->id) {
             throw new HrisError('version_conflict', 'Tahap sudah berubah. Muat ulang dulu.', 409);
         }
-        $this->assertBolehTahap($me, $row, $tahap);
+        $mewakili = $this->assertBolehTahap($me, $row, $tahap);
         $now = PunchRules::ms();
-        $tahap->fill(['oleh_id' => $uid, 'nota' => $nota, 'diputus_at' => $now, 'status' => $status])->save();
+        $tahap->fill(['oleh_id' => $uid, 'nota' => $nota, 'diputus_at' => $now, 'status' => $status]
+            + ($mewakili === null ? [] : ['mewakili_id' => $mewakili['kepala_user_id'], 'mewakili' => $mewakili['kepala_nama']]))->save();
         if ($status === HrisPengajuan::DITOLAK) {
             $row->fill([
                 'hrd_oleh_id' => $uid, 'hrd_oleh' => mb_substr($nama, 0, 120),
                 'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => HrisPengajuan::DITOLAK,
             ])->save();
             $this->audit->record($nama, 'pengajuan_diputus_tahap', 'hris_pengajuan', $row->id,
-                ['tahap' => $tahap->peran, 'status' => $status]);
+                ['tahap' => $tahap->peran, 'status' => $status] + self::metaWakil($mewakili));
 
             return $row->fresh();
         }
@@ -516,7 +518,7 @@ final class HrisRequestService
         if ($this->tahapBerikutnya($row)) {
             $row->fill(['status' => HrisPengajuan::MENUNGGU])->save();
             $this->audit->record($nama, 'pengajuan_diputus_tahap', 'hris_pengajuan', $row->id,
-                ['tahap' => $tahap->peran, 'status' => $status]);
+                ['tahap' => $tahap->peran, 'status' => $status] + self::metaWakil($mewakili));
 
             return $row->fresh();
         }
@@ -526,13 +528,19 @@ final class HrisRequestService
             'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => $status,
         ])->save();
         $this->audit->record($nama, 'pengajuan_diputus_tahap', 'hris_pengajuan', $row->id,
-            ['tahap' => $tahap->peran, 'status' => $status]);
+            ['tahap' => $tahap->peran, 'status' => $status] + self::metaWakil($mewakili));
 
         return $row->fresh();
     }
 
-    /** Who may decide this snapshot step: head, HR, or the named person. */
-    private function assertBolehTahap(array $me, HrisPengajuan $row, HrisPengajuanTahap $tahap): void
+    /**
+     * Who may decide this snapshot step: head, HR, or the named person. A
+     * wakil (F12) takes the Kepala step of the delegated Divisi; the
+     * `mewakili` identity is returned so the step can record it.
+     *
+     * @return array{kepala_user_id:string,kepala_nama:string,divisi:string}|null
+     */
+    private function assertBolehTahap(array $me, HrisPengajuan $row, HrisPengajuanTahap $tahap): ?array
     {
         $uid = Teks::s($me['id'] ?? '');
         $isHr = $this->lingkup->isHr($me);
@@ -543,31 +551,43 @@ final class HrisRequestService
                     throw new HrisError('forbidden', 'Tahap ini menunggu keputusan HRD.', 403);
                 }
 
-                return;
+                return null;
             case 'ORANG_TERTENTU':
                 if ($tahap->orang_user_id !== null && $tahap->orang_user_id !== '' && $uid === $tahap->orang_user_id) {
-                    return;
+                    return null;
                 }
                 if ($isHr) {
-                    return;
+                    return null;
                 }
                 throw new HrisError('forbidden', 'Tahap ini menunggu penanggung jawab yang ditunjuk.', 403);
             default: // ATASAN_LANGSUNG | KEPALA_DIVISI
                 $div = $this->requesterDivisi($row->user_id);
-                if ($this->lingkup->isHead($me) && in_array($div, $this->lingkup->headDivisi($me), true)) {
-                    return;
+                if ($this->lingkup->bolehPutusDivisi($me, $div, $row->user_id)) {
+                    return $this->lingkup->mewakiliUntuk($me, $div, $row->user_id);
                 }
-                // No head for this division: HR takes the step too.
-                try {
-                    $adaKepala = $div !== Divisi::NONSHIFT && $this->jadwal->divHasHead($div);
-                } catch (\Throwable) {
-                    $adaKepala = false;
-                }
-                if ($isHr && ! $adaKepala) {
-                    return;
+                // No head for this division, or none can take the step
+                // (all on approved leave, no wakil): HR takes the step too.
+                if ($isHr && ! $this->kepalaTersedia($div)) {
+                    return null;
                 }
                 throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);
         }
+    }
+
+    /** Whether the Kepala step of $div has someone to decide it (office staff never do). */
+    private function kepalaTersedia(string $div): bool
+    {
+        try {
+            return $div !== Divisi::NONSHIFT && $this->lingkup->kepalaTersedia($div);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** @param array{kepala_user_id:string,kepala_nama:string,divisi:string}|null $mewakili @return array<string,string> */
+    private static function metaWakil(?array $mewakili): array
+    {
+        return $mewakili === null ? [] : ['mewakili' => $mewakili['kepala_nama'], 'mewakili_id' => $mewakili['kepala_user_id']];
     }
 
     // ---------------------------------------------------------------- approval
@@ -856,18 +876,19 @@ final class HrisRequestService
 
     /**
      * Leave requests awaiting THIS head's step (old rules): requester in
-     * the head's division, not self, division has a head. HR's no-head
-     * cases stay in Kelola; they are not exposed here.
+     * the head's division (or in a division the caller represents as wakil,
+     * F12), not self, division has a head. HR's no-head cases stay in
+     * Kelola; they are not exposed here.
      *
      * @return array<int,array<string,mixed>>
      */
     public function antreanKepala(array $me): array
     {
         $uid = Teks::s($me['id'] ?? '');
-        if ($uid === '' || ! $this->lingkup->isHead($me)) {
+        $divs = $this->lingkup->divisiPutus($me);
+        if ($uid === '' || $divs === []) {
             return [];
         }
-        $divs = $this->lingkup->headDivisi($me);
         $out = [];
         $rows = HrisPengajuan::query()->with('tahapan')->where('status', HrisPengajuan::MENUNGGU)->orderBy('created_at')->get();
         $this->hangatkanNama($rows->pluck('user_id')->all());
@@ -876,9 +897,9 @@ final class HrisRequestService
         try {
             foreach ($this->jadwal->rosterWithDivisi() as $m) {
                 $m = (array) $m;
-                $uid = trim((string) ($m['id'] ?? $m['user_id'] ?? ''));
-                if ($uid !== '') {
-                    $divMap[$uid] = (string) ($m['divisi'] ?? '');
+                $mid = trim((string) ($m['id'] ?? $m['user_id'] ?? ''));
+                if ($mid !== '') {
+                    $divMap[$mid] = (string) ($m['divisi'] ?? '');
                 }
             }
         } catch (\Throwable) {
@@ -889,7 +910,7 @@ final class HrisRequestService
                 continue;
             }
             $div = $divMap[$r->user_id] ?? $this->requesterDivisi($r->user_id);
-            if (! in_array($div, $divs, true)) {
+            if (! in_array($div, $divs, true) || ! $this->lingkup->bolehPutusDivisi($me, $div, $r->user_id)) {
                 continue;
             }
             $out[] = $this->shape($r);
@@ -898,25 +919,22 @@ final class HrisRequestService
         return $out;
     }
 
-    private function assertHeadStep(array $me, HrisPengajuan $row, bool $isHr): void
+    /** @return array{kepala_user_id:string,kepala_nama:string,divisi:string}|null who the decider represents */
+    private function assertHeadStep(array $me, HrisPengajuan $row, bool $isHr): ?array
     {
         $uid = Teks::s($me['id'] ?? '');
         if ($uid === $row->user_id) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }
         $div = $this->requesterDivisi($row->user_id);
-        if ($this->lingkup->isHead($me) && in_array($div, $this->lingkup->headDivisi($me), true)) {
-            return;
+        if ($this->lingkup->bolehPutusDivisi($me, $div, $row->user_id)) {
+            return $this->lingkup->mewakiliUntuk($me, $div, $row->user_id);
         }
-        // No head for this division (or office staff): HR takes the head step
-        // too, recorded as such — the trail still shows two decisions.
-        try {
-            $adaKepala = $div !== Divisi::NONSHIFT && $this->jadwal->divHasHead($div);
-        } catch (\Throwable) {
-            $adaKepala = false;
-        }
-        if ($isHr && ! $adaKepala) {
-            return;
+        // No head for this division (office staff), or no head can take it
+        // (all on approved leave, no wakil): HR takes the head step too,
+        // recorded as such — the trail still shows two decisions.
+        if ($isHr && ! $this->kepalaTersedia($div)) {
+            return null;
         }
         throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);
     }

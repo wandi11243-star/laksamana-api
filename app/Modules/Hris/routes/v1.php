@@ -4,6 +4,7 @@ use App\Modules\Hris\Http\V1\HrisBalanceController as B;
 use App\Modules\Hris\Http\V1\HrisCalendarController as K;
 use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
 use App\Modules\Hris\Http\V1\HrisDasborTimController as DT;
+use App\Modules\Hris\Http\V1\HrisDelegasiController as DL;
 use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisDokumenController as DK;
@@ -279,6 +280,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::patch('kelola/kontrak/{id}', [KT::class, 'update'])->where('id', $ulid);
     Route::post('kelola/kontrak/{id}/batal', [KT::class, 'batal'])->where('id', $ulid);
     Route::get('kelola/kontrak/{id}/berkas', [KT::class, 'berkas'])->where('id', $ulid);
+    // F12: approval delegation while a Kepala Divisi is away (HR only).
+    Route::get('kelola/delegasi', [DL::class, 'index']);
+    Route::post('kelola/delegasi', [DL::class, 'store']);
+    Route::get('kelola/delegasi/kepala', [DL::class, 'kepala']);
+    Route::post('kelola/delegasi/{id}/batal', [DL::class, 'batal'])->where('id', $ulid);
     Route::get('kelola/karyawan/{userId}/dokumen', [DK::class, 'index'])->where('userId', $uid);
     Route::post('kelola/karyawan/{userId}/dokumen', [DK::class, 'store'])->where('userId', $uid);
     Route::patch('kelola/dokumen/{id}', [DK::class, 'update'])->where('id', $ulid);

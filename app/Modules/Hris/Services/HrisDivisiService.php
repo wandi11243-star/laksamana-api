@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Auth\AccountRepository;
+use App\Modules\Hris\Models\HrisDelegasi;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisDivisiKepala;
 use App\Modules\Hris\Models\HrisKaryawan;
@@ -78,20 +79,88 @@ final class HrisDivisiService
         return $out;
     }
 
-    /** Whether a request for this employee must be decided by HR. */
+    /**
+     * Whether a request for this employee must be decided by HR: the Divisi
+     * has no head, the employee is a head themself, or (F12) every head is
+     * on approved leave today and no wakil covers the Divisi.
+     */
     public function butuhHr(string $userId, ?string $divisiId): bool
     {
         $peta = $this->petaKepala();
         if (isset($peta[$userId]) || $divisiId === null) {
             return true;
         }
-        foreach ($peta as $divs) {
+        $heads = [];
+        foreach ($peta as $uid => $divs) {
             if (in_array($divisiId, $divs, true)) {
-                return false;
+                $heads[] = (string) $uid;
+            }
+        }
+        if ($heads === []) {
+            return true;
+        }
+        $kode = (string) HrisDivisi::query()->whereKey($divisiId)->value('kode');
+
+        return ! HrisKetersediaanKepala::tersedia($heads, $kode, PunchRules::tglWib(PunchRules::ms()));
+    }
+
+    /**
+     * Divisi ids $userId may decide the Kepala step of: the ones they head
+     * plus those a wakil delegation covers today (F12). Decision seam only;
+     * petaKepala() stays the read/scope source.
+     *
+     * @return array<int,string>
+     */
+    public function divisiPutus(string $userId): array
+    {
+        $out = $this->petaKepala()[$userId] ?? [];
+        foreach ($this->delegasiAktifWakil($userId) as $d) {
+            $out[] = (string) $d->divisi_id;
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * The delegation $userId acts under for this Divisi, or null (a real
+     * head acts for themself). A requester who heads a Divisi is never
+     * decided by a wakil: that stays with HR.
+     */
+    public function mewakiliUntuk(string $userId, ?string $divisiId, string $requesterId): ?HrisDelegasi
+    {
+        if ($divisiId === null || in_array($divisiId, $this->petaKepala()[$userId] ?? [], true)
+            || isset($this->petaKepala()[$requesterId])) {
+            return null;
+        }
+        foreach ($this->delegasiAktifWakil($userId) as $d) {
+            if ((string) $d->divisi_id === $divisiId) {
+                return $d;
             }
         }
 
-        return true;
+        return null;
+    }
+
+    /** May $userId decide the Kepala step for this requester (real head or wakil)? */
+    public function bolehPutus(string $userId, ?string $divisiId, string $requesterId): bool
+    {
+        return $divisiId !== null
+            && (in_array($divisiId, $this->petaKepala()[$userId] ?? [], true)
+                || $this->mewakiliUntuk($userId, $divisiId, $requesterId) !== null);
+    }
+
+    /** @return array<int,HrisDelegasi> active delegations of this wakil whose Kepala still heads the Divisi */
+    private function delegasiAktifWakil(string $userId): array
+    {
+        $peta = $this->petaKepala();
+        $out = [];
+        foreach (HrisDelegasi::aktif(PunchRules::tglWib(PunchRules::ms()))->where('wakil_user_id', $userId)->get() as $d) {
+            if ($d->divisi_id !== null && in_array((string) $d->divisi_id, $peta[(string) $d->kepala_user_id] ?? [], true)) {
+                $out[] = $d;
+            }
+        }
+
+        return $out;
     }
 
     /** Decision contacts shown on the employee's own profile. */

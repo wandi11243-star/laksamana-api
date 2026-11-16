@@ -357,7 +357,8 @@ final class HrisUbahShiftService
 
         if ($row->status === HrisUbahShift::DITOLAK) {
             $this->audit->record($nama, 'ubah_shift_ditolak', 'hris_ubah_shift', $row->id,
-                ['status' => HrisUbahShift::DITOLAK, 'tanggal' => (string) $row->tanggal_kerja->format('Y-m-d')]);
+                ['status' => HrisUbahShift::DITOLAK, 'tanggal' => (string) $row->tanggal_kerja->format('Y-m-d')]
+                + $this->metaMewakili());
 
             return $this->detail($row->fresh(), $this->sel($row->user_id, (string) $row->tanggal_kerja->format('Y-m-d')));
         }
@@ -464,7 +465,8 @@ final class HrisUbahShiftService
                     }
                     $this->audit->record($nama, 'ubah_shift_disetujui', 'hris_ubah_shift', $r->id,
                         ['status' => HrisUbahShift::DISETUJUI, 'tanggal' => $tgl,
-                            'dari' => (string) $r->shift_lama_kode, 'ke' => (string) $r->shift_baru_kode]);
+                            'dari' => (string) $r->shift_lama_kode, 'ke' => (string) $r->shift_baru_kode]
+                        + $this->metaMewakili());
 
                     return ['row' => $r];
                 } catch (HrisError $e) {
