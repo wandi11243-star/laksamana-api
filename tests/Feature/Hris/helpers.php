@@ -234,9 +234,9 @@ function hrisDate(int $y, int $mo, int $d): string
 }
 
 /** Plant a national holiday on the date (HR calendar). */
-function hrisHoliday(string $tgl, string $nama = 'Libur uji'): void
+function hrisHoliday(string $tgl, string $nama = 'Libur uji', string $jenis = 'NASIONAL'): void
 {
-    app(HrisCalendarService::class)->save(['tanggal' => $tgl, 'nama' => $nama, 'jenis' => 'NASIONAL'], 'test');
+    app(HrisCalendarService::class)->save(['tanggal' => $tgl, 'nama' => $nama, 'jenis' => $jenis], 'test');
 }
 
 /** Plant a Jadwal cell as an admin (fabricated admin identity, pure array check). */

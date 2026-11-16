@@ -24,6 +24,17 @@ final class HrisCalendarService
         return is_array($v) || is_object($v) ? '' : trim((string) $v);
     }
 
+    /** Normalise a jenis input; '' when it is not one of HrisKalender::JENIS. */
+    private static function jenis(mixed $v, string $default = 'NASIONAL'): string
+    {
+        $j = strtoupper(preg_replace('/[\s_-]+/', '_', self::s($v)) ?? '');
+        if ($j === '') {
+            return $default;
+        }
+
+        return in_array($j, HrisKalender::JENIS, true) ? $j : '';
+    }
+
     /** @return array<int,array{id:string,tanggal:string,nama:string,jenis:string,sumber:string}> */
     public function list(string $dari, string $sampai): array
     {
@@ -56,9 +67,9 @@ final class HrisCalendarService
         if ($nama === '') {
             throw new HrisError('validation_failed', 'Nama libur wajib diisi.', 422);
         }
-        $jenis = strtoupper(self::s($in['jenis'] ?? 'NASIONAL'));
-        if ($jenis !== 'NASIONAL' && $jenis !== 'PERUSAHAAN') {
-            throw new HrisError('validation_failed', 'Jenis libur harus NASIONAL atau PERUSAHAAN.', 422);
+        $jenis = self::jenis($in['jenis'] ?? 'NASIONAL');
+        if ($jenis === '') {
+            throw new HrisError('validation_failed', 'Jenis libur harus NASIONAL, PERUSAHAAN, atau CUTI_BERSAMA.', 422);
         }
         $id = self::s($in['id'] ?? '');
         $row = $id !== '' ? HrisKalender::query()->find($id) : null;
@@ -108,10 +119,8 @@ final class HrisCalendarService
             if ($tgl === '' || $nama === '') {
                 continue;
             }
-            $jenis = strtoupper(self::s($r['jenis'] ?? 'NASIONAL'));
-            if ($jenis !== 'NASIONAL' && $jenis !== 'PERUSAHAAN') {
-                $jenis = 'NASIONAL';
-            }
+            // Unknown or blank jenis falls back to NASIONAL on import.
+            $jenis = self::jenis($r['jenis'] ?? 'NASIONAL') ?: 'NASIONAL';
             $ada = HrisKalender::query()->where('tanggal', $tgl)->first();
             if ($ada) {
                 $ada->fill(['nama' => mb_substr($nama, 0, 120), 'jenis' => $jenis, 'sumber' => 'IMPOR'])->save();

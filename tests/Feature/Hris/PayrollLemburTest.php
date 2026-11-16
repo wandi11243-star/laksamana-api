@@ -287,3 +287,13 @@ it('does not replay a lembur filing when the dispensasi flag differs', function 
     $e = hrisError(fn () => lemburAjukanSusun($crew, ['dispensasi' => false, 'idempotency_key' => 'disp-1']));
     expect($e->errorCode)->toBe('idempotency_bentrok');
 });
+
+it('files lembur on a CUTI_BERSAMA day as a normal day without dispensasi', function () {
+    $crew = lemburSiap();
+    hrisHoliday('2026-11-10', 'Cuti bersama uji', 'CUTI_BERSAMA');
+    hrisHoliday('2026-11-11', 'Libur uji');
+
+    expect((bool) lemburAjukanSusun($crew, ['tanggal' => '2026-11-10'])->fresh()->dispensasi)->toBeFalse();
+    $e = hrisError(fn () => lemburAjukanSusun($crew, ['tanggal' => '2026-11-11']));
+    expect($e->getMessage())->toContain('Tanggal merah');
+});

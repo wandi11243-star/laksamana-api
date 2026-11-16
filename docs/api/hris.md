@@ -514,10 +514,10 @@ drives it (docs/deploy.md).
 
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
-| GET | `/hris/calendar?dari&sampai` | all | Holiday list |
-| POST | `/hris/calendar` | HR | `{tanggal, nama, jenis?}` — same date twice is `422`. `201 {id}` |
+| GET | `/hris/calendar?dari&sampai` | all | Holiday list; `jenis` is returned unchanged (web labels `CUTI_BERSAMA` as "Cuti bersama") |
+| POST | `/hris/calendar` | HR | `{tanggal, nama, jenis?}` — `jenis` is `NASIONAL` (default), `PERUSAHAAN` or `CUTI_BERSAMA` (case/space variants such as `cuti bersama` are accepted); anything else is `422 Jenis libur harus NASIONAL, PERUSAHAAN, atau CUTI_BERSAMA.` Same date twice is `422`. `201 {id}` |
 | DELETE | `/hris/calendar/{id}` | HR | `{hapus: 1}` |
-| POST | `/hris/calendar/import` | HR | `{libur: [{tanggal, nama, jenis?}]}` or multipart `file` (.json/.csv). Upsert by date: `{dibuat, diperbarui}` |
+| POST | `/hris/calendar/import` | HR | `{libur: [{tanggal, nama, jenis?}]}` or multipart `file` (.json/.csv). Upsert by date: `{dibuat, diperbarui}`. Same `jenis` rules; an unknown or blank `jenis` imports as `NASIONAL` |
 | GET | `/hris/balances/me` | self | `{PH: {saldo, hangus_dekat}, CUTI: {saldo, jatah_tahunan}}` — `hangus_dekat` lists PH batches expiring within 14 days (same window as the `ph_hangus` perhatian item) |
 | GET | `/hris/balances?user` | scoped | Always a list (HR without a filter sees their own); rows carry `nama` |
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
@@ -534,6 +534,19 @@ drives it (docs/deploy.md).
 | GET | `/hris/izin-policy` | scoped | Leave policies visible to the caller `{data: [{id, divisi_id, jenis, nama, aktif, tahapan[]}]}`; `divisi_id: null` = global default |
 | GET | `/hris/izin-policy/preview?divisi_id?&jenis&dari&sampai?` | scoped | Approval chain preview for a (division, kind, date range): `{jenis, hari, tahapan[{urutan, peran, aturan, min_hari}]}` — the same snapshot logic filing uses, read-only |
 | PUT | `/hris/izin-policy` | HR admin | Replace the whole policy set `{policies: [{divisi_id?, jenis, nama?, aktif?, tahapan: [{peran, aturan?, min_hari?, orang_user_id?}]}]}`; in-flight requests keep their frozen snapshot |
+
+Calendar `jenis` effects:
+
+- `NASIONAL`, `PERUSAHAAN`: tanggal merah for everyone. Shift crew who work it
+  earn +1 PH, lembur on it needs `dispensasi`, a holiday never queues a punch.
+  Office staff (Divisi `jenis` = `kantor`) get the day off: not charged to a
+  CUTI/PH balance, `LIBUR` in the rekap, `libur-umum` in Riwayat.
+- `CUTI_BERSAMA` (government collective leave): the same day off for office
+  staff only (no saldo charge, `LIBUR` in the rekap, `libur-umum` in Riwayat).
+  For shift crew it is a normal working day: no PH for working it, lembur on it
+  is ordinary lembur (no `dispensasi`), Riwayat shows `absen`/`kerja` as usual
+  (the `kalender` field is `null` for them) and it is charged against a CUTI.
+  `HrisCalendar::isHoliday()` is therefore `false` for these rows.
 
 ### Request item
 
@@ -666,7 +679,7 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 | GET | `/hris/payroll/pengaturan/kru` | kru | Figures for crew forms only: `tarifLemburJam`, `maksLemburJamHari`, `overtimeLeaveJam`, `overtimeLeaveBerlakuBulan`, `plafonKlaim` |
 | GET | `/hris/lembur?bulan=` | HR, Kepala Divisi | One run month, newest first: HR sees everyone, a Kepala Divisi the divisions they head; anyone else `403`; `bulan` wajib |
 | GET | `/hris/lembur/saya?bulan?` | kru | Own filings, newest first (max 200) |
-| POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan`. A date on the HRIS calendar (any `jenis`) is refused with `422 validation_failed` unless `dispensasi: true`. The flag is stored and returned as `dispensasi` in every lembur row, so the Kepala Divisi and HR see it when deciding; approving the filing is the dispensation. A replay with a different `dispensasi` is `409 idempotency_bentrok` |
+| POST | `/hris/lembur` | kru | `{tanggal, mulai, selesai, alasan, pra_setuju: true, dispensasi?, idempotency_key?}`. `201`, replay `200`; caps/rates from `payroll/pengaturan`. A date on the HRIS calendar (`NASIONAL` or `PERUSAHAAN`; `CUTI_BERSAMA` is a normal day) is refused with `422 validation_failed` unless `dispensasi: true`. The flag is stored and returned as `dispensasi` in every lembur row, so the Kepala Divisi and HR see it when deciding; approving the filing is the dispensation. A replay with a different `dispensasi` is `409 idempotency_bentrok` |
 | POST | `/hris/lembur/{id}/kepala` | Kepala Divisi | `{status: DISETUJUI\|DITOLAK, nota?}` — DISETUJUI forwards to `MENUNGGU_HR`; reject needs `nota` |
 | POST | `/hris/lembur/{id}/hr` | HR | `{status: DISETUJUI\|DITOLAK, nota?}` — settles; deciding again is `409 already_decided` |
 | GET | `/hris/klaim?bulan=` | HR, Kepala Divisi | Same scope as `GET /hris/lembur` |
