@@ -2,6 +2,7 @@
 
 namespace App\Modules\Stock\Http\V1;
 
+use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockHpp;
 use App\Modules\Stock\Services\StockHppRecords;
@@ -24,6 +25,7 @@ class HppController
     public function __construct(
         private readonly StockHppRecords $records,
         private readonly StockHpp $hpp,
+        private readonly StockCatalog $catalog,
     ) {}
 
     private static function by(Request $r): string
@@ -33,9 +35,42 @@ class HppController
 
     // ─────────────────────────── ingredients ──
 
-    public function ingredientIndex(): JsonResponse
+    /**
+     * Without page/per_page: every ingredient (calculator, recipes). With them:
+     * one page + meta {total, page, per_page}, filtered by `q` (name, vendor,
+     * category) and `area=floor` (Barang Floor: paired with a Purchasing product
+     * whose area includes Floor, by its own name or its `produk`).
+     */
+    public function ingredientIndex(Request $r): JsonResponse
     {
-        return self::list($this->records->ingredients(), 'nama');
+        $rows = $this->records->ingredients();
+        if (! StockPage::wanted($r)) {
+            return self::list($rows, 'nama');
+        }
+        [$page, $perPage] = StockPage::read($r);
+        $q = trim((string) $r->query('q', ''));
+        if (strtolower(trim((string) $r->query('area', ''))) === 'floor') {
+            $floor = [];
+            foreach ((array) $this->catalog->products() as $nama => $p) {
+                if (array_filter($p->area, fn ($a) => strtolower((string) $a) === 'floor')) {
+                    $floor[mb_strtolower((string) $nama)] = true;
+                }
+            }
+            $rows = array_filter($rows, function ($x) use ($floor) {
+                $pasangan = mb_strtolower(trim((string) ($x['record']['produk'] ?? '')));
+
+                return isset($floor[mb_strtolower((string) $x['record']['nama'])])
+                    || ($pasangan !== '' && $pasangan !== '-' && isset($floor[$pasangan]));
+            });
+        }
+        if ($q !== '') {
+            $rows = array_filter($rows, fn ($x) => StockPage::matches($q, [$x['record']['nama'] ?? '', $x['record']['vendor'] ?? '', $x['record']['kategori'] ?? '']));
+        }
+        $out = StockPage::slice($rows, $page, $perPage);
+
+        return ApiResponse::ok(array_column($out['rows'], 'record'), $out['meta'] + [
+            'versions' => (object) array_combine(array_map(fn ($x) => (string) $x['record']['nama'], $out['rows']), array_column($out['rows'], 'version')),
+        ]);
     }
 
     public function ingredientShow(string $nama): JsonResponse

@@ -146,3 +146,20 @@ it('opens hpp reads to marketing, writes stay hpp', function () {
     $this->withToken($mkt)->postJson('/api/v1/stock/hpp/ingredients', ['nama' => 'MKT Bahan', 'qty_beli' => 1, 'harga_beli' => 1])
         ->assertStatus(403)->assertJsonPath('error.code', 'module_not_granted');
 });
+
+it('pages ingredients with search and the Floor filter', function () {
+    $t = loginAs(officeUser('u-jb'));
+    $this->withToken($t)->postJson('/api/v1/stock/products', ['nama' => 'V1 Tisu Floor', 'utama' => 'A', 'satuan' => ['Pack'], 'area' => ['Floor']])->assertCreated();
+    $this->withToken($t)->postJson('/api/v1/stock/hpp/ingredients', ['nama' => 'V1 Tisu Floor', 'qty_beli' => 1, 'harga_beli' => 5000])->assertCreated();
+    $this->withToken($t)->postJson('/api/v1/stock/hpp/ingredients', ['nama' => 'V1 Serbet', 'produk' => 'V1 Tisu Floor', 'qty_beli' => 1, 'harga_beli' => 7000])->assertCreated();
+    $this->withToken($t)->postJson('/api/v1/stock/hpp/ingredients', ['nama' => 'V1 Gula Paging', 'qty_beli' => 1, 'harga_beli' => 9000])->assertCreated();
+
+    $all = count($this->withToken($t)->getJson('/api/v1/stock/hpp/ingredients')->assertOk()->json('data'));
+    $this->withToken($t)->getJson('/api/v1/stock/hpp/ingredients?page=1&per_page=2')->assertOk()
+        ->assertJsonPath('meta.total', $all)->assertJsonCount(min(2, $all), 'data');
+    $this->withToken($t)->getJson('/api/v1/stock/hpp/ingredients?per_page=10&q=gula paging')->assertOk()
+        ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.nama', 'V1 Gula Paging');
+    $floor = $this->withToken($t)->getJson('/api/v1/stock/hpp/ingredients?per_page=100&area=floor&q=V1 ')->assertOk();
+    expect(array_column($floor->json('data'), 'nama'))->toEqualCanonicalizing(['V1 Tisu Floor', 'V1 Serbet'])
+        ->and(array_keys((array) $floor->json('meta.versions')))->toEqualCanonicalizing(['V1 Tisu Floor', 'V1 Serbet']);
+});
