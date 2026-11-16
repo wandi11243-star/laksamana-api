@@ -115,7 +115,7 @@ Four kinds with the same endpoints: `usage` (event usage), `waste`, `handovers` 
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/{kind}?from=&to=` | Newest first (`tanggal`, then `waktu`). `meta.versions` = `{id: version}`. Lists never carry photos, only `adaFoto`. |
+| GET | `/{kind}?from=&to=` | Newest first (`tanggal`, then `waktu`). `meta.versions` = `{id: version}`. Lists never carry photos, only `adaFoto`. Optional paging (same contract as `/orders`): `page` + `per_page` (max 100, default 25) answer one page with `meta.total`/`page`/`per_page` (a page past the end is clamped to the last); paged lists also take `q` (any text of the record or its lines), `keluar=TIM` (`tim` = TIM) and `masuk=TIM` (`tujuan` = TIM, `tim` ≠ TIM). |
 | GET | `/{kind}/{id}` | One record + version. |
 | GET | `/waste/{id}/photo`, `/handovers/{id}/photo` | `{foto (data URL), fotoNama}`; `404` when there is none. |
 | POST | `/{kind}` | `201`. `pic` = the acting user. |
@@ -138,7 +138,7 @@ Nothing here changes the Stock Today snapshot (the next upload replaces it whole
 | Method | Path | Modul | Notes |
 |---|---|---|---|
 | POST | `/logs` | ordering, purchasing | `{entries:[{modul, aksi, tim?, ringkas?, data?}]}` → `{recorded}`. Entries without `modul`/`aksi` are skipped; `aktor` is the acting user; `waktu` is the server clock; `ringkas` is cut at 500 chars. Logging never fails the caller (an error answers `recorded: 0`). |
-| GET | `/logs?from=&to=&modul=&q=&limit=` | purchasing **admin** | Newest first; `limit` default 300, max 2000; `q` searches `ringkas`, `aktor`, `aksi`. |
+| GET | `/logs?from=&to=&modul=&q=&limit=` | purchasing **admin** | Newest first; `limit` default 300, max 2000; `q` searches `ringkas`, `aktor`, `aksi`, `tim`. With `page`/`per_page` (max 100, default 25) `limit` is ignored: one page + `meta.total`/`page`/`per_page` and `meta.modul` (every `modul` value in the log, for the filter). |
 
 ## HPP & Resep
 
@@ -146,7 +146,7 @@ Modul `hpp` for everything below (`/hpp/import`: HPP admins). Exception (G-25, #
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/hpp/ingredients` | `{nama, satuan, qty_beli, harga_beli, per1, vendor, produk, kategori, catatan, di_purchasing, dibeli_jadi, sisi_harga: ''\|beli\|resep, updated_at, updated_by}` by name. `meta.versions` = `{nama: version}`. |
+| GET | `/hpp/ingredients` | `{nama, satuan, qty_beli, harga_beli, per1, vendor, produk, kategori, catatan, di_purchasing, dibeli_jadi, sisi_harga: ''\|beli\|resep, updated_at, updated_by}` by name. `meta.versions` = `{nama: version}`. Optional paging: `page` + `per_page` (max 100, default 25) answer one page + `meta.total`/`page`/`per_page`, filtered by `q` (nama, vendor, kategori) and `area=floor` (Barang Floor: paired with a Purchasing product whose `area` includes Floor, by name or `produk`). Without them every ingredient is returned (Kalkulator, recipes). |
 | GET | `/hpp/ingredients/{nama}` | One + version. |
 | POST | `/hpp/ingredients` | `201`. `di_purchasing` defaults to on: the name is then registered as a Purchasing product if missing (`meta.report.purchasingBaru`). `409 already_exists` when the name is taken (case-insensitive). |
 | PATCH | `/hpp/ingredients/{nama}` | Only the fields sent change. `nama` different from the URL **renames**: every recipe line and the monthly usage follow (`meta.report.resepIkutBerubah`); `409` when the new name is taken. Version required. |

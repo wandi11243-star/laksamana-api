@@ -97,3 +97,27 @@ it('refuses the log to non-admins', function () {
 it('serves the log to a Purchasing admin', function () {
     $this->withToken(loginAs(officeUser('u-wandi')))->getJson('/api/v1/stock/logs?modul=ordering&limit=3')->assertOk()->assertJsonCount(3, 'data');
 });
+
+it('pages the log with the full count and the module list', function () {
+    $token = loginAs(officeUser('u-wandi'));
+    $all = $this->withToken($token)->getJson('/api/v1/stock/logs?limit=2000')->assertOk()->json('data');
+    $p = $this->withToken($token)->getJson('/api/v1/stock/logs?page=1&per_page=2')->assertOk()
+        ->assertJsonPath('meta.page', 1)->assertJsonPath('meta.per_page', 2)->assertJsonCount(min(2, count($all)), 'data');
+    expect($p->json('meta.total'))->toBe(count($all))->and($p->json('meta.modul'))->toBeArray();
+    $this->withToken($token)->getJson('/api/v1/stock/logs?page=1&per_page=500')->assertStatus(422);
+});
+
+it('pages handovers with search and direction filters', function () {
+    $token = loginAs(officeUser('u-arif'));
+    foreach ([['Bar', 'Kitchen', 'Gula Paging'], ['Bar', 'Kitchen', 'Kopi Paging'], ['Kitchen', 'Bar', 'Garam Paging']] as [$tim, $tujuan, $item]) {
+        $this->withToken($token)->postJson('/api/v1/stock/handovers', ['tanggal' => '2031-03-03', 'tujuan' => $tujuan, 'tim' => $tim,
+            'items' => [['item' => $item, 'qty' => 1]], 'foto' => 'data:y'])->assertCreated();
+    }
+    $q = '/api/v1/stock/handovers?from=2031-03-03&to=2031-03-03&per_page=1';
+    $this->withToken($token)->getJson($q)->assertOk()->assertJsonPath('meta.total', 3)->assertJsonCount(1, 'data');
+    $this->withToken($token)->getJson("$q&q=kopi")->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.items.0.item', 'Kopi Paging');
+    $this->withToken($token)->getJson("$q&keluar=Bar")->assertOk()->assertJsonPath('meta.total', 2);
+    $this->withToken($token)->getJson("$q&masuk=Bar")->assertOk()->assertJsonPath('meta.total', 1);
+    // A page past the end is clamped to the last one.
+    $this->withToken($token)->getJson("$q&page=9")->assertOk()->assertJsonPath('meta.page', 3)->assertJsonCount(1, 'data');
+});

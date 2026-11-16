@@ -46,11 +46,54 @@ class StockEntriesController
             return ApiResponse::error('validation_failed', $tak['message'], 422);
         }
         $rows = $this->records->list($kind, $this->teams(), self::q($r, 'from'), self::q($r, 'to'), $gudang);
+        $meta = [];
+        if (StockPage::wanted($r)) {
+            [$page, $perPage] = StockPage::read($r);
+            $out = StockPage::slice(self::saring($rows, self::q($r, 'q'), self::q($r, 'keluar'), self::q($r, 'masuk')), $page, $perPage);
+            $rows = $out['rows'];
+            $meta = $out['meta'];
+        }
 
-        return ApiResponse::ok(array_column($rows, 'record'), [
-            'total' => count($rows),
+        return ApiResponse::ok(array_column($rows, 'record'), ($meta ?: ['total' => count($rows)]) + [
             'versions' => (object) array_combine(array_map(fn ($x) => $x['record']['id'], $rows), array_column($rows, 'version')),
         ]);
+    }
+
+    /**
+     * Paged-list filters. `q` matches any text of the record (and of its lines,
+     * e.g. item names); `keluar=TIM` keeps what TIM sent (tim = TIM); `masuk=TIM`
+     * keeps what other teams sent to TIM (tujuan = TIM, tim ≠ TIM).
+     */
+    private static function saring(array $rows, string $q, string $keluar, string $masuk): array
+    {
+        return array_filter($rows, function ($x) use ($q, $keluar, $masuk) {
+            $rec = $x['record'];
+            $tim = (string) ($rec['tim'] ?? '');
+            if ($keluar !== '' && $tim !== $keluar) {
+                return false;
+            }
+            if ($masuk !== '' && ((string) ($rec['tujuan'] ?? '') !== $masuk || $tim === $masuk)) {
+                return false;
+            }
+            if ($q === '') {
+                return true;
+            }
+            $teks = [];
+            foreach ($rec as $k => $v) {
+                if (in_array($k, ['foto', 'thumb'], true)) {
+                    continue;
+                }
+                if (is_array($v)) {
+                    foreach ($v as $baris) {
+                        $teks = array_merge($teks, array_filter((array) $baris, 'is_scalar'));
+                    }
+                } elseif (is_scalar($v)) {
+                    $teks[] = $v;
+                }
+            }
+
+            return StockPage::matches($q, $teks);
+        });
     }
 
     public function show(string $id, string $kind): JsonResponse
@@ -198,8 +241,17 @@ class StockEntriesController
 
     // ─────────────────────────── activity log ──
 
+    /** Without page/per_page: the legacy `limit` list. With them: one page + meta {total, page, per_page, modul}. */
     public function logIndex(Request $r): JsonResponse
     {
+        if (StockPage::wanted($r)) {
+            [$page, $perPage] = StockPage::read($r);
+            $out = $this->log->page(self::q($r, 'from'), self::q($r, 'to'), self::q($r, 'modul'), self::q($r, 'q'), $page, $perPage);
+
+            return ApiResponse::ok($out['rows'], [
+                'total' => $out['total'], 'page' => $out['page'], 'per_page' => $perPage, 'modul' => $this->log->modules(),
+            ]);
+        }
         $limit = $r->query('limit', 300);
 
         return ApiResponse::ok($this->log->read(self::q($r, 'from'), self::q($r, 'to'), self::q($r, 'modul'), self::q($r, 'q'),
