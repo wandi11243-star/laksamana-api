@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Modules\Hris\Services\HrisHarianService;
 use App\Modules\Hris\Services\HrisKaryawanService;
+use App\Modules\Hris\Services\HrisKontrakService;
 use App\Modules\Hris\Services\HrisLamaranService;
 use App\Modules\Hris\Services\PunchRules;
 use Illuminate\Console\Command;
@@ -23,7 +24,7 @@ final class HrisHarianCommand extends Command
 
     protected $description = 'PH harian, PH hangus, cuti bulanan, sinkron cuti Jadwal lama, rekonsiliasi sel Jadwal, retensi kandidat, karyawan keluar';
 
-    public function handle(HrisHarianService $harian, HrisLamaranService $lamaran, HrisKaryawanService $karyawan): int
+    public function handle(HrisHarianService $harian, HrisLamaranService $lamaran, HrisKaryawanService $karyawan, HrisKontrakService $kontrak): int
     {
         $ph = $harian->beriPhHarian();
         $this->line('PH diberi: '.$ph['diberi']);
@@ -45,6 +46,8 @@ final class HrisHarianCommand extends Command
         $this->line('Kandidat kedaluwarsa dihapus: '.$hapus);
         $keluar = $karyawan->prosesKeluar(PunchRules::tglWib(PunchRules::ms()), 'hris:harian');
         $this->line('Karyawan keluar dinonaktifkan: '.$keluar);
+        $sinkron = $kontrak->sinkronHarian(PunchRules::tglWib(PunchRules::ms()), 'hris:harian');
+        $this->line('Karyawan disinkronkan dari kontrak: '.$sinkron);
         $roster = $harian->umumkanRoster();
         $this->line('Pengumuman roster: '.(! empty($roster['dibuat']) ? 'dibuat untuk '.$roster['bulan'] : 'tidak ada'));
         $this->info('Selesai.');

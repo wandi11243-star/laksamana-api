@@ -405,7 +405,7 @@ final class HrisAttendanceService
     }
 
     /** "Sab, 14 Nov 2026" for a Y-m-d work date. */
-    private static function tglIndo(string $ymd): string
+    public static function tglIndo(string $ymd): string
     {
         $t = strtotime($ymd.' 12:00:00 UTC');
         $hari = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
