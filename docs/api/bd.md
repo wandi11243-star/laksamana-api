@@ -57,6 +57,22 @@ The indexed columns are extracted exactly as legacy does. `div` goes to `divisi`
 | POST | `/purchase-orders/batch` | `{items: [...]}`, 1 to 200 rows. Insert-only, like legacy `addPo`. Rows without `item` are skipped. Ids are always generated here (`po<10 hex>`), and `status` defaults to `Diajukan`. → `201 {added, ids}`. `422 invalid_request` with the legacy message for an empty or oversized list. |
 | PUT | `/purchase-orders/{id}/realisasi` | `{realisasi: <amount> \| "" \| null}`, like legacy `setRealisasi`. An amount sets `realisasi`, marks the row processed (`proses`, `prosesAt`, `prosesBy`) and moves `status` to `Diterima`, keeping the previous status in `statusSebelum`. `""`/`null` removes all of that and restores the previous status if it is still `Diterima`. **`prosesBy` is the session user**, never a body field. → `{result, record}` + the new version. |
 
+## Sub-task notes & attachments (Nov 2026)
+
+New in the Office (the old Panel has neither). A task's `subtasks[]` items (`{id, t, done, d?, p?}`) may carry:
+
+- `note` — free text (the crew's keterangan for that step).
+- `files` — `[{key, name, mime, size}]`, references to files stored on disk.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/files` | `{dataBase64, fileName?, mimeType?}` → `201 {key, name, mime, size}`. Images (jpg, png, webp, gif, heic), PDF, Word, Excel, PowerPoint, TXT, CSV; max 8 MB. Anything else → `422 validation_failed` with an Indonesian message. Then save the returned object in the sub-task's `files` through the normal task write. |
+| GET | `/files/{key}` | The file inline (`?name=` sets the download name). `404` for an unknown key. Needs the Bearer token, so a browser fetches it and shows a blob URL. |
+
+Files live in `storage/app/bd-files/lampiran/` of each app (dev and production never share it — the clean-up below reads that app's own database). An uploaded file no task points at is removed one hour after upload (the clean-up runs on each upload); deleting a sub-task or an attachment therefore frees its file within the hour.
+
+**Old Panel safety:** the old Panel rebuilds every sub-task as `{id, t, done, d?, p?}` when it saves. When its `saveAll` (legacy `bd-api-mysql`, served by this API) sends a sub-task without `note`/`files`, the stored values are kept. If that Panel still talks to the old PHP backend instead, an edit there drops them — that side cannot be changed from here.
+
 ## Settings documents
 
 Keys: `focus` (object), `approverSets` (list), `promos` (list), `tagWarna` (object, `{tagLowercase: '#rrggbb'}` task tag colors, missing row reads as `{}`). A missing row reads as the legacy default.

@@ -266,9 +266,13 @@ class BdState
     {
         $ids = [];
         $maxUpd = 0;
+        $tambahanSub = $c['table'] === 'tasks' ? $this->tambahanSubtask() : [];
         foreach ($rows as $r) {
             if (! is_array($r) || empty($r['id'])) {
                 continue;
+            }
+            if ($tambahanSub) {
+                $r = self::pertahankanTambahanSub($r, $tambahanSub[self::str($r['id'])] ?? []);
             }
             $ids[] = self::str($r['id']);
             $ua = RowSync::ms($r['updatedAt'] ?? 0);
@@ -278,6 +282,62 @@ class BdState
         $this->deleteMissing($c['table'], $ids, $sinceTs > 0 ? $sinceTs : $maxUpd);
 
         return count($ids);
+    }
+
+    /** Sub-task fields the old Panel does not know (Nov 2026): kept when its saveAll sends a sub-task without them. */
+    public const SUB_TAMBAHAN = ['note', 'files'];
+
+    /**
+     * taskId => subId => {note?, files?} for every stored task whose sub-tasks
+     * carry a note or attachments. One query, only the rows that have any.
+     */
+    private function tambahanSubtask(): array
+    {
+        $out = [];
+        $t = self::table('tasks');
+        $sql = "SELECT `data` FROM `$t` WHERE `data` LIKE '%\"note\"%' OR `data` LIKE '%\"files\"%'";
+        foreach ($this->db()->select($sql) as $row) {
+            $d = json_decode((string) $row->data, true);
+            if (! is_array($d) || empty($d['id']) || ! isset($d['subtasks']) || ! is_array($d['subtasks'])) {
+                continue;
+            }
+            foreach ($d['subtasks'] as $s) {
+                if (! is_array($s) || empty($s['id'])) {
+                    continue;
+                }
+                $x = array_intersect_key($s, array_flip(self::SUB_TAMBAHAN));
+                if ($x) {
+                    $out[self::str($d['id'])][self::str($s['id'])] = $x;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The old Panel rebuilds each sub-task as {id, t, done, d?, p?} on save
+     * (deploy/bd/index.html:2417), which would silently drop a note or
+     * attachments added from the new Office. A sub-task sent WITHOUT those
+     * keys keeps the stored ones; a client that sends them (even empty) wins.
+     */
+    public static function pertahankanTambahanSub(array $r, array $simpan): array
+    {
+        if (! $simpan || ! isset($r['subtasks']) || ! is_array($r['subtasks'])) {
+            return $r;
+        }
+        foreach ($r['subtasks'] as $i => $s) {
+            if (! is_array($s) || empty($s['id']) || ! isset($simpan[self::str($s['id'])])) {
+                continue;
+            }
+            foreach ($simpan[self::str($s['id'])] as $k => $v) {
+                if (! array_key_exists($k, $s)) {
+                    $r['subtasks'][$i][$k] = $v;
+                }
+            }
+        }
+
+        return $r;
     }
 
     /**
