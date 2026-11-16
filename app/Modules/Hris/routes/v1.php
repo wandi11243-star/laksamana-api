@@ -6,10 +6,12 @@ use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
 use App\Modules\Hris\Http\V1\HrisDasborTimController as DT;
 use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
+use App\Modules\Hris\Http\V1\HrisDokumenController as DK;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
+use App\Modules\Hris\Http\V1\HrisKontrakController as KT;
 use App\Modules\Hris\Http\V1\HrisKonversiController as KV;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
 use App\Modules\Hris\Http\V1\HrisLamaranController as LM;
@@ -45,6 +47,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // Crew surface.
     Route::get('me/today', [M::class, 'today']);
     Route::get('direktori', [M::class, 'direktori']);
+    // F13: the caller's own contracts (ownership comes from the token, never a parameter).
+    Route::get('me/kontrak', [KT::class, 'saya']);
+    Route::get('me/kontrak/{id}/berkas', [KT::class, 'berkasSaya'])->where('id', '[A-Za-z0-9]+');
     Route::get('pengumuman', [U::class, 'index']);
     Route::get('pengumuman/options', [U::class, 'options']);
     Route::post('pengumuman', [U::class, 'store']);
@@ -268,6 +273,17 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('kelola/karyawan/{userId}/jadikan', [W::class, 'jadikan'])->where('userId', $uid);
     Route::post('kelola/karyawan/{userId}/keluar', [W::class, 'keluar'])->where('userId', $uid);
     Route::post('kelola/karyawan/{userId}/batal-keluar', [W::class, 'batalKeluar'])->where('userId', $uid);
+    // F13: contracts (Pengelola write, Kepala Divisi read) and the document archive (HR only).
+    Route::get('kelola/karyawan/{userId}/kontrak', [KT::class, 'index'])->where('userId', $uid);
+    Route::post('kelola/karyawan/{userId}/kontrak', [KT::class, 'store'])->where('userId', $uid);
+    Route::patch('kelola/kontrak/{id}', [KT::class, 'update'])->where('id', $ulid);
+    Route::post('kelola/kontrak/{id}/batal', [KT::class, 'batal'])->where('id', $ulid);
+    Route::get('kelola/kontrak/{id}/berkas', [KT::class, 'berkas'])->where('id', $ulid);
+    Route::get('kelola/karyawan/{userId}/dokumen', [DK::class, 'index'])->where('userId', $uid);
+    Route::post('kelola/karyawan/{userId}/dokumen', [DK::class, 'store'])->where('userId', $uid);
+    Route::patch('kelola/dokumen/{id}', [DK::class, 'update'])->where('id', $ulid);
+    Route::delete('kelola/dokumen/{id}', [DK::class, 'destroy'])->where('id', $ulid);
+    Route::get('kelola/dokumen/{id}/berkas', [DK::class, 'berkas'])->where('id', $ulid);
     Route::get('kelola/struktur', [W::class, 'struktur']);
 
     // Profile change approvals (issue #344): Admin Modul HRIS only.

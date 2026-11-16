@@ -1765,6 +1765,281 @@
         },
         "description": "Month report over the frozen snapshot (docs/api/hris.md)."
       },
+      "HrisKontrak": {
+        "type": "object",
+        "required": [
+          "id",
+          "sumber",
+          "jenis",
+          "mulai",
+          "akhir",
+          "sisa_hari",
+          "status",
+          "keputusan",
+          "diputus_at",
+          "berkas",
+          "dibatalkan_at"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null for the synthesized profil entry."
+          },
+          "sumber": {
+            "type": "string",
+            "enum": [
+              "kontrak",
+              "profil"
+            ]
+          },
+          "jenis": {
+            "type": "string",
+            "enum": [
+              "PROBATION",
+              "PKWT",
+              "PKWTT",
+              "MAGANG"
+            ]
+          },
+          "mulai": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "akhir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "sisa_hari": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Days from today (WIB) to akhir; negative when passed; null without akhir."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AKTIF",
+              "AKAN_DATANG",
+              "SELESAI",
+              "DIBATALKAN"
+            ]
+          },
+          "keputusan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "DIPERPANJANG",
+              "DIANGKAT",
+              "DIAKHIRI",
+              null
+            ]
+          },
+          "diputus_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "berkas": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HrisBerkasMeta"
+              }
+            ]
+          },
+          "dibatalkan_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "catatan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HR/Pengelola view only."
+          },
+          "diputus_oleh": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HR/Pengelola view only."
+          },
+          "dibuat_oleh": {
+            "type": "string",
+            "description": "HR/Pengelola view only."
+          },
+          "dibatalkan_oleh": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HR/Pengelola view only."
+          },
+          "alasan_batal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HR/Pengelola view only."
+          },
+          "berubah": {
+            "type": "integer",
+            "description": "HR/Pengelola view only."
+          },
+          "peringatan": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Write responses only."
+          }
+        }
+      },
+      "HrisKontrakMeta": {
+        "type": "object",
+        "required": [
+          "aktif_id",
+          "pkwt_total_hari",
+          "pkwt_mendekati_batas",
+          "pkwt_lewat_batas"
+        ],
+        "properties": {
+          "aktif_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pkwt_total_hari": {
+            "type": "integer"
+          },
+          "pkwt_mendekati_batas": {
+            "type": "boolean",
+            "description": "Total >= 5*365-90 days."
+          },
+          "pkwt_lewat_batas": {
+            "type": "boolean",
+            "description": "Total > 5*365 days."
+          }
+        }
+      },
+      "HrisBerkasMeta": {
+        "type": "object",
+        "required": [
+          "nama",
+          "mime",
+          "ukuran",
+          "url"
+        ],
+        "properties": {
+          "nama": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string",
+            "enum": [
+              "application/pdf",
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "ukuran": {
+            "type": "integer",
+            "description": "Bytes."
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "HrisDokumen": {
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "kategori",
+          "judul",
+          "berlaku_sampai",
+          "sisa_hari",
+          "catatan",
+          "berkas",
+          "diunggah_oleh",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "kategori": {
+            "type": "string",
+            "enum": [
+              "KTP",
+              "KK",
+              "NPWP",
+              "BPJS",
+              "IJAZAH",
+              "SERTIFIKAT",
+              "LAINNYA"
+            ]
+          },
+          "judul": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "berlaku_sampai": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "sisa_hari": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "catatan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "berkas": {
+            "$ref": "#/components/schemas/HrisBerkasMeta"
+          },
+          "diunggah_oleh": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "HrisDirektoriItem": {
         "type": "object",
         "additionalProperties": false,
@@ -15508,7 +15783,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Karyawan list (HR/Pengelola Roster: all with personal data; Kepala Divisi: their Divisi without it). Query status=aktif|keluar|semua, divisi, q",
+        "summary": "Karyawan list (HR/Pengelola Roster: all with personal data; Kepala Divisi: their Divisi without it). Query status=aktif|keluar|semua, divisi, q, saring=kontrak|dokumen (dokumen: HR only). Each row adds kontrak_sisa_hari (days to the current contract end, null when none)",
         "operationId": "getApiV1HrisKelolaKaryawan",
         "security": [
           {
@@ -15728,7 +16003,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Change a Karyawan (berubah, berlaku_dari, catatan); history for Divisi/Jabatan/atasan/status",
+        "summary": "Change a Karyawan (berubah, berlaku_dari, catatan); history for Divisi/Jabatan/atasan/status. Once the Karyawan has contract rows, changing status_kerja/akhir_kontrak/akhir_percobaan is 422 kontrak_dikelola (unchanged values pass)",
         "operationId": "patchApiV1HrisKelolaKaryawanUserId",
         "security": [
           {
@@ -16086,6 +16361,1063 @@
           },
           "409": {
             "description": "Conflict (stale berubah, or still in use)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/karyawan/{userId}/kontrak": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Contract history of a Karyawan, newest first (HR only, incl. notes and cancelled rows). data[] = HrisKontrak, meta = {aktif_id, pkwt_total_hari, pkwt_mendekati_batas, pkwt_lewat_batas}. An employee without rows gets one read-only `sumber: profil` entry",
+        "operationId": "getApiV1HrisKelolaKaryawanUserIdKontrak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Add a contract (multipart or JSON: jenis, mulai, akhir?, catatan?, berkas?). Syncs status_kerja/akhir_* on the Karyawan; settles the previous contract (DIPERPANJANG/DIANGKAT) when undecided. 422 kontrak_tumpang_tindih on overlap",
+        "operationId": "postApiV1HrisKelolaKaryawanUserIdKontrak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jenis": {
+                    "type": "string",
+                    "enum": [
+                      "PROBATION",
+                      "PKWT",
+                      "PKWTT",
+                      "MAGANG"
+                    ]
+                  },
+                  "mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "akhir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "Required except for PKWTT (must be empty)."
+                  },
+                  "catatan": {
+                    "type": "string",
+                    "description": "HR only."
+                  },
+                  "berkas": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "PDF/JPEG/PNG, max 10 MB."
+                  }
+                },
+                "required": [
+                  "jenis",
+                  "mulai"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/kontrak/{id}": {
+      "patch": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Change mulai/akhir/catatan or replace the file of a contract (multipart uploads go as POST with _method=PATCH). Cancelled rows: 409 kontrak_dibatalkan",
+        "operationId": "patchApiV1HrisKelolaKontrakId",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "akhir": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string"
+                  },
+                  "berkas": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "_method": {
+                    "type": "string",
+                    "enum": [
+                      "PATCH"
+                    ],
+                    "description": "Needed only for multipart: send POST with _method=PATCH."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cancelled contract is read-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/kontrak/{id}/batal": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Cancel a contract softly (alasan required); the row stays in the history",
+        "operationId": "postApiV1HrisKelolaKontrakIdBatal",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "alasan": {
+                    "type": "string",
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "alasan"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/kontrak/{id}/berkas": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Contract file (Pengelola, or the Kepala Divisi of that Divisi)",
+        "operationId": "getApiV1HrisKelolaKontrakIdBerkas",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (private, no-store, nosniff)",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/karyawan/{userId}/dokumen": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Personal documents of a Karyawan, not deleted (HR only, reads included)",
+        "operationId": "getApiV1HrisKelolaKaryawanUserIdDokumen",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Upload a document (multipart: kategori, judul, berlaku_sampai?, catatan?, berkas). HR only",
+        "operationId": "postApiV1HrisKelolaKaryawanUserIdDokumen",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kategori": {
+                    "type": "string",
+                    "enum": [
+                      "KTP",
+                      "KK",
+                      "NPWP",
+                      "BPJS",
+                      "IJAZAH",
+                      "SERTIFIKAT",
+                      "LAINNYA"
+                    ]
+                  },
+                  "judul": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "berlaku_sampai": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string"
+                  },
+                  "berkas": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "PDF/JPEG/PNG, max 10 MB."
+                  }
+                },
+                "required": [
+                  "kategori",
+                  "judul",
+                  "berkas"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/dokumen/{id}": {
+      "patch": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Change kategori/judul/berlaku_sampai/catatan of a document (HR only)",
+        "operationId": "patchApiV1HrisKelolaDokumenId",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kategori": {
+                    "type": "string"
+                  },
+                  "judul": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "berlaku_sampai": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Soft-delete a document (HR only); the file stays on the private disk",
+        "operationId": "deleteApiV1HrisKelolaDokumenId",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/dokumen/{id}/berkas": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Document file (HR only; every read is audited)",
+        "operationId": "getApiV1HrisKelolaDokumenIdBerkas",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (private, no-store, nosniff)",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/me/kontrak": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "The caller's own non-cancelled contracts, without HR notes (catatan, dibuat_oleh, diputus_oleh, alasan_batal); `sumber: profil` entry when no rows",
+        "operationId": "getApiV1HrisMeKontrak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/me/kontrak/{id}/berkas": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "File of the caller's own contract; 404 for anyone else's or a cancelled one (owner comes from the token)",
+        "operationId": "getApiV1HrisMeKontrakIdBerkas",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (private, no-store, nosniff)",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {

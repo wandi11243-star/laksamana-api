@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Http\V1\Concerns\GerbangKelola;
 use App\Modules\Hris\Services\HrisDivisiService;
+use App\Modules\Hris\Services\HrisDokumenService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisJabatanService;
 use App\Modules\Hris\Services\HrisKaryawanService;
+use App\Modules\Hris\Services\HrisKontrakService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisShiftService;
 use App\Modules\Hris\Services\PunchRules;
@@ -29,6 +32,8 @@ use Illuminate\Http\Request;
  */
 final class HrisKelolaController extends HrisBaseController
 {
+    use GerbangKelola;
+
     public function __construct(
         OfficeAccess $access,
         private readonly HrisLingkup $lingkup,
@@ -36,44 +41,10 @@ final class HrisKelolaController extends HrisBaseController
         private readonly HrisDivisiService $divisi,
         private readonly HrisJabatanService $jabatan,
         private readonly HrisShiftService $shift,
+        private readonly HrisKontrakService $kontrak,
+        private readonly HrisDokumenService $dokumen,
     ) {
         parent::__construct($access);
-    }
-
-    private function pengelola(array $me): bool
-    {
-        return $this->lingkup->isHr($me) || $this->access->isModuleAdmin(self::s($me['id'] ?? ''), 'jadwal');
-    }
-
-    private function kepala(array $me): bool
-    {
-        $id = self::s($me['id'] ?? '');
-
-        return $this->karyawan->isKepala($id) || $this->lingkup->isHead($me);
-    }
-
-    private function assertPengelola(array $me, string $apa): void
-    {
-        if (! $this->pengelola($me)) {
-            throw new HrisError('forbidden', $apa.' hanya untuk HR dan Pengelola Roster.', 403);
-        }
-    }
-
-    /** @return array<int,string>|null null = everyone (pengelola) */
-    private function scopeBaca(array $me): ?array
-    {
-        if ($this->pengelola($me)) {
-            return null;
-        }
-        if ($this->kepala($me)) {
-            return $this->karyawan->anggotaKepala(self::s($me['id']));
-        }
-        throw new HrisError('forbidden', 'Data karyawan hanya untuk HR dan Kepala Divisi.', 403);
-    }
-
-    private static function by(array $me): string
-    {
-        return self::s($me['name'] ?? '');
     }
 
     // ---------------------------------------------------------------- karyawan
@@ -82,9 +53,24 @@ final class HrisKelolaController extends HrisBaseController
     {
         $me = $this->me($r);
         $f = $r->validate(['status' => ['nullable', 'in:aktif,keluar,semua'], 'divisi' => ['nullable', 'string', 'max:26'],
-            'q' => ['nullable', 'string', 'max:120']]);
+            'q' => ['nullable', 'string', 'max:120'], 'saring' => ['nullable', 'in:kontrak,dokumen']]);
 
-        return $this->run(fn () => $this->karyawan->list($this->scopeBaca($me), $this->pengelola($me), $f));
+        return $this->run(function () use ($me, $f) {
+            $scope = $this->scopeBaca($me);
+            $today = HrisKontrakService::hariIni();
+            $saring = self::s($f['saring'] ?? '');
+            if ($saring === 'kontrak') {
+                $f['hanya'] = $this->kontrak->idSaringKontrak($today);
+            } elseif ($saring === 'dokumen') {
+                // Documents are HR only, so is the filter built on them.
+                $this->lingkup->assertHr($me, 'Filter dokumen');
+                $f['hanya'] = $this->dokumen->idSaring($today);
+            }
+            $rows = $this->karyawan->list($scope, $this->pengelola($me), $f);
+            $sisa = $this->kontrak->sisaHariPeta($rows, $today);
+
+            return array_map(fn (array $row) => $row + ['kontrak_sisa_hari' => $sisa[$row['user_id']] ?? null], $rows);
+        });
     }
 
     public function show(Request $r, string $userId): JsonResponse

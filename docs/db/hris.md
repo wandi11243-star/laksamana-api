@@ -221,3 +221,24 @@ and will be cleaned up later in a separate migration.
 
 When a feature adds a response key to `docs/api/hris.md`, check whether a
 column above needs the same treatment here — the two files are twins.
+
+## Kontrak & dokumen (F13)
+
+Migration `2026_11_16_100000_create_hris_kontrak_dokumen.php`; standard CoreRecord
+columns (`created_by`, `updated_by`, `version`, timestamps) apply to both tables.
+Files live on the private disk under random names; the tables keep only metadata.
+
+- `hris_kontrak`: ULID `id`; `user_id` (same type and meaning as
+  `hris_karyawan.user_id`, string 64); `jenis` (`PROBATION|PKWT|PKWTT|MAGANG`),
+  `mulai`, nullable `akhir` (null only for PKWTT); nullable `keputusan`
+  (`DIPERPANJANG|DIANGKAT|DIAKHIRI`), `diputus_at`, `diputus_oleh`; nullable HR-only
+  `catatan`; nullable `berkas_path|nama|mime|sha256|ukuran` (folder `hris-kontrak`);
+  `dibuat_oleh`; soft cancel in `dibatalkan_at|oleh` and `alasan_batal`. Never hard-deleted.
+  Index `(user_id, mulai)`. The current row is mirrored into
+  `hris_karyawan.status_kerja|akhir_kontrak|akhir_percobaan` by `HrisKontrakService`.
+- `hris_dokumen`: ULID `id`; `user_id`; `kategori`
+  (`KTP|KK|NPWP|BPJS|IJAZAH|SERTIFIKAT|LAINNYA`), `judul` (120), nullable
+  `berlaku_sampai`, `catatan`; required `berkas_*` (folder `hris-dokumen`);
+  `diunggah_oleh`; soft delete in `dihapus_at|oleh`. Indexes `(user_id)` and
+  `(berlaku_sampai)`.
+

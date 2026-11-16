@@ -30,6 +30,12 @@ use Throwable;
  */
 final class HrisPerhatianService
 {
+    /** Contract and document reminders start this many days before the end date. */
+    public const PENGINGAT_HARI = 30;
+
+    /** At or below this many days the contract reminder is `penting`. */
+    public const MENDESAK_HARI = 14;
+
     public function __construct(
         private readonly HrisAttendanceService $hadir,
         private readonly HrisSettingsService $settings,
@@ -40,6 +46,9 @@ final class HrisPerhatianService
         private readonly HrisRosterKelengkapanService $rosterKelengkapan,
         private readonly HrisRekapAbsensiService $rekap,
         private readonly HrisPayrollRunService $payroll,
+        private readonly HrisKontrakService $kontrak,
+        private readonly HrisDokumenService $dokumen,
+        private readonly HrisKaryawanService $karyawan,
     ) {}
 
     private static function s(mixed $v): string
@@ -137,6 +146,80 @@ final class HrisPerhatianService
             if ($cutiKurang !== null) {
                 $out[] = $cutiKurang;
             }
+            foreach ($this->kontrakDokumen($tgl) as $item) {
+                $out[] = $item;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * HR only (F13): contracts about to end or past their end without a
+     * decision, incomplete contract data, the 5-year PKWT limit, and expiring
+     * documents. Reminder only, so a failure must not break the main screen.
+     *
+     * @return array<int,array{kode:string,judul:string,pesan:string,layar:string,tingkat:string}>
+     */
+    private function kontrakDokumen(string $tgl): array
+    {
+        try {
+            $t = $this->kontrak->temuan($tgl);
+            $dok = $this->dokumen->temuan($tgl);
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+        $layar = '/kelola/karyawan?saring=kontrak';
+        $label = ['PROBATION' => 'masa percobaan', 'PKWT' => 'kontrak', 'MAGANG' => 'magang'];
+        $out = [];
+
+        $habis = $t['kontrak_segera_habis'];
+        if ($habis !== []) {
+            $n = count($habis);
+            $dekat = $habis[0];
+            $sisa = (int) round((strtotime($dekat['akhir'].' 12:00:00 UTC') - strtotime($tgl.' 12:00:00 UTC')) / 86400);
+            $out[] = ['kode' => 'kontrak_segera_habis', 'judul' => 'Kontrak segera berakhir',
+                'pesan' => "{$n} kontrak berakhir dalam ".self::PENGINGAT_HARI.' hari. Terdekat: '
+                    .$this->karyawan->nama($dekat['user_id']).', '.HrisAttendanceService::tglIndo($dekat['akhir'])
+                    .' ('.($label[$dekat['jenis']] ?? 'kontrak').').',
+                'layar' => $layar, 'tingkat' => $sisa <= self::MENDESAK_HARI ? 'penting' : 'info'];
+        }
+        $lewat = count($t['kontrak_lewat']);
+        if ($lewat > 0) {
+            $out[] = ['kode' => 'kontrak_lewat', 'judul' => 'Kontrak lewat tanggal akhir',
+                'pesan' => "{$lewat} kontrak sudah lewat tanggal akhir dan belum diputuskan: perpanjang, angkat tetap, atau akhiri.",
+                'layar' => $layar, 'tingkat' => 'penting'];
+        }
+        $kurang = count($t['kontrak_data_kurang']);
+        if ($kurang > 0) {
+            $out[] = ['kode' => 'kontrak_data_kurang', 'judul' => 'Data kontrak belum lengkap',
+                'pesan' => "{$kurang} karyawan belum punya status kerja atau tanggal akhir kontrak. Lengkapi lewat tab Kontrak.",
+                'layar' => $layar, 'tingkat' => 'info'];
+        }
+        $batas = $t['pkwt_batas'];
+        if ($batas !== []) {
+            $lampau = count(array_filter($batas, fn (array $x) => $x['lewat']));
+            $dekat = count($batas) - $lampau;
+            $bagian = [];
+            if ($lampau > 0) {
+                $bagian[] = "{$lampau} karyawan sudah melewati batas 5 tahun PKWT";
+            }
+            if ($dekat > 0) {
+                $bagian[] = "{$dekat} karyawan mendekati batas 5 tahun PKWT";
+            }
+            $out[] = ['kode' => 'pkwt_batas', 'judul' => 'Batas PKWT 5 tahun',
+                'pesan' => ucfirst(implode(', ', $bagian)).'. Pertimbangkan mengangkat jadi tetap.',
+                'layar' => $layar, 'tingkat' => $lampau > 0 ? 'penting' : 'info'];
+        }
+        if ($dok !== []) {
+            $n = count($dok);
+            $sudah = count(array_filter($dok, fn (array $x) => $x['berlaku_sampai'] < $tgl));
+            $out[] = ['kode' => 'dokumen_segera_habis', 'judul' => 'Dokumen karyawan segera habis',
+                'pesan' => "{$n} dokumen habis berlaku dalam ".self::PENGINGAT_HARI.' hari'
+                    .($sudah > 0 ? " ({$sudah} sudah lewat)" : '').'.',
+                'layar' => '/kelola/karyawan?saring=dokumen', 'tingkat' => $sudah > 0 ? 'penting' : 'info'];
         }
 
         return $out;

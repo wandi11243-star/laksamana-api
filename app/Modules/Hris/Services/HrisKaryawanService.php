@@ -10,6 +10,7 @@ use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKaryawanRiwayat;
+use App\Modules\Hris\Models\HrisKontrak;
 use App\Support\JsonDoc;
 use Illuminate\Support\Facades\DB;
 
@@ -75,6 +76,10 @@ final class HrisKaryawanService
         }
         if (($d = self::s($f['divisi'] ?? '')) !== '') {
             $q->where('divisi_id', $d);
+        }
+        // `hanya`: restrict to these user ids (the saring=kontrak|dokumen filter, built by the controller).
+        if (isset($f['hanya']) && is_array($f['hanya'])) {
+            $q->whereIn('user_id', $f['hanya'] === [] ? ['__'] : $f['hanya']);
         }
         $kepala = $this->kepalaPerDivisi();
         $cari = mb_strtolower(self::s($f['q'] ?? ''));
@@ -315,6 +320,7 @@ final class HrisKaryawanService
         $k = $this->find($userId);
         HrisDivisiService::assertVersion($k->version, $in);
         $isi = $this->isi($in, $k);
+        $this->tolakKolomKontrak($k, $isi);
         $berlaku = PunchRules::tglValid($in['berlaku_dari'] ?? '') ?: self::hariIni();
         $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 255) ?: null;
         $divisiBerubah = array_key_exists('divisi_id', $isi) && $isi['divisi_id'] !== $k->divisi_id;
@@ -361,6 +367,9 @@ final class HrisKaryawanService
         $k->fill(['tanggal_keluar' => $tgl, 'alasan_keluar' => $alasan,
             'catatan_keluar' => mb_substr(self::s($in['catatan'] ?? ''), 0, 255) ?: null])->save();
         $this->audit->record($by, 'karyawan_keluar', 'hris_karyawan', $k->id, ['tanggal' => $tgl, 'alasan' => $alasan]);
+        if ($alasan === 'KONTRAK_HABIS') {
+            $this->akhiriKontrak($k, $by);
+        }
 
         $peringatan = $tgl <= self::hariIni() ? $this->tutupAkun($k, $by) : [];
 
@@ -377,6 +386,7 @@ final class HrisKaryawanService
         }
         $k->fill(['tanggal_keluar' => null, 'alasan_keluar' => null, 'catatan_keluar' => null])->save();
         $this->audit->record($by, 'karyawan_batal_keluar', 'hris_karyawan', $k->id, []);
+        $this->bukaKontrak($k, $by);
 
         return $this->detail($k->user_id, true);
     }
@@ -410,6 +420,103 @@ final class HrisKaryawanService
         }
 
         return $n;
+    }
+
+    // ---------------------------------------------------------------- kontrak (F13)
+
+    /**
+     * Once a Karyawan has contract rows, status kerja and the two end dates
+     * belong to the Kontrak tab. A value that is not changing still passes:
+     * the web form resends the whole record.
+     *
+     * @param  array<string,mixed>  $isi
+     */
+    private function tolakKolomKontrak(HrisKaryawan $k, array $isi): void
+    {
+        if (! HrisKontrak::adaUntuk($k->user_id)) {
+            return;
+        }
+        $tgl = fn ($d) => $d?->format('Y-m-d');
+        $lama = ['status_kerja' => $k->status_kerja, 'akhir_kontrak' => $tgl($k->akhir_kontrak),
+            'akhir_percobaan' => $tgl($k->akhir_percobaan)];
+        foreach ($lama as $kolom => $nilai) {
+            if (array_key_exists($kolom, $isi) && $isi[$kolom] !== $nilai) {
+                throw new HrisError('kontrak_dikelola', 'Status kerja dan tanggal kontrak diubah lewat tab Kontrak.', 422);
+            }
+        }
+    }
+
+    /** `keluar` with KONTRAK_HABIS: the current contract is ended (only when still undecided). */
+    private function akhiriKontrak(HrisKaryawan $k, string $by): void
+    {
+        $c = HrisKontrak::aktifUntuk($k->user_id, self::hariIni());
+        if (! $c || $c->keputusan !== null) {
+            return;
+        }
+        $c->fill(['keputusan' => 'DIAKHIRI', 'diputus_at' => now(), 'diputus_oleh' => mb_substr($by, 0, 120)])->save();
+        $this->audit->record($by, 'kontrak_diakhiri', 'hris_kontrak', $c->id, ['user_id' => $k->user_id]);
+    }
+
+    /** `batalKeluar`: DIAKHIRI is only ever set by `keluar`, so it is cleared here. */
+    private function bukaKontrak(HrisKaryawan $k, string $by): void
+    {
+        foreach (HrisKontrak::berlaku($k->user_id)->where('keputusan', 'DIAKHIRI')->get() as $c) {
+            $c->fill(['keputusan' => null, 'diputus_at' => null, 'diputus_oleh' => null])->save();
+            $this->audit->record($by, 'kontrak_diakhiri_batal', 'hris_kontrak', $c->id, ['user_id' => $k->user_id]);
+        }
+    }
+
+    /**
+     * Write the current contract into the HR columns (status_kerja and the
+     * end dates), with a riwayat row when the status changes and the Office
+     * mirror. akhir_percobaan is left alone unless the contract is PROBATION.
+     *
+     * @return array<int,string> warnings
+     */
+    public function terapkanKontrak(HrisKaryawan $k, HrisKontrak $c, string $by): array
+    {
+        $akhir = $c->akhir?->format('Y-m-d');
+        $isi = match ($c->jenis) {
+            'PROBATION' => ['status_kerja' => 'PROBATION', 'akhir_percobaan' => $akhir],
+            'PKWT' => ['status_kerja' => 'KONTRAK', 'akhir_kontrak' => $akhir],
+            'PKWTT' => ['status_kerja' => 'TETAP', 'akhir_kontrak' => null],
+            'MAGANG' => ['status_kerja' => 'MAGANG', 'akhir_kontrak' => $akhir],
+            default => [],
+        };
+        $tgl = fn ($d) => $d?->format('Y-m-d');
+        $beda = false;
+        foreach ($isi as $kolom => $nilai) {
+            $lama = in_array($kolom, ['akhir_kontrak', 'akhir_percobaan'], true) ? $tgl($k->{$kolom}) : $k->{$kolom};
+            if ($lama !== $nilai) {
+                $beda = true;
+            }
+        }
+        if (! $beda) {
+            return [];
+        }
+        DB::connection('core')->transaction(function () use ($k, $isi, $c, $by) {
+            if ($isi['status_kerja'] !== $k->status_kerja) {
+                HrisKaryawanRiwayat::query()->create(['karyawan_id' => $k->id, 'kolom' => 'status_kerja',
+                    'nilai_lama' => $k->status_kerja, 'nilai_baru' => $isi['status_kerja'],
+                    'label_lama' => $k->status_kerja, 'label_baru' => $isi['status_kerja'],
+                    'berlaku_dari' => $c->mulai->format('Y-m-d'), 'catatan' => 'Dari kontrak '.$c->jenis,
+                    'dibuat_oleh' => mb_substr($by, 0, 120)]);
+            }
+            $k->fill($isi)->save();
+        });
+        $this->audit->record($by, 'karyawan_sinkron_kontrak', 'hris_karyawan', $k->id,
+            ['kontrak' => $c->id, 'kolom' => array_keys($isi)]);
+        $peringatan = [];
+        try {
+            $this->cerminkanKeUser($k->fresh(['divisi', 'jabatan.level']));
+        } catch (\Throwable $e) {
+            report($e);
+            $peringatan[] = 'Data HR di akun Office belum diperbarui.';
+            $this->audit->record($by, 'sinkron_gagal', 'hris_karyawan', $k->id, ['peringatan' => $peringatan]);
+        }
+        $this->userMap = null;
+
+        return $peringatan;
     }
 
     // ---------------------------------------------------------------- helpers
@@ -696,7 +803,7 @@ final class HrisKaryawanService
         };
     }
 
-    private function nama(string $uid): string
+    public function nama(string $uid): string
     {
         return (string) ($this->userMap()[$uid]['name'] ?? $uid);
     }

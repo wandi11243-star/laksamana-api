@@ -982,14 +982,14 @@ Who may call:
 
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
-| GET | `/hris/kelola/karyawan` | `status=aktif\|keluar\|semua`, `divisi`, `q` | `aktif` (default) includes exits dated today or later |
+| GET | `/hris/kelola/karyawan` | `status=aktif\|keluar\|semua`, `divisi`, `q`, `saring=kontrak\|dokumen` | `aktif` (default) includes exits dated today or later. `saring=kontrak` keeps the Karyawan named by any contract perhatian item (`kontrak_segera_habis`, `kontrak_lewat`, `kontrak_data_kurang`, `pkwt_batas`); `saring=dokumen` those with an expiring document (HR only, else `403`). Every row also has `kontrak_sisa_hari` (days to the current contract end, `null` when none) |
 | POST | `/hris/kelola/karyawan` | `nama`, `pin?` (4–8 digits, default 1111), `tim?`, `no_hp?`, `email?` + Karyawan fields | Creates the Office User through `AccountService`, then the record. Office errors (`name_taken`, `email_taken`, …) → `422` with that code |
 | GET | `/hris/kelola/karyawan-calon` | — | Active Users without a record |
 | GET | `/hris/kelola/karyawan/{userId}` | — | Detail + `riwayat[]` + `bawahan[]` |
-| PATCH | `/hris/kelola/karyawan/{userId}` | Karyawan fields, `berubah`, `berlaku_dari?`, `catatan?` | Divisi/Jabatan/atasan/status changes write `riwayat`. Stale `berubah` → `409 conflict` |
+| PATCH | `/hris/kelola/karyawan/{userId}` | Karyawan fields, `berubah`, `berlaku_dari?`, `catatan?` | Divisi/Jabatan/atasan/status changes write `riwayat`. Stale `berubah` → `409 conflict`. Once the Karyawan has non-cancelled contract rows, changing `status_kerja`, `akhir_kontrak` or `akhir_percobaan` → `422 kontrak_dikelola` ("Status kerja dan tanggal kontrak diubah lewat tab Kontrak."); a value equal to the stored one still passes |
 | POST | `/hris/kelola/karyawan/{userId}/jadikan` | Karyawan fields | Existing User → Karyawan |
-| POST | `/hris/kelola/karyawan/{userId}/keluar` | `tanggal`, `alasan` (RESIGN, KONTRAK_HABIS, PHK, LAINNYA), `catatan?` | `409 masih_punya_bawahan` (details.bawahan) or `409 masih_kepala_divisi`. A date ≤ today deactivates the User and deletes later roster cells at once; a later date is handled by `hris:harian` |
-| POST | `/hris/kelola/karyawan/{userId}/batal-keluar` | — | Only while the User is still active |
+| POST | `/hris/kelola/karyawan/{userId}/keluar` | `tanggal`, `alasan` (RESIGN, KONTRAK_HABIS, PHK, LAINNYA), `catatan?` | `KONTRAK_HABIS` also sets the current contract's `keputusan` to `DIAKHIRI` (when undecided). `409 masih_punya_bawahan` (details.bawahan) or `409 masih_kepala_divisi`. A date ≤ today deactivates the User and deletes later roster cells at once; a later date is handled by `hris:harian` |
+| POST | `/hris/kelola/karyawan/{userId}/batal-keluar` | — | Only while the User is still active. Clears a `DIAKHIRI` set by `keluar` |
 | GET | `/hris/kelola/struktur` | — | Nodes `{user_id, nama, jabatan, level_urutan, divisi_id, divisi, atasan_user_id, atasan_otomatis}`; a head gets their subtree |
 | GET/POST | `/hris/kelola/divisi` | `nama`, `jenis` (shift/kantor), `urutan?` | `kode` is generated (slug) and never changes |
 | PATCH/DELETE | `/hris/kelola/divisi/{id}` | `nama?`, `jenis?` (only when empty), `urutan?`, `aktif?`, `berubah?` | DELETE = soft delete, `409 divisi_berisi` while members or heads remain |
@@ -1220,3 +1220,90 @@ mengubah data DW. Status konversi adalah `BELUM`, `SELESAI`, atau
 menyimpan status `ok`/`gagal`, pesan, serta waktu. Sukses final mencatat audit
 `lamaran_bergabung`. Versi usang menghasilkan `409 version_conflict`; payload
 tidak valid menghasilkan `422 validation_failed`.
+
+## Kontrak & dokumen (F13)
+
+Kontrak kerja per karyawan dan arsip dokumen pribadi. Tabel `hris_kontrak` dan
+`hris_dokumen` (core); berkas disimpan di disk privat (`hris-kontrak/`,
+`hris-dokumen/`) dengan nama acak. Tipe berkas dibaca dari isinya: PDF, JPEG,
+atau PNG, maksimal 10 MB. Berkas tidak pernah dikirim sebagai path; unduh lewat
+endpoint di bawah (`Cache-Control: private, no-store`, `nosniff`).
+
+Siapa yang boleh:
+
+- **Kontrak, baca dan tulis**: HR saja (`isHr`), termasuk riwayat dan berkas, karena berkas
+  kontrak memuat gaji dan `catatan` milik HR. Kepala Divisi, Pengelola Roster non-HR, dan kru
+  mendapat `403` (`Kontrak karyawan hanya untuk HR.`).
+- **Dokumen**: HR saja (`isHr`), termasuk untuk membaca. Kepala Divisi, Pengelola Roster
+  non-HR, dan pemilik dokumen mendapat `403`.
+- **Kru** membaca kontrak sendiri lewat `me/kontrak`; pemiliknya selalu diambil dari token.
+
+| Method | Path | Body / query | Notes |
+|---|---|---|---|
+| GET | `/hris/kelola/karyawan/{userId}/kontrak` | — | `data[]` terbaru dulu (bentuk di bawah), `meta` = `{aktif_id, pkwt_total_hari, pkwt_mendekati_batas, pkwt_lewat_batas}` |
+| POST | `/hris/kelola/karyawan/{userId}/kontrak` | multipart atau JSON: `jenis` (PROBATION, PKWT, PKWTT, MAGANG), `mulai`, `akhir?`, `catatan?`, `berkas?` | `201`. Hasil: baris + `peringatan[]` |
+| PATCH | `/hris/kelola/kontrak/{id}` | `mulai?`, `akhir?`, `catatan?`, `berkas?` (mengganti file) | Jenis tidak bisa diubah (batalkan lalu buat ulang). Baris batal: `409 kontrak_dibatalkan`. **Multipart**: PHP tidak mengurai unggahan lewat PATCH, jadi kirim `POST` dengan field `_method=PATCH` |
+| POST | `/hris/kelola/kontrak/{id}/batal` | `alasan` (wajib, maks 255) | Batal lunak; baris tetap tampil dengan status `DIBATALKAN`. `409 kontrak_dibatalkan` bila sudah batal |
+| GET | `/hris/kelola/kontrak/{id}/berkas` | — | File. Pembacaan oleh selain pemilik dicatat audit `kontrak_berkas_dibuka` |
+| GET | `/hris/me/kontrak` | — | Kontrak sendiri yang tidak batal; tanpa `catatan`, `dibuat_oleh`, `diputus_oleh`, `alasan_batal` |
+| GET | `/hris/me/kontrak/{id}/berkas` | — | `404` kecuali baris milik pemanggil dan tidak batal |
+| GET | `/hris/kelola/karyawan/{userId}/dokumen` | — | Dokumen yang belum dihapus, tanggal berlaku terdekat dulu |
+| POST | `/hris/kelola/karyawan/{userId}/dokumen` | multipart: `kategori` (KTP, KK, NPWP, BPJS, IJAZAH, SERTIFIKAT, LAINNYA), `judul` (maks 120), `berlaku_sampai?`, `catatan?`, `berkas` (wajib) | `201` |
+| PATCH | `/hris/kelola/dokumen/{id}` | `kategori?`, `judul?`, `berlaku_sampai?`, `catatan?` | Berkas tidak diganti: hapus lalu unggah ulang |
+| DELETE | `/hris/kelola/dokumen/{id}` | — | Hapus lunak (`dihapus_at`); file tetap di disk |
+| GET | `/hris/kelola/dokumen/{id}/berkas` | — | File. Setiap pembacaan dicatat audit `dokumen_dibuka` |
+
+**Item kontrak:** `id` (`null` untuk entri profil), `sumber` (`kontrak` | `profil`), `jenis`, `mulai`,
+`akhir` (`null` hanya untuk PKWTT), `sisa_hari` (hari dari hari ini WIB ke `akhir`, negatif bila lewat,
+`null` tanpa `akhir`), `status` (`AKTIF` | `AKAN_DATANG` | `SELESAI` | `DIBATALKAN`), `keputusan`
+(`DIPERPANJANG` | `DIANGKAT` | `DIAKHIRI` | `null`), `diputus_at`, `berkas{nama,mime,ukuran,url}|null`,
+`dibatalkan_at`. Tampilan HR menambah `catatan`, `diputus_oleh`, `dibuat_oleh`, `dibatalkan_oleh`,
+`alasan_batal`, `berubah`.
+
+**Item dokumen:** `id`, `user_id`, `kategori`, `judul`, `berlaku_sampai`, `sisa_hari`, `catatan`,
+`berkas{nama,mime,ukuran,url}`, `diunggah_oleh`, `created_at`.
+
+**Aturan kontrak**
+
+- *Kontrak aktif* = baris tidak batal dengan `mulai` terbaru yang `<=` hari ini (WIB). Baris dengan
+  `mulai` di masa depan berstatus `AKAN_DATANG`.
+- Validasi: PROBATION, PKWT, dan MAGANG wajib `akhir`; PKWTT tidak boleh punya `akhir`; `akhir >= mulai`.
+  Rentang tanggal tidak boleh tumpang tindih dengan baris tidak-batal lain milik orang yang sama
+  (`422 kontrak_tumpang_tindih`); PKWTT tanpa akhir menutup semua tanggal sesudahnya.
+- Setiap tambah, ubah, dan batal menyinkronkan `status_kerja`, `akhir_kontrak`, `akhir_percobaan` di
+  `hris_karyawan` dari kontrak aktif: PROBATION → `PROBATION` + `akhir_percobaan`; PKWT → `KONTRAK` +
+  `akhir_kontrak`; PKWTT → `TETAP` + `akhir_kontrak=null`; MAGANG → `MAGANG` + `akhir_kontrak`.
+  `akhir_percobaan` tidak disentuh bila kontrak aktif bukan PROBATION. Perubahan `status_kerja` ditulis ke
+  `riwayat` karyawan dan dicerminkan ke akun Office. Pembaca gaji dan cuti tetap membaca kolom itu.
+  Kontrak yang baru mulai hari ini disinkronkan oleh `hris:harian`. Bila baris terakhir dibatalkan,
+  kolom dibiarkan apa adanya (HR boleh mengoreksinya lewat `PATCH kelola/karyawan`).
+- Tanpa backfill: karyawan tanpa baris kontrak tidak-batal mendapat satu entri `sumber: profil` (id `null`,
+  hanya baca) yang dibentuk dari `status_kerja`/`tanggal_gabung`/`akhir_*` bila `status_kerja` terisi.
+- Baris baru yang mulai sesudah baris sebelumnya, dan baris sebelumnya belum punya `keputusan`, otomatis
+  memutuskannya: jenis baru PKWTT → `DIANGKAT`, selain itu `DIPERPANJANG` (`diputus_at/oleh` terisi).
+  Membatalkan baris baru itu menarik keputusan otomatis tersebut bila tidak ada baris lain sesudahnya.
+- `keluar` dengan `alasan=KONTRAK_HABIS` mengisi `keputusan=DIAKHIRI` pada kontrak aktif yang belum
+  diputuskan; `batal-keluar` menghapus `DIAKHIRI`.
+- Batas PKWT 5 tahun: `pkwt_total_hari` = jumlah `(akhir - mulai + 1)` semua PKWT tidak-batal.
+  `pkwt_mendekati_batas` bila `>= 5*365-90` (1735), `pkwt_lewat_batas` bila `> 5*365` (1825).
+- Importer Talenta (`hris:impor-karyawan`) hanya membuat karyawan baru dan tidak pernah menimpa
+  karyawan yang sudah ada, jadi kolom status/tanggal kontrak orang yang punya baris kontrak tidak berubah.
+
+**Perhatian HR** (hanya HR, hanya karyawan aktif; `PENGINGAT_HARI=30`, `MENDESAK_HARI=14`):
+
+| kode | kondisi | tingkat | layar |
+|---|---|---|---|
+| `kontrak_segera_habis` | kontrak aktif PROBATION/PKWT/MAGANG, `akhir` dalam [hari ini, +30], belum diputuskan | `penting` bila yang terdekat <= 14 hari, selain itu `info` | `/kelola/karyawan?saring=kontrak` |
+| `kontrak_lewat` | kontrak aktif dengan `akhir` < hari ini, belum diputuskan | `penting` | idem |
+| `kontrak_data_kurang` | `status_kerja` kosong, atau PROBATION tanpa `akhir_percobaan`, atau KONTRAK/MAGANG tanpa `akhir_kontrak` (dibaca dari kolom `hris_karyawan`) | `info` | idem |
+| `pkwt_batas` | `pkwt_mendekati_batas` atau `pkwt_lewat_batas` | `penting` bila ada yang lewat, selain itu `info` | idem |
+| `dokumen_segera_habis` | dokumen belum dihapus dengan `berlaku_sampai <=` hari ini + 30 (yang sudah lewat ikut) | `penting` bila ada yang sudah lewat, selain itu `info` | `/kelola/karyawan?saring=dokumen` |
+
+Setiap item satu baris dengan jumlah; `kontrak_segera_habis` menyebut yang terdekat, mis.
+"3 kontrak berakhir dalam 30 hari. Terdekat: Andi Uji, Sab, 14 Nov 2026 (masa percobaan)."
+Karyawan tanpa baris kontrak dinilai dari entri profilnya. Beda dengan `cuti_data_kurang`
+(jatah cuti bulanan): `kontrak_data_kurang` bicara soal status dan tanggal kontrak.
+
+**Error:** `kontrak_dikelola`, `kontrak_tumpang_tindih`, `kontrak_dibatalkan` (409), `berkas_tipe_salah`,
+`berkas_terlalu_besar`, `berkas_tidak_valid`, `berkas_gagal_unggah`, `berkas_wajib` (dokumen), semuanya `422`
+kecuali yang dicatat; `validation_failed` untuk tanggal, jenis, kategori, dan judul.
