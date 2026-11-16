@@ -239,6 +239,8 @@ conversations: anything the other team needs must be written in the repo.
 
 ## Agent skills
 
+For backend fixes, features, API contract changes, or database changes in this repo, read and apply the [shared change skill](.agents/skills/laksamana-api-change/SKILL.md) before editing.
+
 ### Issue tracker
 
 Issues live in GitHub Issues for `dwipapap/laksamana-api` (`gh` CLI). See `docs/agents/issue-tracker.md`.
