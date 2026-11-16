@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
+use App\Modules\Hris\Services\HrisAuditService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisHarianService;
 use App\Modules\Hris\Services\HrisLingkup;
@@ -28,6 +29,7 @@ final class HrisQueueController extends HrisBaseController
         private readonly HrisLingkup $lingkup,
         private readonly HrisHarianService $harian,
         private readonly HrisPeriodeKunci $periode,
+        private readonly HrisAuditService $audit,
     ) {
         parent::__construct($access);
     }
@@ -57,7 +59,7 @@ final class HrisQueueController extends HrisBaseController
             if (! $row) {
                 throw new HrisError('not_found', 'Ketukan tidak ada.', 404);
             }
-            $this->lingkup->assertMayDecide($me, $row->user_id);
+            $mewakili = $this->lingkup->assertMayDecide($me, $row->user_id);
             $this->periode->pastikanTerbuka(substr((string) $row->tanggal_kerja, 0, 10));
             // The prompt names the field `berubah`; `version` is accepted too.
             // Either way it is the ADR-0007 version column (see migration note).
@@ -74,6 +76,11 @@ final class HrisQueueController extends HrisBaseController
             }
             if (! $out['ok']) {
                 throw new HrisError('already_decided', 'Ketukan ini sudah diputus.', 409);
+            }
+            if ($mewakili !== null) {
+                $this->audit->record(self::s($me['name']), 'ketukan_diputus_mewakili', 'hris_ketukan', $id,
+                    ['mewakili' => $mewakili['kepala_nama'], 'mewakili_id' => $mewakili['kepala_user_id'],
+                        'divisi' => $mewakili['divisi']]);
             }
             // Post-decision hook: a failure never undoes the decision. It is
             // logged, and the daily job picks the punch up by its decision time.

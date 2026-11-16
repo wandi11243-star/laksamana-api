@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
+use App\Modules\Hris\Services\HrisDelegasiService;
 use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisPengumumanService;
@@ -31,6 +32,7 @@ final class HrisMeController extends HrisBaseController
         private readonly HrisPengumumanService $pengumuman,
         private readonly HrisKaryawanService $karyawan,
         private readonly HrisSettingsService $settings,
+        private readonly HrisDelegasiService $delegasi,
     ) {
         parent::__construct($access);
     }
@@ -43,6 +45,11 @@ final class HrisMeController extends HrisBaseController
         return ApiResponse::ok($this->hadir->meToday($me)
             + ['perhatian' => $this->perhatian->untuk($me)]
             + ['lingkup' => $this->lingkup->lingkup($me)]
+            // F12: Kepala steps this user decides as a wakil. The Lingkup stays
+            // `sendiri`; the crew app shows the approval queue when this is non-empty.
+            + ['mewakili' => array_map(fn (array $d) => ['divisi' => $d['divisi'], 'divisi_nama' => $d['divisi_nama'],
+                'kepala_nama' => $d['kepala_nama'], 'sampai' => $d['sampai']],
+                $this->delegasi->aktifUntukWakil((string) ($me['id'] ?? '')))]
             + ['bolehKelola' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
             + ['bolehFinance' => $this->lingkup->isFinance($me)]
             + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]

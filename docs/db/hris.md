@@ -242,3 +242,19 @@ Files live on the private disk under random names; the tables keep only metadata
   `diunggah_oleh`; soft delete in `dihapus_at|oleh`. Indexes `(user_id)` and
   `(berlaku_sampai)`.
 
+
+## Delegasi persetujuan (F12)
+
+Migration `2026_11_17_100000_create_hris_delegasi.php`; standard CoreRecord columns
+(`created_by`, `updated_by`, `version`, timestamps).
+
+- `hris_delegasi`: ULID `id`; `divisi` (string 64: the Divisi `kode`, the same key
+  `HrisLingkup::headDivisi()` returns, i.e. the Jadwal code of a shift Divisi); `divisi_id`
+  (HrisDivisi id, used by the single-step flows that key on it); `divisi_nama`, `kepala_nama`,
+  `wakil_nama` (name snapshots); `kepala_user_id` (the head represented) and `wakil_user_id`
+  (same type as `hris_karyawan.user_id`, string 64); `mulai`, `sampai` (dates, inclusive,
+  `sampai >= mulai`, at most 60 days, enforced by the service); `alasan` (200); `dibuat_oleh`;
+  soft cancel in `dibatalkan_at|oleh` and `alasan_batal`. Never hard-deleted.
+  Indexes `(wakil_user_id, mulai, sampai)` and `(divisi, mulai, sampai)`.
+- `hris_pengajuan_tahap` gains nullable `mewakili_id` (64) and `mewakili` (120): the Kepala a
+  wakil represented when deciding a Kepala step.

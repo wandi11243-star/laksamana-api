@@ -23,6 +23,7 @@ final class HrisPengajuanTahap extends CoreRecord
 
     protected $fillable = [
         'pengajuan_id', 'urutan', 'peran', 'aturan', 'status', 'oleh_id', 'nota', 'orang_user_id', 'diputus_at',
+        'mewakili_id', 'mewakili',
     ];
 
     protected function casts(): array

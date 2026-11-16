@@ -49,6 +49,7 @@ final class HrisPerhatianService
         private readonly HrisKontrakService $kontrak,
         private readonly HrisDokumenService $dokumen,
         private readonly HrisKaryawanService $karyawan,
+        private readonly HrisDelegasiService $delegasi,
     ) {}
 
     private static function s(mixed $v): string
@@ -149,9 +150,85 @@ final class HrisPerhatianService
             foreach ($this->kontrakDokumen($tgl) as $item) {
                 $out[] = $item;
             }
+            foreach ($this->kepalaCutiTanpaWakil($tgl) as $item) {
+                $out[] = $item;
+            }
+        }
+        foreach ($this->mewakiliKepala($uid, $tgl) as $item) {
+            $out[] = $item;
         }
 
         return $out;
+    }
+
+    /**
+     * F12, for the wakil: one info item per active delegation. Reminder
+     * only, so a failure must not break the main screen.
+     *
+     * @return array<int,array{kode:string,judul:string,pesan:string,layar:string,tingkat:string}>
+     */
+    private function mewakiliKepala(string $uid, string $tgl): array
+    {
+        try {
+            $rows = $this->delegasi->aktifUntukWakil($uid, $tgl);
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+        $out = [];
+        foreach ($rows as $d) {
+            $out[] = ['kode' => 'mewakili_kepala', 'judul' => 'Kamu mewakili Kepala Divisi',
+                'pesan' => "Kamu mewakili {$d['kepala_nama']} ({$d['divisi_nama']}) sampai "
+                    .HrisAttendanceService::tglIndo($d['sampai']).'. Persetujuan divisi ini masuk ke antreanmu.',
+                'layar' => '/persetujuan', 'tingkat' => 'info'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * F12, for HR: heads on approved leave today or within 3 days whose
+     * Divisi has no wakil covering those days, so its approvals reach HR.
+     *
+     * @return array<int,array{kode:string,judul:string,pesan:string,layar:string,tingkat:string}>
+     */
+    private function kepalaCutiTanpaWakil(string $tgl): array
+    {
+        try {
+            $rows = $this->delegasi->kepalaCutiTanpaWakil($tgl, 3);
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = ['kode' => 'kepala_cuti_tanpa_wakil', 'judul' => 'Kepala cuti tanpa wakil',
+                'pesan' => "{$r['nama']} ({$r['divisi_nama']}) cuti ".self::rentangPendek($r['dari'], $r['sampai'])
+                    ." tanpa wakil. Persetujuan {$r['divisi_nama']} akan masuk ke HR.",
+                'layar' => '/kelola/delegasi', 'tingkat' => 'info'];
+        }
+
+        return $out;
+    }
+
+    /** "18–20 Nov" within a month, "28 Nov–2 Des" across months, one day as "18 Nov". */
+    private static function rentangPendek(string $dari, string $sampai): string
+    {
+        $bulan = HrisRequestService::BULAN_ID;
+        $a = strtotime($dari.' 12:00:00 UTC');
+        $b = strtotime($sampai.' 12:00:00 UTC');
+        $ta = gmdate('j', $a).' '.$bulan[(int) gmdate('n', $a) - 1];
+        $tb = gmdate('j', $b).' '.$bulan[(int) gmdate('n', $b) - 1];
+        if ($dari === $sampai) {
+            return $ta;
+        }
+        if (gmdate('Y-n', $a) === gmdate('Y-n', $b)) {
+            return gmdate('j', $a).'–'.$tb;
+        }
+
+        return $ta.'–'.$tb;
     }
 
     /**
@@ -431,21 +508,18 @@ final class HrisPerhatianService
             'pesan' => $pesan, 'layar' => $layar, 'tingkat' => 'penting'];
     }
 
-    /** 4. Requests waiting for your approval (approvers only: heads and HR). */
+    /** 4. Requests waiting for your approval (approvers only: heads, wakil (F12) and HR). */
     private function pengajuanMenunggu(array $me): ?array
     {
         $isHr = $this->lingkup->isHr($me);
-        if (! $isHr && ! $this->lingkup->isHead($me)) {
+        $divisi = $this->lingkup->divisiPutus($me);
+        if (! $isHr && $divisi === []) {
             return null;
         }
         if ($isHr) {
             $n = HrisPengajuan::query()
                 ->whereIn('status', ['MENUNGGU', 'MENUNGGU_HRD'])->count();
         } else {
-            $divisi = $this->lingkup->headDivisi($me);
-            if ($divisi === []) {
-                return null;
-            }
             $n = 0;
             foreach (HrisPengajuan::query()->where('status', 'MENUNGGU')->get() as $r) {
                 try {
@@ -453,7 +527,8 @@ final class HrisPerhatianService
                 } catch (Throwable) {
                     continue;
                 }
-                if (in_array($d, $divisi, true)) {
+                if ($r->user_id !== self::s($me['id'] ?? '') && in_array($d, $divisi, true)
+                    && $this->lingkup->bolehPutusDivisi($me, $d, $r->user_id)) {
                     $n++;
                 }
             }
@@ -466,7 +541,7 @@ final class HrisPerhatianService
             'pesan' => $n === 1
                 ? '1 pengajuan menunggu keputusan Anda.'
                 : "{$n} pengajuan menunggu keputusan Anda.",
-            'layar' => '/kelola/pengajuan', 'tingkat' => 'penting'];
+            'layar' => $isHr || $this->lingkup->isHead($me) ? '/kelola/pengajuan' : '/persetujuan', 'tingkat' => 'penting'];
     }
 
     /** 5. Your own request or queue decisions from the last 3 days. */

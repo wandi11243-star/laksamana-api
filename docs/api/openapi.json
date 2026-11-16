@@ -662,6 +662,20 @@
           },
           "diputus_at": {
             "type": "integer"
+          },
+          "mewakili_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "F12: the Kepala a wakil represented when deciding this step."
+          },
+          "mewakili": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "F12: that Kepala's name. UI: Diputus oleh <oleh>, mewakili <mewakili>."
           }
         },
         "description": "One frozen approval step of a policy snapshot (docs/api/hris.md)."
@@ -2627,6 +2641,105 @@
             "additionalProperties": true
           }
         }
+      },
+      "HrisDelegasi": {
+        "type": "object",
+        "required": [
+          "id",
+          "divisi",
+          "divisi_id",
+          "divisi_nama",
+          "kepala_user_id",
+          "kepala_nama",
+          "wakil_user_id",
+          "wakil_nama",
+          "mulai",
+          "sampai",
+          "alasan",
+          "status",
+          "dibuat_oleh",
+          "dibatalkan_at",
+          "dibatalkan_oleh",
+          "alasan_batal",
+          "berubah"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "divisi": {
+            "type": "string",
+            "description": "Divisi kode (the Jadwal code of a shift Divisi)."
+          },
+          "divisi_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "divisi_nama": {
+            "type": "string"
+          },
+          "kepala_user_id": {
+            "type": "string"
+          },
+          "kepala_nama": {
+            "type": "string"
+          },
+          "wakil_user_id": {
+            "type": "string"
+          },
+          "wakil_nama": {
+            "type": "string"
+          },
+          "mulai": {
+            "type": "string",
+            "format": "date"
+          },
+          "sampai": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive, WIB."
+          },
+          "alasan": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AKTIF",
+              "AKAN_DATANG",
+              "SELESAI",
+              "DIBATALKAN"
+            ]
+          },
+          "dibuat_oleh": {
+            "type": "string"
+          },
+          "dibatalkan_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "dibatalkan_oleh": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "alasan_batal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "berubah": {
+            "type": "integer"
+          }
+        },
+        "description": "One approval delegation (F12, docs/api/hris.md)."
       }
     }
   },
@@ -6660,7 +6773,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Punch-screen bootstrap: shift, today punches, locations, server time, perhatian[]",
+        "summary": "Punch-screen bootstrap: shift, today punches, locations, server time, perhatian[], mewakili[{divisi, divisi_nama, kepala_nama, sampai}] (F12, empty when the user is nobody's wakil today; lingkup stays `sendiri`)",
         "operationId": "getApiV1HrisMeToday",
         "security": [
           {
@@ -15763,18 +15876,71 @@
     },
     "/api/v1/hris/kelola/dasbor/tim": {
       "get": {
-        "tags": ["hris"],
+        "tags": [
+          "hris"
+        ],
         "summary": "Ringkasan anonim orang aktif hari ini menurut divisi dan jenis; HR/superadmin",
         "operationId": "getApiV1HrisKelolaDasborTim",
-        "security": [{"bearerAuth": []}],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
-          {"name": "divisi", "in": "query", "required": false, "schema": {"type": "string"}},
-          {"name": "jenis", "in": "query", "required": false, "schema": {"type": "string", "enum": ["SEMUA", "KARYAWAN", "PEKERJA_HARIAN"], "default": "SEMUA"}}
+          {
+            "name": "divisi",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jenis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SEMUA",
+                "KARYAWAN",
+                "PEKERJA_HARIAN"
+              ],
+              "default": "SEMUA"
+            }
+          }
         ],
         "responses": {
-          "200": {"description": "Ringkasan hitungan tanpa data pribadi", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Success"}}}},
-          "403": {"description": "Forbidden", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-          "422": {"description": "Unknown divisi or jenis", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          "200": {
+            "description": "Ringkasan hitungan tanpa data pribadi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown divisi or jenis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -27468,6 +27634,320 @@
           },
           "422": {
             "description": "Validation or invalid conversion",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/delegasi": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "F12: approval delegations, newest first (HR only). data[] = HrisDelegasi. Filters: status (aktif|mendatang|selesai|semua), divisi (kode)",
+        "operationId": "getApiV1HrisKelolaDelegasi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "aktif",
+                "mendatang",
+                "selesai",
+                "semua"
+              ]
+            }
+          },
+          {
+            "name": "divisi",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid status filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "F12: HR names a wakil for one Divisi and one Kepala for a date window (max 60 days, inclusive). 422 bukan_kepala_divisi, karyawan_nonaktif, delegasi_tumpang_tindih, validation_failed",
+        "operationId": "postApiV1HrisKelolaDelegasi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "divisi": {
+                    "type": "string",
+                    "description": "Divisi kode"
+                  },
+                  "kepala_user_id": {
+                    "type": "string"
+                  },
+                  "wakil_user_id": {
+                    "type": "string"
+                  },
+                  "mulai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "sampai": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "alasan": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "divisi",
+                  "kepala_user_id",
+                  "wakil_user_id",
+                  "mulai",
+                  "sampai",
+                  "alasan"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/delegasi/kepala": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "F12: Divisi with heads for the create form. data[] = {divisi, divisi_id, nama, jenis, kepala[{user_id, nama, cuti_hari_ini, cuti_mendatang[{jenis,dari,sampai}]}], delegasi_aktif[HrisDelegasi]} (HR only)",
+        "operationId": "getApiV1HrisKelolaDelegasiKepala",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/delegasi/{id}/batal": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "F12: end a delegation softly (HR only); the row stays with status DIBATALKAN. 409 delegasi_dibatalkan when already cancelled",
+        "operationId": "postApiV1HrisKelolaDelegasiIdBatal",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "alasan": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already cancelled",
             "content": {
               "application/json": {
                 "schema": {

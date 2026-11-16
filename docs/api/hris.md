@@ -1307,3 +1307,72 @@ Karyawan tanpa baris kontrak dinilai dari entri profilnya. Beda dengan `cuti_dat
 **Error:** `kontrak_dikelola`, `kontrak_tumpang_tindih`, `kontrak_dibatalkan` (409), `berkas_tipe_salah`,
 `berkas_terlalu_besar`, `berkas_tidak_valid`, `berkas_gagal_unggah`, `berkas_wajib` (dokumen), semuanya `422`
 kecuali yang dicatat; `validation_failed` untuk tanggal, jenis, kategori, dan judul.
+
+## Delegasi persetujuan (F12)
+
+Saat Kepala Divisi sedang tidak ada (cuti, sakit), antrean persetujuan Divisi-nya macet. HR menunjuk
+**wakil** untuk satu Divisi dan satu Kepala selama rentang tanggal; selama rentang itu wakil memutus
+Tahap Kepala Divisi tersebut. Tabel `hris_delegasi` (core); kolom `mewakili_id` dan `mewakili` di
+`hris_pengajuan_tahap`.
+
+Siapa yang boleh: **HR saja** (`isHr`) untuk semua endpoint di bawah. Kepala Divisi, Pengelola Roster
+non-HR, dan kru mendapat `403` (`Delegasi persetujuan hanya bisa dilakukan HR/admin modul HRIS.`).
+
+| Method | Path | Body / query | Notes |
+|---|---|---|---|
+| GET | `/hris/kelola/delegasi` | `status?` (`aktif`, `mendatang`, `selesai`, `semua`), `divisi?` (kode) | `data[]` terbaru dulu. `selesai` = lewat atau dibatalkan |
+| POST | `/hris/kelola/delegasi` | `divisi` (kode), `kepala_user_id`, `wakil_user_id`, `mulai`, `sampai`, `alasan` (maks 200) | `201`. Lihat validasi di bawah |
+| POST | `/hris/kelola/delegasi/{id}/batal` | `alasan?` (maks 200) | Batal lunak; baris tetap tampil `DIBATALKAN`. `409 delegasi_dibatalkan` bila sudah batal |
+| GET | `/hris/kelola/delegasi/kepala` | — | Bahan form: tiap Divisi aktif yang punya Kepala |
+
+**Item delegasi:** `id`, `divisi` (kode; kode Jadwal untuk Divisi shift), `divisi_id`, `divisi_nama`,
+`kepala_user_id`, `kepala_nama`, `wakil_user_id`, `wakil_nama`, `mulai`, `sampai` (inklusif, WIB), `alasan`,
+`status` (`AKTIF` | `AKAN_DATANG` | `SELESAI` | `DIBATALKAN`), `dibuat_oleh`, `dibatalkan_at`,
+`dibatalkan_oleh`, `alasan_batal`, `berubah`.
+
+**Item `kelola/delegasi/kepala`:** `divisi`, `divisi_id`, `nama`, `jenis`, `kepala[]` =
+`{user_id, nama, cuti_hari_ini, cuti_mendatang[{jenis,dari,sampai}]}` (cuti DISETUJUI dalam 30 hari),
+`delegasi_aktif[]` (item delegasi yang berlaku hari ini).
+
+**Validasi (`422` bila gagal):** `divisi` harus Divisi aktif; `kepala_user_id` harus Kepala Divisi itu saat
+ini (`bukan_kepala_divisi`); wakil bukan Kepala yang diwakili dan masih karyawan aktif
+(`karyawan_nonaktif`); `mulai` dan `sampai` `YYYY-MM-DD`, `sampai >= mulai`, paling banyak 60 hari
+inklusif, `sampai` belum lewat; `alasan` wajib, maks 200; tidak ada delegasi tidak-batal lain untuk
+(`divisi`, `kepala_user_id`) yang tumpang tindih (`delegasi_tumpang_tindih`). Delegasi tidak berantai:
+hanya Kepala sungguhan yang bisa diwakili, dan delegasi lapuk bila orang itu tidak lagi Kepala Divisi.
+
+**Apa yang didapat wakil** (hanya selama `mulai <= hari ini <= sampai`, WIB, dan tidak dibatalkan):
+
+- Antrean + hak memutus **Tahap Kepala** untuk Divisi itu: pengajuan CUTI/PH/IZIN (`tim/persetujuan`,
+  `requests/{id}/decision`), lembur dan klaim (`lembur|klaim/{id}/kepala` dan daftarnya, termasuk foto struk
+  klaim), koreksi absen, ubah shift, dan antrean absen (`queue`, `queue/{id}/decision`).
+- **Tidak** mendapat hak baca Kepala: `lingkup` di `me/today` tetap `sendiri`; ketukan tim, roster, profil,
+  KPI, skor, dan rekap tetap 403 seperti kru biasa.
+- Tidak bisa memutus pengajuannya sendiri, dan tidak bisa memutus pengajuan yang diajukan Kepala yang
+  diwakilinya (tetap HR). Untuk koreksi absen dan ubah shift, pengajuan oleh Kepala mana pun tetap ke HR.
+
+**Jaring pengaman (HR mengambil Tahap Kepala).** Selain Divisi tanpa Kepala (aturan lama), HR juga boleh
+memutus Tahap Kepala Divisi bila semua Kepalanya sedang cuti: ada pengajuan `DISETUJUI` jenis
+`CUTI`/`PH`/`IZIN` dengan `tgl_mulai <= hari ini <= tgl_selesai` — dan tidak ada delegasi aktif untuk Divisi
+itu. Bila ada delegasi aktif, atau ada Kepala yang tidak sedang cuti, HR tidak bisa mengambil tahap itu.
+
+**Jejak keputusan.** Tahap `ATASAN_LANGSUNG`/`KEPALA_DIVISI` yang diputus wakil membawa `mewakili_id` dan
+`mewakili` (nama Kepala) di `tahapan[]` pengajuan (`GET requests`, `requests/{id}`, `tim/persetujuan`,
+`decision`), sehingga UI bisa menulis "Diputus oleh Budi, mewakili Arif" (`oleh_id` = wakil). Kunci itu `null`
+untuk keputusan Kepala sungguhan atau HR. Untuk alur lain (pengajuan tanpa tahapan lama, lembur, klaim,
+koreksi absen, ubah shift, antrean absen) jejaknya ada di audit: aksi yang sama seperti biasa dengan
+`data.mewakili` (nama) dan `data.mewakili_id`; antrean absen memakai aksi `ketukan_diputus_mewakili`.
+Audit pembuatan/pembatalan: `delegasi_dibuat`, `delegasi_dibatalkan`.
+
+**`GET /hris/me/today`** menambah `mewakili: [{divisi, divisi_nama, kepala_nama, sampai}]` (`[]` bila tidak
+mewakili siapa pun). Aplikasi kru menampilkan layar Persetujuan (`/persetujuan`) bila `lingkup === 'divisi'`
+**atau** `mewakili` tidak kosong.
+
+**Perhatian**
+
+| kode | untuk | kondisi | tingkat | layar |
+|---|---|---|---|---|
+| `mewakili_kepala` | wakil | satu item per delegasi aktif: "Kamu mewakili {Kepala} ({Divisi}) sampai {tgl}. Persetujuan divisi ini masuk ke antreanmu." | `info` | `/persetujuan` |
+| `kepala_cuti_tanpa_wakil` | HR saja | Kepala cuti DISETUJUI hari ini sampai 3 hari ke depan, dan Divisi-nya tanpa Kepala lain yang tersedia serta tanpa delegasi pada hari-hari itu: "Arif (Bar) cuti 18–20 Nov tanpa wakil. Persetujuan Bar akan masuk ke HR." | `info` | `/kelola/delegasi` |
+
+`pengajuan_menunggu` kini juga muncul untuk wakil (hitungan Divisi yang diwakili, layar `/persetujuan`).
