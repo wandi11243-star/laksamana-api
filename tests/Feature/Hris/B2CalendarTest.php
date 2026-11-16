@@ -92,3 +92,47 @@ it('does not queue scheduled work on a public holiday', function () {
     expect($out['punch'])->toMatchArray(['status' => 'VALID', 'alasan_antrean' => []]);
     hrisClearShift('u-dwipa', $tgl);
 });
+
+it('accepts CUTI_BERSAMA and its spelling variants, and rejects unknown jenis', function () {
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+
+    $id = test()->postJson('/api/v1/hris/calendar',
+        ['tanggal' => '2027-03-30', 'nama' => 'Cuti bersama Lebaran', 'jenis' => 'CUTI_BERSAMA'], $h)
+        ->assertCreated()->json('data.id');
+    expect(HrisKalender::query()->find($id)->jenis)->toBe('CUTI_BERSAMA');
+
+    test()->postJson('/api/v1/hris/calendar',
+        ['tanggal' => '2027-03-31', 'nama' => 'Cuti bersama 2', 'jenis' => 'cuti bersama'], $h)->assertCreated();
+    expect(HrisKalender::query()->where('tanggal', '2027-03-31')->first()->jenis)->toBe('CUTI_BERSAMA');
+
+    test()->postJson('/api/v1/hris/calendar',
+        ['tanggal' => '2027-04-01', 'nama' => 'X', 'jenis' => 'SESAAT'], $h)
+        ->assertStatus(422)
+        ->assertJsonPath('error.message', 'Jenis libur harus NASIONAL, PERUSAHAAN, atau CUTI_BERSAMA.');
+
+    // The listing passes jenis through unchanged for the web label.
+    $list = test()->getJson('/api/v1/hris/calendar?dari=2027-03-01&sampai=2027-03-31', $h)->assertOk()->json('data');
+    expect(collect($list)->pluck('jenis')->unique()->all())->toBe(['CUTI_BERSAMA']);
+});
+
+it('imports CUTI_BERSAMA rows from JSON and CSV with case and space variants', function () {
+    hrisMakeHr('u-admin');
+    $t = hrisToken('u-admin');
+    $h = ['Authorization' => 'Bearer '.$t];
+
+    test()->postJson('/api/v1/hris/calendar/import', ['libur' => [
+        ['tanggal' => '2027-03-30', 'nama' => 'A', 'jenis' => 'CUTI BERSAMA'],
+        ['tanggal' => '2027-03-31', 'nama' => 'B', 'jenis' => 'Cuti_Bersama'],
+        ['tanggal' => '2027-04-01', 'nama' => 'C', 'jenis' => ' perusahaan '],
+        ['tanggal' => '2027-04-02', 'nama' => 'D', 'jenis' => 'ngawur'],
+    ]], $h)->assertOk();
+    $jenis = HrisKalender::query()->orderBy('tanggal')->pluck('jenis')->all();
+    expect($jenis)->toBe(['CUTI_BERSAMA', 'CUTI_BERSAMA', 'PERUSAHAAN', 'NASIONAL']);
+
+    $csv = "tanggal,nama,jenis\n2027-03-30,Cuti bersama,cuti bersama\n";
+    test()->post('/api/v1/hris/calendar/import',
+        ['file' => UploadedFile::fake()->createWithContent('libur.csv', $csv)], ['Authorization' => 'Bearer '.$t])
+        ->assertOk()->assertJsonPath('data.diperbarui', 1);
+    expect(HrisKalender::query()->where('tanggal', '2027-03-30')->first()->jenis)->toBe('CUTI_BERSAMA');
+});

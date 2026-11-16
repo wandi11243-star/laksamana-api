@@ -4,6 +4,7 @@ use App\Modules\Account\Services\AccountService;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisPengajuan;
+use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisRekapAbsensiService;
 use App\Modules\Hris\Services\HrisRequestService;
@@ -249,4 +250,44 @@ it('does not charge a calendar holiday in the preview for an office division', f
     expect(test()->getJson('/api/v1/hris/requests/preview?jenis=PH&dari=2026-10-19&sampai=2026-10-21', $h)
         ->assertOk()->json('data'))
         ->toBe(['hari' => 3, 'hari_saldo' => 2, 'tanggal_libur' => ['2026-10-20'], 'saldo' => 5, 'cukup' => true]);
+});
+
+it('does not charge a CUTI_BERSAMA day in the preview for office staff, but charges it for shift crew', function () {
+    $uid = liburKru('Kru Cuti Bersama');
+    hrisHoliday('2026-10-20', 'Cuti bersama uji', 'CUTI_BERSAMA');
+    $h = ['Authorization' => 'Bearer '.hrisToken($uid)];
+    $url = '/api/v1/hris/requests/preview?jenis=CUTI&dari=2026-10-19&sampai=2026-10-21';
+
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'shift']);
+    expect(test()->getJson($url, $h)->assertOk()->json('data'))
+        ->toBe(['hari' => 3, 'hari_saldo' => 3, 'tanggal_libur' => [], 'saldo' => 10, 'cukup' => true]);
+
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'kantor']);
+    expect(test()->getJson($url, $h)->assertOk()->json('data'))
+        ->toBe(['hari' => 3, 'hari_saldo' => 2, 'tanggal_libur' => ['2026-10-20'], 'saldo' => 10, 'cukup' => true]);
+});
+
+it('treats CUTI_BERSAMA as libur-umum in Riwayat for office staff only', function () {
+    $uid = liburKru('Kru Riwayat Cuti Bersama');
+    hrisHoliday('2026-10-20', 'Cuti bersama uji', 'CUTI_BERSAMA');
+    $svc = app(HrisAttendanceService::class);
+    $day = fn () => collect($svc->riwayat($uid, '2026-10')['hari'])->firstWhere('tanggal', '2026-10-20');
+
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'shift']);
+    expect($day()['jenis'])->toBe('absen')->and($day()['kalender'])->toBeNull();
+
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'kantor']);
+    expect($day()['jenis'])->toBe('libur-umum')->and($day()['kalender']['jenis'])->toBe('CUTI_BERSAMA');
+});
+
+it('keeps CUTI_BERSAMA as LIBUR in the rekap for office staff and a workday for shift crew', function () {
+    $uid = liburKru('Kru Rekap Cuti Bersama');
+    hrisHoliday('2026-10-20', 'Cuti bersama uji', 'CUTI_BERSAMA');
+    $st = fn () => collect(app(HrisRekapAbsensiService::class)->rekap('2026-10')['baris'])
+        ->firstWhere('user_id', $uid)['hari']['2026-10-20']['status'];
+
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'shift']);
+    expect($st())->toBe('ALFA');
+    HrisDivisi::query()->where('kode', 'uji-libur')->update(['jenis' => 'kantor']);
+    expect($st())->toBe('LIBUR');
 });

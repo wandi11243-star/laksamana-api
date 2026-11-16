@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Services;
 use App\Auth\AccountRepository;
 use App\Modules\Absensi\Services\AbsensiService;
 use App\Modules\Hris\Models\HrisAudit;
+use App\Modules\Hris\Models\HrisKalender;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisKoreksiAbsen;
@@ -1372,7 +1373,17 @@ final class HrisAttendanceService
         }
         try {
             $kal = [];
+            $kantor = null;
             foreach ($this->kalender->list($dari, $sampai) as $h) {
+                // Cuti bersama is a day off for office staff only; shift crew
+                // work it as a normal day (absen/terjadwal as usual).
+                if (($h['jenis'] ?? '') === HrisKalender::CUTI_BERSAMA) {
+                    $kantor ??= (string) (HrisKaryawan::query()->with('divisi')
+                        ->where('user_id', $userId)->first()?->divisi?->jenis ?? '') === 'kantor';
+                    if (! $kantor) {
+                        continue;
+                    }
+                }
                 $kal[(string) ($h['tanggal'] ?? '')] = $h;
             }
         } catch (\Throwable) {

@@ -7,6 +7,10 @@ namespace App\Modules\Hris\Services;
 use App\Modules\Hris\Models\HrisKalender;
 
 /**
+ * isHoliday() is the crew-facing "tanggal merah" (PH earn, holiday lembur), so
+ * CUTI_BERSAMA rows are excluded: shift crew work them as normal days. Office
+ * staff still get them as days off via HrisCalendarService::list().
+ *
  * The real holiday calendar (B2): hris_kalender rows, memoised per request.
  * Replaces NullCalendar in HrisServiceProvider. Flush after every write.
  */
@@ -22,7 +26,7 @@ final class DbCalendar implements HrisCalendar
         }
         if ($this->map === null) {
             $this->map = [];
-            foreach (HrisKalender::query()->get(['tanggal']) as $r) {
+            foreach (HrisKalender::query()->where('jenis', '!=', HrisKalender::CUTI_BERSAMA)->get(['tanggal']) as $r) {
                 $this->map[$r->tanggal->format('Y-m-d')] = true;
             }
         }

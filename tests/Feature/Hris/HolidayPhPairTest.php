@@ -116,3 +116,22 @@ it('keeps a VALID decision standing and logs when the PH sync fails', function (
     expect($pulang->fresh()->status)->toBe('VALID');
     Log::shouldHaveReceived('warning')->once();
 });
+
+it('grants no PH for a CUTI_BERSAMA day while a NASIONAL day still does', function () {
+    $cuti = hrisDate(2026, 10, 20);
+    $nasional = hrisDate(2026, 10, 21);
+    hrisHoliday($cuti, 'Cuti bersama uji', 'CUTI_BERSAMA');
+    hrisHoliday($nasional, 'Libur uji');
+    foreach ([$cuti, $nasional] as $d) {
+        holidayPunch('u-dwipa', $d, 'MASUK');
+        holidayPunch('u-dwipa', $d, 'PULANG');
+    }
+    $job = app(HrisHarianService::class);
+
+    expect(app(HrisCalendar::class)->isHoliday($cuti))->toBeFalse()
+        ->and(app(HrisCalendar::class)->isHoliday($nasional))->toBeTrue()
+        ->and($job->beriPhHarian($cuti)['diberi'])->toBe(0)
+        ->and(app(HrisBalanceService::class)->saldo('u-dwipa', 'PH'))->toBe(0)
+        ->and($job->beriPhHarian($nasional)['diberi'])->toBe(1)
+        ->and(app(HrisBalanceService::class)->saldo('u-dwipa', 'PH'))->toBe(1);
+});
