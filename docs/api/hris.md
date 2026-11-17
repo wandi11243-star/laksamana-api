@@ -520,7 +520,7 @@ drives it (docs/deploy.md).
 | DELETE | `/hris/calendar/{id}` | HR | `{hapus: 1}` |
 | POST | `/hris/calendar/import` | HR | `{libur: [{tanggal, nama, jenis?}]}` or multipart `file` (.json/.csv). Upsert by date: `{dibuat, diperbarui}`. Same `jenis` rules; an unknown or blank `jenis` imports as `NASIONAL` |
 | GET | `/hris/balances/me` | self | `{PH: {saldo, hangus_dekat}, CUTI: {saldo, jatah_tahunan}}` — `hangus_dekat` lists PH batches expiring within 14 days (same window as the `ph_hangus` perhatian item) |
-| GET | `/hris/balances?user` | scoped | Always a list (HR without a filter sees their own); rows carry `nama` |
+| GET | `/hris/balances?user&semua` | scoped | Always a list (HR without a filter sees their own); rows carry `nama`. `semua=1` (HR only) returns every person of `GET /hris/pengguna`, same set and order, computed in a fixed number of queries; `user` wins over `semua`, and `semua` is ignored for non-HR (crew keep their own row, Kepala Divisi their divisions) |
 | GET | `/hris/balances/mutations?user` | scoped | Ledger history newest-first (`id,tanggal,jenis,delta,sumber,catatan,kedaluwarsa`); crew see their own |
 | POST | `/hris/balances/adjust` | HR | `{user, jenis, delta, catatan}` — reason required; negative beyond balance is `422 saldo_kurang` |
 | POST | `/hris/balances/koreksi-kedaluwarsa` | HR | `{mutasi_id, kedaluwarsa?, catatan}` — PH earn rows only; a move that would reorder consumed FIFO history is `422` |
