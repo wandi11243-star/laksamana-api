@@ -335,10 +335,10 @@ final class HrisPayrollHitung
         $probation = (($hadir['statusKaryawan'] ?? $struktur['statusKaryawan'] ?? 'tetap') === 'probation')
             && (($denda['aktif'] ?? true) === true);
         $dendaTelat = $probation
-            ? self::rupiah((float) ($hadir['telatKali'] ?? 0)) * (int) ($denda['telatPerKejadian'] ?? 0)
+            ? self::rupiah((float) ($hadir['dendaTelatKali'] ?? $hadir['telatKali'] ?? 0)) * (int) ($denda['telatPerKejadian'] ?? 0)
             : 0;
         $dendaAlpa = $probation
-            ? self::rupiah((float) ($hadir['alpaHari'] ?? 0)) * (int) ($denda['alpaPerHari'] ?? 0)
+            ? self::rupiah((float) ($hadir['dendaAlpaHari'] ?? $hadir['alpaHari'] ?? 0)) * (int) ($denda['alpaPerHari'] ?? 0)
             : 0;
 
         $total = $pokok + $tunjanganJabatan + $transportMakan + $tunjanganKehadiran

@@ -54,7 +54,7 @@ final class HrisKontrakController extends HrisBaseController
         return $this->run(function () use ($r, $me, $userId) {
             $this->assertHr($me);
 
-            return $this->kontrak->buat($userId, $r->only(['jenis', 'mulai', 'akhir', 'catatan']),
+            return $this->kontrak->buat($userId, $r->only(['jenis', 'mulai', 'akhir', 'catatan', 'gaji_baru']),
                 $r->file('berkas') ?? $this->berkasBukanFile($r), self::by($me));
         }, 201);
     }
