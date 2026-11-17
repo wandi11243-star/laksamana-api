@@ -486,6 +486,10 @@ final class HrisRequestService
         if ($uid === $row->user_id) {
             throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
         }
+        // A rejected or cancelled request may still have MENUNGGU steps left.
+        if (! in_array($row->status, [HrisPengajuan::MENUNGGU, HrisPengajuan::MENUNGGU_HRD], true)) {
+            throw new HrisError('already_decided', 'Pengajuan ini sudah diputus.', 409);
+        }
         $tahap = $this->tahapBerikutnya($row);
         if (! $tahap) {
             throw new HrisError('already_decided', 'Pengajuan ini sudah diputus.', 409);
@@ -567,20 +571,10 @@ final class HrisRequestService
                 }
                 // No head for this division, or none can take the step
                 // (all on approved leave, no wakil): HR takes the step too.
-                if ($isHr && ! $this->kepalaTersedia($div)) {
+                if ($isHr && $this->lingkup->hrMenggantikanKepala($row->user_id, $div)) {
                     return null;
                 }
                 throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);
-        }
-    }
-
-    /** Whether the Kepala step of $div has someone to decide it (office staff never do). */
-    private function kepalaTersedia(string $div): bool
-    {
-        try {
-            return $div !== Divisi::NONSHIFT && $this->lingkup->kepalaTersedia($div);
-        } catch (\Throwable) {
-            return false;
         }
     }
 
@@ -933,7 +927,7 @@ final class HrisRequestService
         // No head for this division (office staff), or no head can take it
         // (all on approved leave, no wakil): HR takes the head step too,
         // recorded as such — the trail still shows two decisions.
-        if ($isHr && ! $this->kepalaTersedia($div)) {
+        if ($isHr && $this->lingkup->hrMenggantikanKepala($row->user_id, $div)) {
             return null;
         }
         throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);

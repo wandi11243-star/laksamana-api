@@ -354,6 +354,26 @@ final class HrisLingkup
         return HrisKetersediaanKepala::tersedia($heads, $div, $today);
     }
 
+    /**
+     * Whether HR takes the Kepala step of a request filed by $requesterId in
+     * $div: the requester is a Kepala Divisi themself (never self-decided,
+     * and a wakil is excluded for the head they represent), the Divisi has
+     * no head (office staff), or no head can take it (all on approved leave,
+     * no wakil). Same rule as HrisDivisiService::butuhHr, read from the
+     * head directory the approval path already uses.
+     */
+    public function hrMenggantikanKepala(string $requesterId, string $div): bool
+    {
+        if ($this->divisi->isHead($requesterId)) {
+            return true;
+        }
+        try {
+            return $div === Divisi::NONSHIFT || ! $this->kepalaTersedia($div);
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
     public static function hariIni(): string
     {
         return PunchRules::tglWib(PunchRules::ms());
