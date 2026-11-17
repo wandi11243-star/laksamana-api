@@ -8410,8 +8410,29 @@
         "tags": [
           "hris"
         ],
-        "summary": "Balances scoped by Lingkup (user?)",
+        "summary": "Balances scoped by Lingkup (user?, semua?)",
         "operationId": "getApiV1HrisBalances",
+        "parameters": [
+          {
+            "name": "user",
+            "in": "query",
+            "required": false,
+            "description": "Restrict to one person (HR: anyone; Kepala Divisi: own divisions). Wins over `semua`.",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "semua",
+            "in": "query",
+            "required": false,
+            "description": "HR only: return every person of GET /hris/pengguna (same set and order) in one call. Ignored for non-HR and when `user` is given.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []

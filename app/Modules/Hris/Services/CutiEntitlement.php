@@ -14,4 +14,12 @@ interface CutiEntitlement
 {
     /** Annual CUTI quota in days for one user. */
     public function jatahTahunan(string $userId): int;
+
+    /**
+     * Batch twin of jatahTahunan().
+     *
+     * @param  array<int,string>  $userIds
+     * @return array<string,int> user id => quota
+     */
+    public function jatahTahunanBanyak(array $userIds): array;
 }

@@ -556,19 +556,88 @@ final class HrisBalanceService
      */
     public function ringkas(string $userId, int $jatahCuti): array
     {
+        return $this->ringkasBanyak([$userId], [$userId => $jatahCuti])[$userId];
+    }
+
+    /**
+     * Batch twin of ringkas(): the same summary for many users using a fixed
+     * number of queries (saldo SUM, PH earn batches, batch remainders)
+     * instead of several per person. Both entry points share bentukRingkas().
+     *
+     * @param  array<int,string>  $userIds
+     * @param  array<string,int>  $jatahPerUser  user id => annual CUTI quota
+     * @return array<string,array> user id => same shape as ringkas()
+     */
+    public function ringkasBanyak(array $userIds, array $jatahPerUser): array
+    {
+        $ids = array_values(array_unique(array_map(fn ($v) => (string) $v, $userIds)));
+        if ($ids === []) {
+            return [];
+        }
         $today = PunchRules::tglWib(PunchRules::ms());
         // Same 14-day window as the perhatian box (HrisPerhatianService::phSegeraHangus).
         $ambang = date('Y-m-d', strtotime($today.' +14 days'));
+
+        $saldo = [];
+        $earns = [];
+        $sisa = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $rows = HrisSaldoMutasi::query()->whereIn('user_id', $chunk)->whereIn('jenis', self::JENIS)
+                ->groupBy('user_id', 'jenis')->selectRaw('user_id, jenis, SUM(delta) AS total')->get();
+            foreach ($rows as $r) {
+                $saldo[(string) $r->user_id][(string) $r->jenis] = (int) $r->total;
+            }
+            // Same ordering as batchFIFO(); grouping per user in PHP keeps it.
+            foreach (HrisSaldoMutasi::query()->whereIn('user_id', $chunk)->where('jenis', 'PH')
+                ->whereColumn('batch_id', 'id')
+                ->orderByRaw('kedaluwarsa IS NULL, kedaluwarsa ASC')->orderBy('tanggal')->orderBy('id')
+                ->get() as $e) {
+                $earns[(string) $e->user_id][] = $e;
+            }
+        }
+        $batchIds = [];
+        foreach ($earns as $list) {
+            foreach ($list as $e) {
+                $batchIds[] = $e->id;
+            }
+        }
+        foreach (array_chunk($batchIds, 500) as $chunk) {
+            $sisa += HrisSaldoMutasi::query()->whereIn('batch_id', $chunk)
+                ->groupBy('batch_id')->selectRaw('batch_id, SUM(delta) AS sisa')
+                ->pluck('sisa', 'batch_id')->all();
+        }
+
+        $out = [];
+        foreach ($ids as $uid) {
+            $out[$uid] = self::bentukRingkas(
+                $saldo[$uid]['PH'] ?? 0, $saldo[$uid]['CUTI'] ?? 0,
+                $earns[$uid] ?? [], $sisa, (int) ($jatahPerUser[$uid] ?? 0), $ambang);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Pure core of ringkas(): shapes already-loaded ledger data.
+     *
+     * @param  array<int,HrisSaldoMutasi>  $earnsPh  PH earn batches, oldest-expiry first
+     * @param  array<string,int|string>  $sisa  batch id => remainder
+     */
+    private static function bentukRingkas(int $phSaldo, int $cutiSaldo, array $earnsPh, array $sisa, int $jatahCuti, string $ambang): array
+    {
         $dekat = [];
-        foreach ($this->batchFIFO($userId, 'PH') as $b) {
-            if ($b['kedaluwarsa'] !== null && $b['kedaluwarsa'] <= $ambang) {
-                $dekat[] = $b;
+        foreach ($earnsPh as $e) {
+            $s = (int) ($sisa[$e->id] ?? 0);
+            $ked = $e->kedaluwarsa?->format('Y-m-d');
+            if ($s > 0 && $ked !== null && $ked <= $ambang) {
+                $dekat[] = ['id' => $e->id, 'sisa' => $s, 'kedaluwarsa' => $ked,
+                    'tanggal' => $e->tanggal->format('Y-m-d')];
             }
         }
 
         return [
-            'PH' => ['saldo' => $this->saldo($userId, 'PH'), 'hangus_dekat' => $dekat],
-            'CUTI' => ['saldo' => $this->saldo($userId, 'CUTI'), 'jatah_tahunan' => $jatahCuti],
+            'PH' => ['saldo' => $phSaldo, 'hangus_dekat' => $dekat],
+            'CUTI' => ['saldo' => $cutiSaldo, 'jatah_tahunan' => $jatahCuti],
         ];
     }
 

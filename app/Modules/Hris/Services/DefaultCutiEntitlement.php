@@ -23,4 +23,16 @@ final class DefaultCutiEntitlement implements CutiEntitlement
 
         return max(0, (int) $this->settings->get('jatahCuti', 12));
     }
+
+    public function jatahTahunanBanyak(array $userIds): array
+    {
+        // The quota is the same for everyone: resolve it once.
+        $out = [];
+        $jatah = null;
+        foreach ($userIds as $uid) {
+            $out[(string) $uid] = $jatah ??= $this->jatahTahunan((string) $uid);
+        }
+
+        return $out;
+    }
 }

@@ -7,6 +7,7 @@ use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisHarianService;
 use App\Modules\Hris\Services\PunchRules;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
@@ -428,4 +429,73 @@ it('defaults a blank PH expiry on import to tanggal + 3 months and leaves CUTI u
     expect($exp('uji-exp-ph'))->toBe('2027-01-31')
         ->and($exp('uji-exp-ph2'))->toBe('2027-06-30')
         ->and($exp('uji-exp-cuti'))->toBeNull();
+});
+
+it('gives HR every roster person with ?semua=1, identical to per-user calls', function () {
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+    $today = hrisToday();
+    hrisSaldo()->earn('u-dwipa', 'PH', 2, 'JATAH', 'uji-semua-a', $today, date('Y-m-d', strtotime($today.' +5 days')), 'uji');
+    hrisSaldo()->earn('u-dwipa', 'PH', 3, 'JATAH', 'uji-semua-b', $today, date('Y-m-d', strtotime($today.' +60 days')), 'uji');
+    hrisSaldo()->gunakan('u-dwipa', 'PH', 1, 'PENGAJUAN', 'uji-semua-pakai', 'uji');
+    hrisSaldo()->adjust('Uji', 'u-andry', 'CUTI', 7, 'Saldo uji');
+
+    $semua = test()->getJson('/api/v1/hris/balances?semua=1', $h)->assertOk()->json('data');
+    $pengguna = test()->getJson('/api/v1/hris/pengguna', $h)->assertOk()->json('data.pengguna');
+
+    expect(array_column($semua, 'user_id'))->toBe(array_column($pengguna, 'id'));
+    foreach (['u-dwipa', 'u-andry'] as $uid) {
+        $satu = test()->getJson('/api/v1/hris/balances?user='.$uid, $h)->assertOk()->json('data');
+        $baris = collect($semua)->firstWhere('user_id', $uid);
+        expect($satu)->toHaveCount(1)->and($baris)->toBe($satu[0]);
+    }
+    $dwipa = collect($semua)->firstWhere('user_id', 'u-dwipa');
+    expect($dwipa['PH']['saldo'])->toBe(4)->and($dwipa['PH']['hangus_dekat'])->not->toBe([]);
+});
+
+it('lets ?user win over ?semua for HR', function () {
+    hrisSettings();
+    hrisMakeHr('u-admin');
+    $hr = ['Authorization' => 'Bearer '.hrisToken('u-admin')];
+    $rows = test()->getJson('/api/v1/hris/balances?semua=1&user=u-dwipa', $hr)->assertOk()->json('data');
+    expect(array_column($rows, 'user_id'))->toBe(['u-dwipa']);
+});
+
+it('ignores ?semua for crew', function () {
+    hrisSettings();
+    $crew = ['Authorization' => 'Bearer '.hrisToken('u-dwipa')];
+    $rows = test()->getJson('/api/v1/hris/balances?semua=1', $crew)->assertOk()->json('data');
+    expect(array_column($rows, 'user_id'))->toBe(['u-dwipa']);
+});
+
+it('keeps a Kepala Divisi on their division with ?semua=1', function () {
+    hrisSettings();
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-arif')];
+    $biasa = test()->getJson('/api/v1/hris/balances', $h)->assertOk()->json('data');
+    $semua = test()->getJson('/api/v1/hris/balances?semua=1', $h)->assertOk()->json('data');
+    expect($semua)->toBe($biasa)->and($semua)->not->toBe([]);
+});
+
+it('batches the balance summary: query count does not grow with people', function () {
+    hrisSettings();
+    $uji = fn (array $ids) => (function () use ($ids) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $svc = hrisSaldo();
+        $out = $svc->ringkasBanyak($ids, array_fill_keys($ids, 12));
+        $n = count(DB::getQueryLog());
+        DB::disableQueryLog();
+
+        return [$out, $n];
+    })();
+    foreach (['u-b1', 'u-b2', 'u-b3', 'u-b4', 'u-b5', 'u-b6', 'u-b7', 'u-b8', 'u-b9', 'u-b10'] as $i => $uid) {
+        hrisSaldo()->earn($uid, 'PH', 1, 'JATAH', 'uji-batch-'.$i, hrisToday(), date('Y-m-d', strtotime(hrisToday().' +3 days')), 'uji');
+    }
+    [$tiga, $n3] = $uji(['u-b1', 'u-b2', 'u-b3']);
+    [$sepuluh, $n10] = $uji(['u-b1', 'u-b2', 'u-b3', 'u-b4', 'u-b5', 'u-b6', 'u-b7', 'u-b8', 'u-b9', 'u-b10']);
+
+    expect($n10)->toBe($n3)->and($n10)->toBeLessThanOrEqual(5)
+        ->and($sepuluh['u-b2'])->toBe(hrisSaldo()->ringkas('u-b2', 12))
+        ->and($sepuluh['u-b2']['PH']['hangus_dekat'])->toHaveCount(1);
 });

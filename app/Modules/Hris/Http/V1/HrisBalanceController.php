@@ -38,23 +38,55 @@ final class HrisBalanceController extends HrisBaseController
             self::s($me['id']), $this->jatah->jatahTahunan(self::s($me['id']))));
     }
 
-    /** Balances, scoped by Lingkup (?user= for HR/heads; HR without a filter sees their own). */
+    /**
+     * Balances, scoped by Lingkup (?user= for HR/heads; HR without a filter
+     * sees their own). ?semua=1 lets HR fetch every active person (the same
+     * set as /hris/pengguna) in one call; ?user= wins over it, and it is
+     * ignored for non-HR.
+     */
     public function index(Request $r): JsonResponse
     {
-        $d = $r->validate(['user' => ['nullable', 'string', 'max:64']]);
+        $d = $r->validate([
+            'user' => ['nullable', 'string', 'max:64'],
+            'semua' => ['nullable', 'boolean'],
+        ]);
         $me = $this->me($r);
 
-        return $this->run(function () use ($me, $d) {
+        return $this->run(function () use ($me, $d, $r) {
             $req = self::s($d['user'] ?? '');
-            $scope = $this->lingkup->scopeUsers($me, $req === '' ? null : $req);
-            $out = [];
-            foreach ($scope ?? [self::s($me['id'])] as $uid) {
-                $out[] = ['user_id' => $uid, 'nama' => $this->nama($uid)]
-                    + $this->saldo->ringkas($uid, $this->jatah->jatahTahunan($uid));
+            if ($req === '' && $r->boolean('semua') && $this->lingkup->isHr($me)) {
+                $ids = array_map(fn ($p) => (string) $p['id'], $this->lingkup->daftarPengguna($me));
+            } else {
+                $ids = $this->lingkup->scopeUsers($me, $req === '' ? null : $req) ?? [self::s($me['id'])];
             }
 
-            return $out;
+            return $this->barisSaldo(array_values(array_unique($ids)));
         });
+    }
+
+    /**
+     * Balance rows for many people in a fixed number of queries.
+     *
+     * @param  array<int,string>  $ids
+     */
+    private function barisSaldo(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $ringkas = $this->saldo->ringkasBanyak($ids, $this->jatah->jatahTahunanBanyak($ids));
+        try {
+            $nama = $this->users->namesByIds($ids);
+        } catch (\Throwable) {
+            $nama = [];
+        }
+        $out = [];
+        foreach ($ids as $uid) {
+            $out[] = ['user_id' => $uid, 'nama' => ($nama[$uid] ?? '') !== '' ? $nama[$uid] : $uid]
+                + $ringkas[$uid];
+        }
+
+        return $out;
     }
 
     /** Ledger history for one person, scoped by Lingkup (C2 riwayat mutasi). */
