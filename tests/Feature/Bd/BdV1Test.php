@@ -90,3 +90,19 @@ it('opens purchase-orders reads and batch to marketing, realisasi stays bd', fun
         ->assertStatus(403)->assertJsonPath('error.code', 'module_not_granted');
     $this->withToken($mkt)->getJson('/api/v1/bd/tasks')->assertStatus(403);
 });
+
+/* Kelola Akses: aksesHalaman (screens hidden per crew member) — any bd holder reads, only bd admins write. */
+it('keeps the aksesHalaman document to bd admins', function () {
+    $crew = loginAs(officeUser('u-novi'));
+    $v = $this->withToken($crew)->getJson('/api/v1/bd/settings')->assertOk()->json('meta.versions.aksesHalaman');
+    $this->withToken($crew)->withHeader('If-Match', $v)->putJson('/api/v1/bd/settings/aksesHalaman', ['value' => ['u-novi' => []]])
+        ->assertStatus(403);
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $admin = loginAs(officeUser('u-wandi'));
+    $this->withToken($admin)->withHeader('If-Match', $v)->putJson('/api/v1/bd/settings/aksesHalaman', ['value' => ['u-novi' => ['purchasing']]])
+        ->assertOk()->assertJsonPath('data.u-novi.0', 'purchasing');
+    $this->flushHeaders();
+    app('auth')->forgetGuards();
+    $this->withToken($crew)->getJson('/api/v1/bd/settings')->assertOk()->assertJsonPath('data.aksesHalaman.u-novi.0', 'purchasing');
+});
