@@ -201,3 +201,18 @@ it('retries a rejected MASUK in place', function () {
     // A live (non-rejected) MASUK is still a duplicate.
     expect(lpPunch('MASUK', hrisMs(2026, 10, 22, 9, 45))['duplikat'])->toBeTrue();
 });
+
+it('holds clock-in for an open split block 1 even when block 2 is closed', function () {
+    lpSiap();
+    app(HrisShiftService::class)->update('SPLIT', ['blok' => [
+        ['mulai' => '11:00', 'selesai' => '15:00'], ['mulai' => '18:00', 'selesai' => '23:00']]], 'test');
+    hrisPlantShift('u-yuzaalfarel', lpTgl(-1), 'SPLIT', '11:00', '23:00');
+    lpPunch('MASUK', lpMs(-1, 11));
+    lpPunch('MASUK', lpMs(-1, 18, 5));
+    lpPunch('PULANG', lpMs(-1, 23, 0));
+
+    $e = hrisError(fn () => lpPunch('MASUK', lpMs(0, 11)));
+
+    expect($e->errorCode)->toBe('belum_pulang')->and($e->status)->toBe(409)
+        ->and($e->details)->toMatchArray(['tanggal_kerja' => lpTgl(-1), 'blok' => 1]);
+});

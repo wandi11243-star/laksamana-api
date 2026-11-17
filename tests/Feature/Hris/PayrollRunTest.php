@@ -945,3 +945,49 @@ it('perhatian payroll: run terkunci tidak memunculkan apa pun', function () {
         expect(perhatianPayroll($uid))->toBeNull();
     }
 });
+
+it('rekening, PTKP, dan flag pajak tunjangan masuk sidik: berubah setelah persetujuan menolak kunci', function (array $ubah) {
+    ['crew' => $crew] = paralelSiap();
+    hrisSetujuPeran('2026-11', 'hr', 'u-cindy');
+    hrisSetujuPeran('2026-11', 'finance', 'u-arif');
+    $sidik = hrisSidikRun('2026-11');
+    $struktur = app(HrisPayrollStrukturService::class);
+    $struktur->simpanStruktur($crew, $ubah + ['pokok' => 3000000, 'bank_nama' => 'BCA', 'bank_no' => '1234567890'], 'test');
+
+    $e = hrisError(fn () => hrisSetujuPeran('2026-11', 'owner', 'u-novi', $sidik));
+
+    expect($e->errorCode)->toBe('sidik_berubah')
+        ->and(paralelStatus())->toBe('REVIEW');
+})->with([
+    'bank_no' => [['bank_no' => '9999999999']],
+    'bank_nama' => [['bank_nama' => 'BNI']],
+    'ptkp' => [['ptkp' => 'K/1']],
+]);
+
+it('flag kena_pajak tunjangan masuk sidik tanpa mengubah nominal', function () {
+    ['crew' => $crew] = paralelSiap();
+    $struktur = app(HrisPayrollStrukturService::class);
+    $tanggal = fn (bool $kena) => $struktur->simpanStruktur($crew, ['pokok' => 3000000, 'bank_nama' => 'BCA',
+        'bank_no' => '1234567890', 'tunjangan' => [['nama' => 'Jabatan', 'nominal' => 100000, 'kena_pajak' => $kena, 'kena_bpjs' => true]]], 'test');
+    $tanggal(true);
+    $a = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', [])['sidik_draf'];
+    $tanggal(false);
+    $b = app(HrisPayrollRunService::class)->susun(hrisMe('u-admin'), '2026-11', [])['sidik_draf'];
+
+    expect($b)->not->toBe($a);
+});
+
+it('dua item kompensasi cuti satu orang memotong saldo sekali per item (3 + 3 = 6)', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $saldo = app(HrisBalanceService::class);
+    $saldo->adjust('test', $crew, 'CUTI', 10 - $saldo->saldo($crew, 'CUTI'), 'Saldo uji');
+
+    test()->postJson('/api/v1/hris/payroll/run/2026-09/susun', ['baris' => [['user_id' => $crew, 'tambahan' => [
+        ['nama' => 'Kompensasi A', 'nominal' => 100000, 'kompensasi_cuti_hari' => 3],
+        ['nama' => 'Kompensasi B', 'nominal' => 100000, 'kompensasi_cuti_hari' => 3],
+    ]]]], $h)->assertOk();
+    hrisSetujuFinance('2026-09');
+    hrisKunciHttp('2026-09', $h)->assertOk();
+
+    expect($saldo->saldo($crew, 'CUTI'))->toBe(4);
+});

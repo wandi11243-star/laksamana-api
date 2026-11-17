@@ -311,3 +311,27 @@ it('flags an unclosed yesterday MASUK in me/today', function () {
     $today = test()->getJson('/api/v1/hris/me/today', koreksiCrew())->assertOk()->json('data');
     expect($today['sisaKemarin'])->toBeNull();
 });
+
+it('stores an overnight PULANG correction on the next calendar day', function () {
+    koreksiSiap();
+    $tgl = koreksiKemarin(2);
+    $besok = date('Y-m-d', strtotime("{$tgl} +1 day"));
+    hrisPlantShift('u-adit', $tgl, 'MALAM', '22:00', '06:00');
+    [$y, $mo, $d] = array_map('intval', explode('-', $tgl));
+    $masukMs = hrisMs($y, $mo, $d, 22, 4);
+    HrisKetukan::query()->create(['user_id' => 'u-adit', 'tanggal_kerja' => $tgl, 'arah' => 'MASUK', 'blok' => 1,
+        'waktu' => $masukMs, 'shift_kode' => 'MALAM', 'shift_mulai' => '22:00', 'shift_selesai' => '06:00',
+        'lintas_hari' => true, 'shift_sumber' => 'JADWAL', 'status' => 'VALID']);
+
+    $r = koreksiSvcAjukan('u-adit', $tgl, 'PULANG', '06:00', 'k-malam');
+    $headers = koreksiHr();
+    test()->postJson("/api/v1/hris/kelola/koreksi-absen/{$r['id']}/putuskan",
+        ['status' => 'DISETUJUI', 'berubah' => $r['berubah']], $headers)->assertOk();
+
+    $p = HrisKetukan::query()->where('user_id', 'u-adit')->where('tanggal_kerja', $tgl)
+        ->where('arah', 'PULANG')->firstOrFail();
+    expect(date('Y-m-d H:i', (int) ($p->waktu / 1000) + 7 * 3600))->toBe("{$besok} 06:00")
+        ->and((int) $p->waktu)->toBeGreaterThan($masukMs)
+        ->and($p->info['pulang_awal'])->toBeFalse()
+        ->and((string) $p->tanggal_kerja)->toStartWith($tgl);
+});

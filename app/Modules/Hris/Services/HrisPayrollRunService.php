@@ -345,12 +345,15 @@ final class HrisPayrollRunService
                 ['isi' => $this->potret($bulan, $b, $atur)]);
             // Paid-out leave leaves the ledger with the lock; too small a
             // balance refuses the whole lock.
+            // The ledger is idempotent per source id, so sum the person's items
+            // and deduct once.
+            $hari = 0;
             foreach ($b['tambahan'] as $item) {
-                $hari = (int) ($item['kompensasi_cuti_hari'] ?? 0);
-                if ($hari > 0) {
-                    $this->saldo->gunakan($b['user_id'], 'CUTI', $hari, 'KOMPENSASI_PAYROLL',
-                        "{$bulan}:{$b['user_id']}", "Kompensasi sisa cuti, run {$bulan}");
-                }
+                $hari += max(0, (int) ($item['kompensasi_cuti_hari'] ?? 0));
+            }
+            if ($hari > 0) {
+                $this->saldo->gunakan($b['user_id'], 'CUTI', $hari, 'KOMPENSASI_PAYROLL',
+                    "{$bulan}:{$b['user_id']}", "Kompensasi sisa cuti, run {$bulan}");
             }
         }
         $row->fill(['status' => 'TERKUNCI', 'kunci_oleh' => mb_substr($nama, 0, 120)])->save();
@@ -561,6 +564,9 @@ final class HrisPayrollRunService
         $lulusPeta = $this->tanggalLulusPeta($uids, $bulan, $karyawan);
         $baris = [];
         $pergantianTertahan = [];
+        // Per person: bank account, PTKP and allowance tax flags that do not
+        // show in the amounts but still change what is paid or filed.
+        $sidikStruktur = [];
         foreach ($uids as $uid) {
             $m = $perBaris[$uid] ?? [];
             $k = $karyawan->get($uid);
@@ -598,6 +604,14 @@ final class HrisPayrollRunService
                     $pergantianTertahan[] = ['user_id' => $uid, 'nama' => $nama[$uid] ?? $uid] + $tertahan;
                 }
             }
+            $flagTunjangan = fn (array $st): array => array_map(
+                fn ($t) => is_array($t) ? [(bool) ($t['kena_pajak'] ?? true), (bool) ($t['kena_bpjs'] ?? true)] : null,
+                array_values(is_array($st['tunjangan'] ?? null) ? $st['tunjangan'] : []));
+            $sidikStruktur[$uid] = [
+                (string) ($struktur['bank_nama'] ?? ''), (string) ($struktur['bank_no'] ?? ''),
+                (string) ($struktur['ptkp'] ?? 'TK/0'), $flagTunjangan($struktur),
+                ...($bagi !== null ? [$flagTunjangan($pergantian['lama'] + $struktur)] : []),
+            ];
             $makan = $this->makan->barisUntuk($uid, $bulan, $struktur, $bagi !== null ? $pergantian : null);
             // Karyawan is the record of employment; the structure's flag only
             // serves people without one.
@@ -708,8 +722,9 @@ final class HrisPayrollRunService
                 $b['pokok'], $b['tunjangan_jabatan'] + $b['transport_makan'] + $b['tunjangan_kehadiran'],
                 $b['denda_telat'], $b['denda_alpa'], $b['hari_dibayar'],
                 $b['tambahan'], $b['potongan_lain'],
+                $sidikStruktur[$b['user_id']] ?? null,
                 // Only people whose package changes mid-month carry one more element,
-                // so everyone else keeps the fingerprint they always had.
+                // so everyone else has no extra element.
                 ...(isset($b['pergantian_gaji']) || isset($b['pergantian_gaji_tertahan']) ? [[
                     $b['pergantian_gaji']['tanggal'] ?? $b['pergantian_gaji_tertahan']['tanggal'],
                     isset($b['pergantian_gaji']),
