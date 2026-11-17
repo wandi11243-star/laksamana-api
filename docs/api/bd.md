@@ -57,6 +57,26 @@ The indexed columns are extracted exactly as legacy does. `div` goes to `divisi`
 | POST | `/purchase-orders/batch` | `{items: [...]}`, 1 to 200 rows. Insert-only, like legacy `addPo`. Rows without `item` are skipped. Ids are always generated here (`po<10 hex>`), and `status` defaults to `Diajukan`. → `201 {added, ids}`. `422 invalid_request` with the legacy message for an empty or oversized list. |
 | PUT | `/purchase-orders/{id}/realisasi` | `{realisasi: <amount> \| "" \| null}`, like legacy `setRealisasi`. An amount sets `realisasi`, marks the row processed (`proses`, `prosesAt`, `prosesBy`) and moves `status` to `Diterima`, keeping the previous status in `statusSebelum`. `""`/`null` removes all of that and restores the previous status if it is still `Diterima`. **`prosesBy` is the session user**, never a body field. → `{result, record}` + the new version. |
 
+## Sub-task notes & attachments (Nov 2026)
+
+New in the Office (the old Panel has neither). A task's `subtasks[]` items (`{id, t, done, d?, p?}`) may carry:
+
+- `note` — free text (the crew's keterangan for that step).
+- `files` — `[{key, name, mime, size}]`, references to files stored on disk.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/files` | `{dataBase64, fileName?, mimeType?}` → `201 {key, name, mime, size}`. Images (jpg, png, webp, gif, heic), PDF, Word, Excel, PowerPoint, TXT, CSV; max 8 MB. Anything else → `422 validation_failed` with an Indonesian message. Then save the returned object in the sub-task's `files` through the normal task write. |
+| GET | `/files/{key}` | The file inline (`?name=` sets the download name). `404` for an unknown key. Needs the Bearer token, so a browser fetches it and shows a blob URL. |
+
+Files live in `<BD_DATA_DIR>/lampiran/`; without `BD_DATA_DIR` that is `storage/app/bd-files/lampiran/` of each app. An uploaded file no task points at is removed one hour after upload (the clean-up runs on each upload, and reads that app's own database); deleting a sub-task or an attachment therefore frees its file within the hour.
+
+**Shared with the old Panel.** The old Office has the same feature (laksamana-office `bd-mysql/lib_bd_lampiran.php`, 17 Nov 2026) with the same key shape, types, size limit and grace period; it stores in `bd-db/lampiran/` next to its `bd-api-mysql/` (or its own `BD_DATA_DIR` constant). For an attachment added in one Office to open in the other, set **`BD_DATA_DIR` in this app's env to that same `bd-db` folder** — dev to the dev folder, production to the production folder, never crossed (each clean-up only knows its own database's keys).
+
+**Legacy compat:** `/bd-api-mysql/api.php` here answers the old Panel's two new actions too: POST `lampiranUnggah` (`{action, data:{dataBase64, fileName, mimeType}}` → `{ok, data:{key, name, mime, size}}`) and GET `?action=lampiran&key=&name=` (the file itself, 404 text when missing).
+
+**Old Panel safety:** before 17 Nov 2026 the old Panel rebuilt every sub-task as `{id, t, done, d?, p?}` when it saved (it now keeps `note`/`files`). For an old tab still running that version: when its `saveAll` reaches this API and sends a sub-task without `note`/`files`, the stored values are kept.
+
 ## Settings documents
 
 Keys: `focus` (object), `approverSets` (list), `promos` (list), `tagWarna` (object, `{tagLowercase: '#rrggbb'}` task tag colors, missing row reads as `{}`). A missing row reads as the legacy default.

@@ -4,12 +4,14 @@ namespace App\Modules\Bd\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Bd\Services\BdConflict;
+use App\Modules\Bd\Services\BdFiles;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Bd\Services\BdState;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * /api/v1/bd — BD OS (see docs/api/bd.md): Dashboard, Tasks, Projects,
@@ -151,6 +153,37 @@ class BdController
         $row = $this->records->find('purchase-orders', $id);
 
         return self::withVersion(['result' => array_diff_key($out, ['ts' => 1]), 'record' => $row['row']], $row['version']);
+    }
+
+    // ─────────────────────────── sub-task attachments ──
+
+    /**
+     * Body {dataBase64, fileName, mimeType} → 201 {key, name, mime, size}. The
+     * caller then saves the reference inside the sub-task
+     * (`subtasks[].files[]`); an upload no task points at is removed after an hour.
+     */
+    public function uploadFile(Request $r, BdFiles $files): JsonResponse
+    {
+        $f = $r->validate([
+            'dataBase64' => ['required', 'string'],
+            'fileName' => ['nullable', 'string', 'max:255'],
+            'mimeType' => ['nullable', 'string', 'max:150'],
+        ]);
+        try {
+            $out = $files->save($f['dataBase64'], (string) ($f['fileName'] ?? ''), (string) ($f['mimeType'] ?? ''));
+        } catch (RuntimeException $e) {
+            return ApiResponse::error('validation_failed', $e->getMessage(), 422);
+        }
+
+        return ApiResponse::ok($out, [], 201);
+    }
+
+    /** The stored file, inline. `?name=` sets the download name. 404 when unknown. */
+    public function file(Request $r, BdFiles $files, string $key): Response
+    {
+        $name = $r->query('name');
+
+        return $files->stream($key, is_string($name) ? $name : null) ?? self::notFound();
     }
 
     // ─────────────────────────── settings documents ──

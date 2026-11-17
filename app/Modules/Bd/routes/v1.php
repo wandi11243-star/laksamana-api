@@ -29,6 +29,10 @@ Route::middleware(['auth:sanctum', 'module:bd'])->prefix('bd')->group(function (
     // its own batch through the G-24 literal route above, same handler)
     Route::put('purchase-orders/{id}/realisasi', [C::class, 'realisasi']);
 
+    // sub-task attachments (bytes on disk, the task keeps {key, name, mime, size})
+    Route::post('files', [C::class, 'uploadFile']);
+    Route::get('files/{key}', [C::class, 'file'])->where('key', 'bdf_[a-f0-9]{16}\.[a-z0-9]{2,5}');
+
     $res = 'people|projects|tasks|routines|coord-requests|purchase-orders|purchase-requests|agenda';
     Route::get('{resource}', [C::class, 'index'])->where('resource', $res);
     Route::post('{resource}', [C::class, 'store'])->where('resource', $res);

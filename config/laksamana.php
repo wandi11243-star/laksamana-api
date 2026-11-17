@@ -29,7 +29,9 @@ $modules = [
     'account' => ['env' => 'ACCOUNT',   'database' => 'lakk5493_db_account',   'legacy' => 'account-api-mysql', 'server_sql_mode' => true],
     'absensi' => ['env' => 'ABSENSI',   'database' => 'lakk5493_db_absensi',   'legacy' => 'absensi/api', 'server_sql_mode' => true],
     'akademi' => ['env' => 'AKADEMI',   'database' => 'lakk5493_db_akademi',   'legacy' => 'akademi-api-mysql',   'data_dir' => '/home/lakk5493/akademi-db', 'server_sql_mode' => true],
-    'bd' => ['env' => 'BD',        'database' => 'lakk5493_db_bd',        'legacy' => 'bd-api-mysql', 'server_sql_mode' => true],
+    // bd data_dir: sub-task attachments (BdFiles). '' = storage/app/bd-files; BD_DATA_DIR shares the
+    // folder of the old bd-api-mysql (bd-db/ next to it) so both Offices open each other's files.
+    'bd' => ['env' => 'BD',        'database' => 'lakk5493_db_bd',        'legacy' => 'bd-api-mysql', 'data_dir' => '', 'server_sql_mode' => true],
     'dw' => ['env' => 'DW',        'database' => 'lakk5493_db_dw',        'legacy' => 'dw-api-mysql', 'server_sql_mode' => true],
     // event+ticketing share the legacy EMS database, but their connection and maintenance switches are independent.
     'event' => ['env' => 'EMS',       'database' => 'lakk5493_db_ems',       'legacy' => 'event-api-mysql',     'data_dir' => '/home/lakk5493/event-db', 'server_sql_mode' => true],
