@@ -250,10 +250,30 @@ final class HrisUbahShiftService
     /** HR fallback queue for Kelola: MENUNGGU rows no head can decide. */
     public function antreanHr(array $me): array
     {
+        $rows = $this->barisAntreanHr($me);
+        $nama = $this->users->namesByIds(collect($rows)->pluck('user_id')->unique()->all());
+        $out = [];
+        foreach ($rows as $r) {
+            $k = HrisKaryawan::query()->with('divisi')->where('user_id', $r->user_id)->first();
+            $out[] = $this->ringkas($r, (string) ($nama[$r->user_id] ?? $r->user_id),
+                $k?->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null);
+        }
+
+        return $out;
+    }
+
+    /** Size of antreanHr(): same rows, no shaping. */
+    public function hitungAntreanHr(array $me): int
+    {
+        return count($this->barisAntreanHr($me));
+    }
+
+    /** @return array<int,HrisUbahShift> the rows HR must decide: no head can, or HR is mid-apply */
+    private function barisAntreanHr(array $me): array
+    {
         $this->assertApprover($me);
         $rows = HrisUbahShift::query()->whereIn('status', [HrisUbahShift::MENUNGGU, HrisUbahShift::APPLYING])
             ->orderBy('tanggal_kerja')->orderBy('created_at')->get();
-        $nama = $this->users->namesByIds($rows->pluck('user_id')->unique()->all());
         $out = [];
         foreach ($rows as $r) {
             if ($r->status === HrisUbahShift::APPLYING) {
@@ -263,9 +283,7 @@ final class HrisUbahShiftService
             } elseif (! $this->butuhHr($r)) {
                 continue;
             }
-            $k = HrisKaryawan::query()->with('divisi')->where('user_id', $r->user_id)->first();
-            $out[] = $this->ringkas($r, (string) ($nama[$r->user_id] ?? $r->user_id),
-                $k?->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null);
+            $out[] = $r;
         }
 
         return $out;

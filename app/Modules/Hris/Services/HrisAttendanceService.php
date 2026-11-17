@@ -1500,6 +1500,22 @@ final class HrisAttendanceService
         return $out;
     }
 
+    /**
+     * How many items queue() would return for the same scope: the same
+     * MENUNGGU filter and the same 500-row cap, counted in SQL.
+     *
+     * @param  array<int,string>|null  $userIds
+     */
+    public function hitungQueue(?array $userIds): int
+    {
+        $q = HrisKetukan::query()->where('status', 'MENUNGGU');
+        if ($userIds !== null) {
+            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
+        }
+
+        return min(500, $q->count());
+    }
+
     public function punchPhotoPath(string $id): ?string
     {
         $row = HrisKetukan::query()->find(Teks::s($id));

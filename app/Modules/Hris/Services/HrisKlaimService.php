@@ -288,6 +288,43 @@ final class HrisKlaimService
         return array_values(array_map(fn (HrisKlaim $r) => $this->shape($r), $rows));
     }
 
+    /**
+     * Rows of daftar() still waiting for a decision in either run month,
+     * counted with the same scope rule. Waiting = anything except
+     * DISETUJUI / DITOLAK (the Kotak keputusan reads every other status as
+     * a pending stage). The months are distinct date ranges, so a row is
+     * never counted twice.
+     *
+     * @param  array<int,string>  $bulanList  YYYY-MM
+     */
+    public function hitungMenunggu(array $me, array $bulanList): int
+    {
+        $hr = $this->lingkup->isHr($me);
+        if (! $hr && $this->lingkup->divisiPutus($me) === []) {
+            throw new HrisError('forbidden', 'Daftar klaim hanya untuk HR dan Kepala Divisi.', 403);
+        }
+        $q = HrisKlaim::query()->whereNotIn('status', [self::DISETUJUI, self::DITOLAK])
+            ->where(function ($w) use ($bulanList): void {
+                foreach ($bulanList as $b) {
+                    if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $b)) {
+                        throw new HrisError('validation_failed', 'Bulan harus YYYY-MM.', 422);
+                    }
+                    $w->orWhereBetween('tanggal', HrisPayrollHitung::rentangBulan($b));
+                }
+            });
+        if ($hr) {
+            return $q->count();
+        }
+        $n = 0;
+        foreach ($q->get(['id', 'user_id']) as $r) {
+            if ($this->lingkup->bolehPutusDivisi($me, $this->requesterDivisi($r->user_id), $r->user_id)) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
     /** @return array<int,HrisKlaim> */
     private function barisBulan(string $bulan, ?int $batas, ?string $uid): array
     {

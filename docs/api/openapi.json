@@ -22735,6 +22735,52 @@
         }
       }
     },
+    "/api/v1/hris/kelola/keputusan/jumlah": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Kotak keputusan badge counts per kind (absen, koreksi, pengajuan, ubah, profil, lembur, klaim) and their total; a kind the caller may not decide is 0, a failing source is null",
+        "operationId": "getApiV1HrisKelolaKeputusanJumlah",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (no HRIS module access)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hris/tim/persetujuan/ubah-shift/{id}": {
       "get": {
         "tags": [

@@ -287,6 +287,17 @@ final class HrisProfilService
         return ['data' => $out, 'meta' => ['total' => $total, 'page' => $page, 'per_page' => $perPage]];
     }
 
+    /**
+     * Size of antrean() for the default MENUNGGU list at the 100-row page
+     * cap the Kotak keputusan reads, counted in SQL.
+     */
+    public function hitungMenunggu(array $me): int
+    {
+        $this->assertApprover($me);
+
+        return min(100, HrisPerubahanProfil::query()->where('status', HrisPerubahanProfil::MENUNGGU)->count());
+    }
+
     /** HR detail with live conflict flags per requested field. */
     public function detailKelola(array $me, string $id): array
     {

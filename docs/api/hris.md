@@ -1200,6 +1200,19 @@ Who may call:
 | GET | `/hris/kelola/koreksi-absen/{id}` | — | HR correction detail; Admin HRIS only |
 | POST | `/hris/kelola/koreksi-absen/{id}/putuskan` | `status`, `catatan?`, `berubah` | HR fallback decision; same verdict semantics as the head route; Admin HRIS only |
 
+### Kotak keputusan badge count
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/hris/kelola/keputusan/jumlah` | `{data: {absen, koreksi, pengajuan, ubah, profil, lembur, klaim, total}}`, integers. Replaces the eleven list calls the Kelola sidebar made per page. Needs `module:hris`; each kind follows the gate and scope of its own list endpoint for the caller (HR, Kepala Divisi or wakil, crew) |
+
+Per kind, equal to the length the web derived from the original endpoints:
+`absen` = `GET /hris/queue` (capped at 500); `pengajuan` = `requests` with status `MENUNGGU` plus `MENUNGGU_HRD`;
+`koreksi` = `kelola/koreksi-absen` `meta.menunggu_hr`; `ubah` = `kelola/roster/riwayat` `data.menunggu_hr`;
+`profil` = `kelola/perubahan-profil?status=MENUNGGU` (capped at 100); `lembur` and `klaim` = rows of last month and
+this month (WIB) in any status except `DISETUJUI`/`DITOLAK`, counted once per id. A kind the caller may not decide (`403` on
+the original endpoint) is `0`. A source that fails is `null` (unknown) while the call stays `200`; `total` sums the non-null kinds.
+
 **Koreksi rules:** past work dates only, at most `koreksiMaksHari` days back (older goes to HR directly), never inside a locked period (checked again on approval); clock time is WIB HH:MM converted to server epoch ms; the approved punch carries the request reason (`alasan_kru`), the decider (`diputus_oleh/at`, `nota`), status VALID (so the meal allowance, Kehadiran and PH count it; migration `2026_10_27_090000` turns earlier DISETUJUI punches VALID) and a roster snapshot when the date is scheduled (`shift_sumber` JADWAL, else NONE); rejections and cancelled pendings never create punches. An approved PULANG on a shift that crosses midnight (window `selesai` <= `mulai`, or the MASUK punch is `lintas_hari`) whose `jam` is not after the MASUK punch (without a MASUK: not after the shift start) is stored on the NEXT calendar day, like a real overnight clock-out; `tanggal_kerja` stays the start day.
 
 **Migration:** apply `2026_10_26_090000_create_hris_koreksi_absen.php` on the `core` connection after reviewing `php artisan migrate:status`; it creates only `hris_koreksi_absen`. Do not enable the feature before the migration is present.
