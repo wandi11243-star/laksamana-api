@@ -376,7 +376,8 @@ answers `409 belum_pulang` (message "Kamu belum clock out untuk Sab, 14 Nov
 object minus `arah`). `perlu_koreksi` is false only while a normal PULANG now
 still pairs to that MASUK (≤ 18 h and not past shift end + `pulangLewatMenit`);
 otherwise the crew files Koreksi absen (arah PULANG, real time, reason) and
-clock-in unlocks as soon as it is submitted. `null` when nothing is open.
+clock-in unlocks as soon as it is submitted. `null` when nothing is open. Every block of a
+date counts: an open block 1 holds clock-in even when block 2 of that date is closed.
 
 `shift` is `null` when unscheduled, `false` when the roster is unreadable.
 
@@ -735,7 +736,10 @@ still approve on this draft (`finance`/`owner` are left out for the drafter;
 empty once locked). The standalone `POST run/{bulan}/kunci` is removed (`404`):
 the third approval locks. A re-draft that changes `sidik_draf` voids all approvals
 (audit `persetujuan_gugur`); every approval writes `draf_disetujui` (with `peran`),
-the lock writes `run_dikunci`; no rupiah in audit.
+the lock writes `run_dikunci`; no rupiah in audit. `sidik_draf` covers every row's
+amounts plus its bank account (`bank_nama`, `bank_no`), `ptkp` and the per-allowance
+`kena_pajak`/`kena_bpjs` flags, so changing a bank account after an approval voids it like any
+number change (at the lock: `422 sidik_berubah`). Amounts are unaffected; only the hash value changed.
 
 ### Upah harian (weekly Pekerja Harian pay)
 
@@ -1196,7 +1200,7 @@ Who may call:
 | GET | `/hris/kelola/koreksi-absen/{id}` | — | HR correction detail; Admin HRIS only |
 | POST | `/hris/kelola/koreksi-absen/{id}/putuskan` | `status`, `catatan?`, `berubah` | HR fallback decision; same verdict semantics as the head route; Admin HRIS only |
 
-**Koreksi rules:** past work dates only, at most `koreksiMaksHari` days back (older goes to HR directly), never inside a locked period (checked again on approval); clock time is WIB HH:MM converted to server epoch ms; the approved punch carries the request reason (`alasan_kru`), the decider (`diputus_oleh/at`, `nota`), status VALID (so the meal allowance, Kehadiran and PH count it; migration `2026_10_27_090000` turns earlier DISETUJUI punches VALID) and a roster snapshot when the date is scheduled (`shift_sumber` JADWAL, else NONE); rejections and cancelled pendings never create punches.
+**Koreksi rules:** past work dates only, at most `koreksiMaksHari` days back (older goes to HR directly), never inside a locked period (checked again on approval); clock time is WIB HH:MM converted to server epoch ms; the approved punch carries the request reason (`alasan_kru`), the decider (`diputus_oleh/at`, `nota`), status VALID (so the meal allowance, Kehadiran and PH count it; migration `2026_10_27_090000` turns earlier DISETUJUI punches VALID) and a roster snapshot when the date is scheduled (`shift_sumber` JADWAL, else NONE); rejections and cancelled pendings never create punches. An approved PULANG on a shift that crosses midnight (window `selesai` <= `mulai`, or the MASUK punch is `lintas_hari`) whose `jam` is not after the MASUK punch (without a MASUK: not after the shift start) is stored on the NEXT calendar day, like a real overnight clock-out; `tanggal_kerja` stays the start day.
 
 **Migration:** apply `2026_10_26_090000_create_hris_koreksi_absen.php` on the `core` connection after reviewing `php artisan migrate:status`; it creates only `hris_koreksi_absen`. Do not enable the feature before the migration is present.
 

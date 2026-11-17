@@ -105,7 +105,7 @@ it('kasus emas: mesin tanpa pergantian memberi hasil yang sama dengan mesin di o
     }
 });
 
-it('orang tanpa perubahan tengah bulan: total oktober, tanpa penanda, sidik memakai rumus lama', function () {
+it('orang tanpa perubahan tengah bulan: total oktober, tanpa penanda, sidik tanpa elemen pergantian', function () {
     ['orang' => $orang, 'h' => $h] = pgSiapkan();
     $draf = pgSusun($h, [...Skenario::barisHr($orang), [
         'user_id' => $orang['Eka Uji'],
@@ -118,7 +118,9 @@ it('orang tanpa perubahan tengah bulan: total oktober, tanpa penanda, sidik mema
         expect($b)->not->toHaveKey('pergantian_gaji')->not->toHaveKey('pergantian_gaji_tertahan');
     }
 
-    // The fingerprint as it was written before this stage: one fixed list per line, nothing added.
+    // One fixed list per line; since #420 it ends with bank account, PTKP and allowance flags.
+    // Amounts are unchanged, only the hash value differs from before.
+    $strukturSvc = app(HrisPayrollStrukturService::class);
     $kanonik = ['bulan' => '2026-10', 'versi_pengaturan' => app(HrisPayrollStrukturService::class)->pengaturan()['versi'],
         'hari_raya' => '', 'pajak_aktif' => false, 'bpjs_aktif' => false,
         'baris' => array_map(fn ($b) => [
@@ -126,6 +128,13 @@ it('orang tanpa perubahan tengah bulan: total oktober, tanpa penanda, sidik mema
             $b['lembur_jam'], $b['klaim'], $b['rapel'], $b['pokok'],
             $b['tunjangan_jabatan'] + $b['transport_makan'] + $b['tunjangan_kehadiran'],
             $b['denda_telat'], $b['denda_alpa'], $b['hari_dibayar'], $b['tambahan'], $b['potongan_lain'],
+            (function () use ($strukturSvc, $b) {
+                $st = $strukturSvc->strukturUntukBulan($b['user_id'], '2026-10');
+
+                return [(string) ($st['bank_nama'] ?? ''), (string) ($st['bank_no'] ?? ''), (string) ($st['ptkp'] ?? 'TK/0'),
+                    array_map(fn ($t) => [(bool) ($t['kena_pajak'] ?? true), (bool) ($t['kena_bpjs'] ?? true)],
+                        array_values($st['tunjangan'] ?? []))];
+            })(),
         ], $draf['baris'])];
     expect($draf['sidik_draf'])->toBe(hash('sha256', json_encode($kanonik)));
 });

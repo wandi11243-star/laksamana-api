@@ -365,7 +365,7 @@ final class HrisAttendanceService
             if ($r->arah === 'PULANG') {
                 $pulang[$d.'|'.(int) $r->blok] = true;
             } else {
-                $masukPerTgl[$d] = $r; // ascending blok: the last one is the highest
+                $masukPerTgl[$d.'|'.(int) $r->blok] = $r; // every block counts, not only the highest
             }
         }
         if ($masukPerTgl === []) {
@@ -378,11 +378,12 @@ final class HrisAttendanceService
             $pulang[self::tglDari($k->tanggal_kerja).'|'.(int) $k->blok] = true;
         }
 
-        ksort($masukPerTgl);
-        foreach ($masukPerTgl as $d => $m) {
-            if (isset($pulang[$d.'|'.(int) $m->blok])) {
+        // Query order is date then block, so the oldest open block wins.
+        foreach ($masukPerTgl as $kunci => $m) {
+            if (isset($pulang[$kunci])) {
                 continue;
             }
+            $d = self::tglDari($m->tanggal_kerja);
             $waktu = (int) $m->waktu;
             $perlu = true;
             if ($waktu >= $now - 18 * 3600 * 1000) {

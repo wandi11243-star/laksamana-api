@@ -378,6 +378,25 @@ final class HrisKoreksiAbsenService
         $jendela = $blocks[$blok - 1] ?? null;
         $shiftMulai = $jendela['mulai'] ?? ($def['mulai'] ?? $mulai);
         $shiftSelesai = $jendela['selesai'] ?? ($def['selesai'] ?? $selesai);
+        $masuk = null;
+        if ($arah === 'PULANG') {
+            $masuk = HrisKetukan::query()->where('user_id', $r->user_id)->where('tanggal_kerja', $tgl)
+                ->where('arah', 'MASUK')->where('blok', $blok)->where('status', '!=', 'DITOLAK')->first();
+            // A clock-out on a shift that crosses midnight happens on the
+            // next calendar day while tanggal_kerja stays the start day. The
+            // proposed time is next-day when it is not after the MASUK punch
+            // (or, without one, not after the shift start).
+            $mM = PunchRules::jamKeMenit($shiftMulai);
+            $mS = PunchRules::jamKeMenit($shiftSelesai);
+            $lintas = ($mM >= 0 && $mS >= 0 && $mS <= $mM)
+                || ($masuk !== null && (bool) $masuk->lintas_hari);
+            $sudahLewat = $masuk !== null
+                ? $waktu <= (int) $masuk->waktu
+                : PunchRules::jamKeMenit((string) $r->jam) <= $mM;
+            if ($lintas && $sudahLewat) {
+                $waktu += 86400000;
+            }
+        }
         $menit = PunchRules::menitWib($waktu);
         $dalamShift = $arah === 'MASUK' && $def !== null && empty($def['libur'])
             ? PunchRules::masukDalamJendela($menit, $shiftMulai, $shiftSelesai,
@@ -388,8 +407,6 @@ final class HrisKoreksiAbsenService
         $kurangMenit = 0;
         $targetMenit = null;
         if ($arah === 'PULANG') {
-            $masuk = HrisKetukan::query()->where('user_id', $r->user_id)->where('tanggal_kerja', $tgl)
-                ->where('arah', 'MASUK')->where('blok', $blok)->where('status', '!=', 'DITOLAK')->first();
             if ($masuk !== null) {
                 $tujuan = PunchRules::tujuanPulang([
                     'waktu' => (int) $masuk->waktu, 'tanggal_kerja' => $tgl,
