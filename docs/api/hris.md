@@ -606,6 +606,12 @@ Calendar `jenis` effects:
 - The head step needs the Kepala Divisi of the requester's division (never
   for their own request). A division with no head — or office staff outside
   every division — is head-approved by HR instead (two decisions stay two).
+  A request filed by a Kepala Divisi themself also goes to HR for the Kepala
+  step (a wakil never decides the head they represent); lembur and klaim
+  follow the same rule. HR sees these in the normal Kelola list.
+- `POST /hris/requests/{id}/decision` on a request that is not `MENUNGGU` or
+  `MENUNGGU_HRD` (already `DITOLAK`, `DIBATALKAN` or `DISETUJUI`) is
+  `409 already_decided`, even when a policy step was left `MENUNGGU`.
 - Approving needs Jadwal write rights: the cells are written with the
   approving head's authority. An HRD who is neither a jadwal admin nor
   acting on a headed division gets `422 jadwal_tulis_ditolak`.

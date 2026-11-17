@@ -447,13 +447,8 @@ final class HrisKlaimService
             return $this->lingkup->mewakiliUntuk($me, $div, $requesterId);
         }
         // No head for this division, or none can take the step (all on
-        // approved leave, no wakil): HR takes the head step too.
-        try {
-            $adaKepala = $div !== Divisi::NONSHIFT && $this->lingkup->kepalaTersedia($div);
-        } catch (\Throwable) {
-            $adaKepala = false;
-        }
-        if ($this->lingkup->isHr($me) && ! $adaKepala) {
+        // approved leave, no wakil) or the requester is a head: HR takes it.
+        if ($this->lingkup->isHr($me) && $this->lingkup->hrMenggantikanKepala($requesterId, $div)) {
             return null;
         }
         throw new HrisError('forbidden', 'Tahap ini menunggu Kepala Divisi yang bersangkutan.', 403);
