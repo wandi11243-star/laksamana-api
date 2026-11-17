@@ -1029,6 +1029,7 @@ final class HrisPayrollRunService
     {
         $awal = $bulan.'-01';
         $akhir = HrisPayrollHitung::rentangBulan($bulan)[1];
+        $sehariSebelumAwal = Carbon::parse($awal, 'Asia/Jakarta')->subDay()->format('Y-m-d');
         $kontrak = HrisKontrak::query()->whereIn('user_id', $uids)->whereNull('dibatalkan_at')
             ->orderBy('mulai')->orderBy('created_at')->orderBy('id')->get()->groupBy('user_id');
         $peta = [];
@@ -1039,7 +1040,9 @@ final class HrisPayrollRunService
             foreach ($baris as $r) {
                 $mulai = $r->mulai->format('Y-m-d');
                 // The first contract after a probation that only the profile recorded (no PROBATION row).
-                $dariProfil = $sebelumnya === null && $ap !== null && $ap < $mulai;
+                // Only a probation that ended right before this month counts; an old one
+                // must not mark a long-serving Karyawan as graduating now.
+                $dariProfil = $sebelumnya === null && $ap !== null && $ap < $mulai && $ap >= $sehariSebelumAwal;
                 if (($sebelumnya === 'PROBATION' || $dariProfil) && in_array($r->jenis, ['PKWT', 'PKWTT'], true) && $mulai >= $awal && $mulai <= $akhir) {
                     $peta[$uid] = $mulai;
 
