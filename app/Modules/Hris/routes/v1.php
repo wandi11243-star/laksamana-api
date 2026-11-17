@@ -11,6 +11,7 @@ use App\Modules\Hris\Http\V1\HrisDokumenController as DK;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
+use App\Modules\Hris\Http\V1\HrisKeputusanController as KP;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKontrakController as KT;
 use App\Modules\Hris\Http\V1\HrisKonversiController as KV;
@@ -291,6 +292,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::delete('kelola/dokumen/{id}', [DK::class, 'destroy'])->where('id', $ulid);
     Route::get('kelola/dokumen/{id}/berkas', [DK::class, 'berkas'])->where('id', $ulid);
     Route::get('kelola/struktur', [W::class, 'struktur']);
+
+    // Kotak keputusan badge: counts per kind in one call (scope per kind as its own list endpoint).
+    Route::get('kelola/keputusan/jumlah', [KP::class, 'jumlah']);
 
     // Profile change approvals (issue #344): Admin Modul HRIS only.
     Route::get('kelola/perubahan-profil', [V::class, 'indexKelola']);

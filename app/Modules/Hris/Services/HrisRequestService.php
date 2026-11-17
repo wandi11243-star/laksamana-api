@@ -281,6 +281,24 @@ final class HrisRequestService
         return ['data' => $out, 'meta' => ['total' => $total, 'page' => $page, 'per_page' => $perPage]];
     }
 
+    /**
+     * Number of requests list() would return for these statuses in this
+     * scope, counted in SQL. Statuses are distinct values, so summing the
+     * per-status lists is the same as one whereIn.
+     *
+     * @param  array<int,string>|null  $userIds  null = everyone
+     * @param  array<int,string>  $statuses
+     */
+    public function hitung(?array $userIds, array $statuses): int
+    {
+        $q = HrisPengajuan::query()->whereIn('status', array_map(fn ($s) => strtoupper(Teks::s($s)), $statuses));
+        if ($userIds !== null) {
+            $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
+        }
+
+        return $q->count();
+    }
+
     public function shape(HrisPengajuan $r): array
     {
         // Never probe the database here: HrisOpenApiTest pins shape() keys

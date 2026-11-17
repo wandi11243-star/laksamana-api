@@ -264,6 +264,23 @@ final class HrisKoreksiAbsenService
             'menunggu_hr' => $tunggu];
     }
 
+    /**
+     * Size of daftarKelola()['menunggu_hr']: MENUNGGU rows no head can
+     * decide. Same gate and same butuhHr() rule, without building the rows.
+     */
+    public function hitungMenungguHr(array $me): int
+    {
+        $this->assertApprover($me);
+        $n = 0;
+        foreach (HrisKoreksiAbsen::query()->where('status', HrisKoreksiAbsen::MENUNGGU)->get(['id', 'user_id']) as $r) {
+            if ($this->butuhHr($r)) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
     public function detailKelola(array $me, string $id): array
     {
         $this->assertApprover($me);
