@@ -79,7 +79,7 @@ Files live in `<BD_DATA_DIR>/lampiran/`; without `BD_DATA_DIR` that is `storage/
 
 ## Settings documents
 
-Keys: `focus` (object), `approverSets` (list), `promos` (list), `tagWarna` (object, `{tagLowercase: '#rrggbb'}` task tag colors, missing row reads as `{}`). A missing row reads as the legacy default.
+Keys: `focus` (object), `approverSets` (list), `promos` (list), `tagWarna` (object, `{tagLowercase: '#rrggbb'}` task tag colors, missing row reads as `{}`), `aksesHalaman` (object, `{officeUserId: [screen keys hidden from that crew member]}` — Kelola Akses; every bd holder reads it, only bd module admins may PUT it, others get 403 `forbidden`; missing reads as `{}`). A missing row reads as the legacy default.
 
 | Method | Path | Notes |
 |---|---|---|

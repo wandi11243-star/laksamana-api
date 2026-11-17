@@ -208,9 +208,12 @@ class BdController
         return self::withVersion($d['value'], $d['version']);
     }
 
-    /** Body: {"value": …}. */
+    /** Body: {"value": …}. `aksesHalaman` (Kelola Akses) is for BD admins only. */
     public function putDocument(Request $r, string $key): JsonResponse
     {
+        if ($key === 'aksesHalaman' && ! $this->access->isModuleAdmin((string) $r->user()->getKey(), 'bd')) {
+            return ApiResponse::error('forbidden', 'Hanya admin Task Management yang boleh mengatur akses halaman.', 403);
+        }
         $body = self::body($r);
         if ($body === null || ! array_key_exists('value', $body)) {
             return ApiResponse::error('validation_failed', 'Send {"value": …}.', 422);
