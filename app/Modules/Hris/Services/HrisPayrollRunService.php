@@ -8,6 +8,7 @@ use App\Auth\AccountRepository;
 use App\Modules\Hris\Models\HrisGajiStruktur;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKlaim;
+use App\Modules\Hris\Models\HrisKontrak;
 use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Hris\Models\HrisLembur;
 use App\Modules\Hris\Models\HrisPayrollRapel;
@@ -18,6 +19,7 @@ use App\Modules\Hris\Models\HrisSaldoMutasi;
 use App\Modules\Hris\Models\HrisUbahShift;
 use App\Support\Teks;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Monthly payroll runs (Task 5): HR drafts; HR, Finance and the owner approve
@@ -556,6 +558,7 @@ final class HrisPayrollRunService
         $nama = $this->namaSemua(array_values(array_unique([...$uids, ...$karyawan->keys()->all()])));
         [$strukturPeta, $pergantianPeta] = $this->pengaturan->paketBulan($uids, $bulan);
         [$kehadiran, $harian] = $this->rekap->ringkasanGajiLengkap($bulan);
+        $lulusPeta = $this->tanggalLulusPeta($uids, $bulan, $karyawan);
         $baris = [];
         $pergantianTertahan = [];
         foreach ($uids as $uid) {
@@ -599,6 +602,21 @@ final class HrisPayrollRunService
             // Karyawan is the record of employment; the structure's flag only
             // serves people without one.
             $probation = $k !== null ? strtoupper((string) $k->status_kerja) === 'PROBATION' : (bool) ($struktur['probation'] ?? false);
+            // Graduating this month: probation is read from the dates, so only the
+            // days before the graduation date can be fined, whenever the run is built.
+            $lulus = $luarMasa($k) ? null : ($lulusPeta[$uid] ?? null);
+            $dendaHitung = [];
+            if ($lulus !== null) {
+                $probation = true;
+                if (($harian[$uid] ?? null) !== null) {
+                    $sebelumLulus = Carbon::parse($lulus, 'Asia/Jakarta')->subDay()->format('Y-m-d');
+                    $t = HrisRekapAbsensiService::ringkasTotal(HrisRekapAbsensiService::totalRentang(
+                        $harian[$uid]['hari'], $harian[$uid]['izin_dibayar'], null, $sebelumLulus));
+                    // A count HR typed for the line still wins, as everywhere else.
+                    $dendaHitung = ['dendaTelatKali' => ($m['telat_kali'] ?? null) !== null ? (int) $m['telat_kali'] : (int) $t['telat_kali'],
+                        'dendaAlpaHari' => ($m['alpa_hari'] ?? null) !== null ? (int) $m['alpa_hari'] : (int) $t['alpa_hari']];
+                }
+            }
             $hariManual = (array_key_exists('prorata_hari', $m) && $m['prorata_hari'] !== null)
                 || (array_key_exists('hari_kerja', $m) && $m['hari_kerja'] !== null);
             $hadir = [
@@ -616,6 +634,7 @@ final class HrisPayrollRunService
                 'potonganLain' => self::totalItem($m['potongan_lain'] ?? []),
                 'sumber' => $absen['sumber'],
                 'rincian' => $absen['rincian'],
+            ] + $dendaHitung + [
                 'hari_manual' => $hariManual,
                 'prorata_hari_manual' => $hariManual,
             ];
@@ -994,6 +1013,56 @@ final class HrisPayrollRunService
         }
 
         return ['segmen' => $segmen];
+    }
+
+    /**
+     * Graduation date of each person who leaves probation inside this month:
+     * the start of the first non-cancelled PKWT/PKWTT contract that follows a
+     * PROBATION one, else akhir_percobaan + 1 day while nothing follows the probation.
+     * Read from dates, never from when the run is built.
+     *
+     * @param  array<int,string>  $uids
+     * @param  Collection<string,HrisKaryawan>  $karyawan
+     * @return array<string,string> user_id => Y-m-d
+     */
+    private function tanggalLulusPeta(array $uids, string $bulan, $karyawan): array
+    {
+        $awal = $bulan.'-01';
+        $akhir = HrisPayrollHitung::rentangBulan($bulan)[1];
+        $sehariSebelumAwal = Carbon::parse($awal, 'Asia/Jakarta')->subDay()->format('Y-m-d');
+        $kontrak = HrisKontrak::query()->whereIn('user_id', $uids)->whereNull('dibatalkan_at')
+            ->orderBy('mulai')->orderBy('created_at')->orderBy('id')->get()->groupBy('user_id');
+        $peta = [];
+        foreach ($uids as $uid) {
+            $baris = $kontrak->get($uid) ?? collect();
+            $sebelumnya = null;
+            $ap = $karyawan->get($uid)?->akhir_percobaan?->format('Y-m-d');
+            foreach ($baris as $r) {
+                $mulai = $r->mulai->format('Y-m-d');
+                // The first contract after a probation that only the profile recorded (no PROBATION row).
+                // Only a probation that ended right before this month counts; an old one
+                // must not mark a long-serving Karyawan as graduating now.
+                $dariProfil = $sebelumnya === null && $ap !== null && $ap < $mulai && $ap >= $sehariSebelumAwal;
+                if (($sebelumnya === 'PROBATION' || $dariProfil) && in_array($r->jenis, ['PKWT', 'PKWTT'], true) && $mulai >= $awal && $mulai <= $akhir) {
+                    $peta[$uid] = $mulai;
+
+                    continue 2;
+                }
+                $sebelumnya = $r->jenis;
+            }
+            // Nothing recorded after the probation yet: it still ends the day after akhir_percobaan,
+            // so a run built before HR records the contract reads the same dates.
+            if ($baris->isEmpty() || $sebelumnya === 'PROBATION') {
+                if ($ap !== null) {
+                    $lulus = Carbon::parse($ap, 'Asia/Jakarta')->addDay()->format('Y-m-d');
+                    if ($lulus >= $awal && $lulus <= $akhir) {
+                        $peta[$uid] = $lulus;
+                    }
+                }
+            }
+        }
+
+        return $peta;
     }
 
     private static function pesanTertahan(string $tanggal, string $alasan): string

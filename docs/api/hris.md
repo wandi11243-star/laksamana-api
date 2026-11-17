@@ -873,6 +873,20 @@ uang makan     = sum_s  hari_hadir_s x tarif_harian_s          (per-person rate 
   pokok 2.700.000 then 3.240.000 pays (2.700.000 x 18 + 3.240.000 x 9) / 27 = 2.880.000;
   TJ Kesehatan 270.000 then 540.000 pays (270.000 x 18 + 540.000 x 9) / 27 = 360.000.
 
+#### Probation fines in the month of graduation
+
+A PKWT/PKWTT contract recorded after probation also carries the new pay (`gaji_baru` on
+`POST .../kontrak`, see Kontrak). The graduation date is read from dates, never from when the
+run is built: the `mulai` of the first non-cancelled PKWT/PKWTT contract after a PROBATION one
+(or the first contract after a probation that only the profile recorded, `akhir_percobaan` before
+it) that falls in the run's month; with nothing recorded after the probation yet,
+`akhir_percobaan` + 1 day when that falls in the month. In that month the person counts as
+on probation for days before the graduation date only: `denda_telat` and `denda_alpa` use the late
+and absent days of those dates from the per-date recap (the row's `telat_kali` / `alpa_hari` still show
+the whole month). A count HR typed on the line wins. A run built before and after the contract is
+recorded gives the same figures and `sidik_draf`. Months without a graduation date are unchanged. Tax and
+BPJS follow the blended package like everyone with a split month. A graduation on an OFF day keeps that date.
+
 Decisions for the parts the formula leaves open:
 
 | Part | Rule |
@@ -1254,7 +1268,7 @@ Siapa yang boleh:
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
 | GET | `/hris/kelola/karyawan/{userId}/kontrak` | — | `data[]` terbaru dulu (bentuk di bawah), `meta` = `{aktif_id, pkwt_total_hari, pkwt_mendekati_batas, pkwt_lewat_batas}` |
-| POST | `/hris/kelola/karyawan/{userId}/kontrak` | multipart atau JSON: `jenis` (PROBATION, PKWT, PKWTT, MAGANG), `mulai`, `akhir?`, `catatan?`, `berkas?` | `201`. Hasil: baris + `peringatan[]` |
+| POST | `/hris/kelola/karyawan/{userId}/kontrak` | multipart atau JSON: `jenis` (PROBATION, PKWT, PKWTT, MAGANG), `mulai`, `akhir?`, `catatan?`, `gaji_baru?` (rupiah bulat ≥ 1), `berkas?` | `201`. Hasil: baris + `peringatan[]` (+ `gaji_baru: {pokok, berlaku_tanggal}` bila dikirim). `gaji_baru` hanya untuk jenis PKWT/PKWTT pada karyawan yang tepat sebelum `mulai` berstatus PROBATION (kontrak sebelumnya PROBATION, atau tanpa kontrak dan `status_kerja = PROBATION`), selain itu `422 validation_failed` ("Gaji baru hanya untuk karyawan yang lulus probation."). Dalam transaksi yang sama dijadwalkan perubahan gaji lewat `jadwalkanPerubahan` (`berlaku_bulan` = bulan `mulai`, `berlaku_tanggal` = `mulai`, `null` bila tanggal 1, tunjangan tetap, audit `perubahan_gaji_dijadwalkan`). Run bulan itu atau sesudahnya terkunci → `409 run_terkunci` dan kontrak batal dibuat |
 | PATCH | `/hris/kelola/kontrak/{id}` | `mulai?`, `akhir?`, `catatan?`, `berkas?` (mengganti file) | Jenis tidak bisa diubah (batalkan lalu buat ulang). Baris batal: `409 kontrak_dibatalkan`. **Multipart**: PHP tidak mengurai unggahan lewat PATCH, jadi kirim `POST` dengan field `_method=PATCH` |
 | POST | `/hris/kelola/kontrak/{id}/batal` | `alasan` (wajib, maks 255) | Batal lunak; baris tetap tampil dengan status `DIBATALKAN`. `409 kontrak_dibatalkan` bila sudah batal |
 | GET | `/hris/kelola/kontrak/{id}/berkas` | — | File. Pembacaan oleh selain pemilik dicatat audit `kontrak_berkas_dibuka` |

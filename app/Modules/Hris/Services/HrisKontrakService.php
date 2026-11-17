@@ -34,6 +34,7 @@ final class HrisKontrakService
     public function __construct(
         private readonly HrisKaryawanService $karyawan,
         private readonly HrisAuditService $audit,
+        private readonly HrisPayrollStrukturService $struktur,
     ) {}
 
     private static function s(mixed $v): string
@@ -44,6 +45,11 @@ final class HrisKontrakService
     public static function hariIni(): string
     {
         return PunchRules::tglWib(PunchRules::ms());
+    }
+
+    private static function hariSebelum(string $tanggal): string
+    {
+        return date('Y-m-d', strtotime($tanggal.' 12:00:00 UTC -1 day'));
     }
 
     /** Whole days from $dari to $ke (negative when $ke is earlier). */
@@ -204,18 +210,36 @@ final class HrisKontrakService
         }
         [$mulai, $akhir] = $this->tanggal($jenis, $in['mulai'] ?? '', $in['akhir'] ?? null);
         $this->tolakTumpangTindih($k->user_id, $mulai, $akhir, null);
+        $gajiBaru = $this->bersihGajiBaru($k, $jenis, $mulai, $in['gaji_baru'] ?? null);
+        // Probation recorded only on the profile: the day before this contract is its last day,
+        // which is what payroll reads to find the graduation date once status_kerja changes.
+        $akhirPercobaan = in_array($jenis, ['PKWT', 'PKWTT'], true) && ! HrisKontrak::adaUntuk($k->user_id)
+            && strtoupper((string) $k->status_kerja) === 'PROBATION' ? self::hariSebelum($mulai) : null;
         $berkas = $file !== null ? HrisBerkas::baca($file) : null;
         $path = $berkas ? HrisBerkas::simpan(self::FOLDER, $berkas) : null;
 
         try {
-            $row = DB::connection('core')->transaction(function () use ($k, $jenis, $mulai, $akhir, $in, $berkas, $path, $by) {
+            $row = DB::connection('core')->transaction(function () use ($k, $jenis, $mulai, $akhir, $in, $berkas, $path, $by, $gajiBaru, $akhirPercobaan) {
+                if ($akhirPercobaan !== null) {
+                    $k->forceFill(['akhir_percobaan' => $akhirPercobaan])->save();
+                }
                 $this->putuskanPendahulu($k->user_id, $mulai, $jenis, $by);
-
-                return HrisKontrak::query()->create([
+                $baru = HrisKontrak::query()->create([
                     'user_id' => $k->user_id, 'jenis' => $jenis, 'mulai' => $mulai, 'akhir' => $akhir,
                     'catatan' => self::catatan($in['catatan'] ?? null),
                     'dibuat_oleh' => mb_substr($by, 0, 120),
                 ] + $this->kolomBerkas($berkas, $path));
+                if ($gajiBaru !== null) {
+                    // Same path (locked-run check, audit) as a manual change; a refusal rolls the contract back too.
+                    $this->struktur->jadwalkanPerubahan($k->user_id, [
+                        'berlaku_bulan' => substr($mulai, 0, 7),
+                        'berlaku_tanggal' => substr($mulai, 8, 2) === '01' ? null : $mulai,
+                        'pokok' => $gajiBaru,
+                        'alasan' => 'Lulus probation',
+                    ], $by);
+                }
+
+                return $baru;
             });
         } catch (\Throwable $e) {
             HrisBerkas::hapus(self::FOLDER, $path);
@@ -224,7 +248,39 @@ final class HrisKontrakService
         $this->audit->record($by, 'kontrak_dibuat', 'hris_kontrak', $row->id,
             ['user_id' => $k->user_id, 'jenis' => $jenis, 'mulai' => $mulai, 'akhir' => $akhir]);
 
-        return $this->hasilTulis($row, $by);
+        return $this->hasilTulis($row, $by)
+            + ($gajiBaru === null ? [] : ['gaji_baru' => ['pokok' => $gajiBaru, 'berlaku_tanggal' => $mulai]]);
+    }
+
+    /**
+     * The salary a PKWT/PKWTT contract starts paying, only for someone who is
+     * on probation just before it. Null when none was sent.
+     */
+    private function bersihGajiBaru(HrisKaryawan $k, string $jenis, string $mulai, mixed $mentah): ?int
+    {
+        if ($mentah === null || $mentah === '') {
+            return null;
+        }
+        if (! in_array($jenis, ['PKWT', 'PKWTT'], true) || ! $this->sedangProbation($k, $mulai)) {
+            throw new HrisError('validation_failed', 'Gaji baru hanya untuk karyawan yang lulus probation.', 422);
+        }
+        if (is_bool($mentah) || ! is_numeric($mentah) || (float) $mentah != floor((float) $mentah) || (float) $mentah < 1) {
+            throw new HrisError('validation_failed', 'Gaji baru harus rupiah bulat ≥ 1.', 422);
+        }
+
+        return (int) $mentah;
+    }
+
+    /** On probation just before $mulai: the contract in force then is PROBATION, or no contract and the profile says so. */
+    private function sedangProbation(HrisKaryawan $k, string $mulai): bool
+    {
+        if (! HrisKontrak::adaUntuk($k->user_id)) {
+            return strtoupper((string) $k->status_kerja) === 'PROBATION';
+        }
+        $p = HrisKontrak::berlaku($k->user_id)->where('mulai', '<', $mulai)
+            ->orderByDesc('mulai')->orderByDesc('created_at')->orderByDesc('id')->first();
+
+        return $p !== null && $p->jenis === 'PROBATION';
     }
 
     /** @param array<string,mixed> $in  @return array<string,mixed> */

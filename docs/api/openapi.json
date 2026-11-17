@@ -16607,7 +16607,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Add a contract (multipart or JSON: jenis, mulai, akhir?, catatan?, berkas?). Syncs status_kerja/akhir_* on the Karyawan; settles the previous contract (DIPERPANJANG/DIANGKAT) when undecided. 422 kontrak_tumpang_tindih on overlap",
+        "summary": "Add a contract (multipart or JSON: jenis, mulai, akhir?, catatan?, gaji_baru?, berkas?). Optional gaji_baru schedules the salary change from mulai (probation to PKWT/PKWTT). Syncs status_kerja/akhir_* on the Karyawan; settles the previous contract (DIPERPANJANG/DIANGKAT) when undecided. 422 kontrak_tumpang_tindih on overlap",
         "operationId": "postApiV1HrisKelolaKaryawanUserIdKontrak",
         "security": [
           {
@@ -16655,6 +16655,11 @@
                   "catatan": {
                     "type": "string",
                     "description": "HR only."
+                  },
+                  "gaji_baru": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "New base pay in rupiah (multipart: numeric string). Only for jenis PKWT/PKWTT when the Karyawan is on probation just before `mulai`, else 422 validation_failed. Schedules a salary change from `mulai` in the same transaction (berlaku_tanggal = mulai, null when mulai is the 1st; allowances unchanged); a locked run from that month on is 409 run_terkunci and no contract is created. The 201 answer then carries gaji_baru {pokok, berlaku_tanggal}."
                   },
                   "berkas": {
                     "type": "string",
