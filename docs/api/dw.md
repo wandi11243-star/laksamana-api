@@ -93,7 +93,7 @@ Who really came is known by whoever was on site: HRD, or the head of the row's d
   "absen": { "masuk": "08:10", "pulang": null, "lupa_pulang": false, "masuk_status": "VALID" } }
 ```
 
-`hadir_sumber` is `ABSEN`, `MANUAL` or `''`; `absen` is `null` when the DW has no non-rejected punch for the row. The legacy endpoints are unchanged.
+`hadir_sumber` is `ABSEN`, `MANUAL` or `''`; `absen` is `null` when the DW has no non-rejected punch for the row. The legacy endpoints are unchanged. An assignment can also be born from a DW's "dadakan" punch (HRD validates it in `POST /hris/dw/dadakan/sahkan`): it is a normal `DISETUJUI` row, `catatan` default `Dadakan, disahkan dari absen`, `hadir_nota` `Dadakan · Masuk HH:MM`; see `docs/api/hris.md`.
 
 ## Payments (Pembayaran)
 

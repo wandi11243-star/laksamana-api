@@ -309,7 +309,7 @@ final class HrisDwAkunService
      * "Jadwal shift saya": approved assignments from 7 days ago to 30 days
      * ahead. Own DW only, DISETUJUI only; read through DwService.
      *
-     * @return array{dw_id:string,hari_ini:string,dari:string,sampai:string,rows:array<int,array<string,mixed>>,shift:?array,absen_dw:array}
+     * @return array{dw_id:string,hari_ini:string,dari:string,sampai:string,rows:array<int,array<string,mixed>>,shift:?array,absen_dw:array,dadakan:array}
      */
     public function jadwalSaya(string $principalId): array
     {
@@ -328,6 +328,7 @@ final class HrisDwAkunService
 
         return ['dw_id' => $dwId, 'hari_ini' => $hari, 'dari' => $dari, 'sampai' => $sampai, 'rows' => $rows,
             'shift' => is_array($shift) ? $shift : null,
-            'absen_dw' => $this->kehadiran->status($now, is_array($shift) ? $shift : null)];
+            'absen_dw' => $this->kehadiran->status($now, is_array($shift) ? $shift : null),
+            'dadakan' => $this->kehadiran->dadakanSaya($dwId, $now)];
     }
 }

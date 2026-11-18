@@ -155,6 +155,8 @@ function kpAsli(array $h): array
         'profil' => $len($get('kelola/perubahan-profil?status=MENUNGGU&per_page=100'), 'data'),
         'lembur' => $unik('lembur'),
         'klaim' => $unik('klaim'),
+        // DW dadakan (#427 phase 3) has no original endpoint; DwDadakanTest covers it.
+        'dw_dadakan' => 0,
     ];
     $a['total'] = array_sum($a);
 

@@ -22756,7 +22756,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Kotak keputusan badge counts per kind (absen, koreksi, pengajuan, ubah, profil, lembur, klaim) and their total; a kind the caller may not decide is 0, a failing source is null",
+        "summary": "Kotak keputusan badge counts per kind (absen, koreksi, pengajuan, ubah, profil, lembur, klaim, dw_dadakan) and their total; a kind the caller may not decide is 0, a failing source is null",
         "operationId": "getApiV1HrisKelolaKeputusanJumlah",
         "security": [
           {
@@ -28052,7 +28052,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Jadwal shift saya (DW login only): own DISETUJUI assignments from 7 days ago to 30 days ahead; {dw_id, hari_ini, dari, sampai, shift (today's assignment shaped like a roster shift, sumber DW, ajuan_id) | null, absen_dw{aktif, alasan, mulai}, rows[{id, tgl, mulai, selesai, divisi, posisi, status, catatan, hadir, hadir_nota, hadir_sumber ABSEN|MANUAL|'', absen{masuk, pulang, lupa_pulang, masuk_status}|null}]}. 403 bukan_dw for staff",
+        "summary": "Jadwal shift saya (DW login only): own DISETUJUI assignments from 7 days ago to 30 days ahead; {dw_id, hari_ini, dari, sampai, shift (today's assignment shaped like a roster shift, sumber DW, ajuan_id) | null, absen_dw{aktif, alasan, mulai}, dadakan[{tgl, masuk 'HH:MM'|null, pulang 'HH:MM'|null, status MENUNGGU|DISAHKAN|DITOLAK, catatan}] (own dadakan punches, last 14 days, newest first), rows[{id, tgl, mulai, selesai, divisi, posisi, status, catatan, hadir, hadir_nota, hadir_sumber ABSEN|MANUAL|'', absen{masuk, pulang, lupa_pulang, masuk_status}|null}]}. 403 bukan_dw for staff",
         "operationId": "getApiV1HrisMeDwJadwal",
         "security": [
           {
@@ -28192,6 +28192,316 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/dw/dadakan": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "HRD only (DW HRD or HRIS HR; not heads): dadakan queue of Pekerja Harian who punched with no assignment, one row per DW per work date, oldest first. data[{key '<dwId>|<tgl>', dw_id, nama, hp, tgl, alasan, masuk|null {id, jam HH:MM, status, dalam_area, jarak_m|null, wajah_cocok|null}, pulang|null (same), lupa_pulang, status MENUNGGU|DISAHKAN|DITOLAK, ajuan_id|null, ajuan_hari_itu[{id, mulai, selesai, divisi, posisi, status, hadir}], usulan{mulai, selesai}}]",
+        "operationId": "getApiV1HrisDwDadakan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MENUNGGU",
+                "SEMUA"
+              ],
+              "default": "MENUNGGU"
+            }
+          },
+          {
+            "name": "dari",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Work date, default 30 days before sampai"
+          },
+          {
+            "name": "sampai",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Work date, default today (WIB); at most 93 days from dari"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HRD, or a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/dw/dadakan/sahkan": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "HRD only: validate a dadakan. Body {dw_id, tgl, ajuan_id} (link an existing MENUNGGU/DISETUJUI assignment of that DW that day, approved when MENUNGGU) or {dw_id, tgl, divisi, posisi, mulai, selesai, catatan?} (new DISETUJUI assignment). Links the punches (info.ajuan_id), sets them VALID, hadir HADIR. Answer {key, dw_id, tgl, ajuan_id, baru, hadir, ketukan[{id, arah, status}]}. 409 sudah_disahkan|sudah_ditolak, 422 overlap|rejected (DW rule message)",
+        "operationId": "postApiV1HrisDwDadakanSahkan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "dw_id",
+                  "tgl"
+                ],
+                "properties": {
+                  "dw_id": {
+                    "type": "string"
+                  },
+                  "tgl": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "ajuan_id": {
+                    "type": "string"
+                  },
+                  "divisi": {
+                    "type": "string"
+                  },
+                  "posisi": {
+                    "type": "string"
+                  },
+                  "mulai": {
+                    "type": "string",
+                    "example": "09:00"
+                  },
+                  "selesai": {
+                    "type": "string",
+                    "example": "16:00"
+                  },
+                  "catatan": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HRD, or a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found (no dadakan punch that day)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sudah_disahkan, sudah_ditolak or periode_terkunci",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed, overlap or DW rule message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/dw/dadakan/tolak": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "HRD only: reject a dadakan. Body {dw_id, tgl, catatan (required)}. The waiting punches become DITOLAK; no assignment is created, nothing is paid. Answer {key, dw_id, tgl, status DITOLAK, ketukan[{id, arah, status}]}",
+        "operationId": "postApiV1HrisDwDadakanTolak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "dw_id",
+                  "tgl",
+                  "catatan"
+                ],
+                "properties": {
+                  "dw_id": {
+                    "type": "string"
+                  },
+                  "tgl": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "catatan": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HRD, or a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "sudah_disahkan, sudah_ditolak or periode_terkunci",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
             "content": {
               "application/json": {
                 "schema": {
