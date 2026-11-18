@@ -255,22 +255,43 @@ class MarketingController
 
     // ─────────────────────────── activities (timeline) ──
 
+    /**
+     * Newest first. Without page/perPage: the legacy `limit` list (default 200).
+     * With either (Log Activity screen, Nov 2026): one page — perPage max 100,
+     * default 25, a page past the end clamped to the last — plus meta
+     * {total, page, perPage} like the record lists, so the screen never loads
+     * the whole state just to show the log.
+     */
     public function activities(Request $r): JsonResponse
     {
-        $d = $r->validate(['refId' => ['nullable', 'string'], 'limit' => ['nullable', 'integer', 'min:1', 'max:5000']]);
+        $d = $r->validate([
+            'refId' => ['nullable', 'string'], 'limit' => ['nullable', 'integer', 'min:1', 'max:5000'],
+            'page' => ['nullable', 'integer', 'min:1'], 'perPage' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
         $args = [];
         $t = MarketingSchema::table('activities');
         $id = MarketingSchema::idCol();
-        $sql = "SELECT data FROM `$t`";
+        $where = '';
         if (! empty($d['refId'])) {
-            $sql .= ' WHERE ref_id = ?';
+            $where = ' WHERE ref_id = ?';
             $args[] = $d['refId'];
         }
-        $sql .= " ORDER BY at_time DESC, `$id` DESC LIMIT ".(int) ($d['limit'] ?? 200);
-        $rows = array_values(array_filter(array_map(fn ($x) => json_decode((string) $x->data, true),
-            Modules::db('marketing')->select($sql, $args)), 'is_array'));
+        $db = Modules::db('marketing');
+        $baca = fn (string $sql) => array_values(array_filter(array_map(fn ($x) => json_decode((string) $x->data, true),
+            $db->select($sql, $args)), 'is_array'));
+        $urut = " ORDER BY at_time DESC, `$id` DESC";
 
-        return ApiResponse::ok($rows);
+        $q = $r->query();
+        if (array_key_exists('page', $q) || array_key_exists('perPage', $q)) {
+            $per = (int) ($d['perPage'] ?? 25);
+            $total = (int) ($db->selectOne("SELECT COUNT(*) c FROM `$t`$where", $args)->c ?? 0);
+            $page = max(1, min((int) ($d['page'] ?? 1), (int) ceil($total / $per)));
+
+            return ApiResponse::ok($baca("SELECT data FROM `$t`$where$urut LIMIT $per OFFSET ".(($page - 1) * $per)),
+                ['total' => $total, 'page' => $page, 'perPage' => $per]);
+        }
+
+        return ApiResponse::ok($baca("SELECT data FROM `$t`$where$urut LIMIT ".(int) ($d['limit'] ?? 200)));
     }
 
     public function logActivity(Request $r): JsonResponse

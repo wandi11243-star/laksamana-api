@@ -20,7 +20,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 | Request Design & Video | `/design-requests` (Marketing's side: create/update/delete stay `module:marketing`), plus `GET /design-queue`, `GET /design-requests/{id}`, `PUT /design-requests/{id}/progress`, `PUT /design-options` (Konten's production side, open to `marketing|konten` — see below) |
 | Template Task | `/task-templates`, `/task-categories`, `/categories` |
 | Approval Flow | `/approvals` |
-| Timeline & Audit Log | `GET /activities`, `POST /activities` |
+| Log Activity (was Timeline & Audit Log) | `GET /activities` (newest first; `limit`, or `page` + `perPage` ≤ 100 → one page + `meta.total/page/perPage`), `POST /activities` |
 | Notification Center | `/notifications` |
 | Pegawai & Akses, User Management | `/staff`, `/users` (module roster); Office accounts come from `/api/v1/account/*` |
 | Database Menu, Menu Kalkulator | `documents/menuDb`, `documents/fbFormats`, `documents/fbSubs`, `documents/kalkHistori` (named calculator history) |
