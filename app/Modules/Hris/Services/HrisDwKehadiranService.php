@@ -301,7 +301,7 @@ final class HrisDwKehadiranService
      * @param  array<int,string>  $prinsipal
      * @return array{ajuan:array<string,array{MASUK?:HrisKetukan,PULANG?:HrisKetukan}>,tanpaAjuan:array<string,bool>}
      */
-    private function petaKetukan(array $prinsipal, string $dari, string $sampai): array
+    public function petaKetukan(array $prinsipal, string $dari, string $sampai): array
     {
         $peta = ['ajuan' => [], 'tanpaAjuan' => []];
         if ($prinsipal === []) {

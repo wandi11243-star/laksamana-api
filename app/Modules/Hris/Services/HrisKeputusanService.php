@@ -28,12 +28,13 @@ final class HrisKeputusanService
         private readonly HrisLemburService $lembur,
         private readonly HrisKlaimService $klaim,
         private readonly HrisDwDadakanService $dadakan,
+        private readonly HrisDwKoreksiService $dwKoreksi,
     ) {}
 
     /**
      * @param  array<string,mixed>  $me  whoami-shaped identity
      * @param  int|null  $nowMs  clock override for tests
-     * @return array{absen:?int,koreksi:?int,pengajuan:?int,ubah:?int,profil:?int,lembur:?int,klaim:?int,dw_dadakan:?int,total:int}
+     * @return array{absen:?int,koreksi:?int,pengajuan:?int,ubah:?int,profil:?int,lembur:?int,klaim:?int,dw_dadakan:?int,dw_koreksi:?int,total:int}
      */
     public function jumlah(array $me, ?int $nowMs = null): array
     {
@@ -52,6 +53,8 @@ final class HrisKeputusanService
             'klaim' => $this->hitung(fn () => $this->klaim->hitungMenunggu($me, $bulan)),
             // Only HRD sees (and validates) the dadakan punches of Pekerja Harian; 0 for everyone else.
             'dw_dadakan' => $this->hitung(fn () => $this->dadakan->hitungMenunggu($me, $nowMs)),
+            // Same for the attendance corrections of Pekerja Harian.
+            'dw_koreksi' => $this->hitung(fn () => $this->dwKoreksi->hitungMenunggu($me)),
         ];
         $out['total'] = (int) array_sum(array_filter($out, fn ($v) => $v !== null));
 

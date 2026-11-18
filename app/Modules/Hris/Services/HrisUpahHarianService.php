@@ -229,7 +229,73 @@ final class HrisUpahHarianService
         ];
     }
 
-    private function hitungMinggu(array $me, string $senin): array
+    /**
+     * Monday (YYYY-MM-DD) of the week that holds $tgl: the same Monday..Sunday
+     * week the HR screen uses.
+     */
+    public static function seninDari(string $tgl): string
+    {
+        $t = strtotime($tgl.' 12:00:00');
+
+        return date('Y-m-d', strtotime('-'.((int) date('N', $t) - 1).' days', $t));
+    }
+
+    /**
+     * A Pekerja Harian's own pay for the week of $tgl (#427 phase 4). The
+     * numbers come out of hitungMinggu() for that one DW, so they are exactly
+     * what the HR "Upah harian" screen shows for them: no rule is re-derived.
+     * Bank details and every other DW stay out of the answer.
+     *
+     * @return array{minggu:array{dari:string,sampai:string},total:int,shift_dibayar:int,rincian:array<int,array<string,mixed>>,status_bayar:string,catatan_bayar:?string}
+     */
+    public function upahSaya(string $dwId, string $tgl): array
+    {
+        $senin = self::seninDari($tgl);
+        $data = $this->hitungMinggu(null, $senin, $dwId);
+        $orang = null;
+        foreach ($data['tujuan'] as $dest) {
+            foreach ($dest['orang'] as $o) {
+                if ($o['dw_id'] === $dwId) {
+                    $orang = $o;
+                }
+            }
+        }
+        $rincian = array_map(fn (array $r) => ['ajuan_id' => $r['id'], 'tgl' => $r['tgl'], 'divisi' => $r['divisi'],
+            'posisi' => $r['posisi'], 'mulai' => $r['m'], 'selesai' => $r['s'], 'jam' => $r['jam'], 'tarif' => $r['tarif'],
+            'tambahan' => $r['tambahan'], 'jumlah' => $r['upah'], 'hadir' => $r['hadir'], 'dibayar' => $r['dibayar']],
+            $orang['rincian'] ?? []);
+        $total = (int) ($orang['total'] ?? 0);
+        $lunas = $total > 0 ? ($this->statusLunas($dwId, [$senin])[$senin] ?? null) : null;
+
+        return ['minggu' => ['dari' => $senin, 'sampai' => $data['sampai']], 'total' => $total,
+            'shift_dibayar' => (int) ($orang['shift'] ?? 0), 'rincian' => $rincian,
+            'status_bayar' => $lunas !== null ? 'LUNAS' : 'BELUM',
+            // Only the date: who in HR ticked it is not the DW's business.
+            'catatan_bayar' => $lunas !== null && $lunas['at'] > 0
+                ? 'Ditransfer '.gmdate('Y-m-d', intdiv($lunas['at'], 1000) + 7 * 3600) : null];
+    }
+
+    /**
+     * Transfer marks (dw_setting.bayarLunas) of the destination account of one DW
+     * for several weeks, keyed by Monday: `{at,oleh}` or null. One setting read.
+     *
+     * @param  array<int,string>  $senin
+     * @return array<string,?array{at:int,oleh:string}>
+     */
+    public function statusLunas(string $dwId, array $senin): array
+    {
+        $cfg = $this->setting();
+        $bayarLunas = is_array($cfg['bayarLunas'] ?? null) ? $cfg['bayarLunas'] : [];
+        $kunci = self::kunciBayar($this->dw->pekerjaById($dwId), $dwId);
+        $out = [];
+        foreach ($senin as $s) {
+            $out[$s] = $this->lunasDari($bayarLunas, $s, $kunci);
+        }
+
+        return $out;
+    }
+
+    private function hitungMinggu(?array $me, string $senin, ?string $hanyaDw = null): array
     {
         $sampai = date('Y-m-d', strtotime($senin.' +6 days'));
 
@@ -237,7 +303,7 @@ final class HrisUpahHarianService
             'status' => ['DISETUJUI'],
             'dari' => $senin,
             'sampai' => $sampai,
-        ]);
+        ] + ($hanyaDw !== null ? ['dwId' => $hanyaDw] : []));
 
         $assignments = array_filter($rawAssignments, function (array $a) use ($senin, $sampai) {
             $status = (string) ($a['status'] ?? '');
@@ -440,7 +506,7 @@ final class HrisUpahHarianService
         return [
             'senin' => $senin,
             'sampai' => $sampai,
-            'boleh_tandai' => $this->dw->isHrd($me),
+            'boleh_tandai' => $me !== null && $this->dw->isHrd($me),
             'jam_dasar' => $jamDasarOut,
             'tambahan_panjang' => $tambahanPanjang,
             'tarif_kosong' => $tarifKosongList,

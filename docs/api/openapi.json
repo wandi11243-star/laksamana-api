@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Laksamana API v1 — account, jadwal, marketing, HRIS, menu, news",
+    "title": "Laksamana API v1 \u2014 account, jadwal, marketing, HRIS, menu, news",
     "version": "1.0.0",
     "description": "Hand-written contract for the `/api/v1` surface. HRIS announcements use Sanctum Bearer auth and server-enforced audience and author scopes. Menu/news are greenfield catalogue reads (public) plus Sanctum office panels; hris request/balance response shapes are pinned as components (plan 024)."
   },
@@ -3736,7 +3736,7 @@
         },
         "responses": {
           "200": {
-            "description": "OK — {id, name}",
+            "description": "OK \u2014 {id, name}",
             "content": {
               "application/json": {
                 "schema": {
@@ -19148,7 +19148,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Monthly roster grid of one shift Divisi (bulan, divisi) — HR or its Kepala Divisi",
+        "summary": "Monthly roster grid of one shift Divisi (bulan, divisi) \u2014 HR or its Kepala Divisi",
         "operationId": "getApiV1HrisRoster",
         "security": [
           {
@@ -20576,7 +20576,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member’s request)",
+            "description": "Not found (unknown id, or another crew member\u2019s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20650,7 +20650,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member’s request)",
+            "description": "Not found (unknown id, or another crew member\u2019s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20816,7 +20816,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member’s request)",
+            "description": "Not found (unknown id, or another crew member\u2019s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21322,7 +21322,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member’s request)",
+            "description": "Not found (unknown id, or another crew member\u2019s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -22756,7 +22756,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Kotak keputusan badge counts per kind (absen, koreksi, pengajuan, ubah, profil, lembur, klaim, dw_dadakan) and their total; a kind the caller may not decide is 0, a failing source is null",
+        "summary": "Kotak keputusan badge counts per kind (absen, koreksi, pengajuan, ubah, profil, lembur, klaim, dw_dadakan, dw_koreksi) and their total; a kind the caller may not decide is 0, a failing source is null",
         "operationId": "getApiV1HrisKelolaKeputusanJumlah",
         "security": [
           {
@@ -28502,6 +28502,554 @@
           },
           "422": {
             "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/me/dw-riwayat": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Riwayat absen saya (DW login only): ?bulan=YYYY-MM (default this month, WIB). {bulan, ringkasan{shift, hadir, telat, alfa, belum, lupa_pulang, dadakan}, rows[{ajuan_id|null, tgl, mulai, selesai, divisi, posisi, hadir ''|HADIR|TELAT|ALFA, hadir_sumber ABSEN|MANUAL|'', absen{masuk, pulang, lupa_pulang}|null, dadakan, status_dadakan MENUNGGU|DISAHKAN|DITOLAK|null, koreksi{id, jenis, status}|null, boleh_koreksi}]} newest first; an unlinked dadakan day has ajuan_id null and empty mulai/selesai/divisi/posisi. 403 bukan_dw for staff",
+        "operationId": "getApiV1HrisMeDwRiwayat",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bulan",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "YYYY-MM, default current month"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/me/dw-upah": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Upah mingguan saya (DW login only): ?minggu=YYYY-MM-DD (any date of the week, Monday..Sunday, default this week). Same numbers as the HR Upah harian screen for this DW. {minggu{dari, sampai}, total, shift_dibayar, rincian[{ajuan_id, tgl, divisi, posisi, mulai, selesai, jam, tarif, tambahan, jumlah, hadir, dibayar}], status_bayar BELUM|LUNAS, catatan_bayar|null}. No bank details, nothing of other DW",
+        "operationId": "getApiV1HrisMeDwUpah",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "minggu",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Any date of the week"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/me/dw-koreksi": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Koreksi absen saya (DW login only), newest first: [{id, ajuan_id, tgl, jenis HADIR|PULANG, jam_masuk|null, jam_pulang|null, alasan, status MENUNGGU|DISETUJUI|DITOLAK|DIBATALKAN, catatan_hrd|null, dibuat (ms)}]",
+        "operationId": "getApiV1HrisMeDwKoreksi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "File a koreksi for an own shift (DW login only). Body {ajuan_id, jenis HADIR|PULANG, jam_masuk (HADIR) | jam_pulang (PULANG) HH:MM, alasan}. HADIR only while hadir is ALFA or empty; PULANG only when the shift has a MASUK. Work date within koreksiMaksHari (default 7) days back, not today+. 404 not_found (also another DW's shift), 409 koreksi_sudah_ada, 422 minggu_lunas|terlalu_lama|tanggal_masa_depan|tidak_perlu_koreksi|belum_masuk|validation_failed",
+        "operationId": "postApiV1HrisMeDwKoreksi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ajuan_id",
+                  "jenis",
+                  "alasan"
+                ],
+                "properties": {
+                  "ajuan_id": {
+                    "type": "string"
+                  },
+                  "jenis": {
+                    "type": "string",
+                    "enum": [
+                      "HADIR",
+                      "PULANG"
+                    ]
+                  },
+                  "jam_masuk": {
+                    "type": "string",
+                    "example": "08:05"
+                  },
+                  "jam_pulang": {
+                    "type": "string",
+                    "example": "17:00"
+                  },
+                  "alasan": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "koreksi_sudah_ada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed or minggu_lunas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/me/dw-koreksi/{id}/batal": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Cancel an own koreksi while MENUNGGU (DW login only). 422 sudah_final otherwise",
+        "operationId": "postApiV1HrisMeDwKoreksiIdBatal",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "sudah_final",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/dw/koreksi": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "HRD only: the DW koreksi queue (status MENUNGGU default, or SEMUA = last 62 days): [{id, dw_id, nama, hp, ajuan_id, tgl, ajuan{mulai, selesai, divisi, posisi, hadir, hadir_nota, hadir_sumber, absen{masuk, pulang, lupa_pulang}|null}|null, jenis, jam_masuk, jam_pulang, alasan, status, catatan_hrd, diputus_oleh, dibuat}]. Never shown in the staff koreksi queues",
+        "operationId": "getApiV1HrisDwKoreksi",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MENUNGGU",
+                "SEMUA"
+              ],
+              "default": "MENUNGGU"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HRD, or a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/dw/koreksi/{id}/putus": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "HRD only: decide a DW koreksi. Body {keputusan SETUJU|TOLAK, catatan (required on TOLAK)}. SETUJU HADIR sets hadir HADIR (hadir_oleh = HRD, hadir_nota 'Koreksi: masuk HH:MM', so MANUAL) and writes a VALID MASUK punch; SETUJU PULANG writes/replaces the PULANG punch and clears lupa_pulang. Answers the row like the queue. 409 already_decided, 422 minggu_lunas",
+        "operationId": "postApiV1HrisDwKoreksiIdPutus",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "keputusan"
+                ],
+                "properties": {
+                  "keputusan": {
+                    "type": "string",
+                    "enum": [
+                      "SETUJU",
+                      "TOLAK"
+                    ]
+                  },
+                  "catatan": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HRD, or a DW login)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "already_decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed or minggu_lunas",
             "content": {
               "application/json": {
                 "schema": {

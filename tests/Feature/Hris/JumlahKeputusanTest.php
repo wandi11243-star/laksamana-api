@@ -157,6 +157,7 @@ function kpAsli(array $h): array
         'klaim' => $unik('klaim'),
         // DW dadakan (#427 phase 3) has no original endpoint; DwDadakanTest covers it.
         'dw_dadakan' => 0,
+        'dw_koreksi' => 0,
     ];
     $a['total'] = array_sum($a);
 

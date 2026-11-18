@@ -233,7 +233,7 @@ final class HrisKoreksiAbsenService
     public function daftarKelola(array $me, ?string $status, int $page, int $perPage): array
     {
         $this->assertApprover($me);
-        $q = HrisKoreksiAbsen::query()->orderByDesc('tanggal_kerja')->orderByDesc('created_at');
+        $q = HrisKoreksiAbsen::query()->staf()->orderByDesc('tanggal_kerja')->orderByDesc('created_at');
         $status = strtoupper(Teks::s($status ?? ''));
         if ($status !== '') {
             $this->assertStatus($status);
@@ -241,7 +241,7 @@ final class HrisKoreksiAbsenService
         }
         $total = (clone $q)->count();
         $rows = $q->skip(max(0, ($page - 1) * $perPage))->take($perPage)->get();
-        $semua = HrisKoreksiAbsen::query()->where('status', HrisKoreksiAbsen::MENUNGGU)->get();
+        $semua = HrisKoreksiAbsen::query()->staf()->where('status', HrisKoreksiAbsen::MENUNGGU)->get();
         $nama = $this->users->namesByIds(
             $rows->pluck('user_id')->merge($semua->pluck('user_id'))->unique()->all());
         $out = [];
@@ -272,7 +272,7 @@ final class HrisKoreksiAbsenService
     {
         $this->assertApprover($me);
         $n = 0;
-        foreach (HrisKoreksiAbsen::query()->where('status', HrisKoreksiAbsen::MENUNGGU)->get(['id', 'user_id']) as $r) {
+        foreach (HrisKoreksiAbsen::query()->staf()->where('status', HrisKoreksiAbsen::MENUNGGU)->get(['id', 'user_id']) as $r) {
             if ($this->butuhHr($r)) {
                 $n++;
             }
@@ -284,7 +284,7 @@ final class HrisKoreksiAbsenService
     public function detailKelola(array $me, string $id): array
     {
         $this->assertApprover($me);
-        $row = HrisKoreksiAbsen::query()->find(Teks::s($id))
+        $row = HrisKoreksiAbsen::query()->staf()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
 
         return $this->detail($row);
@@ -294,7 +294,7 @@ final class HrisKoreksiAbsenService
     public function detailPemutus(array $me, string $id): array
     {
         $uid = Teks::s($me['id'] ?? '');
-        $row = HrisKoreksiAbsen::query()->find(Teks::s($id))
+        $row = HrisKoreksiAbsen::query()->staf()->find(Teks::s($id))
             ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
         $this->assertBolehPutus($uid, $row);
 
@@ -321,7 +321,7 @@ final class HrisKoreksiAbsenService
 
         $row = HrisKoreksiAbsen::query()->getConnection()->transaction(function () use (
             $uid, $nama, $id, $in, $status, $catatan) {
-            $r = HrisKoreksiAbsen::query()->lockForUpdate()->find(Teks::s($id))
+            $r = HrisKoreksiAbsen::query()->staf()->lockForUpdate()->find(Teks::s($id))
                 ?? throw new HrisError('not_found', 'Pengajuan tidak ada.', 404);
             HrisDivisiService::assertVersion($r->version, $in);
             $this->assertBolehPutus($uid, $r);
