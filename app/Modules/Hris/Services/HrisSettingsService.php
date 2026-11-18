@@ -127,6 +127,11 @@ final class HrisSettingsService
         ],
         'rekrutmenKriteriaNilai' => ['KARYAWAN' => ['Sikap', 'Komunikasi', 'Pengalaman', 'Kecocokan jadwal'], 'PEKERJA_HARIAN' => ['Kecepatan', 'Kerapian', 'Sikap']],
         'rekrutmenLokasiWawancara' => '',
+        // Pekerja Harian (DW) punching on their own phone (#427 phase 2).
+        // Off while `mulai` is empty. From `mulai` (WIB date) a DW may punch,
+        // and the automatic attendance/ALFA job starts counting; `divisi`
+        // limits it to those divisions of the DW assignment (empty = all).
+        'absenDw' => ['mulai' => '', 'divisi' => []],
     ];
 
     /** Merged settings, memoized per instance (one query per request, not per row). */
@@ -226,6 +231,7 @@ final class HrisSettingsService
             'cutiBulananMulai' => $this->cleanBulanMulai($v),
             'cutiHariPerBulan' => $int($v, 1, 3, $k),
             'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
+            'absenDw' => $this->cleanAbsenDw($v),
         };
     }
 
@@ -406,6 +412,49 @@ final class HrisSettingsService
         }
 
         return $v;
+    }
+
+    /** @return array{mulai:string,divisi:array<int,string>} */
+    private function cleanAbsenDw(mixed $v): array
+    {
+        if (! is_array($v) || array_is_list($v) && $v !== []) {
+            throw new HrisError('validation_failed', 'Pengaturan absenDw harus berupa objek {mulai, divisi}.', 422);
+        }
+        $mulai = $v['mulai'] ?? '';
+        if (! is_string($mulai) || (trim($mulai) !== '' && PunchRules::tglValid(trim($mulai)) === '')) {
+            throw new HrisError('validation_failed', 'Pengaturan absenDw.mulai harus tanggal YYYY-MM-DD atau kosong.', 422);
+        }
+        $divisi = $v['divisi'] ?? [];
+        if (! is_array($divisi) || count($divisi) > 50) {
+            throw new HrisError('validation_failed', 'Pengaturan absenDw.divisi harus berupa daftar maksimal 50 divisi.', 422);
+        }
+        $out = [];
+        foreach ($divisi as $d) {
+            if (! is_string($d) || trim($d) === '') {
+                throw new HrisError('validation_failed', 'Setiap divisi pada absenDw.divisi harus berupa teks.', 422);
+            }
+            $d = mb_substr(trim($d), 0, 64);
+            if (! in_array($d, $out, true)) {
+                $out[] = $d;
+            }
+        }
+
+        return ['mulai' => trim($mulai), 'divisi' => $out];
+    }
+
+    /**
+     * The DW punching switch, normalised (a stored row may predate a key).
+     *
+     * @return array{mulai:string,divisi:array<int,string>}
+     */
+    public function absenDw(): array
+    {
+        $v = $this->all()['absenDw'] ?? [];
+        $v = is_array($v) ? $v : [];
+        $mulai = is_string($v['mulai'] ?? null) ? PunchRules::tglValid($v['mulai']) : '';
+        $divisi = is_array($v['divisi'] ?? null) ? array_values(array_filter($v['divisi'], 'is_string')) : [];
+
+        return ['mulai' => $mulai, 'divisi' => $divisi];
     }
 
     private function cleanBatasTerbawa(mixed $v): ?int

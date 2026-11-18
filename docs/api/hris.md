@@ -448,6 +448,7 @@ refused either way (`409 periode_terkunci`).
 - `cutiHariPerBulan` (1–3, default 1): leave days granted per month when active.
 - `cutiPencairanAktif` (boolean, default false): enables proposed leave cash-out on January payroll runs. Only HRIS module admins may change this setting.
 - `cutiBatasTerbawa` (0–365, default null): max carryover days when cash-out is active (required when `cutiPencairanAktif` is true; 0 means entire balance is proposed). Only HRIS module admins may change this setting.
+- `absenDw` (`{"mulai": "" | "YYYY-MM-DD", "divisi": string[]}`, default `{"mulai":"","divisi":[]}`): the Pekerja Harian punching switch (#427 phase 2). Empty `mulai` = off: `POST /hris/punches` for a DW answers `403 absen_dw_belum_aktif`. From `mulai` (WIB) a DW may punch when the assignment's `divisi` is in `divisi` (case-insensitive; empty list = every divisi; a DW with no assignment cannot punch while the list is non-empty), and `hris:dw-kehadiran` starts counting. Invalid shapes are `422 validation_failed`. Only HRIS module admins may change it (`403 forbidden`), because it makes automatic ALFA (unpaid) possible.
 
 - `awalMenit` (0–720): how early a MASUK is still VALID. `akhirMenit` is
   removed: PUT still accepts it and ignores it (old PWA sends it), and
@@ -1449,14 +1450,56 @@ their shifts and enrol their face. Punching comes in phase 2.
   `hris/me/dw-jadwal`, `hris/faces/me`, `…/cek`, `…/tambah`, `POST hris/punches` and `auth/logout`.
   Every other `/api/v1` route (HRIS or any module) answers `403 dw_tidak_berhak`; `module:` gates give
   a DW no module (only `hris` passes, and only inside that allow-list). `POST /hris/punches` answers
-  `403 absen_dw_belum_aktif` ("Absen DW belum aktif.").
+  `403 absen_dw_belum_aktif` ("Absen DW belum aktif.") until the `absenDw` setting is on (see Settings).
 
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | GET | `/hris/me/today` | all | Now also `jenis` (`KARYAWAN`\|`DW`), `dw_id` (null for staff) and `nama` |
-| GET | `/hris/me/dw-jadwal` | DW login | `{dw_id, hari_ini, dari, sampai, rows[{id, tgl, mulai, selesai, divisi, posisi, status:'DISETUJUI', catatan}]}`: own approved assignments, 7 days back to 30 ahead, by date. Staff: `403 bukan_dw` |
+| GET | `/hris/me/dw-jadwal` | DW login | `{dw_id, hari_ini, dari, sampai, shift, absen_dw, rows[{id, tgl, mulai, selesai, divisi, posisi, status:'DISETUJUI', catatan, hadir, hadir_nota, hadir_sumber, absen}]}`: own approved assignments, 7 days back to 30 ahead, by date. `shift` is today's assignment in the roster-shift shape or `null`; `absen_dw`, `hadir_sumber` and `absen` are explained under "DW punching". Staff: `403 bukan_dw` |
 | GET | `/hris/dw/{dwId}/akun` | DW HRD | `{ada, status BELUM_ADA\|AKTIF\|NONAKTIF, principal_id, login, aktif, wajah_terdaftar}`; never the PIN. Non-HRD `403 forbidden`, unknown DW `404` |
 | POST | `/hris/dw/{dwId}/akun` | DW HRD | Creates the login (`201`) or resets the PIN of the existing one (`200`, tokens revoked). `{baru, principal_id, login, pin, aktif, status}`; the `pin` is in this answer only |
+
+#### DW punching (#427 phase 2)
+
+A DW punches on their own phone with the same rules as staff: login + face + GPS (location radius,
+face match, `toleransiTelat`, queue reasons). It is on only when `absenDw.mulai` is set (Settings).
+
+- **Schedule.** A DW has no roster: their shift is their `DISETUJUI` `dw_ajuan` of the work date,
+  shaped like a roster shift: `{kode: posisi, mulai, selesai, lintas_hari, sumber: "DW", libur: 0, blok: [], ajuan_id, divisi, posisi, urutan, jumlah}`.
+  With two assignments on one day the one whose window (widened by `awalMenit` before and
+  `pulangLewatMenit` after) contains the time is used, else the nearest upcoming, else the first.
+  `urutan` (1-based, by start time) is also the punch `blok`, so each assignment keeps its own MASUK/PULANG pair.
+  No assignment = no shift: the punch follows the no-shift path (`TANPA_SHIFT`, reason required, `MENUNGGU`).
+  The PULANG belongs to the assignment of its MASUK (also across midnight).
+- **Punch rows.** `info.ajuan_id` (+ `divisi`, `posisi`) is stored on every DW ketukan. `GET /hris/punches` and
+  the queue show the DW's name and the assignment's divisi (`user_id` is `dw:<dwId>`). A DW punch waits in the
+  HR queue like any other (only HR sees it; a Kepala's scope is staff of the divisi).
+- **No `belum_pulang` lock** for a DW: a forgotten clock-out never blocks the next shift (`sisaKemarin` is always null).
+- **Automatic kehadiran.** A VALID MASUK (at once, or when HR approves a queued one) sets the assignment's
+  `hadir` to `TELAT` (`telat_menit > 0`) else `HADIR`, with `hadir_oleh = "ABSEN"`, `hadir_at = now`,
+  `hadir_nota = "Masuk HH:MM"`, only while `hadir` is empty or `hadir_oleh` is already `ABSEN`. A manual
+  value (Konfirmasi Kehadiran) is never overwritten. Pay rules are unchanged (only `ALFA` is unpaid).
+- **`me/today` for a DW** (extra keys): `shift` (sumber `DW`), `absen_dw: {aktif, alasan: ''|'belum_aktif'|'divisi', mulai}`
+  and `ajuan_hari_ini: [{id, tgl, mulai, selesai, divisi, posisi, status, catatan, hadir, hadir_nota, hadir_sumber, absen}]`.
+  While the switch is off there are no `belum_masuk`/`belum_pulang` reminders. Staff `me/today` is unchanged.
+- **`hadir_sumber`** (`'ABSEN'` when `hadir_oleh = ABSEN`, `'MANUAL'` when a person set it, `''` when untouched) and
+  **`absen`** `{masuk: 'HH:MM'|null, pulang: 'HH:MM'|null, lupa_pulang: bool, masuk_status: 'VALID'|'MENUNGGU'|null}|null`
+  (null when no non-rejected punch exists for the assignment) are added to the v1 assignment shape of
+  `GET /dw/assignments`, `GET /dw/assignments/{id}`, `GET /dw/overview` (`ajuan[]`) and the `me/dw-jadwal`/`me/today` rows.
+  The legacy `getAll`/`jadwalDW` bytes are unchanged.
+- **Face reset** works for a DW id: `DELETE /hris/faces/dw:<dwId>` (the `{userId}` routes accept `:`);
+  `GET /hris/faces` lists DW faces with the DW name.
+
+Command: `php artisan hris:dw-kehadiran` (every 5 minutes, Asia/Jakarta, `withoutOverlapping`; `--cek` prints
+what it would do and writes nothing). Does nothing while `absenDw.mulai` is empty. For `DISETUJUI` assignments with
+`tgl >= absenDw.mulai` (and at most 14 days back), in an active divisi, of a DW with an `aktif` HRIS login, whose
+shift end plus `pulangLewatMenit` has passed:
+- `hadir` empty, never touched by a person (`hadir_oleh` empty) and no VALID/MENUNGGU MASUK for that assignment
+  (nor an unlinked MASUK that day) → `hadir = ALFA`, `hadir_oleh = ABSEN`, `hadir_nota = "Tidak absen masuk"`.
+  A later approved MASUK turns an `ABSEN` ALFA into HADIR/TELAT.
+- a MASUK with no PULANG → the MASUK ketukan gets `info.lupa_pulang = true` (shown as `absen.lupa_pulang` until a PULANG exists). `hadir` is untouched, the DW stays paid.
+
+Idempotent; never touches a manual `hadir`.
 
 `POST /hris/lamaran/{id}/konversi` for a `PEKERJA_HARIAN` lamaran adds `akun` (`{baru, principal_id, login, pin, aktif}`,
 only in the call that creates the login, else `null`) and `akun_galat` when the login failed.

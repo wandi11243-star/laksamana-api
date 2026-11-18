@@ -9,6 +9,7 @@ use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisDelegasiService;
+use App\Modules\Hris\Services\HrisDwKehadiranService;
 use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisPengumumanService;
@@ -34,6 +35,7 @@ final class HrisMeController extends HrisBaseController
         private readonly HrisKaryawanService $karyawan,
         private readonly HrisSettingsService $settings,
         private readonly HrisDelegasiService $delegasi,
+        private readonly HrisDwKehadiranService $dwAbsen,
     ) {
         parent::__construct($access);
     }
@@ -45,7 +47,13 @@ final class HrisMeController extends HrisBaseController
         // #427: tell the crew app whether this login is a Pekerja Harian (it then shows the DW menu).
         $dwId = HrisDwAkun::dwIdDari((string) ($me['id'] ?? ''));
 
-        return ApiResponse::ok($this->hadir->meToday($me)
+        $layar = $this->hadir->meToday($me);
+        // A DW also gets today's assignments with their kehadiran and whether punching is on.
+        $tambahanDw = $dwId !== null
+            ? $this->dwAbsen->untukLayar($dwId, (string) $layar['tgl'], (int) $layar['waktuServer'], $layar['shift'] ?? null)
+            : [];
+
+        return ApiResponse::ok($layar + $tambahanDw
             + ['jenis' => $dwId !== null ? 'DW' : 'KARYAWAN', 'dw_id' => $dwId, 'nama' => (string) ($me['name'] ?? '')]
             + ['perhatian' => $this->perhatian->untuk($me)]
             + ['lingkup' => $this->lingkup->lingkup($me)]

@@ -47,6 +47,7 @@ final class HrisAttendanceService
         private readonly AbsensiService $absensi,
         private readonly AccountRepository $users,
         private readonly HrisCalendarService $kalender,
+        private readonly HrisDwKehadiranService $dwAbsen,
     ) {}
 
     use HrisRequestGuard;
@@ -155,14 +156,23 @@ final class HrisAttendanceService
      * `blok` lists the blocks of a block shift (J4, ADR-0012) and is [] for
      * a plain shift; a block shift ignores a per-cell time override.
      *
+     * A `dw:<id>` principal (Pekerja Harian) has no roster: its shift is its
+     * DISETUJUI assignment (sumber DW, see HrisDwKehadiranService::jadwal).
+     * `$menit` (minute of the day, +1440 for the next day) and `$ajuanId` only
+     * matter there, to choose among two assignments on one day.
+     *
      * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array}|null|false
      */
-    public function shiftFor(string $userId, string $ymd, ?int $menit = null): array|null|false
+    public function shiftFor(string $userId, string $ymd, ?int $menit = null, ?string $ajuanId = null): array|null|false
     {
         $userId = Teks::s($userId);
         $ymd = PunchRules::tglValid($ymd);
         if ($userId === '' || $ymd === '') {
             return null;
+        }
+        $dwId = HrisDwAkun::dwIdDari($userId);
+        if ($dwId !== null) {
+            return $this->dwAbsen->jadwal($dwId, $ymd, $menit, $ajuanId);
         }
         try {
             $d = $this->jadwal->shiftRange($userId, $ymd, $ymd);
@@ -276,7 +286,8 @@ final class HrisAttendanceService
         $menit = PunchRules::menitWib($now);
         if ($menit < 720) {
             $kemarin = date('Y-m-d', strtotime($hariIni.' -1 day'));
-            $s = $this->shiftFor($uid, $kemarin);
+            // A DW with two assignments yesterday: ask as "tonight" so the overnight one is chosen.
+            $s = $this->shiftFor($uid, $kemarin, HrisDwAkun::dwIdDari($uid) !== null ? $menit + 1440 : null);
             if (is_array($s) && empty($s['libur'])) {
                 $blok = $s['blok'] ?? [];
                 $akhir = $blok !== [] ? $blok[count($blok) - 1] : $s;
@@ -285,7 +296,7 @@ final class HrisAttendanceService
                 if ($m >= 0 && $e >= 0 && $e < $m && $menit <= $e
                     && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
                         ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
-                        ->where('blok', max(1, count($blok)))->exists()) {
+                        ->where('blok', $s['urutan'] ?? max(1, count($blok)))->exists()) {
                     return [$kemarin, $s];
                 }
             }
@@ -308,8 +319,9 @@ final class HrisAttendanceService
         $masuk = HrisKetukan::query()->where('user_id', $uid)->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
             ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
         $tgl = $masuk ? self::tglDari($masuk->tanggal_kerja) : $hariIni;
+        $ajuan = $masuk && is_array($masuk->info) ? (string) ($masuk->info['ajuan_id'] ?? '') : '';
 
-        return [$hariIni, $this->shiftFor($uid, $tgl, $tgl === $hariIni ? PunchRules::menitWib($now) : null)];
+        return [$hariIni, $this->shiftFor($uid, $tgl, $tgl === $hariIni ? PunchRules::menitWib($now) : null, $ajuan)];
     }
 
     /**
@@ -327,7 +339,9 @@ final class HrisAttendanceService
             ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
         if ($terbuka && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
             ->where('arah', 'PULANG')->where('blok', (int) $terbuka->blok)->exists()) {
-            return [$kemarin, $this->shiftFor($uid, $kemarin)];
+            $ajuan = is_array($terbuka->info) ? (string) ($terbuka->info['ajuan_id'] ?? '') : '';
+
+            return [$kemarin, $this->shiftFor($uid, $kemarin, null, $ajuan)];
         }
 
         return $this->jadwalUntukMasuk($uid, $now);
@@ -759,7 +773,9 @@ final class HrisAttendanceService
         $out = [];
         foreach ($wajah as $r) {
             $set = is_array($r->descriptor) ? FaceMatcher::storedSet(array_values($r->descriptor)) : null;
-            $out[] = ['user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
+            $dwId = HrisDwAkun::dwIdDari((string) $r->user_id);
+            $out[] = ['user_id' => $r->user_id,
+                'nama' => $dwId !== null ? $this->dwAbsen->nama($dwId) : $this->namaUser($r->user_id),
                 'model' => $r->model,
                 'consent_at' => $r->consent_at?->toIso8601String(),
                 'dibuat_oleh' => $r->dibuat_oleh, 'ada_foto' => $r->foto_path ? true : false,
@@ -863,9 +879,11 @@ final class HrisAttendanceService
         if ($uid === '') {
             throw new HrisError('unauthenticated', 'Login required.', 401);
         }
-        // #427 phase 1: Pekerja Harian punching is built in phase 2.
-        if (HrisDwAkun::dwIdDari($uid) !== null) {
-            throw new HrisError('absen_dw_belum_aktif', 'Absen DW belum aktif.', 403);
+        // #427 phase 2: a Pekerja Harian punches like staff once HR switched it on
+        // (setting absenDw). While it is off the old refusal stands.
+        $isDw = HrisDwAkun::dwIdDari($uid) !== null;
+        if ($isDw) {
+            $this->dwAbsen->pastikanMenyala($nowMs ?? PunchRules::ms());
         }
         $arah = strtoupper(Teks::s($in['arah'] ?? ''));
         if ($arah !== 'MASUK' && $arah !== 'PULANG') {
@@ -890,9 +908,15 @@ final class HrisAttendanceService
         [$tgl, $shift] = $arah === 'MASUK' ? $this->jadwalUntukMasuk($uid, $now) : $this->jadwalUntukPulang($uid, $now);
         $shiftArr = is_array($shift) ? $shift : null;
         $adaShift = $shiftArr !== null && empty($shiftArr['libur']);
-        if ($arah === 'MASUK') {
+        // A DW with two assignments in one day keeps one MASUK/PULANG pair per
+        // assignment: the unique index is per block, so the block is the
+        // assignment's order of the day (there are no real block shifts).
+        $urutanDw = $isDw && $shiftArr !== null ? max(1, (int) ($shiftArr['urutan'] ?? 1)) : 1;
+        if ($arah === 'MASUK' && ! $isDw) {
             // A forgotten clock-out of an earlier work date locks clock-in
             // until it is closed (a PULANG correction counts once submitted).
+            // Not for a DW: a forgotten clock-out is flagged (lupa_pulang),
+            // never a lock, or one forgotten tap would block the next shift.
             $buka = $this->masukTerbuka($uid, $tgl, $now);
             if ($buka !== null) {
                 throw new HrisError('belum_pulang', 'Kamu belum clock out untuk '.self::tglIndo($buka['tanggal_kerja'])
@@ -905,7 +929,7 @@ final class HrisAttendanceService
         // (the last block after midnight of yesterday's shift); a PULANG to
         // the block of the MASUK it closes (set below).
         $blokList = $shiftArr['blok'] ?? [];
-        $blok = $blokList === [] ? 1
+        $blok = $blokList === [] ? $urutanDw
             : ($tgl !== PunchRules::tglWib($now) ? count($blokList) : PunchRules::blokUntuk($blokList, $menit));
         if ($blokList !== []) {
             // The block's own duration is the target, never a per-person override.
@@ -956,6 +980,15 @@ final class HrisAttendanceService
             } else {
                 $blok = max(1, (int) $masuk->blok);
                 $tgl = PunchRules::workDateForPulang(self::tglDari($masuk->tanggal_kerja), PunchRules::tglWib($now));
+                if ($isDw) {
+                    // The PULANG belongs to the assignment its MASUK was made for.
+                    $ajuanMasuk = is_array($masuk->info) ? (string) ($masuk->info['ajuan_id'] ?? '') : '';
+                    if ($ajuanMasuk !== '') {
+                        $shift = $this->shiftFor($uid, $tgl, null, $ajuanMasuk);
+                        $shiftArr = is_array($shift) ? $shift : null;
+                        $adaShift = $shiftArr !== null;
+                    }
+                }
                 // The goal comes from the MASUK row's shift snapshot, never
                 // a re-read: a roster edited mid-day must not move it.
                 $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $masuk->waktu, 'tanggal_kerja' => $tgl,
@@ -969,6 +1002,12 @@ final class HrisAttendanceService
                 $pulangAwal = $nilai['pulang_awal'];
                 $kurang = $nilai['kurang_menit'];
             }
+        }
+
+        if ($isDw) {
+            // Switch on and the divisi of the assignment allowed (a DW with no
+            // assignment has no divisi, so a divisi-limited pilot refuses them).
+            $this->dwAbsen->pastikanBoleh($now, $shiftArr);
         }
 
         // A PULANG already decided by HR is final for the crew: only a
@@ -1079,6 +1118,11 @@ final class HrisAttendanceService
                 'jumlah_blok' => count($blokList),
                 'curiga' => $curiga,
             ];
+            if ($isDw) {
+                $info = $data['info'];
+                $data['info'] = $info + ['ajuan_id' => $shiftArr['ajuan_id'] ?? null,
+                    'divisi' => $shiftArr['divisi'] ?? '', 'posisi' => $shiftArr['posisi'] ?? ''];
+            }
         }
         if ($arah === 'PULANG') {
             // The last one wins — and a new punch is a new submission, so a
@@ -1122,11 +1166,16 @@ final class HrisAttendanceService
             }
         }
 
-        if ($arah === 'MASUK' && $blok > 1) {
+        if ($arah === 'MASUK' && $blok > 1 && ! $isDw) {
             $this->tandaiPulangTerlewat($uid, $tgl, $blok - 1);
         }
+        $row = $row->fresh();
+        if ($isDw) {
+            // Pay follows the punch: a VALID MASUK sets the assignment's kehadiran.
+            $this->dwAbsen->tandaiMasuk($row);
+        }
 
-        return ['duplikat' => false, 'punch' => $this->shape($row->fresh()), 'wajahTerdaftar' => $w['terdaftar']];
+        return ['duplikat' => false, 'punch' => $this->shape($row), 'wajahTerdaftar' => $w['terdaftar']];
     }
 
     /**
@@ -1316,6 +1365,8 @@ final class HrisAttendanceService
             'diputus_at' => PunchRules::ms(), 'nota' => mb_substr(Teks::s($nota), 0, 255)])->save();
         $this->audit->record($by, 'ketukan_diputus', 'hris_ketukan', $row->id,
             ['status' => $status, 'user_id' => $row->user_id]);
+        // A DW MASUK that HR approved counts as attendance, like one that was VALID at once.
+        $this->dwAbsen->tandaiMasuk($row->fresh());
 
         return ['ok' => true];
     }
@@ -1545,7 +1596,9 @@ final class HrisAttendanceService
         // The block on screen (J4): one still open (MASUK without PULANG)
         // stays current; otherwise the block the clock is in (the last one
         // after midnight of yesterday's shift).
-        $blokAktif = $blokList === [] ? 1
+        $isDw = HrisDwAkun::dwIdDari($uid) !== null;
+        // A DW's "block" is the assignment's order of the day (see recordPunch).
+        $blokAktif = $blokList === [] ? ($isDw && is_array($shift) ? max(1, (int) ($shift['urutan'] ?? 1)) : 1)
             : ($tgl !== PunchRules::tglWib($now) ? count($blokList) : PunchRules::blokUntuk($blokList, PunchRules::menitWib($now)));
         foreach ($semua as $p) {
             if ($p['arah'] === 'MASUK' && $p['status'] !== 'DITOLAK'
@@ -1592,7 +1645,7 @@ final class HrisAttendanceService
         // Oldest unclosed MASUK of a past work date (forgot clock-out): it
         // locks clock-in until closed through a PULANG correction.
         $sisaKemarin = null;
-        $buka = $this->masukTerbuka($uid, $tgl, $now);
+        $buka = $isDw ? null : $this->masukTerbuka($uid, $tgl, $now);
         if ($buka !== null) {
             $sisaKemarin = ['tanggal_kerja' => $buka['tanggal_kerja'], 'arah' => 'PULANG', 'blok' => $buka['blok'],
                 'masuk_jam' => $buka['masuk_jam'], 'masuk_waktu' => $buka['masuk_waktu'],
@@ -1646,9 +1699,13 @@ final class HrisAttendanceService
             }
         }
 
+        $dwId = HrisDwAkun::dwIdDari((string) $r->user_id);
+
         return [
-            'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
-            'divisi' => $this->divisiUser($r->user_id),
+            'id' => $r->id, 'user_id' => $r->user_id,
+            // A DW is not an Office User: name from the DW pool, divisi from the assignment it was made for.
+            'nama' => $dwId !== null ? $this->dwAbsen->nama($dwId) : $this->namaUser($r->user_id),
+            'divisi' => $dwId !== null ? (string) ($info['divisi'] ?? '') : $this->divisiUser($r->user_id),
             'tanggal_kerja' => $r->tanggal_kerja,
             'arah' => $r->arah, 'blok' => max(1, (int) $r->blok), 'waktu' => (int) $r->waktu,
             'jam' => PunchRules::jamWib((int) $r->waktu),

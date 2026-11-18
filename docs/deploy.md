@@ -126,7 +126,7 @@ Every Modul stays on legacy in production (ADR-0005), so core rarely changes. Wh
 ## Scheduler (HRIS reminders and daily jobs)
 
 Laravel's scheduler drives the HRIS daily jobs (`hris:harian`: PH for
-holiday work, PH expiry, CUTI catch-up) and later the push reminders (B4).
+holiday work, PH expiry, CUTI catch-up; `hris:dw-kehadiran` every 5 minutes: automatic ALFA and forgotten clock-out flag for Pekerja Harian once `absenDw.mulai` is set) and later the push reminders (B4).
 It needs one cPanel cron entry (the owner installs it — agents never touch
 the server):
 

@@ -88,9 +88,10 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('faces/me/tambah', [F::class, 'tambahMe']);
     Route::get('faces', [F::class, 'index']);
     Route::get('faces/kalibrasi', [F::class, 'kalibrasi']);
-    Route::get('faces/{userId}/cek', [F::class, 'cekLog'])->where('userId', '[A-Za-z0-9._-]+');
-    Route::get('faces/{userId}/photo', [F::class, 'photo'])->where('userId', '[A-Za-z0-9._-]+');
-    Route::delete('faces/{userId}', [F::class, 'reset'])->where('userId', '[A-Za-z0-9._-]+');
+    // `:` lets a Pekerja Harian principal (`dw:<id>`) through.
+    Route::get('faces/{userId}/cek', [F::class, 'cekLog'])->where('userId', '[A-Za-z0-9._:-]+');
+    Route::get('faces/{userId}/photo', [F::class, 'photo'])->where('userId', '[A-Za-z0-9._:-]+');
+    Route::delete('faces/{userId}', [F::class, 'reset'])->where('userId', '[A-Za-z0-9._:-]+');
 
     // HR office: locations, settings, one-time import.
     Route::get('locations', [O::class, 'locations']);

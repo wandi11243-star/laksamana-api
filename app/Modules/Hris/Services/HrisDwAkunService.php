@@ -31,6 +31,7 @@ final class HrisDwAkunService
     public function __construct(
         private readonly DwService $dw,
         private readonly HrisAuditService $audit,
+        private readonly HrisDwKehadiranService $kehadiran,
     ) {}
 
     private static function s(mixed $v): string
@@ -308,7 +309,7 @@ final class HrisDwAkunService
      * "Jadwal shift saya": approved assignments from 7 days ago to 30 days
      * ahead. Own DW only, DISETUJUI only; read through DwService.
      *
-     * @return array{dw_id:string,hari_ini:string,dari:string,sampai:string,rows:array<int,array<string,mixed>>}
+     * @return array{dw_id:string,hari_ini:string,dari:string,sampai:string,rows:array<int,array<string,mixed>>,shift:?array,absen_dw:array}
      */
     public function jadwalSaya(string $principalId): array
     {
@@ -319,13 +320,14 @@ final class HrisDwAkunService
         $hari = PunchRules::tglWib(PunchRules::ms());
         $dari = gmdate('Y-m-d', strtotime($hari.' UTC') - 7 * 86400);
         $sampai = gmdate('Y-m-d', strtotime($hari.' UTC') + 30 * 86400);
-        $rows = [];
-        foreach ($this->dw->listAssignments(['dwId' => $dwId, 'status' => ['DISETUJUI'], 'dari' => $dari, 'sampai' => $sampai]) as $a) {
-            $rows[] = ['id' => (string) $a['id'], 'tgl' => (string) $a['tgl'], 'mulai' => (string) $a['m'], 'selesai' => (string) $a['s'],
-                'divisi' => (string) $a['divisi'], 'posisi' => (string) $a['posisi'], 'status' => (string) $a['status'],
-                'catatan' => (string) ($a['catatan'] ?? '')];
-        }
+        $daftar = $this->kehadiran->perkaya($this->dw->listAssignments(
+            ['dwId' => $dwId, 'status' => ['DISETUJUI'], 'dari' => $dari, 'sampai' => $sampai]));
+        $rows = array_map(fn (array $a) => HrisDwKehadiranService::baris($a), $daftar);
+        $now = PunchRules::ms();
+        $shift = $this->kehadiran->jadwal($dwId, $hari, PunchRules::menitWib($now));
 
-        return ['dw_id' => $dwId, 'hari_ini' => $hari, 'dari' => $dari, 'sampai' => $sampai, 'rows' => $rows];
+        return ['dw_id' => $dwId, 'hari_ini' => $hari, 'dari' => $dari, 'sampai' => $sampai, 'rows' => $rows,
+            'shift' => is_array($shift) ? $shift : null,
+            'absen_dw' => $this->kehadiran->status($now, is_array($shift) ? $shift : null)];
     }
 }
