@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Services;
 use App\Auth\AccountRepository;
 use App\Modules\Absensi\Services\AbsensiService;
 use App\Modules\Hris\Models\HrisAudit;
+use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisKalender;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
@@ -861,6 +862,10 @@ final class HrisAttendanceService
         $nama = Teks::s($me['name'] ?? '');
         if ($uid === '') {
             throw new HrisError('unauthenticated', 'Login required.', 401);
+        }
+        // #427 phase 1: Pekerja Harian punching is built in phase 2.
+        if (HrisDwAkun::dwIdDari($uid) !== null) {
+            throw new HrisError('absen_dw_belum_aktif', 'Absen DW belum aktif.', 403);
         }
         $arah = strtoupper(Teks::s($in['arah'] ?? ''));
         if ($arah !== 'MASUK' && $arah !== 'PULANG') {

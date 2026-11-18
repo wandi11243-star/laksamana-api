@@ -43,11 +43,11 @@ Pekerja Harian are never Users: they never log in and are identified by phone nu
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/workers?status=&divisi=&q=` | `status` exact (`AKTIF`/`NONAKTIF`), `divisi` CSV membership, `q` substring of name or phone. Same redaction as `/overview`. |
-| POST | `/workers` | Body = the worker (always creates; the server mints the id). Returns 201 `{saved, id, baru}`. A taken number returns 422 naming its holder. `PANTAU`→`AKTIF`, `BLOKIR`→`NONAKTIF`; `bayarBank` is kept only for `BANK`. |
+| GET | `/workers?status=&divisi=&q=` | `status` exact (`AKTIF`/`NONAKTIF`), `divisi` CSV membership, `q` substring of name or phone. Same redaction as `/overview`. HRD also gets `akun: {ada, status BELUM_ADA|AKTIF|NONAKTIF}` per worker (HRIS login, #427); `/overview` `pekerja[]` carries it too. |
+| POST | `/workers` | Body = the worker (always creates; the server mints the id). Returns 201 `{saved, id, baru, akun}` (#427): `akun` is the HRIS login made for the new worker in the same request, `{baru, principal_id, login, pin, aktif}`; the `pin` is in this answer only. If the login could not be made, `akun` is `null` and `akun_galat` says why (the worker is saved anyway; HRD retries from `POST /hris/dw/{dwId}/akun`). A taken number returns 422 naming its holder. `PANTAU`→`AKTIF`, `BLOKIR`→`NONAKTIF`; `bayarBank` is kept only for `BANK`. |
 | GET | `/workers/{id}` | 404 when missing. |
-| PUT | `/workers/{id}` | Replaces the worker (404 when missing). |
-| DELETE | `/workers/{id}` | Hard delete (404 when missing). Assignments survive as orphans. |
+| PUT | `/workers/{id}` | Replaces the worker (404 when missing). The worker's HRIS login (#427), when it has one, has `aktif` set from the status (off also revokes its tokens). |
+| DELETE | `/workers/{id}` | Hard delete (404 when missing). Assignments survive as orphans. The worker's HRIS login (#427) is switched off (tokens revoked), never deleted. |
 
 ## Requests (head → HRD)
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisDelegasiService;
@@ -41,8 +42,11 @@ final class HrisMeController extends HrisBaseController
     public function today(Request $r): JsonResponse
     {
         $me = $this->me($r);
+        // #427: tell the crew app whether this login is a Pekerja Harian (it then shows the DW menu).
+        $dwId = HrisDwAkun::dwIdDari((string) ($me['id'] ?? ''));
 
         return ApiResponse::ok($this->hadir->meToday($me)
+            + ['jenis' => $dwId !== null ? 'DW' : 'KARYAWAN', 'dw_id' => $dwId, 'nama' => (string) ($me['name'] ?? '')]
             + ['perhatian' => $this->perhatian->untuk($me)]
             + ['lingkup' => $this->lingkup->lingkup($me)]
             // F12: Kepala steps this user decides as a wakil. The Lingkup stays

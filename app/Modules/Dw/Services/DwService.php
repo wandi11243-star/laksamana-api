@@ -2,6 +2,7 @@
 
 namespace App\Modules\Dw\Services;
 
+use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Support\JsonDoc;
 use App\Support\Legacy\Sesi;
 use App\Support\Modules;
@@ -719,7 +720,25 @@ class DwService
             }
         }
 
+        if (! $baru) {
+            $this->ikutiAkun($id, $status);
+        }
+
         return ['saved' => true, 'id' => $id, 'baru' => $baru];
+    }
+
+    /**
+     * #427: the HRIS login of a DW follows the DW status. Best effort and
+     * after the DW write: a failure here is reported, never allowed to fail
+     * (or change the legacy answer of) a DW save.
+     */
+    private function ikutiAkun(string $id, string $status): void
+    {
+        try {
+            app(HrisDwAkunService::class)->ikutiStatus($id, $status);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -731,6 +750,7 @@ class DwService
     {
         $kid = self::kId();
         $this->db()->delete("DELETE FROM `dw_pekerja` WHERE `$kid` = ?", [self::s($id)]);
+        $this->ikutiAkun(self::s($id), 'NONAKTIF');
 
         return ['deleted' => true, 'id' => self::s($id)];
     }
@@ -1829,6 +1849,14 @@ class DwService
             $nMinta = $this->db()->delete('DELETE FROM `dw_permintaan`');
             $nOrang = $ikutPekerja ? $this->db()->delete('DELETE FROM `dw_pekerja`') : 0;
         });
+
+        if ($ikutPekerja) {
+            try {
+                app(HrisDwAkunService::class)->nonaktifkanSemua();
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
 
         return ['cleared' => true, 'ajuan' => $nAjuan, 'permintaan' => $nMinta,
             'pekerja' => $nOrang, 'ikutPekerja' => $ikutPekerja,

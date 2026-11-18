@@ -6,6 +6,8 @@ use App\Auth\OfficeAccess;
 use App\Modules\Dw\Services\DwConflict;
 use App\Modules\Dw\Services\DwGuests;
 use App\Modules\Dw\Services\DwService;
+use App\Modules\Hris\Services\HrisDwAkunService;
+use App\Modules\Hris\Services\HrisError;
 use App\Support\Api\ApiResponse;
 use App\Support\JsonDoc;
 use Illuminate\Http\JsonResponse;
@@ -38,6 +40,7 @@ class DwController
         private readonly DwService $dw,
         private readonly DwGuests $guests,
         private readonly OfficeAccess $access,
+        private readonly HrisDwAkunService $akun,
     ) {}
 
     /** whoami-shaped identity for the service rules. */
@@ -86,6 +89,7 @@ class DwController
         }
         $data = $this->dw->readAll($from, $to, $this->dw->bolehLihat($me));
         $data['peran'] = $this->dw->peran($me);
+        $data['pekerja'] = $this->denganAkun($data['pekerja'], $me);
 
         return ApiResponse::ok($data, ['from' => $from, 'to' => $to]);
     }
@@ -117,13 +121,35 @@ class DwController
         ]);
         $me = $this->me($r);
 
-        return ApiResponse::ok($this->dw->listWorkers($d, $this->dw->bolehLihat($me)));
+        $rows = $this->dw->listWorkers($d, $this->dw->bolehLihat($me));
+
+        return ApiResponse::ok($this->denganAkun($rows, $me));
+    }
+
+    /**
+     * #427: HRD sees whether each worker has a HRIS login (`akun`: ada +
+     * status BELUM_ADA|AKTIF|NONAKTIF). Others get the rows untouched.
+     *
+     * @param  array<int,array<string,mixed>>  $rows
+     * @return array<int,array<string,mixed>>
+     */
+    private function denganAkun(array $rows, array $me): array
+    {
+        if (! $this->dw->isHrd($me)) {
+            return $rows;
+        }
+        $ringkas = $this->akun->ringkasan();
+        foreach ($rows as &$p) {
+            $p['akun'] = $ringkas[(string) $p['id']] ?? ['ada' => false, 'status' => 'BELUM_ADA'];
+        }
+
+        return $rows;
     }
 
     public function worker(Request $r, string $id): JsonResponse
     {
         $me = $this->me($r);
-        $all = $this->dw->listWorkers([], $this->dw->bolehLihat($me));
+        $all = $this->denganAkun($this->dw->listWorkers([], $this->dw->bolehLihat($me)), $me);
         foreach ($all as $p) {
             if ((string) $p['id'] === $id) {
                 return ApiResponse::ok($p);
@@ -141,8 +167,18 @@ class DwController
 
         return $this->run(function () use ($row, $me) {
             $this->dw->assertHrd($me, 'Mengubah data daily worker');
+            $out = $this->dw->savePekerja($row, $me['name']);
+            // #427: the new worker gets a HRIS login in the same request; the PIN is shown once.
+            // The worker is already saved, so a failure here is reported next to it, not thrown.
+            try {
+                $out['akun'] = $this->akun->buatBilaBelumAda((string) $out['id'], (string) $me['name']);
+            } catch (\Throwable $e) {
+                report($e);
+                $out['akun'] = null;
+                $out['akun_galat'] = $e instanceof HrisError ? $e->getMessage() : 'Akun belum bisa dibuat. Coba lagi dari profil DW.';
+            }
 
-            return $this->dw->savePekerja($row, $me['name']);
+            return $out;
         }, 201);
     }
 

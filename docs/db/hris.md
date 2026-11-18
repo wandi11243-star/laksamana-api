@@ -258,3 +258,16 @@ Migration `2026_11_17_100000_create_hris_delegasi.php`; standard CoreRecord colu
   Indexes `(wakil_user_id, mulai, sampai)` and `(divisi, mulai, sampai)`.
 - `hris_pengajuan_tahap` gains nullable `mewakili_id` (64) and `mewakili` (120): the Kepala a
   wakil represented when deciding a Kepala step.
+
+## Akun Pekerja Harian (#427)
+
+Migration `2026_11_18_100000_create_hris_dw_akun.php`; standard CoreRecord columns
+(`created_by`, `updated_by`, `version`, timestamps). Awaiting Team B review (core schema).
+
+- `hris_dw_akun`: ULID `id`; `dw_id` (string 64, UNIQUE: the DW module's `dw_pekerja` id, a soft
+  link with no FK because that table lives in the DW database; the `dw_*` tables are untouched);
+  `login` (string 64, UNIQUE: normalised phone `08…`, or `dw.<dwId>`); `pin_hash` (bcrypt); `aktif`
+  (boolean, follows the DW status); `dibuat_oleh` (120). It is the Sanctum token owner of a DW
+  (morph alias `dw_akun`, `tokenable_id` = this `id`). A DW is **not** a row of `users`/`user`.
+  Never deleted: a removed or inactive DW is `aktif = 0`. No failed-attempt columns: the staff login has
+  none either (rate limit in the cache, shared).

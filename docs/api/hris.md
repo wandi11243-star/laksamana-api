@@ -1426,3 +1426,41 @@ mewakili siapa pun). Aplikasi kru menampilkan layar Persetujuan (`/persetujuan`)
 | `kepala_cuti_tanpa_wakil` | HR saja | Kepala cuti DISETUJUI hari ini sampai 3 hari ke depan, dan Divisi-nya tanpa Kepala lain yang tersedia serta tanpa delegasi pada hari-hari itu: "Arif (Bar) cuti 18–20 Nov tanpa wakil. Persetujuan Bar akan masuk ke HR." | `info` | `/kelola/delegasi` |
 
 `pengajuan_menunggu` kini juga muncul untuk wakil (hitungan Divisi yang diwakili, layar `/persetujuan`).
+
+## Akun Pekerja Harian (DW) (#427, fase 1)
+
+A Pekerja Harian (DW module, `dw_pekerja`) logs in to HRIS with their own login so they can see
+their shifts and enrol their face. Punching comes in phase 2.
+
+- **Not an Office User.** The login lives only in `hris_dw_akun` (core): `dw_id` UNIQUE, `login`
+  UNIQUE, `pin_hash` (bcrypt), `aktif`. Nothing is written to the shared `users` table, so the old
+  Office (PHP account backend) and every Office roster/list never see a DW. The DW tables are never altered.
+- **Login:** the DW's normalised phone (`08…`; `+62…`/`62…` are accepted), or `dw.<dwId>` when the phone
+  is empty. The 6-digit PIN is random and returned only by the call that sets it.
+- **Sign-in:** the normal `POST /auth/login`. When no staff User matches, the DW login is tried
+  (phone + PIN); same rate limiter and the same `401 invalid_credentials` for every failure (unknown
+  phone, wrong PIN, inactive, DW no longer `AKTIF`). The answer has `user.jenis = "DW"`, `user.dw_id`,
+  `modules: []`. The token's owner is the DW login (morph alias `dw_akun`).
+- **Principal id:** HRIS code sees the DW as `dw:<dwId>` (faces use it as `user_id`); staff ids never start with `dw:`.
+- **Active** iff the DW status is `AKTIF`. This is checked at login and on **every** DW request
+  (a change in the old Office takes effect at once, no job needed); DW save/delete also sets `aktif`
+  and revokes the tokens. A PIN reset revokes the tokens too.
+- **Gate:** the global `api` middleware `BatasiAkunDw` lets a DW token reach only `hris/me/today`,
+  `hris/me/dw-jadwal`, `hris/faces/me`, `…/cek`, `…/tambah`, `POST hris/punches` and `auth/logout`.
+  Every other `/api/v1` route (HRIS or any module) answers `403 dw_tidak_berhak`; `module:` gates give
+  a DW no module (only `hris` passes, and only inside that allow-list). `POST /hris/punches` answers
+  `403 absen_dw_belum_aktif` ("Absen DW belum aktif.").
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/hris/me/today` | all | Now also `jenis` (`KARYAWAN`\|`DW`), `dw_id` (null for staff) and `nama` |
+| GET | `/hris/me/dw-jadwal` | DW login | `{dw_id, hari_ini, dari, sampai, rows[{id, tgl, mulai, selesai, divisi, posisi, status:'DISETUJUI', catatan}]}`: own approved assignments, 7 days back to 30 ahead, by date. Staff: `403 bukan_dw` |
+| GET | `/hris/dw/{dwId}/akun` | DW HRD | `{ada, status BELUM_ADA\|AKTIF\|NONAKTIF, principal_id, login, aktif, wajah_terdaftar}`; never the PIN. Non-HRD `403 forbidden`, unknown DW `404` |
+| POST | `/hris/dw/{dwId}/akun` | DW HRD | Creates the login (`201`) or resets the PIN of the existing one (`200`, tokens revoked). `{baru, principal_id, login, pin, aktif, status}`; the `pin` is in this answer only |
+
+`POST /hris/lamaran/{id}/konversi` for a `PEKERJA_HARIAN` lamaran adds `akun` (`{baru, principal_id, login, pin, aktif}`,
+only in the call that creates the login, else `null`) and `akun_galat` when the login failed.
+
+Command: `php artisan hris:dw-akun` (dry run, prints the plan) and `--jalankan` (creates logins for active DW
+without one and prints login + PIN once). `--sinkron-status` does only the status sync (never creates a login
+or PIN). Idempotent. It is not scheduled: the request-time check above already enforces DW status.

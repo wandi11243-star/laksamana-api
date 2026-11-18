@@ -2,6 +2,8 @@
 
 namespace App\Auth;
 
+use App\Modules\Hris\Models\HrisDwAkun;
+use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Modules\Hris\Services\HrisGerbang;
 use App\Support\Divisi;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
@@ -79,6 +81,11 @@ class OfficeAccess
         $id = self::s($id);
         if (array_key_exists($id, $this->userCache)) {
             return $this->userCache[$id];
+        }
+        // #427: a Pekerja Harian principal (`dw:<dwId>`) is not a User; it gets a
+        // User-shaped row (no PIN, no modules) so HRIS code never crashes on it.
+        if (HrisDwAkun::dwIdDari($id) !== null) {
+            return $this->userCache[$id] = app(HrisDwAkunService::class)->barisPrincipal($id);
         }
         // The token owner is already loaded by Sanctum from the same legacy
         // `users` row: reuse it instead of SELECTing it again. Only a
@@ -178,6 +185,9 @@ class OfficeAccess
         if (isset($this->adminCache[$uid])) {
             return $this->adminCache[$uid];
         }
+        if (HrisDwAkun::dwIdDari($uid) !== null) {
+            return $this->adminCache[$uid] = [];
+        }
         $out = $this->users->adminModules($uid);
         if (! in_array('*', $out, true)) {
             try {
@@ -274,6 +284,10 @@ class OfficeAccess
         $uid = self::s($userId);
         if (isset($this->modulesCache[$uid])) {
             return $this->modulesCache[$uid];
+        }
+        // #427: a DW principal holds no module at all (RequireModule lets it reach only the HRIS DW screens).
+        if (HrisDwAkun::dwIdDari($uid) !== null) {
+            return $this->modulesCache[$uid] = [];
         }
 
         return $this->modulesCache[$uid] = $this->resolveModules($uid);
