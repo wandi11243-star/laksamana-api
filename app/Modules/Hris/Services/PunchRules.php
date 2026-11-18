@@ -270,7 +270,8 @@ final class PunchRules
             $default = 540;
         }
         $orang = (isset($kerja['orang']) && is_array($kerja['orang'])) ? $kerja['orang'] : [];
-        if ($sumber === 'JADWAL') {
+        // DW assignments (sumber DW) carry their own scheduled window, like a roster cell.
+        if ($sumber === 'JADWAL' || $sumber === 'DW') {
             $d = self::durasiShiftMenit($mulai, $selesai);
             if ($d > 0) {
                 return $d;
@@ -294,10 +295,10 @@ final class PunchRules
         $kerja = is_array($durasiKerja) ? $durasiKerja : [];
         $d = self::durasiShiftMenit($mulai, $selesai);
         $orang = isset($kerja['orang']) && is_array($kerja['orang']) ? $kerja['orang'] : [];
-        if ($sumber === 'JADWAL' && $d > 0) {
+        if (($sumber === 'JADWAL' || $sumber === 'DW') && $d > 0) {
             return 'ROSTER';
         }
-        if ($sumber !== 'JADWAL' && (int) ($orang[$userId] ?? 0) >= 60) {
+        if ($sumber !== 'JADWAL' && $sumber !== 'DW' && (int) ($orang[$userId] ?? 0) >= 60) {
             return 'PER_ORANG';
         }
         if ($sumber === 'BAWAAN' && $d > 0) {

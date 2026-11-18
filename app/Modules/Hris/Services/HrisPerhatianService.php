@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Modules\Akademi\Services\AkademiRecords;
+use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisLamaran;
@@ -50,6 +51,7 @@ final class HrisPerhatianService
         private readonly HrisDokumenService $dokumen,
         private readonly HrisKaryawanService $karyawan,
         private readonly HrisDelegasiService $delegasi,
+        private readonly HrisDwKehadiranService $dwAbsen,
     ) {}
 
     private static function s(mixed $v): string
@@ -104,8 +106,10 @@ final class HrisPerhatianService
                 $out[] = ['kode' => 'permintaan_menunggu', 'judul' => 'Permintaan tenaga menunggu persetujuan', 'pesan' => "{$menunggu} permintaan perlu keputusan Anda.", 'layar' => '/permintaan-tenaga', 'tingkat' => 'penting'];
             }
         }
-        foreach ([$this->belumMasuk($uid, $tgl, $menit),
-            $this->belumPulang($uid, $tgl, $menit),
+        // A DW is reminded to punch only once HR switched DW punching on.
+        $tanpaAbsen = HrisDwAkun::dwIdDari($uid) !== null && ! $this->dwAbsen->menyala($now);
+        foreach ([$tanpaAbsen ? null : $this->belumMasuk($uid, $tgl, $menit),
+            $tanpaAbsen ? null : $this->belumPulang($uid, $tgl, $menit),
             $this->phSegeraHangus($uid, $tgl),
             $this->pengajuanMenunggu($me),
             $this->pemeriksaanPayroll($me),
@@ -314,7 +318,7 @@ final class HrisPerhatianService
     private function belumMasuk(string $uid, string $tgl, int $menit): ?array
     {
         try {
-            $shift = $this->hadir->shiftFor($uid, $tgl);
+            $shift = $this->hadir->shiftFor($uid, $tgl, $menit);
         } catch (Throwable) {
             return null;
         }

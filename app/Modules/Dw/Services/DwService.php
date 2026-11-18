@@ -1543,6 +1543,41 @@ class DwService
         return ['saved' => true, 'id' => self::s($id)];
     }
 
+    /** `hadir_oleh` marker of an attendance value written by the punch system (HRIS DW absen). */
+    public const HADIR_OLEH_ABSEN = 'ABSEN';
+
+    /**
+     * Attendance written by the punch system (#427 phase 2), never over a
+     * manual value. One conditional UPDATE, so a manual save landing at the
+     * same moment cannot be overwritten:
+     *  - $hanyaKosong = false (a punch): only while hadir is empty or was
+     *    itself written by ABSEN;
+     *  - $hanyaKosong = true (the no-show job): only while hadir is empty AND
+     *    nobody ever touched it (hadir_oleh empty), so a manual "belum" reset
+     *    by HRD is respected.
+     *
+     * @return bool whether a row changed
+     */
+    public function setHadirOtomatis(mixed $id, string $hadir, string $nota, bool $hanyaKosong = false): bool
+    {
+        if (! in_array($hadir, ['HADIR', 'TELAT', 'ALFA'], true)) {
+            throw new RuntimeException('Kehadiran tidak dikenal: '.$hadir);
+        }
+        $syarat = $hanyaKosong
+            ? "(COALESCE(`hadir`,'') = '' AND COALESCE(`hadir_oleh`,'') = '')"
+            : "(COALESCE(`hadir`,'') = '' OR `hadir_oleh` = '".self::HADIR_OLEH_ABSEN."')";
+        $n = $this->db()->update(
+            'UPDATE `dw_ajuan` SET `hadir`=?, `hadir_nota`=?, `hadir_oleh`=?, `hadir_at`=?'
+            .(self::onCore() ? ', `version`=`version`+1' : '')
+            .' WHERE `'.self::kId().'`=? AND `status`=\'DISETUJUI\' AND '.$syarat
+            .' AND NOT (`hadir`=? AND `hadir_oleh`=? AND `hadir_nota`=?)',
+            [$hadir, self::pot($nota, 255), self::HADIR_OLEH_ABSEN, self::ms(), self::s($id),
+                $hadir, self::HADIR_OLEH_ABSEN, self::pot($nota, 255)]
+        );
+
+        return $n > 0;
+    }
+
     /**
      * The approved worker calls in sick; someone else comes instead. The old
      * row is NOT re-pointed nor deleted — its no-show history is what HR

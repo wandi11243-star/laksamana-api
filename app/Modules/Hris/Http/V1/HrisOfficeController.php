@@ -126,6 +126,10 @@ final class HrisOfficeController extends HrisBaseController
                 throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah setelan pencairan cuti.', 403);
             }
         }
+        if (in_array('absenDw', $kunci, true) && ! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {
+            // Switching DW punching on starts automatic ALFA, which is unpaid: admin only.
+            throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah setelan absen pekerja harian.', 403);
+        }
         if (count(array_intersect($kunci, ['rekrutmenTemplatePesan', 'rekrutmenKriteriaNilai', 'rekrutmenLokasiWawancara', 'rekrutmenSuratPenawaran'])) > 0) {
             // All HR may maintain the interview workflow's own settings.
         } elseif (count(array_intersect($kunci, ['rekrutmenPenyetuju', 'rekrutmenRetensiBulan', 'rekrutmenAlasanTolak', 'rekrutmenTag'])) > 0 && ! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {

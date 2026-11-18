@@ -7,6 +7,7 @@ use App\Modules\Dw\Services\DwConflict;
 use App\Modules\Dw\Services\DwGuests;
 use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Services\HrisDwAkunService;
+use App\Modules\Hris\Services\HrisDwKehadiranService;
 use App\Modules\Hris\Services\HrisError;
 use App\Support\Api\ApiResponse;
 use App\Support\JsonDoc;
@@ -41,6 +42,7 @@ class DwController
         private readonly DwGuests $guests,
         private readonly OfficeAccess $access,
         private readonly HrisDwAkunService $akun,
+        private readonly HrisDwKehadiranService $absen,
     ) {}
 
     /** whoami-shaped identity for the service rules. */
@@ -90,6 +92,8 @@ class DwController
         $data = $this->dw->readAll($from, $to, $this->dw->bolehLihat($me));
         $data['peran'] = $this->dw->peran($me);
         $data['pekerja'] = $this->denganAkun($data['pekerja'], $me);
+        // v1 only: hadir_sumber + absen per assignment (HRIS DW punching), one punch query.
+        $data['ajuan'] = $this->absen->perkaya($data['ajuan']);
 
         return ApiResponse::ok($data, ['from' => $from, 'to' => $to]);
     }
@@ -398,14 +402,14 @@ class DwController
             $f['sampai'] = $d['to'];
         }
 
-        return ApiResponse::ok($this->dw->listAssignments($f));
+        return ApiResponse::ok($this->absen->perkaya($this->dw->listAssignments($f)));
     }
 
     public function assignment(string $id): JsonResponse
     {
         $a = $this->dw->ajuanById($id);
 
-        return $a ? ApiResponse::ok($this->dw->bentukAjuan($a))
+        return $a ? ApiResponse::ok($this->absen->perkaya([$this->dw->bentukAjuan($a)])[0])
             : ApiResponse::error('not_found', 'Assignment not found.', 404);
     }
 

@@ -85,6 +85,16 @@ Who really came is known by whoever was on site: HRD, or the head of the row's d
 | POST | `/assignments/{id}/attendance` | `{hadir: ''\|HADIR\|TELAT\|ALFA, nota?}`. 404 when missing. Unknown values are `422 rejected` with the old message. Returns `{saved, id}`. |
 | POST | `/assignments/{id}/replace` | `{dwBaru, nota?}` — the approved worker is out, someone else comes. The old row turns `ALFA` (`Digantikan <name>`, history kept); the replacement is born as its own `DISETUJUI` + `HADIR` row carrying the same `permintaan_id`, so pay moves with no extra step. 404 when missing. Same-person, unknown or inactive stand-ins, and hour clashes are `422 rejected` with the old message. Returns `{saved, lama, baru}`. |
 
+**Automatic attendance (HRIS DW punching, #427 phase 2).** When `absenDw` is on (`docs/api/hris.md`), a DW's valid MASUK on their own phone sets `hadir` (`HADIR`/`TELAT`, `hadirOleh = "ABSEN"`) and the `hris:dw-kehadiran` job sets `ALFA` for a no-show. A manual save here always wins: the system never overwrites a value another person set (a manual `''` reset also stops the ALFA job). v1 assignment reads (`GET /assignments`, `GET /assignments/{id}`, `GET /overview` → `ajuan[]`) add, next to the unchanged fields:
+
+```json
+{ "id": "AJ…", "hadir": "TELAT", "hadirNota": "Masuk 08:10", "hadirOleh": "ABSEN", "hadirAt": 1763430600000,
+  "hadir_sumber": "ABSEN",
+  "absen": { "masuk": "08:10", "pulang": null, "lupa_pulang": false, "masuk_status": "VALID" } }
+```
+
+`hadir_sumber` is `ABSEN`, `MANUAL` or `''`; `absen` is `null` when the DW has no non-rejected punch for the row. The legacy endpoints are unchanged.
+
 ## Payments (Pembayaran)
 
 Money is computed client-side — the module stores no pay logic in PHP. One shift pays its position's `tarif` plus the long-shift bonus when it runs longer than `jamDasar`; only non-`ALFA` shifts pay. Weekly transfer rows group by destination (`bayarJenis` + normalised number; rows without a number stand alone). The tick marks live in the setting blob, so they travel with every read:
