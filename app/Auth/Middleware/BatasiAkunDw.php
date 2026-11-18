@@ -16,13 +16,14 @@ use Symfony\Component\HttpFoundation\Response;
  * screens it answers 403 `dw_tidak_berhak`: no module, account, menu, news or
  * other HRIS endpoint ever runs for it, whatever middleware that route has.
  *
- * Allowed: HRIS me/today, me/dw-jadwal, faces/me(+cek, +tambah), POST punches
+ * Allowed: HRIS me/today, me/dw-jadwal, me/dw-riwayat, me/dw-upah, me/dw-koreksi(+batal), faces/me(+cek, +tambah), POST punches
  * (the service refuses it: "Absen DW belum aktif") and auth/logout.
  * Requests without a bearer token, or for any other principal, pass untouched.
  */
 final class BatasiAkunDw
 {
-    private const BOLEH = ['api/v1/hris/me/today', 'api/v1/hris/me/dw-jadwal', 'api/v1/hris/faces/me',
+    private const BOLEH = ['api/v1/hris/me/today', 'api/v1/hris/me/dw-jadwal', 'api/v1/hris/me/dw-riwayat', 'api/v1/hris/me/dw-upah',
+        'api/v1/hris/me/dw-koreksi', 'api/v1/hris/me/dw-koreksi/{id}/batal', 'api/v1/hris/faces/me',
         'api/v1/hris/faces/me/cek', 'api/v1/hris/faces/me/tambah', 'api/v1/auth/logout'];
 
     public function handle(Request $request, Closure $next): Response
