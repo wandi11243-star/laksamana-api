@@ -172,7 +172,7 @@ trait HrisRequestGuard
             return [];
         }
         $milik = $this->divisi->divisiPutus($uid);
-        $rows = $model::query()->whereIn('status', $statuses)->orderBy('tanggal_kerja')->orderBy('created_at')->get();
+        $rows = $model::query()->where('user_id', 'not like', 'dw:%')->whereIn('status', $statuses)->orderBy('tanggal_kerja')->orderBy('created_at')->get();
         $nama = $this->users->namesByIds($rows->pluck('user_id')->unique()->all());
         $out = [];
         foreach ($rows as $r) {

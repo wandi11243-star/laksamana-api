@@ -769,6 +769,30 @@ class DwService
     }
 
     /**
+     * Several workers by id in ONE query (RAW rows like pekerjaById), keyed by id.
+     * Used by lists that name many DW at once, so no list is an N+1.
+     *
+     * @param  array<int,string>  $ids
+     * @return array<string,array<string,mixed>>
+     */
+    public function pekerjaByIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(fn ($x) => self::s($x), $ids), fn ($x) => $x !== '')));
+        if ($ids === []) {
+            return [];
+        }
+        $kid = self::kId();
+        $out = [];
+        foreach ($this->db()->select("SELECT * FROM `dw_pekerja` WHERE `$kid` IN (".implode(',', array_fill(0, count($ids), '?')).')', $ids) as $r) {
+            $a = (array) $r;
+            $a['id'] = $a['legacy_id'] ?? $a['id'];
+            $out[(string) $a['id']] = $a;
+        }
+
+        return $out;
+    }
+
+    /**
      * Filtered talent-pool listing for v1 (Database DW screen). Same $penuh
      * redaction as getAll. Filters: status (exact, uppercase), divisi (CSV
      * membership), q (substring of nama or no_hp).

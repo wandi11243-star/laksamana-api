@@ -9,6 +9,8 @@ use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisDokumenController as DK;
 use App\Modules\Hris\Http\V1\HrisDwAkunController as DA;
+use App\Modules\Hris\Http\V1\HrisDwDadakanController as DD;
+use App\Modules\Hris\Http\V1\HrisDwKoreksiController as DWK;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
@@ -51,6 +53,18 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('me/today', [M::class, 'today']);
     // #427: a Pekerja Harian's own approved shifts, and HRD's view of one DW's HRIS login.
     Route::get('me/dw-jadwal', [DA::class, 'jadwalSaya']);
+    // #427 phase 3: HRD validates the punches of a DW with no assignment ("dadakan").
+    Route::get('dw/dadakan', [DD::class, 'index']);
+    Route::post('dw/dadakan/sahkan', [DD::class, 'sahkan']);
+    Route::post('dw/dadakan/tolak', [DD::class, 'tolak']);
+    // #427 phase 4: a DW's own riwayat, weekly pay and corrections; HRD decides the corrections.
+    Route::get('me/dw-riwayat', [DWK::class, 'riwayat']);
+    Route::get('me/dw-upah', [DWK::class, 'upah']);
+    Route::get('me/dw-koreksi', [DWK::class, 'saya']);
+    Route::post('me/dw-koreksi', [DWK::class, 'ajukan']);
+    Route::post('me/dw-koreksi/{id}/batal', [DWK::class, 'batal'])->where('id', '[A-Za-z0-9]+');
+    Route::get('dw/koreksi', [DWK::class, 'index']);
+    Route::post('dw/koreksi/{id}/putus', [DWK::class, 'putus'])->where('id', '[A-Za-z0-9]+');
     Route::get('dw/{dwId}/akun', [DA::class, 'show'])->where('dwId', '[A-Za-z0-9._-]+');
     Route::post('dw/{dwId}/akun', [DA::class, 'siapkan'])->where('dwId', '[A-Za-z0-9._-]+');
     Route::get('direktori', [M::class, 'direktori']);

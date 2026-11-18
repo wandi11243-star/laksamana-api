@@ -57,9 +57,9 @@ final class HrisDwKehadiranService
     // ------------------------------------------------------------ activation
 
     /**
-     * Whether a DW may punch now. A DW with no assignment has no divisi, so
-     * while a divisi list is set they cannot punch (the on-the-spot "dadakan"
-     * queue is phase 3).
+     * Whether a DW may punch a SCHEDULED shift now. The divisi list only limits
+     * scheduled punches (and the ALFA job): a DW with no assignment punches as
+     * "dadakan" whenever the switch is on (see HrisDwDadakanService).
      *
      * @param  array<string,mixed>|null|false  $shift  the DW shift of the work date, if any
      * @return array{aktif:bool,alasan:string,mulai:string}
@@ -206,8 +206,10 @@ final class HrisDwKehadiranService
         }
         $telat = (int) ($info['telat_menit'] ?? 0) > 0;
         try {
-            $this->dw->setHadirOtomatis($ajuan, $telat ? 'TELAT' : 'HADIR',
-                'Masuk '.PunchRules::jamWib((int) $k->waktu), false);
+            // A dadakan punch was never judged against a schedule, so it is never TELAT.
+            $dadakan = ! empty($info['dadakan']);
+            $this->dw->setHadirOtomatis($ajuan, $telat && ! $dadakan ? 'TELAT' : 'HADIR',
+                ($dadakan ? 'Dadakan · ' : '').'Masuk '.PunchRules::jamWib((int) $k->waktu), false);
         } catch (\Throwable $e) {
             // The punch itself is recorded; a failed side write must not undo it.
             report($e);
@@ -299,7 +301,7 @@ final class HrisDwKehadiranService
      * @param  array<int,string>  $prinsipal
      * @return array{ajuan:array<string,array{MASUK?:HrisKetukan,PULANG?:HrisKetukan}>,tanpaAjuan:array<string,bool>}
      */
-    private function petaKetukan(array $prinsipal, string $dari, string $sampai): array
+    public function petaKetukan(array $prinsipal, string $dari, string $sampai): array
     {
         $peta = ['ajuan' => [], 'tanpaAjuan' => []];
         if ($prinsipal === []) {
@@ -329,6 +331,133 @@ final class HrisDwKehadiranService
         }
 
         return $peta;
+    }
+
+    // ------------------------------------------------------- dadakan punches
+
+    /**
+     * Whether a punch belongs to the dadakan flow: a DW punch made without an
+     * assignment (`info.dadakan`), kept while HRD has not decided it and
+     * after it was linked to an assignment. A DW punch with no `ajuan_id` is
+     * dadakan even when the flag is missing (made before the flag existed),
+     * so no punch falls between the generic HR queue and the dadakan queue.
+     */
+    public static function adalahDadakan(HrisKetukan $k): bool
+    {
+        if (HrisDwAkun::dwIdDari((string) $k->user_id) === null) {
+            return false;
+        }
+        $info = is_array($k->info) ? $k->info : [];
+
+        return ! empty($info['dadakan']) || self::s($info['ajuan_id'] ?? '') === '';
+    }
+
+    /**
+     * Dadakan punches (every status) in a work-date range. $prinsipal null =
+     * every DW; one query.
+     *
+     * @param  array<int,string>|null  $prinsipal
+     * @return array<int,HrisKetukan>
+     */
+    public function dadakanKetukan(?array $prinsipal, string $dari, string $sampai): array
+    {
+        $q = HrisKetukan::query()->where('user_id', 'like', 'dw:%')
+            ->whereBetween('tanggal_kerja', [$dari, $sampai])->whereIn('arah', ['MASUK', 'PULANG'])
+            ->orderBy('waktu');
+        if ($prinsipal !== null) {
+            $q->whereIn('user_id', $prinsipal === [] ? ['__tidak_ada__'] : $prinsipal);
+        }
+
+        return array_values(array_filter($q->get()->all(), fn (HrisKetukan $k) => self::adalahDadakan($k)));
+    }
+
+    /**
+     * Group dadakan punches per DW per work date.
+     *
+     * @param  array<int,HrisKetukan>  $rows
+     * @return array<string,array{user_id:string,tgl:string,MASUK:?HrisKetukan,PULANG:?HrisKetukan,rows:array<int,HrisKetukan>}> keyed `<principal>|<tgl>`
+     */
+    public static function kelompokDadakan(array $rows): array
+    {
+        $out = [];
+        foreach ($rows as $k) {
+            $tgl = $k->tanggal_kerja instanceof \DateTimeInterface ? $k->tanggal_kerja->format('Y-m-d') : substr((string) $k->tanggal_kerja, 0, 10);
+            $key = $k->user_id.'|'.$tgl;
+            $out[$key] ??= ['user_id' => (string) $k->user_id, 'tgl' => $tgl, 'MASUK' => null, 'PULANG' => null, 'rows' => []];
+            $out[$key]['rows'][] = $k;
+        }
+        // Rows come in time order: the oldest live MASUK and the latest live
+        // PULANG show; a day whose punches were all rejected shows the rejected ones.
+        foreach ($out as $key => $g) {
+            foreach (['MASUK', 'PULANG'] as $arah) {
+                $mau = null;
+                foreach ($g['rows'] as $k) {
+                    if ($k->arah !== $arah) {
+                        continue;
+                    }
+                    if ($k->status === 'DITOLAK') {
+                        $mau ??= $k;
+                    } elseif ($mau === null || $mau->status === 'DITOLAK' || $arah === 'PULANG') {
+                        $mau = $k;
+                    }
+                }
+                $out[$key][$arah] = $mau;
+            }
+        }
+
+        return $out;
+    }
+
+    /** MENUNGGU (HRD has not decided), DISAHKAN (linked to an assignment) or DITOLAK (every punch rejected). */
+    public static function statusDadakan(array $g): string
+    {
+        $ditolak = true;
+        foreach ($g['rows'] as $k) {
+            $info = is_array($k->info) ? $k->info : [];
+            if (self::s($info['ajuan_id'] ?? '') !== '' && $k->status !== 'DITOLAK') {
+                return 'DISAHKAN';
+            }
+            if ($k->status !== 'DITOLAK') {
+                $ditolak = false;
+            }
+        }
+
+        return $ditolak ? 'DITOLAK' : 'MENUNGGU';
+    }
+
+    /**
+     * The DW's own view of their dadakan punches of the last 14 days
+     * (`me/today`, `me/dw-jadwal`): one row per work date, newest first.
+     *
+     * @return array<int,array{tgl:string,masuk:?string,pulang:?string,status:string,catatan:string}>
+     */
+    public function dadakanSaya(string $dwId, int $nowMs): array
+    {
+        $hari = PunchRules::tglWib($nowMs);
+        $dari = gmdate('Y-m-d', strtotime($hari.' UTC') - 14 * 86400);
+        $grup = self::kelompokDadakan($this->dadakanKetukan([HrisDwAkun::principalId($dwId)], $dari, $hari));
+        $out = [];
+        foreach ($grup as $g) {
+            $status = self::statusDadakan($g);
+            $catatan = '';
+            foreach ($g['rows'] as $k) {
+                // What HRD wrote when it decided, else the DW's own reason.
+                $nota = self::s($k->nota ?? '');
+                $catatan = $catatan !== '' ? $catatan : ($status !== 'MENUNGGU' && $nota !== '' ? $nota : '');
+            }
+            if ($catatan === '') {
+                foreach ($g['rows'] as $k) {
+                    $catatan = $catatan !== '' ? $catatan : self::s($k->alasan_kru ?? '');
+                }
+            }
+            $out[] = ['tgl' => $g['tgl'],
+                'masuk' => $g['MASUK'] ? PunchRules::jamWib((int) $g['MASUK']->waktu) : null,
+                'pulang' => $g['PULANG'] ? PunchRules::jamWib((int) $g['PULANG']->waktu) : null,
+                'status' => $status, 'catatan' => $catatan];
+        }
+        usort($out, fn (array $a, array $b) => strcmp($b['tgl'], $a['tgl']));
+
+        return $out;
     }
 
     // ---------------------------------------------------------------- expose
@@ -380,7 +509,7 @@ final class HrisDwKehadiranService
      * assignments of the work date on screen with their kehadiran and punches.
      *
      * @param  array<string,mixed>|null|false  $shift
-     * @return array{absen_dw:array,ajuan_hari_ini:array<int,array<string,mixed>>}
+     * @return array{absen_dw:array,ajuan_hari_ini:array<int,array<string,mixed>>,dadakan:array<int,array<string,mixed>>}
      */
     public function untukLayar(string $dwId, string $tgl, int $nowMs, array|null|false $shift): array
     {
@@ -389,7 +518,8 @@ final class HrisDwKehadiranService
         usort($daftar, fn (array $a, array $b) => [(string) $a['m'], (string) $a['id']] <=> [(string) $b['m'], (string) $b['id']]);
 
         return ['absen_dw' => $this->status($nowMs, $shift),
-            'ajuan_hari_ini' => array_map(fn (array $a) => self::baris($a), $daftar)];
+            'ajuan_hari_ini' => array_map(fn (array $a) => self::baris($a), $daftar),
+            'dadakan' => $this->dadakanSaya($dwId, $nowMs)];
     }
 
     /** @param array{MASUK?:HrisKetukan,PULANG?:HrisKetukan} $r */

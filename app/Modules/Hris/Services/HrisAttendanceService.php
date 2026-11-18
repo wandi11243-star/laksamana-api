@@ -18,6 +18,7 @@ use App\Modules\Jadwal\Services\JadwalService;
 use App\Support\Divisi;
 use App\Support\JsonDoc;
 use App\Support\Teks;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
@@ -945,6 +946,9 @@ final class HrisAttendanceService
         $tanpaMasuk = false;
         $masuk = null;
         $masukDitolak = null;
+        // #427 phase 3: a DW with no assignment punches anyway ("dadakan"); HRD
+        // validates it later in its own queue (HrisDwDadakanService).
+        $dadakan = $isDw && $shift === null;
 
         if ($arah === 'MASUK') {
             // VALID inside [mulai - awalMenit, selesai]; late inside the
@@ -983,6 +987,8 @@ final class HrisAttendanceService
                 if ($isDw) {
                     // The PULANG belongs to the assignment its MASUK was made for.
                     $ajuanMasuk = is_array($masuk->info) ? (string) ($masuk->info['ajuan_id'] ?? '') : '';
+                    // A MASUK with no assignment was a dadakan one: so is its PULANG.
+                    $dadakan = $dadakan || $ajuanMasuk === '';
                     if ($ajuanMasuk !== '') {
                         $shift = $this->shiftFor($uid, $tgl, null, $ajuanMasuk);
                         $shiftArr = is_array($shift) ? $shift : null;
@@ -1004,9 +1010,9 @@ final class HrisAttendanceService
             }
         }
 
-        if ($isDw) {
-            // Switch on and the divisi of the assignment allowed (a DW with no
-            // assignment has no divisi, so a divisi-limited pilot refuses them).
+        if ($isDw && ! $dadakan) {
+            // Switch on and the divisi of the assignment allowed. A dadakan punch
+            // has no assignment and so no divisi: the divisi list does not limit it.
             $this->dwAbsen->pastikanBoleh($now, $shiftArr);
         }
 
@@ -1051,6 +1057,10 @@ final class HrisAttendanceService
 
         $alasan = PunchRules::tentukanAlasan($dalamArea, $shift,
             $wajahHalangi, $w['terdaftar'], $tanpaMasuk, (bool) $set['tanpaShiftBoleh'], $luarWaktu);
+        if ($dadakan && $alasan === '') {
+            // Never VALID at once (setting tanpaShiftBoleh): HRD decides every dadakan punch.
+            $alasan = 'TANPA_SHIFT';
+        }
         $status = $alasan === '' ? 'VALID' : 'MENUNGGU';
         $alasanKru = mb_substr(trim(Teks::s($in['alasan'] ?? '')), 0, 255);
         if ($status === 'MENUNGGU' && $alasanKru === '') {
@@ -1120,8 +1130,10 @@ final class HrisAttendanceService
             ];
             if ($isDw) {
                 $info = $data['info'];
-                $data['info'] = $info + ['ajuan_id' => $shiftArr['ajuan_id'] ?? null,
-                    'divisi' => $shiftArr['divisi'] ?? '', 'posisi' => $shiftArr['posisi'] ?? ''];
+                $data['info'] = $info + ($dadakan
+                    ? ['ajuan_id' => null, 'divisi' => '', 'posisi' => '', 'dadakan' => true]
+                    : ['ajuan_id' => $shiftArr['ajuan_id'] ?? null,
+                        'divisi' => $shiftArr['divisi'] ?? '', 'posisi' => $shiftArr['posisi'] ?? '']);
             }
         }
         if ($arah === 'PULANG') {
@@ -1541,10 +1553,25 @@ final class HrisAttendanceService
         return $best === null ? null : $this->shape($best, $denganCuriga);
     }
 
+    /**
+     * Keep the dadakan punches of a DW (no assignment) out of the generic
+     * punch queue: HRD decides them only in the dadakan queue, so nobody
+     * approves one twice. Without the `info` column no DW punch has an assignment link.
+     *
+     * @param  Builder<HrisKetukan>  $q
+     */
+    private function tanpaDadakan($q): void
+    {
+        if ($this->kolomInfoAda()) {
+            $q->whereRaw("NOT (`user_id` LIKE 'dw:%' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(`info`, '$.ajuan_id')), '') IN ('', 'null'))");
+        }
+    }
+
     /** Queued punches, longest-waiting first. @param  array<int,string>|null  $userIds */
     public function queue(?array $userIds, bool $denganCuriga = false): array
     {
         $q = HrisKetukan::query()->where('status', 'MENUNGGU')->orderBy('waktu')->limit(500);
+        $this->tanpaDadakan($q);
         if ($userIds !== null) {
             $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
         }
@@ -1565,6 +1592,7 @@ final class HrisAttendanceService
     public function hitungQueue(?array $userIds): int
     {
         $q = HrisKetukan::query()->where('status', 'MENUNGGU');
+        $this->tanpaDadakan($q);
         if ($userIds !== null) {
             $q->whereIn('user_id', $userIds === [] ? ['__tidak_ada__'] : $userIds);
         }

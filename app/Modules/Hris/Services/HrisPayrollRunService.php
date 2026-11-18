@@ -1404,7 +1404,8 @@ final class HrisPayrollRunService
             ['ketukan_menunggu', $this->makan->antreanDalamBulan($bulan), 'absen menunggu putusan.'],
             ['pengajuan_menunggu', (int) HrisPengajuan::query()->whereIn('status', [HrisPengajuan::MENUNGGU, HrisPengajuan::MENUNGGU_HRD])
                 ->where('tgl_mulai', '<=', $akhir)->where('tgl_selesai', '>=', $awal)->count(), 'cuti/PH/izin menunggu putusan.'],
-            ['koreksi_menunggu', $hitung(HrisKoreksiAbsen::class, [HrisKoreksiAbsen::MENUNGGU]), 'koreksi absen menunggu putusan.'],
+            ['koreksi_menunggu', (int) HrisKoreksiAbsen::query()->staf()->where('status', HrisKoreksiAbsen::MENUNGGU)
+                ->whereBetween('tanggal_kerja', [$awal, $akhir])->count(), 'koreksi absen menunggu putusan.'],
             ['ubah_shift_menunggu', $hitung(HrisUbahShift::class, [HrisUbahShift::MENUNGGU, HrisUbahShift::APPLYING]), 'ubah shift menunggu putusan.'],
             ['lembur_klaim_menunggu', $this->hitungAntrean($bulan), 'lembur/klaim menunggu putusan.'],
             ['tanpa_struktur', count($draf['peringatan']['tanpa_struktur']), 'karyawan belum punya struktur gaji.'],

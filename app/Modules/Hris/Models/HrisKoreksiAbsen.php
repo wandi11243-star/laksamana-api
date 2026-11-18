@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Models;
 
 use App\Core\Models\CoreRecord;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * One crew member's attendance correction for a past work date: a missing
@@ -41,6 +42,12 @@ final class HrisKoreksiAbsen extends CoreRecord
         'catatan',
         'idempotency_key',
     ];
+
+    /** Staff rows only: Pekerja Harian corrections (`user_id` dw:<id>) live in the DW queue. */
+    public function scopeStaf(Builder $q): void
+    {
+        $q->where('user_id', 'not like', 'dw:%');
+    }
 
     protected function casts(): array
     {

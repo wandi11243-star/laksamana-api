@@ -448,7 +448,7 @@ refused either way (`409 periode_terkunci`).
 - `cutiHariPerBulan` (1–3, default 1): leave days granted per month when active.
 - `cutiPencairanAktif` (boolean, default false): enables proposed leave cash-out on January payroll runs. Only HRIS module admins may change this setting.
 - `cutiBatasTerbawa` (0–365, default null): max carryover days when cash-out is active (required when `cutiPencairanAktif` is true; 0 means entire balance is proposed). Only HRIS module admins may change this setting.
-- `absenDw` (`{"mulai": "" | "YYYY-MM-DD", "divisi": string[]}`, default `{"mulai":"","divisi":[]}`): the Pekerja Harian punching switch (#427 phase 2). Empty `mulai` = off: `POST /hris/punches` for a DW answers `403 absen_dw_belum_aktif`. From `mulai` (WIB) a DW may punch when the assignment's `divisi` is in `divisi` (case-insensitive; empty list = every divisi; a DW with no assignment cannot punch while the list is non-empty), and `hris:dw-kehadiran` starts counting. Invalid shapes are `422 validation_failed`. Only HRIS module admins may change it (`403 forbidden`), because it makes automatic ALFA (unpaid) possible.
+- `absenDw` (`{"mulai": "" | "YYYY-MM-DD", "divisi": string[]}`, default `{"mulai":"","divisi":[]}`): the Pekerja Harian punching switch (#427 phase 2). Empty `mulai` = off: `POST /hris/punches` for a DW answers `403 absen_dw_belum_aktif`. From `mulai` (WIB) a DW may punch when the assignment's `divisi` is in `divisi` (case-insensitive; empty list = every divisi; the list limits scheduled punches and the ALFA job only: a DW with no assignment punches as a "dadakan" whatever the list says, see "DW dadakan"), and `hris:dw-kehadiran` starts counting. Invalid shapes are `422 validation_failed`. Only HRIS module admins may change it (`403 forbidden`), because it makes automatic ALFA (unpaid) possible.
 
 - `awalMenit` (0–720): how early a MASUK is still VALID. `akhirMenit` is
   removed: PUT still accepts it and ignores it (old PWA sends it), and
@@ -1205,7 +1205,7 @@ Who may call:
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/hris/kelola/keputusan/jumlah` | `{data: {absen, koreksi, pengajuan, ubah, profil, lembur, klaim, total}}`, integers. Replaces the eleven list calls the Kelola sidebar made per page. Needs `module:hris`; each kind follows the gate and scope of its own list endpoint for the caller (HR, Kepala Divisi or wakil, crew) |
+| GET | `/hris/kelola/keputusan/jumlah` | `{data: {absen, koreksi, pengajuan, ubah, profil, lembur, klaim, dw_dadakan, dw_koreksi, total}}`, integers (`dw_dadakan` = waiting DW dadakan groups of the last 31 days; `dw_koreksi` = waiting DW koreksi absen; both 0 unless the caller is HRD). Replaces the eleven list calls the Kelola sidebar made per page. Needs `module:hris`; each kind follows the gate and scope of its own list endpoint for the caller (HR, Kepala Divisi or wakil, crew) |
 
 Per kind, equal to the length the web derived from the original endpoints:
 `absen` = `GET /hris/queue` (capped at 500); `pengajuan` = `requests` with status `MENUNGGU` plus `MENUNGGU_HRD`;
@@ -1447,7 +1447,7 @@ their shifts and enrol their face. Punching comes in phase 2.
   (a change in the old Office takes effect at once, no job needed); DW save/delete also sets `aktif`
   and revokes the tokens. A PIN reset revokes the tokens too.
 - **Gate:** the global `api` middleware `BatasiAkunDw` lets a DW token reach only `hris/me/today`,
-  `hris/me/dw-jadwal`, `hris/faces/me`, `…/cek`, `…/tambah`, `POST hris/punches` and `auth/logout`.
+  `hris/me/dw-jadwal`, `hris/me/dw-riwayat`, `hris/me/dw-upah`, `hris/me/dw-koreksi` (+ `/{id}/batal`), `hris/faces/me`, `…/cek`, `…/tambah`, `POST hris/punches` and `auth/logout`.
   Every other `/api/v1` route (HRIS or any module) answers `403 dw_tidak_berhak`; `module:` gates give
   a DW no module (only `hris` passes, and only inside that allow-list). `POST /hris/punches` answers
   `403 absen_dw_belum_aktif` ("Absen DW belum aktif.") until the `absenDw` setting is on (see Settings).
@@ -1458,6 +1458,15 @@ their shifts and enrol their face. Punching comes in phase 2.
 | GET | `/hris/me/dw-jadwal` | DW login | `{dw_id, hari_ini, dari, sampai, shift, absen_dw, rows[{id, tgl, mulai, selesai, divisi, posisi, status:'DISETUJUI', catatan, hadir, hadir_nota, hadir_sumber, absen}]}`: own approved assignments, 7 days back to 30 ahead, by date. `shift` is today's assignment in the roster-shift shape or `null`; `absen_dw`, `hadir_sumber` and `absen` are explained under "DW punching". Staff: `403 bukan_dw` |
 | GET | `/hris/dw/{dwId}/akun` | DW HRD | `{ada, status BELUM_ADA\|AKTIF\|NONAKTIF, principal_id, login, aktif, wajah_terdaftar}`; never the PIN. Non-HRD `403 forbidden`, unknown DW `404` |
 | POST | `/hris/dw/{dwId}/akun` | DW HRD | Creates the login (`201`) or resets the PIN of the existing one (`200`, tokens revoked). `{baru, principal_id, login, pin, aktif, status}`; the `pin` is in this answer only |
+| GET | `/hris/dw/dadakan` | HRD | Dadakan queue, see "DW dadakan" |
+| POST | `/hris/dw/dadakan/sahkan` | HRD | Validate a dadakan, see "DW dadakan" |
+| POST | `/hris/dw/dadakan/tolak` | HRD | Reject a dadakan, see "DW dadakan" |
+| GET | `/hris/me/dw-riwayat` | DW login | Own month, see "DW riwayat, upah, koreksi" |
+| GET | `/hris/me/dw-upah` | DW login | Own weekly pay, see below |
+| GET/POST | `/hris/me/dw-koreksi` | DW login | List / file own koreksi, see below |
+| POST | `/hris/me/dw-koreksi/{id}/batal` | DW login | Cancel while MENUNGGU |
+| GET | `/hris/dw/koreksi` | HRD | DW koreksi queue |
+| POST | `/hris/dw/koreksi/{id}/putus` | HRD | Decide a DW koreksi |
 
 #### DW punching (#427 phase 2)
 
@@ -1469,11 +1478,12 @@ face match, `toleransiTelat`, queue reasons). It is on only when `absenDw.mulai`
   With two assignments on one day the one whose window (widened by `awalMenit` before and
   `pulangLewatMenit` after) contains the time is used, else the nearest upcoming, else the first.
   `urutan` (1-based, by start time) is also the punch `blok`, so each assignment keeps its own MASUK/PULANG pair.
-  No assignment = no shift: the punch follows the no-shift path (`TANPA_SHIFT`, reason required, `MENUNGGU`).
+  No assignment = no shift: the punch is a dadakan (see "DW dadakan" below).
   The PULANG belongs to the assignment of its MASUK (also across midnight).
 - **Punch rows.** `info.ajuan_id` (+ `divisi`, `posisi`) is stored on every DW ketukan. `GET /hris/punches` and
-  the queue show the DW's name and the assignment's divisi (`user_id` is `dw:<dwId>`). A DW punch waits in the
-  HR queue like any other (only HR sees it; a Kepala's scope is staff of the divisi).
+  the queue show the DW's name and the assignment's divisi (`user_id` is `dw:<dwId>`). A scheduled DW punch waits in the
+  HR queue like any other (only HR sees it; a Kepala's scope is staff of the divisi). A dadakan punch never shows in
+  `GET /hris/queue` nor in `kelola/keputusan/jumlah.absen`; it is decided only in the dadakan queue.
 - **No `belum_pulang` lock** for a DW: a forgotten clock-out never blocks the next shift (`sisaKemarin` is always null).
 - **Automatic kehadiran.** A VALID MASUK (at once, or when HR approves a queued one) sets the assignment's
   `hadir` to `TELAT` (`telat_menit > 0`) else `HADIR`, with `hadir_oleh = "ABSEN"`, `hadir_at = now`,
@@ -1489,6 +1499,96 @@ face match, `toleransiTelat`, queue reasons). It is on only when `absenDw.mulai`
   The legacy `getAll`/`jadwalDW` bytes are unchanged.
 - **Face reset** works for a DW id: `DELETE /hris/faces/dw:<dwId>` (the `{userId}` routes accept `:`);
   `GET /hris/faces` lists DW faces with the DW name.
+
+#### DW dadakan (#427 phase 3)
+
+A DW who punches on a day with **no approved assignment** is a *dadakan*. The punch is allowed whenever
+`absenDw.mulai <= today`, whatever `absenDw.divisi` says (that list only limits scheduled punches and the ALFA job).
+The reason (`alasan`) stays required and the punch is always `MENUNGGU` (`alasan_antrean` `TANPA_SHIFT`, plus `LUAR_AREA`/`WAJAH` as usual),
+even when `tanpaShiftBoleh` is on. The ketukan has `info.dadakan = true` and `info.ajuan_id = null`; its PULANG is dadakan too.
+Membership rule (one place, `HrisDwKehadiranService::adalahDadakan`): a `dw:` punch with `info.dadakan` or with no `info.ajuan_id`.
+Those punches are excluded from `GET /hris/queue` and its counts, so nobody decides one twice.
+
+Who: **only HRD**, meaning the DW module's HRD rule (`peran.hrd` of `/dw/overview`) **or** HRIS HR (Lingkup `semua`). Heads and
+everybody else get `403 forbidden` (checked before the body is validated); a DW token gets `403 dw_tidak_berhak`.
+Pay needs no new rule: validating makes an approved assignment exist, and `HrisUpahHarianService` pays it (tarif of the posisi
+plus `tambahanPanjang` when longer than `jamDasar`).
+
+`GET /hris/dw/dadakan?status=MENUNGGU|SEMUA&dari=YYYY-MM-DD&sampai=YYYY-MM-DD`, `status` default `MENUNGGU`, work dates
+(`sampai` default today WIB, `dari` default 30 days earlier = 31 days; more than 93 days is `422`). `data`, oldest day first:
+
+```json
+[{"key": "DWx1|2026-11-15", "dw_id": "DWx1", "nama": "Budi", "hp": "0812...", "tgl": "2026-11-15",
+  "alasan": "Dipanggil mendadak",
+  "masuk":  {"id": "01k...", "jam": "09:10", "status": "MENUNGGU", "dalam_area": true, "jarak_m": 35, "wajah_cocok": true},
+  "pulang": {"id": "01k...", "jam": "15:40", "status": "MENUNGGU", "dalam_area": true, "jarak_m": 40, "wajah_cocok": true},
+  "lupa_pulang": false, "status": "MENUNGGU", "ajuan_id": null,
+  "ajuan_hari_itu": [{"id": "AJ...", "mulai": "08:00", "selesai": "12:00", "divisi": "floor", "posisi": "Waiter", "status": "MENUNGGU", "hadir": ""}],
+  "usulan": {"mulai": "09:00", "selesai": "16:00"}}]
+```
+
+One row per DW per work date. `masuk`/`pulang` are `null` when absent (`jarak_m` null when unknown, `wajah_cocok` null when no face
+is enrolled). `status`: `MENUNGGU` (HRD has not decided), `DISAHKAN` (punches linked, `ajuan_id` set), `DITOLAK` (every punch
+rejected). `lupa_pulang`: MASUK without PULANG and older than 16 hours (or flagged by the job). `ajuan_hari_itu` = that DW's `MENUNGGU`/`DISETUJUI`
+assignments of the date (what `sahkan` can link). `usulan`: MASUK rounded down and PULANG rounded up to 30 minutes; with no PULANG, MASUK + `jamDasar`
+(may cross midnight). `hp` is the raw DW phone. Punches, names and assignments are read in one query each.
+
+`POST /hris/dw/dadakan/sahkan`, body either `{dw_id, tgl, ajuan_id}` or `{dw_id, tgl, divisi, posisi, mulai, selesai, catatan?}`.
+With `ajuan_id`: an assignment of that DW and date in `MENUNGGU` (approved by this call) or `DISETUJUI`; any other status or owner is `422`.
+Without: a new assignment `DISETUJUI`, `catatan` default `"Dadakan, disahkan dari absen"`, decided by the HRD's name. Then the punches
+get `info.ajuan_id`, become `VALID` through the staff decision path (`diputus_oleh`/`diputus_at`/audit `ketukan_diputus`, plus audit `dw_dadakan_disahkan`),
+and the assignment gets `hadir = HADIR`, `hadir_oleh = ABSEN`, `hadir_nota = "Dadakan · Masuk HH:MM"` (a manual `hadir` is kept).
+The DW module's rules apply: clash with another `MENUNGGU`/`DISETUJUI` shift (also across midnight) is `422 overlap`
+(`details` = the clashing shift), an unknown or inactive DW and bad hours are `422 rejected` with the DW message.
+A locked payroll period is `409 periode_terkunci`. If a later step fails the punches roll back and an assignment created or approved by this call is set back (`BATAL`/`MENUNGGU`).
+
+```json
+{"key": "DWx1|2026-11-15", "dw_id": "DWx1", "tgl": "2026-11-15", "ajuan_id": "AJ...", "baru": true, "hadir": "HADIR",
+ "ketukan": [{"id": "01k...", "arah": "MASUK", "status": "VALID"}, {"id": "01k...", "arah": "PULANG", "status": "VALID"}]}
+```
+
+Errors: `404 not_found` (no dadakan punch that day), `409 sudah_disahkan` (already linked: a retry is safe), `409 sudah_ditolak`, `422 validation_failed`.
+
+`POST /hris/dw/dadakan/tolak`, body `{dw_id, tgl, catatan}` (`catatan` required, becomes the punch `nota`): the waiting punches become `DITOLAK`
+(same path as the queue, audit `ketukan_diputus` + `dw_dadakan_ditolak`). No assignment, so nothing is paid. Answer
+`{key, dw_id, tgl, status: "DITOLAK", ketukan: [{id, arah, status}]}`; same `404`/`409` as above. The DW may punch that day again; it comes back as `MENUNGGU`.
+
+DW side: `GET /hris/me/dw-jadwal` and `GET /hris/me/today` add `dadakan: [{tgl, masuk: 'HH:MM'|null, pulang: 'HH:MM'|null, status: 'MENUNGGU'|'DISAHKAN'|'DITOLAK', catatan}]`:
+the DW's own dadakan of the last 14 days, newest first; `catatan` is HRD's note once decided, else the DW's own reason.
+
+#### DW riwayat, upah, koreksi (#427 phase 4)
+
+`GET /hris/me/dw-riwayat?bulan=YYYY-MM` (default this month, WIB; DW login, staff `403 bukan_dw`):
+`{bulan, ringkasan: {shift, hadir, telat, alfa, belum, lupa_pulang, dadakan}, rows}`, rows newest first. A row is a `DISETUJUI` assignment of the month
+`{ajuan_id, tgl, mulai, selesai, divisi, posisi, hadir: ''|'HADIR'|'TELAT'|'ALFA', hadir_sumber: 'ABSEN'|'MANUAL'|'', absen: {masuk, pulang, lupa_pulang}|null,
+dadakan, status_dadakan: 'MENUNGGU'|'DISAHKAN'|'DITOLAK'|null, koreksi: {id, jenis, status}|null, boleh_koreksi}` or a dadakan day no assignment holds
+(`ajuan_id: null`, `mulai/selesai/divisi/posisi: ''`, `hadir: ''`, `boleh_koreksi: false`). `dadakan` is true when the shift came from a validated dadakan
+(`status_dadakan: 'DISAHKAN'`). `belum` counts empty `hadir` up to today. `koreksi` is the open request of that shift, else the latest.
+`boleh_koreksi`: within `koreksiMaksHari` (default 7) days back and not in the future, no open request, week not `LUNAS`, and a jenis the rules allow.
+
+`GET /hris/me/dw-upah?minggu=YYYY-MM-DD` (any date; default this week; Monday..Sunday like the HR "Upah harian" screen):
+`{minggu: {dari, sampai}, total, shift_dibayar, rincian: [{ajuan_id, tgl, divisi, posisi, mulai, selesai, jam, tarif, tambahan, jumlah, hadir, dibayar}], status_bayar: 'BELUM'|'LUNAS', catatan_bayar: string|null}`.
+Computed by `HrisUpahHarianService::upahSaya`, the same code path as `GET /hris/upah-harian/minggu` filtered to this DW (flat per shift, Telat paid, Alfa unpaid, a shift with
+empty hadir is counted). `LUNAS` is the transfer mark of the DW's destination account for that Monday; `catatan_bayar` is "Ditransfer YYYY-MM-DD". No bank details, nothing of other DW.
+
+`POST /hris/me/dw-koreksi` `{ajuan_id, jenis: 'HADIR'|'PULANG', jam_masuk (HADIR) | jam_pulang (PULANG): 'HH:MM', alasan}` -> `201` with the row below.
+`HADIR` is allowed while `hadir` is `ALFA` or empty; `PULANG` while the shift has a MASUK (to fix a forgotten or wrong clock-out). Errors: `404 not_found` (unknown or another DW's shift),
+`422 terlalu_lama` / `tanggal_masa_depan` (window = `koreksiMaksHari`), `422 minggu_lunas`, `422 tidak_perlu_koreksi`, `422 belum_masuk`, `422 validation_failed`, `409 koreksi_sudah_ada` (one open request per shift).
+`GET /hris/me/dw-koreksi` -> `[{id, ajuan_id, tgl, jenis, jam_masuk, jam_pulang, alasan, status: 'MENUNGGU'|'DISETUJUI'|'DITOLAK'|'DIBATALKAN', catatan_hrd, dibuat (ms)}]`, newest first (max 100).
+`POST /hris/me/dw-koreksi/{id}/batal` while `MENUNGGU` (else `422 sudah_final`; someone else's id `404`).
+
+HRD (DW module HRD or HRIS HR; heads and DW tokens `403 forbidden`/`dw_tidak_berhak`): `GET /hris/dw/koreksi?status=MENUNGGU|SEMUA` (SEMUA = last 62 days) ->
+`[{id, dw_id, nama, hp, ajuan_id, tgl, ajuan: {mulai, selesai, divisi, posisi, hadir, hadir_nota, hadir_sumber, absen}|null, jenis, jam_masuk, jam_pulang, alasan, status, catatan_hrd, diputus_oleh, dibuat}]`.
+`POST /hris/dw/koreksi/{id}/putus` `{keputusan: 'SETUJU'|'TOLAK', catatan}` (`catatan` required on TOLAK) answers the same row. `SETUJU`:
+- `HADIR`: `hadir = HADIR`, `hadir_oleh` = the HRD's name, `hadir_nota` "Koreksi: masuk HH:MM" (so `hadir_sumber` is `MANUAL` and `hris:dw-kehadiran` never touches it again) and a `VALID` MASUK punch
+  (`info.koreksi`, `diputus_oleh`, `nota`; the staff koreksi pattern). `422 tidak_perlu_koreksi` if hadir became HADIR/TELAT meanwhile.
+- `PULANG`: a `VALID` PULANG punch is created, or the existing PULANG of that shift is replaced in place; `lupa_pulang` is removed from the MASUK `info`. `422 belum_masuk` without a MASUK.
+- `422 minggu_lunas` if the week was marked `LUNAS` meanwhile (reject instead); `409 already_decided` for the opposite verdict (same verdict again is idempotent); audit `dw_koreksi_diajukan|dibatalkan|disetujui|ditolak`.
+Storage (no migration): rows of `hris_koreksi_absen` with `user_id = dw:<dwId>`: `arah` MASUK = jenis HADIR, PULANG = jenis PULANG, `jam` = the requested time, `blok` = the shift's order within its day,
+`idempotency_key = dwk:<ajuan_id>:<base36 ms>`. Every staff list, head queue, payroll prerequisite and the `koreksi` Kotak keputusan count excludes them; the staff decision routes answer `404` for them.
+
+The `hris:dw-kehadiran` job is unchanged: it still skips a day that has an unlinked punch (no ALFA), and once `sahkan` links the punches
+the assignment has a MASUK, so it is never ALFA; a linked MASUK with no PULANG is flagged `lupa_pulang` like any other.
 
 Command: `php artisan hris:dw-kehadiran` (every 5 minutes, Asia/Jakarta, `withoutOverlapping`; `--cek` prints
 what it would do and writes nothing). Does nothing while `absenDw.mulai` is empty. For `DISETUJUI` assignments with
