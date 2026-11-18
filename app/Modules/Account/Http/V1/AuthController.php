@@ -5,6 +5,8 @@ namespace App\Modules\Account\Http\V1;
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Hris\Models\HrisDwAkun;
+use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Support\Api\ApiResponse;
 use App\Support\Tim;
 use Illuminate\Http\JsonResponse;
@@ -15,7 +17,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * /api/v1/auth — Sanctum tokens issued against the existing Office accounts.
  *
  * Credentials are the same ones every Office module uses: username OR full
- * name + PIN, active accounts only (OfficeAccess::userByCredentials).
+ * name + PIN, active accounts only (OfficeAccess::userByCredentials); when no
+ * staff User matches, a Pekerja Harian login (phone + PIN, #427) is tried.
  * Unlike the legacy login, failed attempts are rate limited.
  */
 class AuthController
@@ -42,6 +45,14 @@ class AuthController
 
         $row = $this->access->userByCredentials($data['login'], $data['pin']);
         if (! $row) {
+            // #427: no staff User matches, so try a Pekerja Harian login (phone + PIN). Same limiter,
+            // same answer for every failure, so nobody can tell a DW phone from an unknown name.
+            $dw = app(HrisDwAkunService::class)->masuk($data['login'], $data['pin']);
+            if ($dw) {
+                RateLimiter::clear($key);
+
+                return $this->tokenDw($dw, $data['device'] ?? 'api');
+            }
             RateLimiter::hit($key, 15 * 60);
 
             return ApiResponse::error('invalid_credentials', 'Wrong name/username or PIN, or the account is inactive.', 401);
@@ -61,6 +72,22 @@ class AuthController
                 'email' => mb_strtolower(trim((string) ($row['email'] ?? '')), 'UTF-8'),
                 'noHp' => (string) ($row['no_hp'] ?? ''),
                 'ulid' => $this->users->userUlid($row['id']),
+            ],
+        ]);
+    }
+
+    private function tokenDw(HrisDwAkun $dw, string $device): JsonResponse
+    {
+        $token = $dw->createToken($device, ['*'], now()->addDays((int) config('sanctum.token_days', 30)));
+        $row = $this->access->userById($dw->getKey()) ?? [];
+
+        return ApiResponse::ok([
+            'token' => $token->plainTextToken,
+            'tokenType' => 'Bearer',
+            'expiresAt' => $token->accessToken->expires_at?->toIso8601String(),
+            'user' => $this->access->profile($row) + [
+                'tim' => [], 'email' => '', 'noHp' => (string) ($row['no_hp'] ?? ''),
+                'ulid' => null, 'jenis' => 'DW', 'dw_id' => HrisDwAkun::dwIdDari($dw->getKey()),
             ],
         ]);
     }

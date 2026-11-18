@@ -1,5 +1,6 @@
 <?php
 
+use App\Auth\Middleware\BatasiAkunDw;
 use App\Auth\Middleware\RequireModule;
 use App\Modules\Automation\Http\Middleware\RequireAutomationToken;
 use App\Modules\Hris\Services\HrisError;
@@ -34,6 +35,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo(fn (Request $request) => '/');
         // v1 reads answer 304 when the body is unchanged (api#397).
         $middleware->appendToGroup('api', ConditionalGet::class);
+        // Pekerja Harian logins (#427) reach only their own HRIS screens.
+        $middleware->appendToGroup('api', BatasiAkunDw::class);
         // Old `<modul>-api-mysql/api.php` URLs: open CORS, no session, no CSRF.
         $middleware->group('legacy', [
             LegacyCors::class,

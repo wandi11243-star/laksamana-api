@@ -25,6 +25,7 @@ final class HrisKonversiService
         private readonly HrisAuditService $audit,
         private readonly AccountRepository $users,
         private readonly DwService $dw,
+        private readonly HrisDwAkunService $akunDw,
     ) {}
 
     public function pratinjau(HrisLamaran $l): array
@@ -70,7 +71,29 @@ final class HrisKonversiService
         return $row ? ['id' => (string) $row->id, 'nama' => (string) $row->nama, 'status' => (string) $row->status] : null;
     }
 
+    /**
+     * Converts the applicant into a DW and, once the DW exists, gives them a
+     * HRIS login (#427). The PIN rides on `akun` only in the call that
+     * creates the login; a repeat answers `akun: null` and HRD resets the PIN
+     * from the DW profile if it was lost.
+     */
     public function jalankanPekerjaHarian(array $me, HrisLamaran $lamaran, array $in): array
+    {
+        $hasil = $this->konversiPekerjaHarian($me, $lamaran, $in);
+        $hasil['akun'] = null;
+        if (($hasil['konversi'] ?? '') === 'SELESAI' && ! empty($hasil['dw_pekerja_id'])) {
+            try {
+                $hasil['akun'] = $this->akunDw->buatBilaBelumAda((string) $hasil['dw_pekerja_id'], (string) ($me['name'] ?? ''));
+            } catch (\Throwable $e) {
+                report($e);
+                $hasil['akun_galat'] = $e instanceof HrisError ? $e->getMessage() : 'Akun belum bisa dibuat. Coba lagi dari profil DW.';
+            }
+        }
+
+        return $hasil;
+    }
+
+    private function konversiPekerjaHarian(array $me, HrisLamaran $lamaran, array $in): array
     {
         $state = DB::connection('core')->transaction(function () use ($lamaran, $in) {
             $l = HrisLamaran::query()->lockForUpdate()->findOrFail($lamaran->id);
