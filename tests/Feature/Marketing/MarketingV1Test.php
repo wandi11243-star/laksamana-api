@@ -142,3 +142,15 @@ it('answers agenda-range with calendar fields only (no money)', function () {
     }
     $this->withToken($token)->getJson('/api/v1/marketing/agenda-range?dari=x&sampai=2026-09-30')->assertStatus(422);
 });
+
+it('pages the activity log newest first with the full count', function () {
+    $token = loginAs(officeUser('u-aurel'));
+    $all = $this->withToken($token)->getJson('/api/v1/marketing/activities?limit=5000')->assertOk()->json('data');
+    $p = $this->withToken($token)->getJson('/api/v1/marketing/activities?page=1&perPage=3')->assertOk()
+        ->assertJsonPath('meta.page', 1)->assertJsonPath('meta.perPage', 3)->assertJsonCount(min(3, count($all)), 'data');
+    expect($p->json('meta.total'))->toBe(count($all));
+    if (count($all)) {
+        expect($p->json('data.0.id'))->toBe($all[0]['id']);
+    }
+    $this->withToken($token)->getJson('/api/v1/marketing/activities?perPage=500')->assertStatus(422);
+});
