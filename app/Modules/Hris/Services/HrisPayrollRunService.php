@@ -652,9 +652,13 @@ final class HrisPayrollRunService
                 'hari_manual' => $hariManual,
                 'prorata_hari_manual' => $hariManual,
             ];
-            $masa = isset($m['masa_kerja_bulan'])
-                ? min(12, max(0, (int) $m['masa_kerja_bulan']))
-                : $this->masaKerja($uid, $bulan);
+            if (isset($m['masa_kerja_bulan'])) {
+                $masa = min(12, max(0, (int) $m['masa_kerja_bulan']));
+            } elseif ($luarMasa($k) && $thrAktif) {
+                $masa = $this->masaKerjaKeluar($k, $hariRaya);
+            } else {
+                $masa = $this->masaKerja($uid, $bulan);
+            }
             $strukturHitung = $this->strukturEngine($struktur, $bulan, $tahun, $thrAktif ? $masa : null);
             if ($bagi !== null) {
                 $strukturHitung['pergantian'] = ['tanggal' => $pergantian['tanggal'],
@@ -1234,6 +1238,46 @@ final class HrisPayrollRunService
             return min(12, max(0, $beda));
         } catch (\Throwable) {
             return 12;
+        }
+    }
+
+    /**
+     * Whole months worked in the 12-month window before hari raya for an employee who has left (#420).
+     * Uses the same calendar-month counting style as masaKerja ((Y2*12 + M2) - (Y1*12 + M1)),
+     * ignoring the day of the month (effectively rounding to calendar month boundaries).
+     * Months between max(tanggal_gabung, hari_raya - 12 months) and tanggal_keluar, clamped 0..12.
+     */
+    private function masaKerjaKeluar(?HrisKaryawan $k, string $hariRaya): int
+    {
+        if ($k === null || $k->tanggal_keluar === null || $hariRaya === '') {
+            return 0;
+        }
+
+        try {
+            $tglKeluar = $k->tanggal_keluar instanceof \DateTimeInterface
+                ? $k->tanggal_keluar->format('Y-m')
+                : substr((string) $k->tanggal_keluar, 0, 7);
+            $mKeluar = ((int) substr($tglKeluar, 0, 4) * 12) + (int) substr($tglKeluar, 5, 2);
+
+            $mHariRaya = ((int) substr($hariRaya, 0, 4) * 12) + (int) substr($hariRaya, 5, 2);
+            $mJendelaAwal = $mHariRaya - 12;
+
+            if ($k->tanggal_gabung !== null) {
+                $tglGabung = $k->tanggal_gabung instanceof \DateTimeInterface
+                    ? $k->tanggal_gabung->format('Y-m')
+                    : substr((string) $k->tanggal_gabung, 0, 7);
+                $mGabung = ((int) substr($tglGabung, 0, 4) * 12) + (int) substr($tglGabung, 5, 2);
+                $mAwal = max($mGabung, $mJendelaAwal);
+            } else {
+                // Unknown join date: assume joined before the 12-month window (same as masaKerja defaulting to 12).
+                $mAwal = $mJendelaAwal;
+            }
+
+            $beda = $mKeluar - $mAwal;
+
+            return min(12, max(0, $beda));
+        } catch (\Throwable) {
+            return 0;
         }
     }
 
