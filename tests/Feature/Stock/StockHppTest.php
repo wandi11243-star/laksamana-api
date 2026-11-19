@@ -147,6 +147,34 @@ it('opens hpp reads to marketing, writes stay hpp', function () {
         ->assertStatus(403)->assertJsonPath('error.code', 'module_not_granted');
 });
 
+it('bundles HPP reads for marketing without exposing products', function () {
+    $token = loginAs(officeUser('u-aurel'));
+    $ingredients = $this->withToken($token)->getJson('/api/v1/stock/hpp/ingredients')->assertOk()->json('data');
+    $recipes = $this->withToken($token)->getJson('/api/v1/stock/hpp/recipes')->assertOk()->json('data');
+    $settings = $this->withToken($token)->getJson('/api/v1/stock/hpp/settings')->assertOk()->json('data');
+
+    $bundle = $this->withToken($token)->getJson('/api/v1/stock/hpp/bundle?products=1')->assertOk();
+    expect($bundle->json('data.ingredients'))->toEqual($ingredients)
+        ->and($bundle->json('data.recipes'))->toEqual($recipes)
+        ->and($bundle->json('data.settings'))->toEqual($settings)
+        ->and($bundle->json('data.products'))->toBeNull()
+        ->and($bundle->json('meta.settings_version'))->toBeString();
+});
+
+it('includes products in the HPP bundle only when requested', function () {
+    $token = loginAs(officeUser('u-jb'));
+    $products = $this->withToken($token)->getJson('/api/v1/stock/products')->assertOk()->json('data');
+    $bundle = $this->withToken($token)->getJson('/api/v1/stock/hpp/bundle?products=1')->assertOk();
+    expect($bundle->json('data.products'))->toEqual($products);
+
+    $withoutProducts = $this->withToken($token)->getJson('/api/v1/stock/hpp/bundle')->assertOk();
+    expect($withoutProducts->json('data.products'))->toBeNull();
+});
+
+it('gates the HPP bundle to hpp, tree or marketing', function () {
+    $this->withToken(loginAs(officeUser('u-adit')))->getJson('/api/v1/stock/hpp/bundle')->assertStatus(403);
+});
+
 it('pages ingredients with search and the Floor filter', function () {
     $t = loginAs(officeUser('u-jb'));
     $this->withToken($t)->postJson('/api/v1/stock/products', ['nama' => 'V1 Tisu Floor', 'utama' => 'A', 'satuan' => ['Pack'], 'area' => ['Floor']])->assertCreated();
