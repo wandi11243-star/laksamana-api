@@ -630,8 +630,16 @@ class ReservasiController
     /** Module admins of reservasi count as `admin`, as the old SSO did (deploy/reservasi:3683). */
     private function mayDelete(Request $r): bool
     {
-        $id = (string) $r->user()->getKey();
-        $role = $this->access->isModuleAdmin($id, 'reservasi') ? 'admin' : $this->state->role($id);
+        $user = $r->user();
+        $id = (string) $user->getKey();
+        if ($this->access->isModuleAdmin($id, 'reservasi')) {
+            $role = 'admin';
+        } else {
+            $role = $this->state->role($id, (string) ($user->name ?? ''));
+            if ($role === '' && $this->access->hasModule($id, 'marketing')) {
+                $role = 'marketing';
+            }
+        }
 
         return HapusReservasiGate::allowed($role, ($this->state->readMaster() ?? [])['perms'] ?? null);
     }
