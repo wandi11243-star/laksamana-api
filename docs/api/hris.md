@@ -900,9 +900,7 @@ BPJS follow the blended package like everyone with a split month. A graduation o
 
 Decisions for the parts the formula leaves open:
 
-| Part | Rule |
-|---|---|
-| THR | One month of the package the month **ends** on (the new one), as a change dated the 1st already did. No blend. Under `bulan_berikutnya` it is the old package |
+| THR | One month of the package the month **ends** on (the new one), as a change dated the 1st already did. No blend. Under `bulan_berikutnya` it is the old package. For a leaver appearing in a THR-active run, THR is prorated by whole months worked in the 12 months before hari raya (months between max(tanggal_gabung, hari_raya - 12 months) and tanggal_keluar, clamped 0..12) unless overridden by `masa_kerja_bulan` or `thr_manual`. |
 | PPh 21 | Gross is the sum of the taxable shares: each segment counts a component by the `kena_pajak` flag of its own package; the TER gross-up then runs once on the month, as always |
 | BPJS | Wage = pokok + the BPJS-liable shares, flag by flag per package, same cap rules |
 | Denda probation | Per event (telat, alpa), counted over the whole month: a flat fine does not depend on the package |

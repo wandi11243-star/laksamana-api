@@ -150,6 +150,90 @@ it('THR nol di luar jendela; override manual menang', function () {
     expect($b['thr'])->toBe(1000000)->and($b['thp'])->toBe(3880000);
 });
 
+it('THR prorata untuk karyawan yang sudah keluar (#420)', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+
+    // Active employee: joined 2023, still employed (tanggal_keluar null).
+    HrisKaryawan::query()->where('user_id', $crew)->update([
+        'tanggal_gabung' => '2023-01-01',
+        'tanggal_keluar' => null,
+    ]);
+
+    // Leaver with 3 years tenure who left 4 months before hari raya (2026-03):
+    // joined 2023-01, left 2025-11.
+    $leaver = 'u-leaver-420';
+    HrisKaryawan::query()->updateOrCreate(
+        ['user_id' => $leaver],
+        [
+            'status_kerja' => 'TETAP',
+            'tanggal_gabung' => '2023-01-01',
+            'tanggal_keluar' => '2025-11-20',
+            'alasan_keluar' => 'RESIGN',
+        ]
+    );
+    app(HrisPayrollStrukturService::class)->simpanStruktur($leaver, [
+        'pokok' => 3000000, 'bank_nama' => 'BCA', 'bank_no' => '1234567891',
+    ], 'test');
+
+    // Leaver who left > 12 months before hari raya:
+    // joined 2020-01, left 2025-02 (13 months before 2026-03).
+    $leaverLama = 'u-leaver-lama';
+    HrisKaryawan::query()->updateOrCreate(
+        ['user_id' => $leaverLama],
+        [
+            'status_kerja' => 'TETAP',
+            'tanggal_gabung' => '2020-01-01',
+            'tanggal_keluar' => '2025-02-15',
+            'alasan_keluar' => 'RESIGN',
+        ]
+    );
+    app(HrisPayrollStrukturService::class)->simpanStruktur($leaverLama, [
+        'pokok' => 3000000, 'bank_nama' => 'BCA', 'bank_no' => '1234567892',
+    ], 'test');
+
+    // 1. Draft with hari_raya = 2026-03-31
+    $draf = test()->postJson('/api/v1/hris/payroll/run/2026-03/susun', [
+        'hari_raya' => '2026-03-31',
+        'baris' => [
+            ['user_id' => $crew],
+            ['user_id' => $leaver, 'tambahan' => [['nama' => 'Bonus', 'nominal' => 10000]]],
+            ['user_id' => $leaverLama, 'tambahan' => [['nama' => 'Bonus', 'nominal' => 10000]]],
+        ],
+    ], $h)->assertOk()->json('data');
+
+    // Leaver with 3 years tenure who left 4 months before hari raya gets 8/12:
+    $bLeaver = runBaris($draf, $leaver);
+    expect($bLeaver['masa_kerja_bulan'])->toBe(8)
+        ->and($bLeaver['thr'])->toBe(2000000); // 8/12 * 3.000.000
+
+    // Leaver who left > 12 months before hari raya gets 0:
+    $bLeaverLama = runBaris($draf, $leaverLama);
+    expect($bLeaverLama['masa_kerja_bulan'])->toBe(0)
+        ->and($bLeaverLama['thr'])->toBe(0);
+
+    // Active employee unchanged: full 12 months -> full THR (12/12):
+    $bCrew = runBaris($draf, $crew);
+    expect($bCrew['masa_kerja_bulan'])->toBe(12)
+        ->and($bCrew['thr'])->toBe(3000000);
+
+    // 2. masa_kerja_bulan override wins:
+    $drafOverride = test()->postJson('/api/v1/hris/payroll/run/2026-03/susun', [
+        'hari_raya' => '2026-03-31',
+        'baris' => [
+            ['user_id' => $crew],
+            ['user_id' => $leaver, 'masa_kerja_bulan' => 6, 'tambahan' => [['nama' => 'Bonus', 'nominal' => 10000]]],
+            ['user_id' => $leaverLama, 'tambahan' => [['nama' => 'Bonus', 'nominal' => 10000]]],
+        ],
+    ], $h)->assertOk()->json('data');
+
+    $bLeaverOverride = runBaris($drafOverride, $leaver);
+    expect($bLeaverOverride['masa_kerja_bulan'])->toBe(6)
+        ->and($bLeaverOverride['thr'])->toBe(1500000); // 6/12 * 3.000.000
+
+    // Draft fingerprint (sidik_draf) changes when THR / masa changes:
+    expect($drafOverride['sidik_draf'])->not->toBe($draf['sidik_draf']);
+});
+
 it('kunci tolak antrean non-kosong 422; bank dari snapshot', function () {
     ['crew' => $crew, 'h' => $h] = runSiap();
     // Waiting head decision: the queue for 2026-11 is non-empty.
