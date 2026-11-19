@@ -22,8 +22,8 @@ final class HapusReservasiGate
 
     private const EDIT = 2;
 
-    /** The old DEFAULT_PERMS for this row, used only while master.perms does not exist yet. */
-    private const DEFAULT = ['manager' => 2, 'admin' => 2];
+    /** The default permissions for this row, used only while master.perms does not exist yet. */
+    private const DEFAULT = ['marketing' => 2, 'manager' => 2, 'admin' => 2];
 
     /**
      * @param  string  $role  'admin' for a module admin of reservasi, else master.users[id].role ('' when unknown)

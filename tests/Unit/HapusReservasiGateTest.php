@@ -37,7 +37,8 @@ it('falls back to view when the stored matrix lacks the row or the role, like pa
         ->and(G::allowed('manager', ['inputDelete' => ['manager' => '2']]))->toBeFalse();
 });
 
-it('uses the old defaults (manager, admin) only while master.perms does not exist', function () {
-    expect(G::allowed('manager', null))->toBeTrue()
+it('uses the defaults (marketing, manager, admin) only while master.perms does not exist', function () {
+    expect(G::allowed('marketing', null))->toBeTrue()
+        ->and(G::allowed('manager', null))->toBeTrue()
         ->and(G::allowed('host', null))->toBeFalse();
 });

@@ -380,15 +380,26 @@ class ReservasiState
     }
 
     /** The role the app shows in its audit rows: master.users[id].role. */
-    public function role(string $userId): string
+    public function role(string $userId, ?string $userName = null): string
     {
         $users = $this->readMaster()['users'] ?? null;
         if (is_array($users)) {
+            $byName = '';
+            $want = $userName !== null ? mb_strtolower(trim($userName)) : '';
             foreach ($users as $key => $u) {
-                $id = is_array($u) ? (string) ($u['id'] ?? (is_string($key) ? $key : '')) : (string) $key;
-                if ($id === $userId && is_array($u)) {
+                if (! is_array($u)) {
+                    continue;
+                }
+                $id = (string) ($u['id'] ?? (is_string($key) ? $key : ''));
+                if ($id === $userId) {
                     return (string) ($u['role'] ?? '');
                 }
+                if ($byName === '' && $want !== '' && mb_strtolower(trim((string) ($u['name'] ?? ''))) === $want) {
+                    $byName = (string) ($u['role'] ?? '');
+                }
+            }
+            if ($byName !== '') {
+                return $byName;
             }
         }
 
@@ -406,7 +417,7 @@ class ReservasiState
             'id' => 'a'.(int) floor(microtime(true) * 1000).bin2hex(random_bytes(4)),
             'ts' => (int) floor(microtime(true) * 1000),
             'user' => (string) ($actor['name'] ?? $actor['id'] ?? '-'),
-            'role' => $this->role((string) ($actor['id'] ?? '')),
+            'role' => $this->role((string) ($actor['id'] ?? ''), isset($actor['name']) ? (string) $actor['name'] : null),
             'action' => $action,
             'detail' => is_scalar($detail) ? (string) $detail : '',
         ];

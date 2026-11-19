@@ -83,3 +83,37 @@ it('v1: master is versioned by its content', function () {
     $this->withToken($token)->putJson('/api/v1/reservasi/master?version='.$m->json('meta.version'), ['value' => $value])
         ->assertOk()->assertJsonPath('data.tables', fn ($t) => in_array('Meja API', $t, true));
 });
+
+it('v1: marketing role resolved by name may delete reservations by default and obeys master.perms.inputDelete', function () {
+    $andry = officeUser('u-andry');
+    $token = loginAs($andry);
+    $m = $this->withToken($token)->getJson('/api/v1/reservasi/master')->assertOk();
+    $value = $m->json('data');
+    $value['users'] = array_values(array_filter(
+        is_array($value['users'] ?? null) ? $value['users'] : [],
+        fn ($u) => is_array($u) && (string) ($u['id'] ?? '') !== 'u-andry',
+    ));
+    $value['users'][] = ['id' => 'legacy-andry', 'name' => $andry['name'], 'role' => 'marketing'];
+    unset($value['perms']);
+    $mv1 = $this->withToken($token)->putJson('/api/v1/reservasi/master?version='.$m->json('meta.version'), ['value' => $value])
+        ->assertOk()->json('meta.version');
+
+    $r1 = $this->withToken($token)->postJson('/api/v1/reservasi/reservations', ['name' => 'VIP Default', 'date' => '2026-10-12', 'pax' => 6])
+        ->assertCreated();
+    $this->withToken($token)->deleteJson('/api/v1/reservasi/reservations/'.$r1->json('data.id').'?version='.$r1->json('meta.version'))
+        ->assertOk()->assertJsonPath('data.deleted', true);
+
+    $value['perms'] = ['inputDelete' => ['marketing' => 1]];
+    $mv2 = $this->withToken($token)->putJson("/api/v1/reservasi/master?version=$mv1", ['value' => $value])
+        ->assertOk()->json('meta.version');
+
+    $r2 = $this->withToken($token)->postJson('/api/v1/reservasi/reservations', ['name' => 'VIP Matrix', 'date' => '2026-10-13', 'pax' => 6])
+        ->assertCreated();
+    $this->withToken($token)->deleteJson('/api/v1/reservasi/reservations/'.$r2->json('data.id').'?version='.$r2->json('meta.version'))
+        ->assertStatus(403);
+
+    $value['perms'] = ['inputDelete' => ['marketing' => 2]];
+    $this->withToken($token)->putJson("/api/v1/reservasi/master?version=$mv2", ['value' => $value])->assertOk();
+    $this->withToken($token)->deleteJson('/api/v1/reservasi/reservations/'.$r2->json('data.id').'?version='.$r2->json('meta.version'))
+        ->assertOk()->assertJsonPath('data.deleted', true);
+});
