@@ -51,6 +51,11 @@ final class HrisIzinJenisController extends HrisBaseController
         return $r->validate([
             'nama' => ['nullable', 'string', 'max:120'],
             'dibayar' => ['nullable', 'boolean'],
+            'batas_dibayar_hari' => ['nullable', 'integer', 'min:0'],
+            'tanpa_kepala' => ['nullable', 'boolean'],
+            'bukti_rahasia' => ['nullable', 'boolean'],
+            'bukti_galeri' => ['nullable', 'boolean'],
+            'mundur_koreksi' => ['nullable', 'boolean'],
             'wajib_bukti' => ['nullable', 'boolean'],
             'aktif' => ['nullable', 'boolean'],
             'urutan' => ['nullable', 'integer'],

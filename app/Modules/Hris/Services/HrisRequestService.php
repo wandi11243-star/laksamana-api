@@ -51,6 +51,7 @@ final class HrisRequestService
         private readonly HrisIzinJenisService $izinJenis,
         private readonly HrisAttendanceService $attendance,
         private readonly HrisCalendarService $kalender,
+        private readonly HrisSettingsService $settings,
     ) {}
 
     use HrisRequestGuard;
@@ -99,6 +100,18 @@ final class HrisRequestService
         $izin = $jenis === 'IZIN' ? $this->izinJenis->untukPengajuan(Teks::s($in['izin_jenis_id'] ?? '')) : null;
         if ($izin !== null && $izin->wajib_bukti && ! $adaLampiran) {
             throw new HrisError('validation_failed', "Izin {$izin->nama} wajib melampirkan bukti.", 422);
+        }
+        // Back-dated kinds (Sakit) may reach back koreksiMaksHari days; other
+        // kinds keep their old behaviour.
+        if ($izin !== null && $izin->mundur_koreksi) {
+            $today = Carbon::now('Asia/Jakarta')->format('Y-m-d');
+            if ($dari < $today) {
+                $maks = max(1, (int) $this->settings->get('koreksiMaksHari', 7));
+                $batas = date('Y-m-d', strtotime($today.' -'.$maks.' days'));
+                if ($dari < $batas) {
+                    throw new HrisError('terlalu_lama', "Pengajuan izin maksimal {$maks} hari ke belakang. Hubungi HR untuk tanggal yang lebih lama.", 422, ['maks_hari' => $maks]);
+                }
+            }
         }
         $kunci = Teks::s($in['idempotency_key'] ?? '');
         if (strlen($kunci) > 64) {
@@ -237,8 +250,27 @@ final class HrisRequestService
 
     // ---------------------------------------------------------------- read
 
+    /** @var array<string,bool>|null */
+    private ?array $rahasiaCache = null;
+
+    public function isBuktiRahasia(?string $jenisId): bool
+    {
+        if ($jenisId === null || $jenisId === '') {
+            return false;
+        }
+        if ($this->rahasiaCache === null) {
+            try {
+                $this->rahasiaCache = HrisIzinJenis::query()->pluck('bukti_rahasia', 'id')->all();
+            } catch (\Throwable) {
+                $this->rahasiaCache = [];
+            }
+        }
+
+        return (bool) ($this->rahasiaCache[$jenisId] ?? false);
+    }
+
     /** @param  array<int,string>|null  $userIds */
-    public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null): array
+    public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null, ?array $viewer = null): array
     {
         $q = HrisPengajuan::query()->with('tahapan')->orderByDesc('created_at');
         if ($page !== null || $perPage !== null) {
@@ -263,7 +295,7 @@ final class HrisRequestService
             $rows = $q->limit(500)->get();
             $this->hangatkanNama($rows->pluck('user_id')->all());
             foreach ($rows as $r) {
-                $out[] = $this->shape($r);
+                $out[] = $this->shape($r, $viewer);
             }
 
             return $out;
@@ -275,7 +307,7 @@ final class HrisRequestService
         $this->hangatkanNama($rows->pluck('user_id')->all());
         $out = [];
         foreach ($rows as $r) {
-            $out[] = $this->shape($r);
+            $out[] = $this->shape($r, $viewer);
         }
 
         return ['data' => $out, 'meta' => ['total' => $total, 'page' => $page, 'per_page' => $perPage]];
@@ -299,7 +331,7 @@ final class HrisRequestService
         return $q->count();
     }
 
-    public function shape(HrisPengajuan $r): array
+    public function shape(HrisPengajuan $r, ?array $viewer = null): array
     {
         // Never probe the database here: HrisOpenApiTest pins shape() keys
         // with a resolver that throws on any connection. Callers eager-load
@@ -314,16 +346,27 @@ final class HrisRequestService
             }
         }
 
+        $sembunyikanLampiran = false;
+        if ($viewer !== null && $r->jenis === 'IZIN' && $this->isBuktiRahasia($r->izin_jenis_id)) {
+            $uidViewer = trim((string) ($viewer['id'] ?? ''));
+            $isOwner = $uidViewer !== '' && $uidViewer === (string) $r->user_id;
+            $isHr = $this->lingkup->isHr($viewer);
+            if (! $isOwner && ! $isHr) {
+                $sembunyikanLampiran = true;
+            }
+        }
+
         return [
             'id' => $r->id, 'user_id' => $r->user_id, 'nama' => $this->namaUser($r->user_id),
             'jenis' => $r->jenis,
             'izin_jenis_id' => $r->izin_jenis_id, 'izin_jenis_nama' => (string) $r->izin_jenis_nama,
             'izin_dibayar' => $r->izin_dibayar === null ? null : (bool) $r->izin_dibayar,
+            'izin_batas_dibayar_hari' => $r->izin_batas_dibayar_hari === null ? null : (int) $r->izin_batas_dibayar_hari,
             'tgl_mulai' => $r->tgl_mulai->format('Y-m-d'), 'tgl_selesai' => $r->tgl_selesai->format('Y-m-d'),
             'hari' => (int) $r->hari, 'hari_saldo' => (int) ($r->hari_saldo ?? $r->hari), 'alasan' => $r->alasan,
-            'ada_lampiran' => $r->lampiran_path ? true : false,
-            'lampiran_nama' => $r->lampiran_nama,
-            'lampiran_url' => $r->lampiran_path ? "/api/v1/hris/requests/{$r->id}/lampiran" : null,
+            'ada_lampiran' => $sembunyikanLampiran ? false : ($r->lampiran_path ? true : false),
+            'lampiran_nama' => $sembunyikanLampiran ? null : $r->lampiran_nama,
+            'lampiran_url' => $sembunyikanLampiran ? null : ($r->lampiran_path ? "/api/v1/hris/requests/{$r->id}/lampiran" : null),
             'status' => $r->status,
             'head_oleh' => $r->head_oleh, 'head_at' => (int) $r->head_at, 'head_nota' => $r->head_nota,
             'hrd_oleh' => $r->hrd_oleh, 'hrd_at' => (int) $r->hrd_at, 'hrd_nota' => $r->hrd_nota,
@@ -450,6 +493,25 @@ final class HrisRequestService
         $isHr = $this->lingkup->isHr($me);
 
         if ($row->status === HrisPengajuan::MENUNGGU) {
+            if ($row->jenis === 'IZIN' && $this->isTanpaKepala($row)) {
+                if (! $isHr) {
+                    throw new HrisError('forbidden', 'Tahap ini menunggu keputusan HRD.', 403);
+                }
+                if (Teks::s($me['id'] ?? '') === $row->user_id) {
+                    throw new HrisError('forbidden', 'Pengajuan sendiri tidak bisa diputus sendiri.', 403);
+                }
+                if ($status === HrisPengajuan::DISETUJUI) {
+                    $this->approve($row, $nama);
+                }
+                $row->fill([
+                    'hrd_oleh_id' => Teks::s($me['id'] ?? ''), 'hrd_oleh' => mb_substr($nama, 0, 120),
+                    'hrd_at' => $now, 'hrd_nota' => $nota, 'status' => $status,
+                ])->save();
+                $this->audit->record($nama, 'pengajuan_diputus_hrd', 'hris_pengajuan', $row->id,
+                    ['status' => $status]);
+
+                return $row->fresh();
+            }
             $mewakili = $this->assertHeadStep($me, $row, $isHr);
             $row->fill([
                 'head_oleh_id' => Teks::s($me['id'] ?? ''), 'head_oleh' => mb_substr($nama, 0, 120),
@@ -602,6 +664,15 @@ final class HrisRequestService
         return $mewakili === null ? [] : ['mewakili' => $mewakili['kepala_nama'], 'mewakili_id' => $mewakili['kepala_user_id']];
     }
 
+    public function isTanpaKepala(HrisPengajuan $row): bool
+    {
+        if ($row->jenis !== 'IZIN' || $row->izin_jenis_id === null) {
+            return false;
+        }
+
+        return (bool) HrisIzinJenis::query()->whereKey($row->izin_jenis_id)->value('tanpa_kepala');
+    }
+
     // ---------------------------------------------------------------- approval
 
     private function approve(HrisPengajuan $row, string $hrdName): void
@@ -613,7 +684,9 @@ final class HrisRequestService
         // Freeze paid-or-not now: editing the kind later must not move this
         // month's pay. Requests without a kind stay null and count as unpaid.
         if ($row->jenis === 'IZIN' && $row->izin_jenis_id !== null) {
-            $row->izin_dibayar = (bool) HrisIzinJenis::query()->whereKey($row->izin_jenis_id)->value('dibayar');
+            $jenisModel = HrisIzinJenis::query()->whereKey($row->izin_jenis_id)->first();
+            $row->izin_dibayar = (bool) ($jenisModel?->dibayar ?? false);
+            $row->izin_batas_dibayar_hari = $jenisModel?->batas_dibayar_hari !== null ? (int) $jenisModel->batas_dibayar_hari : null;
         }
         // Deduct first (saldo_kurang leaves the state untouched), then write
         // the cells; a cell failure refunds the deduction. Recompute the
@@ -775,6 +848,11 @@ final class HrisRequestService
         if ($row->jenis === 'PH') {
             return self::catatanPh($d);
         }
+        if ($row->jenis === 'IZIN') {
+            return $row->izin_jenis_nama !== '' && $row->izin_jenis_nama !== null
+                ? (string) $row->izin_jenis_nama
+                : 'Izin';
+        }
 
         return $row->jenis === 'CUTI' ? 'Cuti' : 'Izin';
     }
@@ -788,7 +866,36 @@ final class HrisRequestService
      */
     private function writeCells(HrisPengajuan $row, array $rows, bool $hapus, string $aktor, ?string $catatan = null): void
     {
-        $u = ['id' => $row->head_oleh_id, 'name' => $row->head_oleh, 'adminModules' => []];
+        $headId = (string) ($row->head_oleh_id ?? '');
+        $headName = (string) ($row->head_oleh ?? '');
+        $adminModules = [];
+        if ($headId !== '') {
+            try {
+                $adminModules = $this->users->adminModules($headId);
+            } catch (\Throwable) {
+            }
+        }
+        $hrdId = (string) ($row->hrd_oleh_id ?? '');
+        if ($adminModules === [] && $hrdId !== '') {
+            try {
+                $adminModules = $this->users->adminModules($hrdId);
+            } catch (\Throwable) {
+            }
+        }
+        if ($headId === '' || ($this->isTanpaKepala($row) && ! in_array('*', $adminModules, true) && ! in_array('jadwal', $adminModules, true))) {
+            $divId = (string) (HrisKaryawan::query()->where('user_id', $row->user_id)->value('divisi_id') ?? '');
+            if ($divId !== '') {
+                $peta = $this->divisi->petaKepala();
+                foreach ($peta as $kUid => $divs) {
+                    if (in_array($divId, $divs, true)) {
+                        $headId = (string) $kUid;
+                        $headName = $this->namaUser($headId);
+                        break;
+                    }
+                }
+            }
+        }
+        $u = ['id' => $headId, 'name' => $headName, 'adminModules' => $adminModules];
         $jejak = 'HRIS:'.($aktor !== '' ? $aktor : '?');
         $kunci = [];
         foreach ($rows as $c) {

@@ -43,10 +43,10 @@ final class HrisRequestController extends HrisBaseController
             $req = self::s($d['user'] ?? '');
             $scope = $this->lingkup->scopeUsers($me, $req === '' ? null : $req);
             if (! isset($d['page']) && ! isset($d['per_page'])) {
-                return ApiResponse::ok($this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null));
+                return ApiResponse::ok($this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null, null, null, $me));
             }
             $hasil = $this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null,
-                (int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 500));
+                (int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 500), $me);
 
             return ApiResponse::ok($hasil['data'], $hasil['meta']);
         } catch (\Throwable $e) {
@@ -88,7 +88,7 @@ final class HrisRequestController extends HrisBaseController
             $row = $this->pengajuan->create($me, $d);
             $dibuat = $this->pengajuan->dibuat;
 
-            return ApiResponse::ok($this->pengajuan->shape($row), [], $dibuat ? 201 : 200);
+            return ApiResponse::ok($this->pengajuan->shape($row, $me), [], $dibuat ? 201 : 200);
         } catch (\Throwable $e) {
             return $this->failure($e);
         }
@@ -102,7 +102,7 @@ final class HrisRequestController extends HrisBaseController
             $row = $this->find($id);
             $this->lingkup->assertCanSee($me, $row->user_id);
 
-            return $this->pengajuan->shape($row);
+            return $this->pengajuan->shape($row, $me);
         });
     }
 
@@ -117,6 +117,14 @@ final class HrisRequestController extends HrisBaseController
             $this->lingkup->assertCanSee($me, $row->user_id);
         } catch (\Throwable $e) {
             return $this->failure($e);
+        }
+        if ($row->jenis === 'IZIN' && $this->pengajuan->isBuktiRahasia($row->izin_jenis_id)) {
+            $meId = trim((string) ($me['id'] ?? ''));
+            $isOwner = $meId !== '' && $meId === (string) $row->user_id;
+            $isHr = $this->lingkup->isHr($me);
+            if (! $isOwner && ! $isHr) {
+                return ApiResponse::error('forbidden', 'Bukti pengajuan ini bersifat rahasia dan hanya dapat diakses oleh HR dan pemohon.', 403);
+            }
         }
         $f = $this->pengajuan->lampiranPath($id);
         if ($f === null) {
@@ -143,7 +151,7 @@ final class HrisRequestController extends HrisBaseController
             $row = $this->find($id);
             $this->lingkup->assertCanSee($me, $row->user_id);
 
-            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah)->loadMissing('tahapan'));
+            return $this->pengajuan->shape($this->pengajuan->cancel($me, $row, $berubah)->loadMissing('tahapan'), $me);
         });
     }
 
@@ -165,7 +173,9 @@ final class HrisRequestController extends HrisBaseController
         return $this->run(function () use ($me, $id, $d, $berubah, $tahapId) {
             $row = $this->find($id);
             $hasil = $this->pengajuan->shape(
-                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah, $tahapId)->loadMissing('tahapan'));
+                $this->pengajuan->decide($me, $row, $d['status'], $d['nota'] ?? '', $berubah, $tahapId)->loadMissing('tahapan'),
+                $me
+            );
 
             return $hasil;
         });
