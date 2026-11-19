@@ -2,10 +2,12 @@
 
 namespace App\Modules\Stock\Http\V1;
 
+use App\Auth\OfficeAccess;
 use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockHpp;
 use App\Modules\Stock\Services\StockHppRecords;
+use App\Modules\Stock\Services\StockRecords;
 use App\Modules\Stock\Services\StockSupport;
 use App\Support\Api\ApiResponse;
 use Closure;
@@ -26,7 +28,36 @@ class HppController
         private readonly StockHppRecords $records,
         private readonly StockHpp $hpp,
         private readonly StockCatalog $catalog,
+        private readonly StockRecords $stockRecords,
+        private readonly OfficeAccess $officeAccess,
     ) {}
+
+    /** Read the calculator/dashboard datasets in one request. */
+    public function bundle(Request $r): JsonResponse
+    {
+        $settings = $this->records->settings();
+        $products = null;
+        $canReadProducts = false;
+        if ((string) $r->query('products', '') === '1') {
+            $userId = (string) $r->user()->getKey();
+            foreach (['ordering', 'purchasing', 'hpp', 'usage', 'bd', 'brankas', 'finance'] as $module) {
+                if ($this->officeAccess->hasModule($userId, $module)) {
+                    $canReadProducts = true;
+                    break;
+                }
+            }
+            if ($canReadProducts) {
+                $products = array_column($this->stockRecords->catalogList('products'), 'record');
+            }
+        }
+
+        return ApiResponse::ok([
+            'ingredients' => array_column($this->records->ingredients(), 'record'),
+            'recipes' => array_column($this->records->recipes(), 'record'),
+            'settings' => $settings['record'],
+            'products' => $products,
+        ], ['settings_version' => $settings['version']]);
+    }
 
     private static function by(Request $r): string
     {

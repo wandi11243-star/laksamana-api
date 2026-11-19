@@ -29060,6 +29060,66 @@
           }
         }
       }
+    },
+    "/api/v1/stock/hpp/bundle": {
+      "get": {
+        "tags": [
+          "stock"
+        ],
+        "summary": "Read the HPP dashboard and calculator datasets in one request",
+        "operationId": "getApiV1StockHppBundle",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "products",
+            "in": "query",
+            "required": false,
+            "description": "Set to 1 to include products when the caller may read the stock product catalogue.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

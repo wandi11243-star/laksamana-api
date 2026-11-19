@@ -119,6 +119,7 @@ Route::middleware(['auth:sanctum', 'module:usage'])->prefix('stock')->group(func
 // identical URI+method collapses to the LAST registration (verified via
 // route:list -v), silently re-gating it — see #281.
 Route::middleware(['auth:sanctum', 'module:hpp|tree|marketing'])->prefix('stock/hpp')->group(function () {
+    Route::get('bundle', [H::class, 'bundle']);
     Route::get('ingredients', [H::class, 'ingredientIndex']);
     Route::get('ingredients/{nama}', [H::class, 'ingredientShow'])->where('nama', '.+');
     Route::get('recipes', [H::class, 'recipeIndex']);

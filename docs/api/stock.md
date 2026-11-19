@@ -146,6 +146,7 @@ Modul `hpp` for everything below (`/hpp/import`: HPP admins). Exception (G-25, #
 
 | Method | Path | Notes |
 |---|---|---|
+| GET | `/hpp/bundle?products=1` | Single read for the HPP dashboard and Menu Kalkulator: `{ingredients, recipes, settings, products}` with the same data shapes as the individual reads. `products` is `null` unless requested and the caller holds a module that may read `/products`; `meta.settings_version` is the settings content hash. No per-row versions. |
 | GET | `/hpp/ingredients` | `{nama, satuan, qty_beli, harga_beli, per1, vendor, produk, kategori, catatan, di_purchasing, dibeli_jadi, sisi_harga: ''\|beli\|resep, updated_at, updated_by}` by name. `meta.versions` = `{nama: version}`. Optional paging: `page` + `per_page` (max 100, default 25) answer one page + `meta.total`/`page`/`per_page`, filtered by `q` (nama, vendor, kategori) and `area=floor` (Barang Floor: paired with a Purchasing product whose `area` includes Floor, by name or `produk`). Without them every ingredient is returned (Kalkulator, recipes). |
 | GET | `/hpp/ingredients/{nama}` | One + version. |
 | POST | `/hpp/ingredients` | `201`. `di_purchasing` defaults to on: the name is then registered as a Purchasing product if missing (`meta.report.purchasingBaru`). `409 already_exists` when the name is taken (case-insensitive). |
