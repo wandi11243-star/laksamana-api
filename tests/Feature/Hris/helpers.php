@@ -27,7 +27,18 @@ use Illuminate\Testing\TestResponse;
 /** The harness empties core tables after migrating, so the seeded kinds are recreated here. */
 function hrisIzinJenisId(string $nama = 'Sakit'): string
 {
-    return (string) HrisIzinJenis::query()->firstOrCreate(['nama' => $nama], ['dibayar' => $nama === 'Sakit', 'wajib_bukti' => true, 'aktif' => true])->id;
+    $defaults = [
+        'dibayar' => $nama === 'Sakit',
+        'wajib_bukti' => true,
+        'aktif' => true,
+        'tanpa_kepala' => $nama === 'Sakit',
+        'bukti_rahasia' => $nama === 'Sakit',
+        'bukti_galeri' => $nama === 'Sakit',
+        'mundur_koreksi' => false, // fixed past dates in older tests
+        'batas_dibayar_hari' => null,
+    ];
+
+    return (string) HrisIzinJenis::query()->firstOrCreate(['nama' => $nama], $defaults)->id;
 }
 
 function hrisToken(string $uid): string

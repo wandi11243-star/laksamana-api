@@ -97,26 +97,32 @@ it('refuses crew managing izin kinds', function () {
 });
 
 it('needs an active kind on an IZIN and follows its proof setting', function () {
-    $uid = 'u-dwipa';
-    $svc = app(HrisRequestService::class);
-    $dasar = ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'uji'];
+    Carbon::setTestNow('2026-11-02 10:00:00');
+    try {
+        $uid = 'u-dwipa';
+        $svc = app(HrisRequestService::class);
+        $dasar = ['jenis' => 'IZIN', 'dari' => '2026-11-02', 'alasan' => 'uji'];
 
-    expect(fn () => $svc->create(hrisMe($uid), $dasar))->toThrow('Pilih jenis izin');
-    expect(fn () => $svc->create(hrisMe($uid), $dasar + ['izin_jenis_id' => hrisIzinJenisId()]))->toThrow('wajib melampirkan bukti');
+        expect(fn () => $svc->create(hrisMe($uid), $dasar))->toThrow('Pilih jenis izin');
+        expect(fn () => $svc->create(hrisMe($uid), $dasar + ['izin_jenis_id' => hrisIzinJenisId()]))->toThrow('wajib melampirkan bukti');
 
-    $lainnya = hrisIzinJenisId('Lainnya');
-    HrisIzinJenis::query()->whereKey($lainnya)->update(['wajib_bukti' => false]);
-    $row = $svc->create(hrisMe($uid), $dasar + ['izin_jenis_id' => $lainnya]);
-    expect($row->izin_jenis_nama)->toBe('Lainnya')->and($row->izin_dibayar)->toBeNull();
+        $lainnya = hrisIzinJenisId('Lainnya');
+        HrisIzinJenis::query()->whereKey($lainnya)->update(['wajib_bukti' => false]);
+        $row = $svc->create(hrisMe($uid), $dasar + ['izin_jenis_id' => $lainnya]);
+        expect($row->izin_jenis_nama)->toBe('Lainnya')->and($row->izin_dibayar)->toBeNull();
 
-    HrisIzinJenis::query()->whereKey($lainnya)->update(['aktif' => false]);
-    expect(fn () => $svc->create(hrisMe($uid), $dasar + ['izin_jenis_id' => $lainnya, 'dari' => '2026-11-03']))->toThrow('Pilih jenis izin');
+        HrisIzinJenis::query()->whereKey($lainnya)->update(['aktif' => false]);
+        expect(fn () => $svc->create(hrisMe($uid), $dasar + ['izin_jenis_id' => $lainnya, 'dari' => '2026-11-03']))->toThrow('Pilih jenis izin');
+    } finally {
+        Carbon::setTestNow();
+    }
 });
 
 it('freezes paid-or-not at approval so a later edit moves nothing', function () {
     $crew = gajiSiap();
     $row = HrisPengajuan::query()->create(['user_id' => $crew, 'jenis' => 'IZIN', 'tgl_mulai' => '2027-01-11', 'tgl_selesai' => '2027-01-11',
         'hari' => 1, 'alasan' => 'uji', 'status' => HrisPengajuan::MENUNGGU, 'izin_jenis_id' => hrisIzinJenisId(), 'izin_jenis_nama' => 'Sakit']);
+    HrisIzinJenis::query()->whereKey($row->izin_jenis_id)->update(['tanpa_kepala' => false]);
 
     app(HrisRequestService::class)->decide(hrisMe('u-arif'), $row->fresh(), HrisPengajuan::DISETUJUI, 'ok');
     app(HrisRequestService::class)->decide(hrisMe('u-admin'), $row->fresh(), HrisPengajuan::DISETUJUI, 'acc');

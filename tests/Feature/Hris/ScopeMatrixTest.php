@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Hris\Models\HrisDivisi;
+use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisRosterStatus;
 use App\Modules\Hris\Services\HrisDivisiService;
@@ -31,8 +32,12 @@ function matriksDivisi(string $kode): HrisDivisi
 /** Pengajuan IZIN (tanpa saldo) untuk antrean kepala. */
 function matriksIzin(string $uid, string $dari = '2026-11-02'): HrisPengajuan
 {
+    hrisSettings();
+    $id = hrisIzinJenisId('Izin Biasa');
+    HrisIzinJenis::query()->whereKey($id)->update(['tanpa_kepala' => false]);
+
     return app(HrisRequestService::class)->create(hrisMe($uid),
-        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => $dari, 'alasan' => 'Uji matriks',
+        ['jenis' => 'IZIN', 'izin_jenis_id' => $id, 'dari' => $dari, 'alasan' => 'Uji matriks',
             'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
 }
 

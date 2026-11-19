@@ -681,9 +681,18 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
-| GET | `/hris/izin-jenis?semua?` | kru, HR | Izin kinds `{id, nama, dibayar, wajib_bukti, aktif, urutan, berubah}`; `semua=1` adds retired kinds for HR |
-| POST | `/hris/izin-jenis` | HR | `{nama, dibayar?, wajib_bukti?, aktif?, urutan?}` |
+| GET | `/hris/izin-jenis?semua?` | kru, HR | Izin kinds `{id, nama, dibayar, batas_dibayar_hari, tanpa_kepala, bukti_rahasia, bukti_galeri, mundur_koreksi, wajib_bukti, aktif, urutan, berubah}`; `semua=1` adds retired kinds for HR |
+| POST | `/hris/izin-jenis` | HR | `{nama, dibayar?, batas_dibayar_hari?, tanpa_kepala?, bukti_rahasia?, bukti_galeri?, mundur_koreksi?, wajib_bukti?, aktif?, urutan?}` |
 | PUT | `/hris/izin-jenis/{id}` | HR | Same fields. Kinds are switched off, never deleted |
+
+Per-kind rules (#347; the migration turns them on for **Sakit**):
+
+- `batas_dibayar_hari` (null = no limit): when `dibayar`, only the first N izin days of this kind in a month are paid; the rest count as `izin_tak_dibayar` in the rekap. Frozen on the request at final approval as `izin_batas_dibayar_hari`.
+- `tanpa_kepala`: the request goes straight to HR. A Kepala Divisi still sees it but gets `403` on `putuskan`.
+- `bukti_rahasia`: only HR and the requester may open the proof. Other viewers get `ada_lampiran: false`, `lampiran_nama`/`lampiran_url: null`, and `403` on `/requests/{id}/lampiran`.
+- `bukti_galeri`: a client hint that the proof may come from the gallery, not only the camera.
+- `mundur_koreksi`: the request may start up to `koreksiMaksHari` days in the past (`422 terlalu_lama` beyond that). Kinds without it keep the old rule.
+- On approval the roster cell note shows the kind name (e.g. "Sakit"); the code stays `IZIN`.
 | GET | `/hris/payroll/pengaturan/kru` | kru | Figures for crew forms only: `tarifLemburJam`, `maksLemburJamHari`, `overtimeLeaveJam`, `overtimeLeaveBerlakuBulan`, `plafonKlaim` |
 | GET | `/hris/lembur?bulan=` | HR, Kepala Divisi | One run month, newest first: HR sees everyone, a Kepala Divisi the divisions they head; anyone else `403`; `bulan` wajib |
 | GET | `/hris/lembur/saya?bulan?` | kru | Own filings, newest first (max 200) |

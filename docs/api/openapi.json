@@ -478,6 +478,7 @@
           "izin_jenis_id",
           "izin_jenis_nama",
           "izin_dibayar",
+          "izin_batas_dibayar_hari",
           "tgl_mulai",
           "tgl_selesai",
           "hari",
@@ -527,6 +528,11 @@
             "type": "boolean",
             "nullable": true,
             "description": "Frozen when an IZIN is approved; null counts as unpaid."
+          },
+          "izin_batas_dibayar_hari": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Frozen monthly limit of paid days when approved; null = no limit."
           },
           "tgl_mulai": {
             "type": "string",

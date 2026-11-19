@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisIzinJenis;
 use App\Modules\Hris\Models\HrisIzinPolicy;
 use App\Modules\Hris\Models\HrisIzinTahap;
 use App\Modules\Hris\Models\HrisPengajuan;
@@ -35,10 +36,30 @@ final class HrisPolicyResolver
             ->values();
     }
 
-    /** Freeze the winning chain on the request; no-op without a policy. */
+    /** Freeze the winning chain on the request; no-op without a policy (unless tanpa_kepala). */
     public function snapshot(HrisPengajuan $pengajuan, string $divisiId): void
     {
         $chain = $this->resolve($divisiId, (string) $pengajuan->jenis, (int) $pengajuan->hari);
+        $isTanpaKepala = false;
+        if ($pengajuan->jenis === 'IZIN' && $pengajuan->izin_jenis_id !== null) {
+            $isTanpaKepala = (bool) HrisIzinJenis::query()->whereKey($pengajuan->izin_jenis_id)->value('tanpa_kepala');
+        }
+
+        if ($isTanpaKepala) {
+            $chain = $chain->filter(fn (HrisIzinTahap $t) => ! in_array($t->peran, ['KEPALA_DIVISI', 'ATASAN_LANGSUNG'], true))->values();
+            if ($chain->isEmpty()) {
+                HrisPengajuanTahap::query()->create([
+                    'pengajuan_id' => $pengajuan->id,
+                    'urutan' => 1,
+                    'peran' => 'HR',
+                    'aturan' => 'SATU_CUKUP',
+                    'status' => HrisPengajuanTahap::MENUNGGU,
+                ]);
+
+                return;
+            }
+        }
+
         if ($chain->isEmpty()) {
             return;
         }

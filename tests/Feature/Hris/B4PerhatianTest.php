@@ -11,6 +11,7 @@ use App\Modules\Hris\Services\HrisRequestService;
 use App\Modules\Hris\Services\HrisShiftService;
 use App\Modules\Hris\Services\PunchRules;
 use App\Support\Modules;
+use Illuminate\Support\Carbon;
 
 require_once __DIR__.'/helpers.php';
 
@@ -177,19 +178,24 @@ it('shows waiting requests only to approvers', function () {
     }
     hrisSettings();
     hrisMakeHr('u-admin');
-    $req = app(HrisRequestService::class)->create(hrisMe($crew),
-        ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId(), 'dari' => '2026-11-02', 'alasan' => 'Sakit',
-            'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
-    expect($req->status)->toBe('MENUNGGU');
+    Carbon::setTestNow('2026-11-02 10:00:00');
+    try {
+        $req = app(HrisRequestService::class)->create(hrisMe($crew),
+            ['jenis' => 'IZIN', 'izin_jenis_id' => hrisIzinJenisId('Izin'), 'dari' => '2026-11-02', 'alasan' => 'Izin',
+                'lampiran' => hrisFoto(), 'lampiran_nama' => 'surat.jpg']);
+        expect($req->status)->toBe('MENUNGGU');
 
-    // The head sees it; the requesting crew member does not.
-    expect(hrisKode(hrisMe('u-arif'), hrisMs(2026, 10, 20, 9, 0)))->toContain('pengajuan_menunggu');
-    expect(hrisKode(hrisMe($crew), hrisMs(2026, 10, 20, 9, 0)))->not->toContain('pengajuan_menunggu');
+        // The head sees it; the requesting crew member does not.
+        expect(hrisKode(hrisMe('u-arif'), hrisMs(2026, 10, 20, 9, 0)))->toContain('pengajuan_menunggu');
+        expect(hrisKode(hrisMe($crew), hrisMs(2026, 10, 20, 9, 0)))->not->toContain('pengajuan_menunggu');
 
-    // After the head step, HR sees it instead of the head.
-    app(HrisRequestService::class)->decide(hrisMe('u-arif'), $req, 'DISETUJUI', 'ok');
-    expect(hrisKode(hrisMe('u-admin'), hrisMs(2026, 10, 20, 9, 0)))->toContain('pengajuan_menunggu');
-    expect(hrisKode(hrisMe('u-arif'), hrisMs(2026, 10, 20, 9, 0)))->not->toContain('pengajuan_menunggu');
+        // After the head step, HR sees it instead of the head.
+        app(HrisRequestService::class)->decide(hrisMe('u-arif'), $req, 'DISETUJUI', 'ok');
+        expect(hrisKode(hrisMe('u-admin'), hrisMs(2026, 10, 20, 9, 0)))->toContain('pengajuan_menunggu');
+        expect(hrisKode(hrisMe('u-arif'), hrisMs(2026, 10, 20, 9, 0)))->not->toContain('pengajuan_menunggu');
+    } finally {
+        Carbon::setTestNow();
+    }
 });
 
 it('shows recent queue and request decisions to the requester', function () {

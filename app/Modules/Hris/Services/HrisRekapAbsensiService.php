@@ -153,9 +153,14 @@ class HrisRekapAbsensiService
         foreach ($this->calendar->list($bulan.'-01', $akhir) as $h) {
             $kal[$h['tanggal']] = true;
         }
-        $requests = HrisPengajuan::query()->where('status', 'DISETUJUI')->where('tgl_mulai', '<=', $akhir)->where('tgl_selesai', '>=', $bulan.'-01')->get();
+        $requests = HrisPengajuan::query()->where('status', 'DISETUJUI')
+            ->where('tgl_mulai', '<=', $akhir)
+            ->where('tgl_selesai', '>=', $bulan.'-01')
+            ->orderBy('tgl_mulai')
+            ->orderBy('id')
+            ->get();
         $leave = [];
-        $izinDibayar = [];
+        $leaveMeta = [];
         // PH approval writes an OFF cell noted "PH 25 Des" on the days it
         // charged and none elsewhere, so that note tells a charged PH day from
         // a day off or holiday the span merely covers. Null = roster unreadable.
@@ -175,7 +180,13 @@ class HrisRekapAbsensiService
             $selesaiCuti = $r->tgl_selesai->format('Y-m-d');
             for ($d = max($bulan.'-01', $mulaiCuti); $d <= min($akhir, $selesaiCuti); $d = date('Y-m-d', strtotime($d.' +1 day'))) {
                 $leave[$r->user_id][$d] = $r->jenis;
-                $izinDibayar[$r->user_id][$d] = $r->jenis === 'IZIN' && (bool) $r->izin_dibayar;
+                if ($r->jenis === 'IZIN') {
+                    $leaveMeta[$r->user_id][$d] = [
+                        'izin_jenis_id' => (string) ($r->izin_jenis_id ?? ''),
+                        'dibayar' => (bool) $r->izin_dibayar,
+                        'batas' => $r->izin_batas_dibayar_hari !== null ? (int) $r->izin_batas_dibayar_hari : null,
+                    ];
+                }
             }
         }
         $punches = HrisKetukan::query()->whereBetween('tanggal_kerja', [$bulan.'-01', $akhir])->where('status', 'VALID')->orderBy('waktu')->get()->groupBy(fn ($p) => (string) $p->user_id.'|'.substr((string) $p->tanggal_kerja, 0, 10));
@@ -235,6 +246,7 @@ class HrisRekapAbsensiService
             $hari = [];
             $total = array_fill_keys(['hadir', 'telat', 'tidak_lengkap', 'alfa', 'cuti', 'ph', 'izin', 'izin_dibayar', 'izin_tak_dibayar', 'luar_masa', 'libur', 'belum_dijadwalkan', 'akan_datang', 'telat_menit'], 0);
             $izinHari = [];
+            $izinCountPerJenis = [];
             $nonshift = (string) ($k->divisi?->jenis ?? '') === 'kantor';
             $uidKunci = trim($uid);
             $defBawaan = null;
@@ -336,8 +348,20 @@ class HrisRekapAbsensiService
                 $hari[$day] = ['status' => $st, 'shift' => $namaShift !== '' ? $namaShift : null, 'masuk' => $time($masuk->first()), 'pulang' => $time($pulang->last()), 'telat_menit' => $late];
                 $total[self::kunciTotal($st)]++;
                 if ($st === 'IZIN') {
-                    $izinHari[$day] = (bool) ($izinDibayar[$uid][$day] ?? false);
-                    $total[$izinHari[$day] ? 'izin_dibayar' : 'izin_tak_dibayar']++;
+                    $meta = $leaveMeta[$uid][$day] ?? null;
+                    $dibayar = false;
+                    if ($meta !== null && $meta['dibayar']) {
+                        if ($meta['batas'] === null) {
+                            $dibayar = true;
+                        } else {
+                            $jid = $meta['izin_jenis_id'];
+                            $c = ($izinCountPerJenis[$jid] ?? 0) + 1;
+                            $izinCountPerJenis[$jid] = $c;
+                            $dibayar = $c <= $meta['batas'];
+                        }
+                    }
+                    $izinHari[$day] = $dibayar;
+                    $total[$dibayar ? 'izin_dibayar' : 'izin_tak_dibayar']++;
                 }
                 $total['telat_menit'] += $late;
             }
