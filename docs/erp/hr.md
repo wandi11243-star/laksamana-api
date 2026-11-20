@@ -9,7 +9,7 @@ Status: **rancangan + migration** (`2026_10_07_200000_create_erp_hr_tables.php`)
 
 ### People Score lama (dihitung di peramban, pindah ke service)
 
-Per karyawan per bulan, tujuh komponen 0–100 dengan bobot di Pengaturan:
+Skor historis lama memakai tujuh komponen 0–100 dengan bobot di Pengaturan. People Score baru hanya memakai komponen yang didukung service (Kehadiran, Ketepatan, KPI tim, Disiplin, Penilaian); Pelatihan tetap tersedia di Akademi dan proses onboarding, tetapi tidak dinilai. Bobot lima komponen aktif dinormalisasi terhadap totalnya saat menghitung skor dan kelengkapan. Formula tersimpan yang masih memuat bobot Pelatihan mengabaikan kunci tersebut; formula tanpa bobot aktif memakai bobot awal lima komponen. Snapshot terkunci tidak dihitung ulang.
 
 | Komponen | Sumber utama | Cadangan |
 |---|---|---|
@@ -21,7 +21,7 @@ Per karyawan per bulan, tujuh komponen 0–100 dengan bobot di Pengaturan:
 | Teamwork | review berlapis (self/manager/hr/ceo, berbobot), aspek Attitude + Communication, skala 1–10 × 10 | input bulanan |
 | Inisiatif | review berlapis, aspek Initiative + Ownership | input bulanan |
 
-Komponen kosong memakai nilai bawaan; **kelengkapan** = bobot komponen yang berdata ÷ total bobot. Di bawah 40% skor ditandai "data kurang" (tidak dipakai untuk ranking/promosi). Grade dari ambang di Pengaturan. Skor beberapa bulan dirata-rata berbobot hari kerja.
+Komponen kosong memakai nilai bawaan; **kelengkapan** = bobot komponen yang berdata ÷ total bobot aktif. Di bawah 40% skor ditandai "data kurang" (tidak dipakai untuk ranking/promosi). Grade dari ambang di Pengaturan. Skor beberapa bulan dirata-rata berbobot hari kerja.
 
 ## Keputusan
 
@@ -35,7 +35,7 @@ Komponen kosong memakai nilai bawaan; **kelengkapan** = bobot komponen yang berd
 | Feedback tamu | `feedback_kinerja` (positif/negatif) |
 | Pelanggaran | `pelanggaran` (jenis, tingkat, SP, status aktif/dibatalkan) |
 | Kehadiran Talenta | `impor_kehadiran` (per bulan, siapa/kapan) + `kehadiran_talenta` (karyawan × tanggal, status, jam, menit telat, kredit; baris asli sebagai JSON) |
-| Skor yang sudah dipakai | `skor_kinerja` per karyawan per bulan: salinan hasil saat bulan ditutup (skor, grade, kelengkapan, tujuh komponen), supaya ranking/promosi tidak bergeser ketika data atau bobot berubah (ADR-0007, riwayat) |
+| Skor yang sudah dipakai | `skor_kinerja` per karyawan per bulan: salinan hasil saat bulan ditutup (skor, grade, kelengkapan, komponen yang dihitung), supaya ranking/promosi tidak bergeser ketika data atau bobot berubah (ADR-0007, riwayat) |
 | Pelatihan manual | **tidak**: Akademi sumbernya (`akademi.md`) |
 | Koleksi kosong (badge, reward, coaching, OKR, mood, saran, suksesi, kompetensi, kalender) dan career path (3 baris) | **tidak dirancang** sampai dipakai; ketiga career path dilaporkan saat impor untuk diputuskan HR |
 
