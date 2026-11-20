@@ -1136,10 +1136,10 @@ The shift definitions stay in the Jadwal setting (`shifts`), so the old panels k
 
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
-| GET | `/hris/roster` | `bulan=YYYY-MM`, `divisi` (shift kode) | HR: any Divisi. Kepala Divisi: their own. Returns `{bulan, divisi, hari[], kru[{user_id,nama,jabatan}], sel[{u,d,t,m,s,n}], shift[], aturan, bolehDivisi}`. `shift` = active shifts for this Divisi plus any code already used in the month |
+| GET | `/hris/roster` | `bulan=YYYY-MM`, `divisi` (shift kode) | HR: any Divisi. Kepala Divisi: their own. Returns `{bulan, divisi, hari[], kru[{user_id,nama,jabatan,allowed_dates[]}], sel[{u,d,t,m,s,n}], shift[], aturan, bolehDivisi}`. `allowed_dates` is the exact set of dates that belong to this Divisi for this User; roster rows and cells follow that historical membership. If a User's division history is incomplete, the existing current-placement view remains available until HR repairs it. `shift` = active shifts for this Divisi plus any code already used in the month |
 | GET | `/hris/kelola/roster/ringkasan` | `bulan=YYYY-MM` | HR: all active shift Divisi; Kepala Divisi: only their shift Divisi; crew: 403. Returns `{bulan, mulai, tenggat, terkunci, divisi[]}`. Each Divisi includes heads, month-active crew, employed-day cell denominator, filled cells (including OFF/libur), percent, empty cells, last save, completion status, and warning count. |
 | POST | `/hris/kelola/roster/selesai` | `{bulan, divisi_id, selesai, berubah?}` | HR or the Divisi's Kepala. Marks or clears completion; may be marked with empty cells and returns `sel_kosong`. Locked month: `409 periode_terkunci`. `berubah` is the status version for optimistic concurrency. A later changed roster save clears completion and audits the reason; no-op saves preserve it. |
-| PUT | `/hris/roster` | `isi[{u,d,t,m?,s?,n?}]`, `hapus[{u,d}]`, `catatan?` (≤ 255, shown to HR) | Every row is checked: Divisi (`403`), a Kepala Divisi only from today on (`403 tanggal_lewat`; past dates are HR's), no date in a locked period (`409 periode_terkunci`), shift known/active/for this Divisi (`422`); block shifts drop `m`/`s`. Leave codes (`CUTI`/`IZIN`/`LAIN`) cannot be stamped by hand (`422 cuti_tak_bisa_manual`), and leave-backed cells (a `CUTI`/`IZIN` cell, or an `OFF` cell with a `PH …` note, overlapping a DISETUJUI request) cannot be overwritten or cleared (`422 cuti_terkunci`) — cancel through the request flow instead. Rewriting a cell with the same code stays allowed. Answer `{isi, hapus, berubah, peringatan[]}`. Warnings never block. A save that changed a cell is logged in `hris_roster_simpan` (published directly, no HR approval) |
+| PUT | `/hris/roster` | `isi[{u,d,t,m?,s?,n?}]`, `hapus[{u,d}]`, `catatan?` (≤ 255, shown to HR) | Every row is checked against its work-date Divisi when complete history exists; incomplete history preserves the current-placement behavior for ordinary roster callers. A Kepala Divisi is limited to their Divisi and today onward (`403 tanggal_lewat` for past dates); no date in a locked period (`409 periode_terkunci`); shift known/active/for that date's Divisi (`422`); block shifts drop `m`/`s`. Leave codes (`CUTI`/`IZIN`/`LAIN`) cannot be stamped by hand (`422 cuti_tak_bisa_manual`), and leave-backed cells (a `CUTI`/`IZIN` cell, or an `OFF` cell with a `PH …` note, overlapping a DISETUJUI request) cannot be overwritten or cleared (`422 cuti_terkunci`) — cancel through the request flow instead. Rewriting a cell with the same code stays allowed. Answer `{isi, hapus, berubah, peringatan[]}`. Warnings never block. A save that changed a cell is logged in `hris_roster_simpan` (published directly, no HR approval) |
 | GET | `/hris/roster/selisih-cuti` | HR, `bulan=YYYY-MM`, `divisi` | Cleanup report: leave cells with no approved request behind them `{data: [{user_id, nama, tanggal, kode_roster}]}` — manual stamps from before the lock, for HR to fix by hand (nothing is auto-deleted) |
 | GET | `/hris/roster/rekap` | `bulan`, `divisi` | Per crew member: `per_shift{kode:n}`, `hari_kerja`, `hari_libur`, `kosong` |
 | GET/PUT | `/hris/roster/aturan` | `maksBeruntun` (1–31), `jedaMin` (hours, 0–24) | PUT is HR only; stored in the Jadwal setting |
@@ -1616,3 +1616,73 @@ only in the call that creates the login, else `null`) and `akun_galat` when the 
 Command: `php artisan hris:dw-akun` (dry run, prints the plan) and `--jalankan` (creates logins for active DW
 without one and prints login + PIN once). `--sinkron-status` does only the status sync (never creates a login
 or PIN). Idempotent. It is not scheduled: the request-time check above already enforces DW status.
+
+## Impor roster Talenta
+
+Hanya Admin Modul HRIS (termasuk Superadmin) dan Kepala Divisi yang dapat memakai alur ini.
+File XLSX maksimal 12 MiB dan 5.000 sel sumber berisi shift. Importer membaca lembar `Schedule` dan `Shift`, menolak formula,
+header/ID/tanggal duplikat atau format sel yang tidak sesuai, dan tidak menjalankan macro.
+Berkas asli tidak disimpan; journal hanya menyimpan baris normalisasi minimum untuk preview.
+
+| Method | Path | Body | Hasil |
+|---|---|---|---|
+| POST | `/hris/kelola/roster-impor/preview` | multipart `berkas` (.xlsx) | `PreviewRosterTalenta` di bawah. Seluruh baris sumber yang punya data tetap dikirim walau User belum cocok, supaya Admin Modul dapat memetakan atau mengecualikannya. `opsi.sumber_shift` diambil dari seluruh file, termasuk saat belum ada karyawan yang cocok. Kepala hanya menerima pilihan User dengan `allowed_dates[]` di Divisi dan tanggal yang menjadi kewenangannya. |
+| PUT | `/hris/kelola/roster-impor/{id}/pemetaan` | `{karyawan?: {talentaId: userId}, shift?: {kodeTalenta: kodeShift}, pilihan?: {talentaId\|tanggal: KEEP\|REPLACE\|EXCLUDE}, kecualikan?: [talentaId], versi_pemetaan?: {"SHIFT\|M": 2}}` | Menerima perubahan parsial: properti yang tidak dikirim mempertahankan draft sebelumnya. Membalas seluruh `PreviewRosterTalenta` yang sudah dibangun ulang dengan `versi` dan `token` baru. `EXCLUDE` berlaku untuk satu sel sumber walau sel itu diblokir; `kecualikan` mengecualikan satu baris penuh. Mapping bersama memakai versi, termasuk `0` untuk mapping yang belum pernah ada, agar sisipan serentak menjadi `409 mapping_conflict`. |
+| POST | `/hris/kelola/roster-impor/{id}/impor` | `{token, operation_id}` (`operation_id` harus sama dengan `id`) | `{id,status:"APPLIED"\|"NO_CHANGES",jumlah_sel,simpan_id,idempotent}`. Semua sel diverifikasi ulang sebelum tulis. `NO_CHANGES` tidak membuat Simpan atau event. |
+| GET | `/hris/kelola/roster-impor?page=1&per_page=20` | — | Riwayat berpaginasi. Admin Modul HRIS/Superadmin melihat semua batch; Kepala hanya melihat batch yang dibuatnya atau punya sel dalam Divisinya. `{data:[...],meta:{page,per_page,total}}`. |
+| GET | `/hris/kelola/roster-impor/{id}` | — | Pemilik dapat memulihkan preview `PREVIEW` secara utuh, termasuk opsi, mapping, sumber sel dan token terkini. Untuk status `APPLYING`, hanya pemilik menerima `can_recover:true` dan `recovery:{token,operation_id}` dari jurnal durable; Admin/Kepala lain menerima `can_recover:false,recovery:null`. Pemulihan tetap melewati otorisasi pemilik, operasi, token, dan pemeriksaan marker sebelum penulisan. Status `NEEDS_REVIEW`/`UNDOING` tidak bisa dilanjutkan otomatis; GET tidak mengubah status. Admin melihat semua batch; Kepala lain hanya melihat header dan sel dalam Divisi yang dipimpinnya. |
+| POST | `/hris/kelola/roster-impor/{id}/batal` | — | Membatalkan semua sel secara atomik pada storage Jadwal; memberi `undo_simpan_id` baru dan mempertahankan receipt impor asli. `UNDONE` idempoten; `409 undo_needs_review` jika status/owner sel tidak lagi cocok. |
+
+Setiap isu yang belum diselesaikan menghentikan seluruh commit. Karyawan dicocokkan dengan Talenta ID,
+kemudian nama unik setelah spasi dirapikan dan huruf disamakan; konflik identitas butuh mapping manual.
+Shift selalu perlu mapping eksplisit ke shift Jadwal yang sudah ada dengan jam sama; `d`/`NH` hanya
+boleh dipetakan ke shift yang ditandai non-kerja. Sel kosong tidak mengubah Jadwal. Jadwal berbeda
+mempertahankan nilai lama kecuali pilihan `REPLACE` eksplisit.
+
+Tanggal lampau WIB, absensi, periode terkunci, pengajuan izin aktif, riwayat Divisi yang kosong/tidak
+konsisten, serta perubahan sejak preview menghentikan sel terkait. Isu sel selalu menyimpan baris
+sumbernya untuk ditinjau dan dapat diselesaikan dengan pemetaan, pilihan `EXCLUDE`, atau pengecualian
+baris. Impor memakai keanggotaan Divisi per tanggal dari `HrisPenempatanTanggal`; riwayat harus lengkap
+dan berantai sampai nilai Divisi Karyawan saat ini. Kepala hanya memperoleh kandidat User dan tanggal
+yang diizinkan; data sel dari Divisi lain tidak dikirim. `kru[]` pada GET roster memuat `allowed_dates[]`
+yang dipakai API untuk membatasi sel lintas perpindahan Divisi.
+
+Pada commit, API mengunci dan memeriksa ulang status User, keanggotaan Divisi per tanggal, definisi
+shift (aktif, jam, hari kerja/libur, dan Divisi yang diizinkan), absensi, pengajuan, periode, dan
+fingerprint Jadwal di dalam alur tulis. Jadwal pada `core` dan receipt impor berada dalam satu transaksi.
+Jika Jadwal masih di database lama, ia dan jurnal `core` adalah dua database: jurnal memakai saga
+`APPLYING`/`NEEDS_REVIEW`, dan API tidak menjanjikan transaksi atomik lintas keduanya. Pemulihan hanya
+mengesahkan semua sel bila marker operasi dan target masih cocok; perubahan yang tidak dapat dibuktikan
+masuk `NEEDS_REVIEW`. Batal adalah semua-atau-tidak-sama-sekali di database Jadwal. Ia membuat
+`undo_simpan_id` sendiri dan mempertahankan receipt asli, termasuk metadata auditor.
+`operation_id` adalah ULID batch yang diterbitkan preview dan menjadi kunci idempotensi; ia tidak dapat
+dipakai ulang untuk payload lain. Isu berbentuk objek `{kode, talenta_id?, tanggal?, pilihan?, default?, saat_ini?, target?}`;
+untuk Kepala Divisi, isu di luar scope diringkas menjadi kode umum. Preview dan GET pemulihan memakai
+struktur yang sama:
+
+```json
+{
+  "id": "01j...", "status": "PREVIEW", "versi": 2, "token": "<sha256>",
+  "tanggal_dari": "2026-12-01", "tanggal_sampai": "2026-12-31",
+  "baris": 1, "sel": 0, "jumlah_isu": 1, "isu": [{"kode":"KARYAWAN_BELUM_DIPETAKAN","talenta_id":"T-0007","nama":"Dewi"}],
+  "rows": [{
+    "talenta_id": "T-0007", "nama": "Dewi", "user_id": null,
+    "cells": [],
+    "sumber_sel": [{"tanggal":"2026-12-01","shift_sumber":"M","mulai":"11:00","selesai":"21:00",
+      "kosong":false,"status":"KARYAWAN_BELUM_DIPETAKAN","boleh_kecualikan":true}]
+  }],
+  "opsi": {"karyawan":[{"id":"u-example","nama":"Dewi","talenta_id":"T-0007",
+    "allowed_dates":[{"tanggal":"2026-12-01","divisi":"bar"}]}],
+    "sumber_shift":["M"],"shift":[{"kode":"M","nama":"MIDDLE","mulai":"11:00","selesai":"21:00","nonkerja":false}]},
+  "pemetaan":{"karyawan":{},"shift":{},"pilihan":{},"kecualikan":[]},
+  "pemetaan_tersimpan":{"karyawan":{},"shift":{}}, "versi_pemetaan":{"KARYAWAN|T-0007":0,"SHIFT|M":1}
+}
+```
+
+`sumber_sel[]` adalah data sumber yang dipertahankan per tanggal; `status` menunjukkan kode isu,
+`PERLU_PEMETAAN`, `TIDAK_DIPROSES`, `DIKECUALIKAN`, `DIPERTAHANKAN`, `TIDAK_BERUBAH`, `SIAP`, atau `KOSONG`. `cells[]` hanya sel yang benar-benar akan berubah, dan tidak menyertakan fingerprint
+internal. `opsi.karyawan[].allowed_dates[]` adalah otorisasi per tanggal, bukan sekadar daftar kandidat.
+PUT pemetaan membalas bentuk ini lagi, sehingga UI dapat menyimpan respons terakhir atau memanggil GET
+untuk melanjutkan preview setelah navigasi.
+Status `APPLYING` pada storage legacy dipulihkan hanya bila marker operasi dan target persis cocok;
+`NEEDS_REVIEW` tidak pernah mencoba tulis ulang. `UNDOING` yang terputus tidak boleh diulang otomatis.

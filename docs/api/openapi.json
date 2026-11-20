@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Laksamana API v1 \u2014 account, jadwal, marketing, HRIS, menu, news",
+    "title": "Laksamana API v1 — account, jadwal, marketing, HRIS, menu, news",
     "version": "1.0.0",
     "description": "Hand-written contract for the `/api/v1` surface. HRIS announcements use Sanctum Bearer auth and server-enforced audience and author scopes. Menu/news are greenfield catalogue reads (public) plus Sanctum office panels; hris request/balance response shapes are pinned as components (plan 024)."
   },
@@ -3742,7 +3742,7 @@
         },
         "responses": {
           "200": {
-            "description": "OK \u2014 {id, name}",
+            "description": "OK — {id, name}",
             "content": {
               "application/json": {
                 "schema": {
@@ -19154,7 +19154,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Monthly roster grid of one shift Divisi (bulan, divisi) \u2014 HR or its Kepala Divisi",
+        "summary": "Monthly roster grid of one shift Divisi (bulan, divisi) — HR or its Kepala Divisi",
         "operationId": "getApiV1HrisRoster",
         "security": [
           {
@@ -20582,7 +20582,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member\u2019s request)",
+            "description": "Not found (unknown id, or another crew member’s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20656,7 +20656,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member\u2019s request)",
+            "description": "Not found (unknown id, or another crew member’s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20822,7 +20822,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member\u2019s request)",
+            "description": "Not found (unknown id, or another crew member’s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -21328,7 +21328,7 @@
             }
           },
           "404": {
-            "description": "Not found (unknown id, or another crew member\u2019s request)",
+            "description": "Not found (unknown id, or another crew member’s request)",
             "content": {
               "application/json": {
                 "schema": {
@@ -29123,6 +29123,246 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster-impor/preview": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Preview a Talenta XLSX roster import",
+        "operationId": "previewTalentaRosterImport",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berkas"
+                ],
+                "properties": {
+                  "berkas": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PreviewRosterTalenta: {id,status,versi,token,tanggal_dari,tanggal_sampai,baris,sel,jumlah_isu,isu[],rows[],opsi:{karyawan:[{id,nama,talenta_id,allowed_dates:[{tanggal,divisi}]}],sumber_shift[],shift[]},pemetaan:{karyawan,shift,pilihan,kecualikan},pemetaan_tersimpan,versi_pemetaan}. rows[].sumber_sel[] preserves every source date/shift with status and boleh_kecualikan; rows[].cells[] contains only writable changes. Unmatched rows and shifts remain visible to Admin Modul HRIS. Heads receive only allowed-date User options and scoped cells. PUT pemetaan returns this same structure for preview resume."
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "422": {
+            "description": "Invalid XLSX"
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster-impor/{id}/pemetaan": {
+      "put": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Update Talenta roster mappings and conflict choices",
+        "operationId": "putUpdateTalentaRosterMappingsAndConflictChoices",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated PreviewRosterTalenta. Omitted mapping and choice keys retain their prior draft values; EXCLUDE skips one source cell before blocker validation, kecualikan skips one whole source row. Mapping versions include 0 for absent shared mappings and stale concurrent insert/update returns 409."
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Stale preview or ownership conflict"
+          },
+          "422": {
+            "description": "Validation or unresolved issues"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "karyawan": {
+                    "type": "object"
+                  },
+                  "shift": {
+                    "type": "object"
+                  },
+                  "pilihan": {
+                    "type": "object"
+                  },
+                  "kecualikan": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "versi_pemetaan": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "example": {
+                      "SHIFT|M": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster-impor/{id}/impor": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Commit a Talenta roster import",
+        "operationId": "postCommitATalentaRosterImport",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{id,status:APPLIED|NO_CHANGES,jumlah_sel,simpan_id,idempotent}. All unchanged cells return NO_CHANGES and write no Jadwal or journal rows."
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Stale preview or ownership conflict"
+          },
+          "422": {
+            "description": "Validation or unresolved issues"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "operation_id"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64
+                  },
+                  "operation_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster-impor/{id}/batal": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Undo a complete Talenta roster import",
+        "operationId": "postUndoACompleteTalentaRosterImport",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Stale preview or ownership conflict"
+          },
+          "422": {
+            "description": "Validation or unresolved issues"
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster-impor": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "List Talenta roster imports",
+        "operationId": "listTalentaRosterImports",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "per_page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated history {data:[{id,tanggal_dari,tanggal_sampai,status,actor_name,created_at,needs_review_reason,simpan_id,undo_simpan_id}],meta:{page,per_page,total}}. HRIS admins see all batches; heads see own batches and batches with cells in their divisions."
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/hris/kelola/roster-impor/{id}": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Show Talenta roster import status",
+        "operationId": "showTalentaRosterImport",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview owners can resume the complete PreviewRosterTalenta (current token, source rows, options and mappings). During APPLYING, only the batch owner receives can_recover=true and recovery:{token,operation_id}; other permitted viewers receive can_recover=false and recovery=null. Recovery still verifies owner, operation identity and token at commit and checks durable Jadwal markers before any write. NEEDS_REVIEW and UNDOING are never automatically reapplied, and GET never changes status. Other permitted viewers receive history and only cells in their allowed divisions."
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
           }
         }
       }

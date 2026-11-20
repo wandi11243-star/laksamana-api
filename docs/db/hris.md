@@ -30,12 +30,30 @@ Migrations (all on the `core` connection, apply in order after reviewing
 | corrections | `2026_10_26_090000_create_hris_koreksi_absen.php`, `2026_10_26_100000_add_blok_to_hris_koreksi_absen.php` | `hris_koreksi_absen` |
 | roster | `2026_10_26_090000_create_hris_roster_status.php`, `2026_10_27_090000_create_hris_roster_simpan.php` | `hris_roster_status`, `hris_roster_simpan`, `hris_roster_event` |
 | idempotency | `2026_10_28_090000_add_idempotency_key_to_hris_pengajuan.php` | `idempotency_key` on `hris_pengajuan` |
+| Talenta roster import | `2026_11_20_100000_create_hris_roster_impor.php`, `2026_11_20_110000_allow_talenta_roster_events.php` | durable import journal, per-cell before/target snapshots, shared explicit mappings, append-only import event source |
 | leave policy | `2026_10_29_000001_create_hris_izin_policy.php` | `hris_izin_policy`, `hris_izin_tahap`, `hris_pengajuan_tahap` |
 
 (`2026_10_16_000001_drop_hris_push_tables.php` removed the provisional
 `hris_push_token` table; push reminders are driven by `hris:harian`
 instead. `2026_10_26_…` and `2026_10_27_…` share a date prefix but are
 independent features — order inside the day follows the filename.)
+
+### Talenta roster import
+
+`hris_roster_impor` stores normalized validated rows (never the uploaded XLSX), payload digest,
+actor, preview token/version, state, `simpan_id`/`undo_simpan_id`, and durable Jadwal undo receipt.
+The undo receipt stays attached after success as immutable audit evidence. `NO_CHANGES` records an
+idempotent preview with no Jadwal save. `hris_roster_impor_sel`
+stores the before snapshot and expected fingerprint for each imported cell before Jadwal is
+called. Legacy Jadwal uses an `APPLYING` saga plus its `HRIS-IMPORT:<operationId>` write marker;
+core Jadwal shares the same core transaction as journal finalization. `hris_roster_impor_pemetaan`
+stores explicit Talenta employee ID and source-shift mappings, with a monotonically increasing
+version. Mappings are shown for review on each import; source cells are checked against the
+existing Jadwal shift hours and non-work flag before they can be included.
+
+States: `PREVIEW → APPLYING → APPLIED → UNDOING → UNDONE`, or `PREVIEW → NO_CHANGES`; interrupted or ambiguous work is
+`NEEDS_REVIEW`. `UNDOING` never auto-retries because deleting a cell that was originally absent
+has no durable marker in legacy Jadwal after the delete.
 
 ## ERD — leave, policy and roster saves
 
@@ -48,6 +66,7 @@ erDiagram
     hris_izin_tahap }o--|| hris_pengajuan_tahap : "snapshotted as"
     hris_pengajuan }o--|| hris_saldo_mutasi : "deducts via sumber (no FK)"
     hris_roster_simpan ||--o{ hris_roster_event : "groups (simpan_id)"
+    hris_roster_impor ||--o{ hris_roster_impor_sel : "before/target cells"
 
     hris_pengajuan {
         ulid id PK
@@ -131,6 +150,44 @@ erDiagram
         int jumlah_hapus
         int jumlah_berubah
         bigint waktu
+    }
+    hris_roster_impor {
+        ulid id PK
+        string operation_id UK
+        char payload_hash
+        string actor_id
+        date tanggal_dari
+        date tanggal_sampai
+        string status "PREVIEW|NO_CHANGES|APPLYING|APPLIED|UNDOING|UNDONE|NEEDS_REVIEW"
+        json source_rows "normalized, no source workbook"
+        json mappings
+        json issues
+        int preview_version
+        char preview_token
+        json receipt "undo proof"
+        ulid simpan_id "import roster save journal"
+        ulid undo_simpan_id "separate undo roster save journal"
+        string needs_review_reason
+    }
+    hris_roster_impor_sel {
+        ulid id PK
+        ulid impor_id FK "CASCADE"
+        string user_id
+        date tanggal
+        char expected_hash
+        json before_cell "nullable = originally absent"
+        json target_cell
+        string divisi
+        string sumber_kode
+        int version
+    }
+    hris_roster_impor_pemetaan {
+        ulid id PK
+        string jenis "KARYAWAN|SHIFT"
+        string kunci_sumber
+        string nilai_target
+        int version
+        string aktor_user_id
     }
 ```
 

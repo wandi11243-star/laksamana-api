@@ -592,6 +592,37 @@ class JadwalService
         return hash('sha256', json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
+    /** Import journal recovery proof; never infer ownership from target values alone. */
+    public function cellHasTargetForImport(?array $cell, array $target, string $operationId): bool
+    {
+        return ! self::onCore() && $this->cellHasTarget($cell, $target)
+            && ($cell['updated_by'] ?? '') === 'HRIS-IMPORT:'.$operationId;
+    }
+
+    /** Hold every touched Jadwal row lock while an importer proves durable ownership. */
+    public function withImportCellsLocked(array $cells, callable $operation): mixed
+    {
+        $keys = [];
+        foreach ($cells as $cell) {
+            $user = self::s($cell['u'] ?? '');
+            $date = self::tglValid($cell['d'] ?? '');
+            if ($user === '' || $date === '') {
+                throw new RuntimeException('Kunci sel impor tidak valid.');
+            }
+            $keys[$user.'|'.$date] = [$user, $date];
+        }
+        ksort($keys);
+
+        return $this->db()->transaction(function () use ($keys, $operation): mixed {
+            $locked = [];
+            foreach ($keys as $key => [$user, $date]) {
+                $locked[$key] = $this->rawCell($user, $date, true);
+            }
+
+            return $operation($locked);
+        });
+    }
+
     /**
      * Compare and replace one explicit roster cell under its Jadwal row lock.
      * On legacy Jadwal, updated_by carries the durable operation id so a
@@ -655,6 +686,167 @@ class JadwalService
         });
 
         return ['state' => $state, 'cell' => $cell];
+    }
+
+    /**
+     * Atomically apply a batch of explicit target cells after comparing every
+     * locked source. Each item has u,d,expected (cellFingerprint),target. The
+     * receipt is required by undoCellBatch; callers must durably retain it
+     * before offering undo across process restarts.
+     *
+     * @return array{state:'written'|'already_applied'|'conflict',receipt?:array}
+     */
+    public function applyCellBatchIfUnchanged(array $items, string $operationId, string $actor,
+        ?callable $beforeWrite = null): array
+    {
+        if ($items === [] || $operationId === '' || strlen($operationId) > 64) {
+            throw new RuntimeException('Batch jadwal atau operation id tidak valid.');
+        }
+        $marker = 'HRIS-IMPORT:'.$operationId;
+        if (strlen($marker) > 120) {
+            throw new RuntimeException('Operation id batch terlalu panjang.');
+        }
+        $items = $this->normaliseCellBatch($items);
+        $receipt = [];
+        $state = 'conflict';
+        $this->db()->transaction(function () use ($items, $marker, $actor, $beforeWrite, &$receipt, &$state): void {
+            $current = [];
+            $allApplied = true;
+            foreach ($items as $key => $item) {
+                $cell = $this->rawCell($item['u'], $item['d'], true);
+                $current[$key] = $cell;
+                if (self::onCore() || $cell === null || ! $this->cellHasTarget($cell, $item['target'])
+                    || ($cell['updated_by'] ?? '') !== $marker) {
+                    $allApplied = false;
+                }
+            }
+            if ($allApplied) {
+                $state = 'already_applied';
+                foreach ($items as $key => $item) {
+                    $receipt[$key] = ['u' => $item['u'], 'd' => $item['d'], 'before' => null,
+                        'target' => $current[$key], 'marker' => $marker];
+                }
+
+                return;
+            }
+            foreach ($items as $key => $item) {
+                if (! hash_equals($item['expected'], $this->cellFingerprint($current[$key]))) {
+                    $receipt = [];
+
+                    return;
+                }
+            }
+            foreach ($items as $key => $item) {
+                if ($beforeWrite !== null) {
+                    $beforeWrite($item, $key);
+                }
+                if (self::onCore()) {
+                    $this->writeExplicitCell($item['u'], $item['d'], $item['target'], $actor);
+                } else {
+                    $this->db()->statement(
+                        'INSERT INTO `jadwal_sel` (`user_id`,`tgl`,`shift`,`jam_mulai`,`jam_selesai`,`catatan`,`updated_at`,`updated_by`) '
+                        .'VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `shift`=VALUES(`shift`), `jam_mulai`=VALUES(`jam_mulai`), '
+                        .'`jam_selesai`=VALUES(`jam_selesai`), `catatan`=VALUES(`catatan`), `updated_at`=VALUES(`updated_at`), `updated_by`=VALUES(`updated_by`)',
+                        [$item['u'], $item['d'], $item['target']['t'], $item['target']['m'], $item['target']['s'], $item['target']['n'], self::ms(), $marker]
+                    );
+                }
+                $after = $this->rawCell($item['u'], $item['d'], true);
+                $receipt[$key] = ['u' => $item['u'], 'd' => $item['d'], 'before' => $current[$key],
+                    'target' => $after, 'marker' => $marker];
+            }
+            $state = 'written';
+        });
+
+        // A retry can prove current ownership in legacy mode, but it cannot
+        // reconstruct the pre-import cells. Never return a fabricated receipt.
+        return $state === 'written' ? ['state' => $state, 'receipt' => $receipt] : ['state' => $state];
+    }
+
+    /** Undo only while every cell still carries this batch's exact ownership. */
+    public function undoCellBatch(array $receipt, ?callable $beforeWrite = null): string
+    {
+        if ($receipt === []) {
+            throw new RuntimeException('Receipt undo kosong.');
+        }
+        ksort($receipt);
+        $state = 'conflict';
+        $this->db()->transaction(function () use ($receipt, $beforeWrite, &$state): void {
+            $current = [];
+            foreach ($receipt as $key => $item) {
+                $current[$key] = $this->rawCell($item['u'], $item['d'], true);
+            }
+            foreach ($receipt as $key => $item) {
+                $cell = $current[$key];
+                $owned = $cell !== null && $this->cellHasTarget($cell, $item['target'])
+                    && (self::onCore()
+                        ? (int) ($cell['version'] ?? 0) === (int) ($item['target']['version'] ?? 0)
+                        : ($cell['updated_by'] ?? '') === $item['marker']);
+                if (! $owned) {
+                    return;
+                }
+            }
+            foreach ($receipt as $key => $item) {
+                if ($beforeWrite !== null) {
+                    $beforeWrite($item, $key);
+                }
+                if ($item['before'] === null) {
+                    $this->deleteExplicitCell($item['u'], $item['d']);
+                } else {
+                    $this->writeExplicitCell($item['u'], $item['d'], $item['before'], 'import-undo');
+                }
+            }
+            $state = 'undone';
+        });
+
+        return $state;
+    }
+
+    private function normaliseCellBatch(array $items): array
+    {
+        $out = [];
+        foreach ($items as $item) {
+            $u = self::s($item['u'] ?? '');
+            $d = self::tglValid($item['d'] ?? '');
+            $target = $item['target'] ?? null;
+            if ($u === '' || $d === '' || ! is_array($target) || self::s($target['t'] ?? '') === '') {
+                throw new RuntimeException('Sel target batch harus eksplisit dan valid.');
+            }
+            $key = $u.'|'.$d;
+            if (isset($out[$key])) {
+                throw new RuntimeException('Sel target batch duplikat: '.$key);
+            }
+            $out[$key] = ['u' => $u, 'd' => $d, 'expected' => (string) ($item['expected'] ?? ''),
+                'target' => ['t' => self::s($target['t']), 'm' => self::jamValid($target['m'] ?? ''),
+                    's' => self::jamValid($target['s'] ?? ''), 'n' => mb_substr(self::s($target['n'] ?? ''), 0, 120)]];
+        }
+        ksort($out, SORT_STRING);
+
+        return $out;
+    }
+
+    private function writeExplicitCell(string $user, string $tgl, array $cell, string $actor): void
+    {
+        if (self::onCore()) {
+            $users = $this->users()[0];
+            if (! isset($users[$user])) {
+                throw new RuntimeException('Pengguna tidak dikenal: '.$user);
+            }
+            $this->db()->statement('INSERT INTO `jadwal_sel` (`id`,`legacy_id`,`user_id`,`tgl`,`shift`,`jam_mulai`,`jam_selesai`,`catatan`,`created_by`,`updated_by`,`version`,`created_at`,`updated_at`) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?) ON DUPLICATE KEY UPDATE `shift`=VALUES(`shift`),`jam_mulai`=VALUES(`jam_mulai`),`jam_selesai`=VALUES(`jam_selesai`),`catatan`=VALUES(`catatan`),`updated_by`=VALUES(`updated_by`),`updated_at`=VALUES(`updated_at`),`version`=`version`+1',
+                [self::ulid(), $user.'|'.$tgl, $users[$user], $tgl, $cell['t'], $cell['m'], $cell['s'], $cell['n'], $this->actorUlid($actor), $this->actorUlid($actor), self::now(), self::now()]);
+        } else {
+            $this->db()->statement('INSERT INTO `jadwal_sel` (`user_id`,`tgl`,`shift`,`jam_mulai`,`jam_selesai`,`catatan`,`updated_at`,`updated_by`) VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE `shift`=VALUES(`shift`),`jam_mulai`=VALUES(`jam_mulai`),`jam_selesai`=VALUES(`jam_selesai`),`catatan`=VALUES(`catatan`),`updated_at`=VALUES(`updated_at`),`updated_by`=VALUES(`updated_by`)',
+                [$user, $tgl, $cell['t'], $cell['m'], $cell['s'], $cell['n'], self::ms(), mb_substr($actor, 0, 120)]);
+        }
+    }
+
+    private function deleteExplicitCell(string $user, string $tgl): void
+    {
+        if (self::onCore()) {
+            $users = $this->users()[0];
+            $this->db()->delete('DELETE FROM `jadwal_sel` WHERE `user_id`=? AND `tgl`=?', [$users[$user], $tgl]);
+        } else {
+            $this->db()->delete('DELETE FROM `jadwal_sel` WHERE `user_id`=? AND `tgl`=?', [$user, $tgl]);
+        }
     }
 
     private function cellHasTarget(?array $cell, array $target): bool

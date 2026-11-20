@@ -21,6 +21,8 @@ final class HrisRosterEvent extends CoreRecord
 
     public const SISTEM = 'SISTEM';
 
+    public const IMPOR_TALENTA = 'IMPOR_TALENTA';
+
     protected $table = 'hris_roster_event';
 
     protected $guarded = [];

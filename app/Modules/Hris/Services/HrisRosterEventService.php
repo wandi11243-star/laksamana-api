@@ -28,7 +28,7 @@ final class HrisRosterEventService
     public function catat(string $sumber, string $aktor, array $e): HrisRosterEvent
     {
         if (! in_array($sumber, [HrisRosterEvent::UBAH_SHIFT, HrisRosterEvent::PENGAJUAN,
-            HrisRosterEvent::EDIT_MANUAL, HrisRosterEvent::SISTEM], true)) {
+            HrisRosterEvent::EDIT_MANUAL, HrisRosterEvent::SISTEM, HrisRosterEvent::IMPOR_TALENTA], true)) {
             throw new HrisError('validation_failed', 'Sumber event tidak dikenal.', 422);
         }
 
