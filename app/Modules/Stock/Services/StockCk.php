@@ -182,6 +182,51 @@ class StockCk
     }
 
     /**
+     * A ledger row written BEFORE its product got a satuanDasar: keDasar() then
+     * had nothing to convert against and stored the typed quantity as is
+     * (7 Botol stored as 7). Once the master says "satuan dasar ML, 1 Botol =
+     * 946 ML", that 7 reads as 7 ML (Apple Juice Diamond, Nov 2026). Returns
+     * the qty the row SHOULD hold in today's base unit, or null when the row
+     * is already right / cannot be judged.
+     *
+     * A row counts as unconverted only when all hold: the product has a
+     * satuanDasar; the row's unit (unit_input, else the pack-unit snapshot,
+     * else today's packSatuan) is not Pack and not the base itself; qty equals
+     * what was typed (qty_input, or qty for legacy rows without it); and
+     * converting that typed amount today gives a different number. A row
+     * written after the base was set already holds the converted qty, so it
+     * fails the "qty equals typed" test and is left alone.
+     */
+    public static function qtyBelumDikonversi(float $qty, float $qtyInput, string $unitInput, string $packSatuanSnapshot, object $p): ?float
+    {
+        $dasar = StockSupport::lower(trim(StockSupport::str($p->satuanDasar ?? '')));
+        if ($dasar === '') {
+            return null;
+        }
+        $unit = trim($unitInput);
+        if ($unit === '') {
+            $unit = trim($packSatuanSnapshot);
+        }
+        if ($unit === '') {
+            $unit = trim(StockSupport::str($p->packSatuan ?? ''));
+        }
+        $u = StockSupport::lower($unit);
+        if ($u === '' || $u === 'pack' || $u === $dasar) {
+            return null;
+        }
+        $diketik = $qtyInput > 0 ? $qtyInput : $qty;
+        if (abs($qty - $diketik) > 1e-9) {
+            return null;
+        }
+        $benar = self::keDasar($diketik, $unit, $p->packIsi ?? 0, $p->packSatuan ?? '', $p->satuanDasar ?? '', $p->isi ?? null);
+        if ($benar === null || abs($benar - $qty) <= 1e-9) {
+            return null;
+        }
+
+        return $benar;
+    }
+
+    /**
      * pur_ck_sinkron_order(): an order from a warehouse form (batch_name
      * 'Central Kitchen' or 'Gudang Bar') marked Datang writes one 'keluar' row
      * in that warehouse (ref = nomor_order, idempotent through UNIQUE(ref,
