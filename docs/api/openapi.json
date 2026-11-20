@@ -13680,7 +13680,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Active formula + history",
+        "summary": "Active People Score formula without training + version history",
         "operationId": "getApiV1HrisSkorFormula",
         "security": [
           {
@@ -13724,7 +13724,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "New formula version (HR)",
+        "summary": "New formula version (HR); training weight is ignored and active weights are normalized during calculation",
         "operationId": "postApiV1HrisSkorFormula",
         "security": [
           {

@@ -21,7 +21,7 @@ final class HrisScoreService
 {
     public const DEFAULT = [
         'kehadiran' => 25, 'ketepatan' => 15, 'kpi_tim' => 20,
-        'pelatihan' => 10, 'disiplin' => 15, 'penilaian' => 15,
+        'disiplin' => 15, 'penilaian' => 15,
     ];
 
     /** @var array<string,SkorKomponen> */
@@ -31,7 +31,6 @@ final class HrisScoreService
         KomponenKehadiran $kehadiran,
         KomponenKetepatan $ketepatan,
         KomponenKpiTim $kpiTim,
-        KomponenPelatihan $pelatihan,
         KomponenDisiplin $disiplin,
         KomponenPenilaian $penilaian,
         private readonly HrisAuditService $audit,
@@ -41,7 +40,7 @@ final class HrisScoreService
     ) {
         $this->komponen = [
             'kehadiran' => $kehadiran, 'ketepatan' => $ketepatan, 'kpi_tim' => $kpiTim,
-            'pelatihan' => $pelatihan, 'disiplin' => $disiplin, 'penilaian' => $penilaian,
+            'disiplin' => $disiplin, 'penilaian' => $penilaian,
         ];
     }
 
@@ -107,8 +106,14 @@ final class HrisScoreService
             return ['versi' => 0, 'berlaku_dari' => null, 'komponen' => self::DEFAULT];
         }
 
+        $komponen = $f->komponen;
+        unset($komponen['pelatihan']);
+        if (array_sum($komponen) <= 0) {
+            $komponen = self::DEFAULT;
+        }
+
         return ['versi' => (int) $f->versi, 'berlaku_dari' => $f->berlaku_dari->format('Y-m-d'),
-            'komponen' => $f->komponen, 'berubah' => (int) $f->version];
+            'komponen' => $komponen, 'berubah' => (int) $f->version];
     }
 
     /** @return array<int,array{versi:int,berlaku_dari:string,komponen:array}> */
@@ -137,6 +142,9 @@ final class HrisScoreService
         $total = 0.0;
         foreach ($komponen as $k => $bobot) {
             $k = self::s($k);
+            if ($k === 'pelatihan') {
+                continue;
+            }
             if (! isset($this->komponen[$k])) {
                 throw new HrisError('validation_failed', "Komponen tidak dikenal: {$k}.", 422);
             }

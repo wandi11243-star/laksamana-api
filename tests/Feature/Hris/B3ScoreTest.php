@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Hris\Models\HrisSkor;
+use App\Modules\Hris\Models\HrisSkorFormula;
 use App\Modules\Hris\Services\HrisAttendanceService;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisScoreService;
 use Illuminate\Support\Facades\Storage;
 
@@ -40,6 +42,34 @@ it('starts on the default formula and validates new versions', function () {
         ['komponen' => ['kehadiran' => 50, 'ketepatan' => 30, 'disiplin' => 20],
             'berlaku_dari' => '2026-09-01'], $h)->assertCreated()->json('data');
     expect($v1['versi'])->toBe(1);
+});
+
+it('drops training weights from saved and persisted formulas', function () {
+    hrisSettings();
+    $svc = app(HrisScoreService::class);
+    $saved = $svc->saveFormula([
+        'kehadiran' => 25, 'ketepatan' => 15, 'kpi_tim' => 20,
+        'pelatihan' => 10, 'disiplin' => 15, 'penilaian' => 15,
+    ], '2026-09-01', 'test');
+    expect($saved['komponen'])->not->toHaveKey('pelatihan')
+        ->and(array_sum($saved['komponen']))->toBe(90.0);
+
+    $f = HrisSkorFormula::query()->findOrFail($saved['id']);
+    $f->komponen = ['kehadiran' => 25, 'ketepatan' => 15, 'kpi_tim' => 20,
+        'pelatihan' => 10, 'disiplin' => 15, 'penilaian' => 15];
+    $f->save();
+    expect($svc->formulaUntuk('2026-09')['komponen'])->not->toHaveKey('pelatihan');
+});
+
+it('rejects a training-only formula and falls back safely for stale stored weights', function () {
+    hrisSettings();
+    $svc = app(HrisScoreService::class);
+    expect(fn () => $svc->saveFormula(['pelatihan' => 100], '2026-09-01', 'test'))
+        ->toThrow(HrisError::class);
+    $f = HrisSkorFormula::query()->create([
+        'versi' => 1, 'berlaku_dari' => '2026-09-01', 'komponen' => ['pelatihan' => 100],
+    ]);
+    expect($svc->formulaUntuk('2026-09')['komponen'])->toBe(HrisScoreService::DEFAULT);
 });
 
 it('keeps formula writes from crew', function () {
@@ -108,10 +138,12 @@ it('keeps locked snapshots on their formula version', function () {
         ->assertStatus(409);
 
     $row = HrisSkor::query()->where('user_id', 'u-dwipa')->where('bulan', '2026-09')->first();
+    $snapshot = $row->getRawOriginal();
     expect($row->formula_versi)->toBe(1)->and((bool) $row->terkunci)->toBeTrue();
 
     $list = test()->getJson('/api/v1/hris/skor?bulan=2026-09', $h)->assertOk()->json('data');
     expect($list['formula']['versi'])->toBe(1);
+    expect($row->fresh()->getRawOriginal())->toBe($snapshot);
 });
 
 it('rates members as head, never self or crew', function () {

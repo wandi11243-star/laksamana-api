@@ -674,7 +674,7 @@ Payroll phase a (P1–P2), discipline (S4), team KPI (K1), People Score
 | POST | `/hris/skor/hitung` | scoped | Compute `{bulan, user?}` (crew: own only); locked months are `409 terkunci` |
 | POST | `/hris/skor/kunci` | HR | `{bulan}` — immutable after |
 | GET | `/hris/skor/formula` | all | Active formula + version history |
-| POST | `/hris/skor/formula` | HR | `{komponen: {key: bobot}, berlaku_dari}` — new version, old snapshots keep theirs |
+| POST | `/hris/skor/formula` | HR | `{komponen: {key: bobot}, berlaku_dari}` — new version; `pelatihan` is ignored, remaining weights are normalized at calculation, and locked snapshots keep their stored values |
 | POST | `/hris/penilaian` | head/HR | `{user, bulan, aspek: {name: 1..5}}` — never self |
 
 ### Payroll P4 — lembur & klaim (backend baru, phase b)

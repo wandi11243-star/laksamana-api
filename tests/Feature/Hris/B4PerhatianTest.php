@@ -223,13 +223,13 @@ it('shows recent queue and request decisions to the requester', function () {
     expect(hrisKode($me, $now + 4 * 24 * 3600 * 1000))->not->toContain('putusan_terbaru');
 });
 
-it('shows near onboarding deadlines', function () {
+it('does not show learning deadline notifications for onboarding', function () {
     hrisSettings();
     hrisMakeHr('u-admin');
     app(HrisOnboardingService::class)->mulai(hrisMe('u-admin'), 'u-dwipa', '2026-06-01', 'bar');
 
     $kodes = hrisKode(hrisMe('u-dwipa'), hrisMs(2026, 10, 20, 9, 0));
-    expect($kodes)->toContain('tenggat_belajar');
+    expect($kodes)->not->toContain('tenggat_belajar');
 });
 
 it('stays silent about onboarding without deadlines', function () {

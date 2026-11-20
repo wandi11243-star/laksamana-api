@@ -4,14 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
-use App\Modules\Akademi\Services\AkademiRecords;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
 use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLowongan;
-use App\Modules\Hris\Models\HrisOnboarding;
-use App\Modules\Hris\Models\HrisOnboardingLangkah;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPengajuan;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
@@ -43,7 +40,6 @@ final class HrisPerhatianService
         private readonly HrisBalanceService $saldo,
         private readonly HrisLingkup $lingkup,
         private readonly JadwalService $jadwal,
-        private readonly AkademiRecords $akademi,
         private readonly HrisRosterKelengkapanService $rosterKelengkapan,
         private readonly HrisRekapAbsensiService $rekap,
         private readonly HrisPayrollRunService $payroll,
@@ -114,7 +110,6 @@ final class HrisPerhatianService
             $this->pengajuanMenunggu($me),
             $this->pemeriksaanPayroll($me),
             $this->putusanTerbaru($uid, $now),
-            $this->tenggatBelajar($uid, $tgl),
         ] as $item) {
             if ($item !== null) {
                 $out[] = $item;
@@ -570,71 +565,6 @@ final class HrisPerhatianService
                 ? '1 pengajuan atau absen Anda sudah diputus. Lihat hasilnya.'
                 : "{$n} pengajuan atau absen Anda sudah diputus. Lihat hasilnya.",
             'layar' => '/riwayat', 'tingkat' => 'info'];
-    }
-
-    /** 6. A near Akademi or onboarding deadline (overdue counts as near). */
-    private function tenggatBelajar(string $uid, string $today): ?array
-    {
-        $n = $this->akademiKurang($uid) + $this->onboardingDekat($uid, $today);
-        if ($n === 0) {
-            return null;
-        }
-
-        return ['kode' => 'tenggat_belajar', 'judul' => 'Tenggat belajar dekat',
-            'pesan' => $n === 1
-                ? '1 materi atau langkah onboarding perlu diselesaikan.'
-                : "{$n} materi atau langkah onboarding perlu diselesaikan.",
-            'layar' => '/onboarding', 'tingkat' => 'info'];
-    }
-
-    private function akademiKurang(string $uid): int
-    {
-        try {
-            $materi = $this->akademi->list('materials',
-                ['published' => '1', 'mandatory' => '1'], 1, 10000)['rows'] ?? [];
-        } catch (Throwable) {
-            return 0;
-        }
-        $ids = [];
-        foreach ($materi as $m) {
-            $m = (array) $m;
-            $id = (string) ($m['id'] ?? $m['materialId'] ?? '');
-            if ($id !== '') {
-                $ids[] = $id;
-            }
-        }
-        if ($ids === []) {
-            return 0;
-        }
-        try {
-            $rows = $this->akademi->progressList($uid, null)['rows'] ?? [];
-        } catch (Throwable) {
-            return 0;
-        }
-        $selesai = 0;
-        foreach ($rows as $r) {
-            $e = is_array($r['entry'] ?? null) ? $r['entry'] : [];
-            if ((string) ($r['materialId'] ?? '') !== ''
-                && (($e['status'] ?? '') === 'done' || ! empty($e['passed']))) {
-                $selesai++;
-            }
-        }
-
-        return max(0, count($ids) - $selesai);
-    }
-
-    private function onboardingDekat(string $uid, string $today): int
-    {
-        $dekat = date('Y-m-d', strtotime($today.' +7 days'));
-        $ids = HrisOnboarding::query()->where('user_id', $uid)
-            ->where('status', 'AKTIF')->pluck('id')->all();
-        if ($ids === []) {
-            return 0;
-        }
-
-        return HrisOnboardingLangkah::query()->whereIn('onboarding_id', $ids)
-            ->where('selesai', false)->whereNotNull('tenggat')
-            ->where('tenggat', '<=', $dekat)->count();
     }
 
     /**
