@@ -36,6 +36,7 @@ final class HrisRosterService
         private readonly HrisAuditService $audit,
         private readonly HrisRosterEventService $event,
         private readonly HrisPeriodeKunci $periode,
+        private readonly HrisPenempatanTanggal $penempatan,
     ) {}
 
     private static function s(mixed $v): string
@@ -72,14 +73,52 @@ final class HrisRosterService
         return $out;
     }
 
+    /** Members and editable dates for a Divisi in one month. Incomplete
+     * history keeps the established current-placement view until HR repairs it. */
+    private function kruUntukRentang(string $divisi, string $dari, string $sampai): array
+    {
+        $jabatan = HrisKaryawan::query()->with('jabatan')->get()->mapWithKeys(fn (HrisKaryawan $k) => [$k->user_id => $k->jabatan?->nama])->all();
+        $dates = [];
+        for ($date = $dari; $date <= $sampai; $date = date('Y-m-d', strtotime($date.' +1 day'))) {
+            $dates[] = $date;
+        }
+        $rows = array_map(fn ($row) => (array) $row, $this->jadwal->rosterWithDivisi());
+        $ids = array_map(fn ($row) => (string) ($row['id'] ?? ''), array_filter($rows, fn ($row) => (int) ($row['active'] ?? 1) === 1));
+        $placement = $this->penempatan->rentang($ids, $dates);
+        $out = [];
+        foreach ($rows as $row) {
+            if ((int) ($row['active'] ?? 1) !== 1) {
+                continue;
+            }
+            $userId = (string) ($row['id'] ?? '');
+            $current = (string) ($row['divisi'] ?? '');
+            $allowedDates = [];
+            foreach ($dates as $date) {
+                $resolved = $placement[$userId][$date] ?? null;
+                $dateDivision = $resolved['divisi'] ?? (($resolved && $resolved['riwayat_lengkap']) ? '' : $current);
+                if ($dateDivision === $divisi) {
+                    $allowedDates[] = $date;
+                }
+            }
+            if ($allowedDates !== []) {
+                $out[] = ['user_id' => $userId, 'nama' => (string) ($row['name'] ?? $userId),
+                    'jabatan' => $jabatan[$userId] ?? null, 'allowed_dates' => $allowedDates];
+            }
+        }
+        usort($out, fn ($a, $b) => strcmp(mb_strtolower($a['nama']), mb_strtolower($b['nama'])));
+
+        return $out;
+    }
+
     /** The monthly grid of one shift Divisi. */
     public function bulan(string $bulan, string $divisi): array
     {
         [$dari, $sampai] = self::rentang($bulan);
-        $kru = $this->kru($divisi);
+        $kru = $this->kruUntukRentang($divisi, $dari, $sampai);
         $ids = array_flip(array_column($kru, 'user_id'));
+        $kruById = array_column($kru, null, 'user_id');
         $sel = array_values(array_filter($this->jadwal->readAll($dari, $sampai)['sel'],
-            fn ($c) => isset($ids[(string) $c['u']])));
+            fn ($c) => isset($ids[(string) $c['u']]) && in_array((string) $c['d'], $kruById[(string) $c['u']]['allowed_dates'] ?? [], true)));
         $dipakai = array_flip(array_map(fn ($c) => (string) $c['t'], $sel));
         $shift = array_values(array_filter($this->shift->list(), fn ($x) => isset($dipakai[$x['kode']])
             || ($x['aktif'] && ($x['divisi'] === [] || in_array($divisi, $x['divisi'], true)))));
@@ -101,8 +140,8 @@ final class HrisRosterService
             $hari[] = $tgl;
         }
         $orang = [];
-        foreach ($this->kru($divisi) as $k) {
-            $orang[(string) $k['user_id']] = $hari;
+        foreach ($this->kruUntukRentang($divisi, $dari, $sampai) as $k) {
+            $orang[(string) $k['user_id']] = array_fill_keys($k['allowed_dates'], true);
         }
         $defs = [];
         foreach ($this->shift->list() as $shift) {
@@ -143,7 +182,8 @@ final class HrisRosterService
             if (! $def['aktif']) {
                 throw new HrisError('validation_failed', "Shift {$def['nama']} sudah nonaktif.", 422);
             }
-            $div = $this->jadwal->divisiUser($uid);
+            $div = $this->penempatan->divisiOn($uid, $tgl)
+                ?? ($this->penempatan->historyComplete($uid, $tgl) ? Divisi::NONSHIFT : $this->jadwal->divisiUser($uid));
             if ($def['divisi'] !== [] && ! in_array($div, $def['divisi'], true)) {
                 throw new HrisError('validation_failed', "Shift {$def['nama']} bukan untuk Divisi {$div}.", 422);
             }
@@ -189,6 +229,7 @@ final class HrisRosterService
             $uidSet = array_values(array_unique(array_map(fn ($c) => (string) ($c['u'] ?? ''), $kunci)));
             $divByUser = HrisKaryawan::query()->whereIn('user_id', $uidSet)->pluck('divisi_id', 'user_id')->all();
             $divById = HrisDivisi::query()->pluck('kode', 'id')->all();
+            $idByCode = HrisDivisi::query()->pluck('id', 'kode')->all();
             foreach ($kunci as $key => $cell) {
                 $old = ($r['before'] ?? [])[$key] ?? null;
                 $new = ! empty($cell['hapus']) ? null : ['kode' => (string) ($cell['t'] ?? ''),
@@ -197,7 +238,8 @@ final class HrisRosterService
                     continue;
                 }
                 [$uid, $date] = explode('|', $key, 2);
-                $divisiId = (string) ($divByUser[$uid] ?? '');
+                $historicalCode = $this->penempatan->divisiOn($uid, $date);
+                $divisiId = (string) ($historicalCode !== null ? ($idByCode[$historicalCode] ?? '') : ($divByUser[$uid] ?? ''));
                 $code = (string) ($divById[$divisiId] ?? '');
                 if ($divisiId === '' || $code === '') {
                     continue;
@@ -212,8 +254,10 @@ final class HrisRosterService
             }
         }
         $divisi = [];
-        foreach (array_keys($orang) as $uid) {
-            $divisi[] = $this->jadwal->divisiUser((string) $uid);
+        foreach ($orang as $uid => $dates) {
+            foreach ($dates as $date) {
+                $divisi[] = $this->penempatan->divisiOn((string) $uid, (string) $date) ?? $this->jadwal->divisiUser((string) $uid);
+            }
         }
         $this->event->catatSimpan($simpanId, $by, $byId, $bolehDivisi === null, $divisi,
             min($tanggal), max($tanggal), count($rows), count($hapusRows), $berubah, $catatan);
@@ -450,7 +494,8 @@ final class HrisRosterService
             throw new HrisError('validation_failed', 'Setiap sel butuh u dan d (YYYY-MM-DD).', 422);
         }
         if ($bolehDivisi !== null) {
-            $div = $this->jadwal->divisiUser($uid);
+            $div = $this->penempatan->divisiOn($uid, $tgl)
+                ?? ($this->penempatan->historyComplete($uid, $tgl) ? Divisi::NONSHIFT : $this->jadwal->divisiUser($uid));
             if ($div === Divisi::NONSHIFT || ! in_array($div, $bolehDivisi, true)) {
                 throw new HrisError('forbidden', 'Jadwal kru ini hanya bisa diatur HR atau Kepala Divisinya.', 403);
             }
@@ -478,12 +523,20 @@ final class HrisRosterService
         $maks = $aturan['maksBeruntun'];
         $out = [];
         foreach ($orang as $uid => $tgl) {
-            sort($tgl);
-            $dari = date('Y-m-d', strtotime($tgl[0].' -'.$maks.' days'));
-            $sampai = date('Y-m-d', strtotime(end($tgl).' +'.$maks.' days'));
+            $dates = array_is_list($tgl) ? $tgl : array_keys($tgl);
+            sort($dates);
+            if ($dates === []) {
+                continue;
+            }
+            $allowedDates = array_fill_keys($dates, true);
+            $dari = date('Y-m-d', strtotime($dates[0].' -'.$maks.' days'));
+            $sampai = date('Y-m-d', strtotime(end($dates).' +'.$maks.' days'));
             $sel = [];
             foreach ($this->jadwal->shiftRange($uid, $dari, $sampai)['rows'] as $r) {
-                $sel[(string) $r['d']] = $r;
+                $date = (string) $r['d'];
+                if (isset($allowedDates[$date])) {
+                    $sel[$date] = $r;
+                }
             }
             $nama = $uid;
             foreach ($this->jadwal->rosterWithDivisi() as $x) {
@@ -584,8 +637,9 @@ final class HrisRosterService
                     $kerja++;
                 }
             }
+            $hariTerikat = count($k['allowed_dates'] ?? $g['hari']);
             $out[] = $k + ['per_shift' => $hitung, 'hari_kerja' => $kerja,
-                'hari_libur' => count($sel) - $kerja, 'kosong' => count($g['hari']) - count($sel)];
+                'hari_libur' => count($sel) - $kerja, 'kosong' => max(0, $hariTerikat - count($sel))];
         }
 
         return ['bulan' => $bulan, 'divisi' => $divisi, 'shift' => $g['shift'], 'kru' => $out];

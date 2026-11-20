@@ -39,6 +39,7 @@ use App\Modules\Hris\Http\V1\HrisRequestController as R;
 use App\Modules\Hris\Http\V1\HrisRosterController as Y;
 use App\Modules\Hris\Http\V1\HrisScoreController as S;
 use App\Modules\Hris\Http\V1\HrisSlipController as SL;
+use App\Modules\Hris\Http\V1\HrisTalentaImporController as TI;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
 use App\Modules\Hris\Http\V1\HrisUpahHarianController as UH;
 use App\Modules\Hris\Http\V1\HrisWawancaraController as WW;
@@ -48,6 +49,15 @@ use Illuminate\Support\Facades\Route;
  * HRIS (Talenta replacement, greenfield on `core`). Sanctum + module:hris;
  * Lingkup (sendiri/divisi/semua) is enforced per endpoint in the services.
  */
+Route::middleware('auth:sanctum')->prefix('hris/kelola/roster-impor')->group(function () {
+    Route::post('preview', [TI::class, 'preview']);
+    Route::put('{id}/pemetaan', [TI::class, 'pemetaan'])->where('id', '[A-Za-z0-9]+');
+    Route::post('{id}/impor', [TI::class, 'commit'])->where('id', '[A-Za-z0-9]+');
+    Route::get('/', [TI::class, 'index']);
+    Route::get('{id}', [TI::class, 'show'])->where('id', '[A-Za-z0-9]+');
+    Route::post('{id}/batal', [TI::class, 'batal'])->where('id', '[A-Za-z0-9]+');
+});
+
 Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(function () {
     // Crew surface.
     Route::get('me/today', [M::class, 'today']);

@@ -68,6 +68,72 @@ it('refuses plain crew writing cells', function () {
     ])->assertStatus(403);
 });
 
+it('applies and undoes an atomic imported cell batch only while every target is still owned', function () {
+    $jadwal = app(JadwalService::class);
+    $a = '2026-11-20';
+    $b = '2026-11-21';
+    $c = '2026-11-22';
+    jadwalInsertSel('u-yuzaalfarel', $a, 'OFF');
+    $old = $jadwal->readCell('u-yuzaalfarel', $a);
+    $items = [
+        ['u' => 'u-yuzaalfarel', 'd' => $a, 'expected' => $jadwal->cellFingerprint($old),
+            'target' => ['t' => 'PAGI', 'm' => '', 's' => '', 'n' => 'import']],
+        ['u' => 'u-yuzaalfarel', 'd' => $b, 'expected' => $jadwal->cellFingerprint(null),
+            'target' => ['t' => 'OFF', 'm' => '', 's' => '', 'n' => 'import']],
+    ];
+
+    $conflict = $items;
+    $conflict[1]['expected'] = $jadwal->cellFingerprint(['u' => 'u-yuzaalfarel', 'd' => $b, 't' => 'PAGI']);
+    expect($jadwal->applyCellBatchIfUnchanged($conflict, 'batch-conflict', 'Test')['state'])->toBe('conflict');
+    expect($jadwal->readCell('u-yuzaalfarel', $a)['t'])->toBe('OFF')->and($jadwal->readCell('u-yuzaalfarel', $b))->toBeNull();
+
+    try {
+        $jadwal->applyCellBatchIfUnchanged($items, 'batch-rollback', 'Test', function ($item, $key) {
+            if ($key === 'u-yuzaalfarel|2026-11-21') {
+                throw new RuntimeException('simulated mid-batch failure');
+            }
+        });
+        expect(false)->toBeTrue('failure seam must throw');
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toBe('simulated mid-batch failure');
+    }
+    expect($jadwal->readCell('u-yuzaalfarel', $a)['t'])->toBe('OFF')->and($jadwal->readCell('u-yuzaalfarel', $b))->toBeNull();
+
+    $applied = $jadwal->applyCellBatchIfUnchanged($items, 'batch-proof', 'Test');
+    expect($applied['state'])->toBe('written');
+    if (! JadwalService::onCore()) {
+        $retry = $jadwal->applyCellBatchIfUnchanged($items, 'batch-proof', 'Test');
+        expect($retry['state'])->toBe('already_applied')->and(isset($retry['receipt']))->toBeFalse();
+    }
+    $receipt = $applied['receipt'];
+
+    // A normal Office save overwrites the operation marker. Returning to the
+    // imported value still cannot authorize an all-or-nothing undo.
+    $jadwal->saveCells([['u' => 'u-yuzaalfarel', 'd' => $a, 't' => 'MALAM']], [], 'Editor', ['id' => 'u-rizkiarfan', 'name' => 'Editor', 'adminModules' => ['*']]);
+    $jadwal->saveCells([['u' => 'u-yuzaalfarel', 'd' => $a, 't' => 'PAGI', 'n' => 'import']], [], 'Editor', ['id' => 'u-rizkiarfan', 'name' => 'Editor', 'adminModules' => ['*']]);
+    expect($jadwal->undoCellBatch($receipt))->toBe('conflict')
+        ->and($jadwal->readCell('u-yuzaalfarel', $b)['t'])->toBe('OFF');
+
+    // Fresh batch: untouched owned targets restore an explicit OFF cell and
+    // remove the cell that did not exist before import, in the same transaction.
+    $before = [
+        ['u' => 'u-yuzaalfarel', 'd' => $a, 'expected' => $jadwal->cellFingerprint($jadwal->readCell('u-yuzaalfarel', $a)),
+            'target' => ['t' => 'MALAM', 'm' => '', 's' => '', 'n' => 'batch2']],
+        ['u' => 'u-yuzaalfarel', 'd' => $b, 'expected' => $jadwal->cellFingerprint($jadwal->readCell('u-yuzaalfarel', $b)),
+            'target' => ['t' => 'OFF', 'm' => '', 's' => '', 'n' => 'batch2']],
+        ['u' => 'u-yuzaalfarel', 'd' => $c, 'expected' => $jadwal->cellFingerprint(null),
+            'target' => ['t' => 'OFF', 'm' => '', 's' => '', 'n' => 'batch2']],
+    ];
+    $second = $jadwal->applyCellBatchIfUnchanged($before, 'batch-undo', 'Test');
+    expect($second['state'])->toBe('written')->and($jadwal->undoCellBatch($second['receipt']))->toBe('undone')
+        ->and($jadwal->readCell('u-yuzaalfarel', $a)['t'])->toBe('PAGI')
+        ->and($jadwal->readCell('u-yuzaalfarel', $b)['t'])->toBe('OFF')
+        ->and($jadwal->readCell('u-yuzaalfarel', $c))->toBeNull();
+    $jadwal->saveCells([['u' => 'u-yuzaalfarel', 'd' => $a, 't' => 'MALAM']], [], 'Editor', ['id' => 'u-rizkiarfan', 'name' => 'Editor', 'adminModules' => ['*']]);
+    expect($jadwal->undoCellBatch($second['receipt']))->toBe('conflict')
+        ->and($jadwal->readCell('u-yuzaalfarel', $a)['t'])->toBe('MALAM');
+});
+
 it('forces crew requests onto the caller and to MENUNGGU', function () {
     $res = $this->withToken(loginAs(officeUser('u-yuzaalfarel')))->postJson('/api/v1/jadwal/requests', [
         'userId' => 'u-arif', 'jenis' => 'cuti', 'dari' => '2026-10-12', 'alasan' => 'test',
