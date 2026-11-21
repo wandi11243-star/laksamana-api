@@ -34,6 +34,10 @@
     {
       "name": "news",
       "description": "Public news rail and the Office Berita panel (greenfield on core). Public reads need no auth; office needs Sanctum + module:news."
+    },
+    {
+      "name": "karir",
+      "description": "Public career website (recruitment phase 4): no login, rate limited, never cached."
     }
   ],
   "components": {
@@ -1119,6 +1123,32 @@
             "items": {
               "type": "string"
             }
+          },
+          "karirPersetujuan": {
+            "type": "object",
+            "description": "Consent wording of the career website. Saving different text raises `versi` by one; `versi` in the request is ignored.",
+            "properties": {
+              "versi": {
+                "type": "integer"
+              },
+              "rekrutmen": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "simpan": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            }
+          },
+          "karirKontakHr": {
+            "type": "string",
+            "maxLength": 190
+          },
+          "karirInstagram": {
+            "type": "string",
+            "maxLength": 190,
+            "description": "https:// link, or empty."
           }
         }
       },
@@ -2217,6 +2247,68 @@
           },
           "diterima": {
             "type": "integer"
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kode_link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tampil": {
+            "type": "string",
+            "enum": [
+              "WEBSITE",
+              "LINK"
+            ]
+          },
+          "tentang_peran": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tanggung_jawab": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kualifikasi_publik": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waktu_kerja": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "PAGI",
+                "SORE",
+                "MALAM",
+                "BERGANTIAN"
+              ]
+            }
+          },
+          "usia_min": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url_publik": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Share address on the career site; `/lowongan/{slug}-{kode_link}` when tampil is LINK. Null until published."
           }
         },
         "additionalProperties": true
@@ -2278,6 +2370,15 @@
               "string",
               "null"
             ]
+          },
+          "asal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nomor_sama": {
+            "type": "boolean"
           }
         }
       },
@@ -2368,6 +2469,60 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Penawaran"
+            }
+          },
+          "asal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "undangan_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "formulir": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "Snapshot of the website form answers (pengalaman, domisili, kesiapan|ketersediaan, email?, kontak_baru?, lengkapi?)."
+          },
+          "nomor_sama": {
+            "type": "boolean",
+            "description": "Another Kandidat has the same phone number. Visible to HR only."
+          },
+          "nomor_bukti": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "persetujuan": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jenis": {
+                  "type": "string",
+                  "enum": [
+                    "REKRUTMEN",
+                    "SIMPAN"
+                  ]
+                },
+                "versi": {
+                  "type": "integer"
+                },
+                "setuju": {
+                  "type": "boolean"
+                },
+                "waktu": {
+                  "type": "integer"
+                }
+              }
             }
           }
         }
@@ -2762,6 +2917,357 @@
           }
         },
         "description": "One approval delegation (F12, docs/api/hris.md)."
+      },
+      "KarirLowonganRingkas": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "posisi": {
+            "type": "string"
+          },
+          "jenis_kerja": {
+            "type": "string",
+            "enum": [
+              "KARYAWAN",
+              "PEKERJA_HARIAN"
+            ]
+          },
+          "waktu_kerja": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "PAGI",
+                "SORE",
+                "MALAM",
+                "BERGANTIAN"
+              ]
+            }
+          },
+          "usia_min": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tutup_tgl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "KarirDaftar": {
+        "type": "object",
+        "properties": {
+          "jumlah": {
+            "type": "integer",
+            "description": "Vacancies matching the filters."
+          },
+          "divisi": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kode": {
+                  "type": "string"
+                },
+                "nama": {
+                  "type": "string"
+                },
+                "ringkas": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lowongan": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KarirLowonganRingkas"
+                  }
+                }
+              }
+            }
+          },
+          "filter": {
+            "type": "object",
+            "description": "Sidebar options, counted over all public vacancies (not narrowed by the active filters).",
+            "properties": {
+              "divisi": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kode": {
+                      "type": "string"
+                    },
+                    "nama": {
+                      "type": "string"
+                    },
+                    "jumlah": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "jenis": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "waktu": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "instagram": {
+            "type": "string",
+            "description": "Setelan karirInstagram, for the empty state."
+          }
+        }
+      },
+      "KarirLowongan": {
+        "type": "object",
+        "description": "The only public shape of a vacancy. Never carries id, cost, headcount, internal criteria or applicant counts.",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "posisi": {
+            "type": "string"
+          },
+          "jenis_kerja": {
+            "type": "string"
+          },
+          "divisi": {
+            "type": "object",
+            "properties": {
+              "kode": {
+                "type": "string"
+              },
+              "nama": {
+                "type": "string"
+              },
+              "ringkas": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "deskripsi": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "tentang_peran": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tanggung_jawab": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kualifikasi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waktu_kerja": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "usia_min": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tutup_tgl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "terbit_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "terbuka": {
+            "type": "boolean",
+            "description": "false once TUTUP or past tutup_tgl (WIB); the page then hides the apply button."
+          },
+          "hanya_link": {
+            "type": "boolean"
+          }
+        }
+      },
+      "KarirPersetujuan": {
+        "type": "object",
+        "properties": {
+          "versi": {
+            "type": "integer"
+          },
+          "rekrutmen": {
+            "type": "string"
+          },
+          "simpan": {
+            "type": "string"
+          },
+          "kontak_hr": {
+            "type": "string"
+          }
+        }
+      },
+      "KarirBukti": {
+        "type": "object",
+        "properties": {
+          "nomor_bukti": {
+            "type": "string",
+            "example": "LM-7K3Q9X"
+          },
+          "posisi": {
+            "type": "string"
+          },
+          "waktu": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "KarirUndanganInfo": {
+        "type": "object",
+        "properties": {
+          "tujuan": {
+            "type": "string",
+            "enum": [
+              "LAMAR",
+              "LENGKAPI"
+            ]
+          },
+          "nama_samar": {
+            "type": "string",
+            "example": "Bu***o"
+          },
+          "hp_samar": {
+            "type": "string",
+            "example": "08*******020"
+          },
+          "lowongan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KarirLowongan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "persetujuan": {
+            "$ref": "#/components/schemas/KarirPersetujuan"
+          }
+        }
+      },
+      "KarirUndangan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tujuan": {
+            "type": "string",
+            "enum": [
+              "LAMAR",
+              "LENGKAPI"
+            ]
+          },
+          "kandidat_id": {
+            "type": "string"
+          },
+          "lowongan_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lowongan_posisi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lamaran_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "MENUNGGU",
+              "TERPAKAI",
+              "DICABUT"
+            ]
+          },
+          "dibuat_oleh": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "ms epoch"
+          },
+          "terpakai_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dicabut_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "KarirUndanganDibuat": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/KarirUndangan"
+          },
+          {
+            "type": "object",
+            "description": "Shown once, at creation. The token is never stored or returned again.",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "wa_url": {
+                "type": "string"
+              }
+            }
+          }
+        ]
       }
     }
   },
@@ -8098,7 +8604,7 @@
             }
           }
         },
-        "description": "rekrutmenTemplatePesan, rekrutmenKriteriaNilai, and rekrutmenLokasiWawancara are writable by every HR user."
+        "description": "rekrutmenTemplatePesan, rekrutmenKriteriaNilai, and rekrutmenLokasiWawancara are writable by every HR user. karirPersetujuan, karirKontakHr and karirInstagram (career website) are writable by every HR user."
       }
     },
     "/api/v1/hris/admin/import-locations": {
@@ -14672,7 +15178,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Update a draft vacancy",
+        "summary": "Update a vacancy (draft: all fields; open: public fields only)",
         "operationId": "patchApiV1HrisLowonganId",
         "security": [
           {
@@ -14752,6 +15258,51 @@
                   "tutup_tgl": {
                     "type": "string",
                     "format": "date"
+                  },
+                  "tentang_peran": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "tanggung_jawab": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kualifikasi_publik": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "waktu_kerja": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "PAGI",
+                        "SORE",
+                        "MALAM",
+                        "BERGANTIAN"
+                      ]
+                    }
+                  },
+                  "usia_min": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 15,
+                    "maximum": 70
+                  },
+                  "tampil": {
+                    "type": "string",
+                    "enum": [
+                      "WEBSITE",
+                      "LINK"
+                    ]
                   }
                 }
               }
@@ -14767,7 +15318,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "BUKA vacancies accept only tentang_peran, tanggung_jawab, kualifikasi_publik, waktu_kerja, usia_min, tampil, tutup_tgl and deskripsi; a different posisi/jumlah/biaya_per_orang/kriteria is 422. Audit `lowongan_publik_diubah` lists the changed keys. Closed vacancies are 422."
       }
     },
     "/api/v1/hris/lowongan/{id}/terbit": {
@@ -14836,6 +15388,14 @@
                 "properties": {
                   "berubah": {
                     "type": "integer"
+                  },
+                  "tampil": {
+                    "type": "string",
+                    "enum": [
+                      "WEBSITE",
+                      "LINK"
+                    ],
+                    "default": "WEBSITE"
                   }
                 }
               }
@@ -14851,7 +15411,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "Creates the stable `slug` (`barista`, `barista-2` on a clash) and a random `kode_link`. `tampil` defaults to WEBSITE."
       }
     },
     "/api/v1/hris/lowongan/{id}/tutup": {
@@ -17826,7 +18387,40 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "nama": {
+                    "type": "string"
+                  },
+                  "jenis": {
+                    "type": "string"
+                  },
+                  "urutan": {
+                    "type": "integer"
+                  },
+                  "aktif": {
+                    "type": "boolean"
+                  },
+                  "berubah": {
+                    "type": "integer"
+                  },
+                  "karir_ringkas": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200,
+                    "description": "One sentence on the career website division box."
+                  },
+                  "karir_deskripsi": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 5000,
+                    "description": "\"Tentang divisi\" on the vacancy page."
+                  }
+                }
               }
             }
           }
@@ -29363,6 +29957,929 @@
           },
           "404": {
             "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/v1/hris/karir/undangan": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "List personal career links",
+        "operationId": "getApiV1HrisKarirUndangan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kandidat_id",
+            "in": "query",
+            "required": false,
+            "description": "Only links of this Kandidat.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lamaran_id",
+            "in": "query",
+            "required": false,
+            "description": "Only links that point at, or created, this Lamaran.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/KarirUndangan"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR or superadmin only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Create a personal career link",
+        "operationId": "postApiV1HrisKarirUndangan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Single use, no expiry. Waiting links for the same Kandidat and target are revoked. The raw token appears only in this answer (`url`, `wa_url`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tujuan",
+                  "kandidat_id"
+                ],
+                "properties": {
+                  "tujuan": {
+                    "type": "string",
+                    "enum": [
+                      "LAMAR",
+                      "LENGKAPI"
+                    ]
+                  },
+                  "kandidat_id": {
+                    "type": "string"
+                  },
+                  "lowongan_id": {
+                    "type": "string",
+                    "description": "LAMAR: an open vacancy."
+                  },
+                  "lamaran_id": {
+                    "type": "string",
+                    "description": "LENGKAPI: a Lamaran of that Kandidat."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirUndanganDibuat"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (HR or superadmin only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kandidat not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`lowongan_tutup` (not open) or `lamaran_sudah_ada`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/karir/undangan/{id}/cabut": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Revoke a waiting career link",
+        "operationId": "postApiV1HrisKarirUndanganIdCabut",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirUndangan"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`undangan_tidak_menunggu`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/karir/lowongan": {
+      "get": {
+        "tags": [
+          "karir"
+        ],
+        "summary": "Public vacancies grouped by division",
+        "operationId": "getApiV1KarirLowongan",
+        "security": [],
+        "description": "Only BUKA, published, not past tutup_tgl (WIB) and tampil WEBSITE. No auth. `Cache-Control: no-store`. CORS only for `laksamana.karir.origins`.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Matches position or division name, case-insensitive.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "divisi",
+            "in": "query",
+            "required": false,
+            "description": "Division codes, comma separated.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jenis",
+            "in": "query",
+            "required": false,
+            "description": "KARYAWAN and/or PEKERJA_HARIAN, comma separated.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "waktu",
+            "in": "query",
+            "required": false,
+            "description": "PAGI, SORE, MALAM, BERGANTIAN, comma separated.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirDaftar"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`terlalu_sering`: rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/karir/lowongan/{slug}": {
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "karir"
+        ],
+        "summary": "Public vacancy detail",
+        "operationId": "getApiV1KarirLowonganSlug",
+        "security": [],
+        "description": "`{slug}` for WEBSITE vacancies; `{slug}-{kode_link}` for any published one. A closed vacancy still answers, with `terbuka: false`.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirLowongan"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` (draft, unknown, or LINK vacancy without its code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`terlalu_sering`: rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/karir/persetujuan": {
+      "get": {
+        "tags": [
+          "karir"
+        ],
+        "summary": "Active consent wording",
+        "operationId": "getApiV1KarirPersetujuan",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirPersetujuan"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`terlalu_sering`: rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/karir/lamaran": {
+      "post": {
+        "tags": [
+          "karir"
+        ],
+        "summary": "Submit an application",
+        "operationId": "postApiV1KarirLamaran",
+        "security": [],
+        "description": "Limit 10 per hour per caller. The Kandidat is always new; a phone number that already exists only sets `nomor_sama` for HR. The consent text shown is copied into `hris_karir_persetujuan`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "slug",
+                  "nama",
+                  "hp",
+                  "domisili",
+                  "pengalaman",
+                  "setuju_rekrutmen",
+                  "versi_persetujuan",
+                  "kunci",
+                  "mulai_ms"
+                ],
+                "properties": {
+                  "setuju_rekrutmen": {
+                    "type": "string",
+                    "enum": [
+                      "1"
+                    ],
+                    "description": "Required."
+                  },
+                  "setuju_simpan": {
+                    "type": "string",
+                    "enum": [
+                      "0",
+                      "1"
+                    ]
+                  },
+                  "versi_persetujuan": {
+                    "type": "integer",
+                    "description": "Must equal the active version, else 409 `persetujuan_berubah` with the new text in `details`."
+                  },
+                  "dari": {
+                    "type": "string",
+                    "description": "Visit source, lowercase [a-z0-9_-], max 30. Attribution only."
+                  },
+                  "kunci": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 64,
+                    "description": "Once per form; a repeat answers 200 with the same receipt."
+                  },
+                  "situs": {
+                    "type": "string",
+                    "description": "Honeypot; must stay empty. Filled = fake 201, nothing stored."
+                  },
+                  "mulai_ms": {
+                    "type": "integer",
+                    "description": "ms epoch when the form opened; under 3 s ago = fake 201."
+                  },
+                  "cv": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "PDF only (checked from `%PDF-`), max 5 MB."
+                  },
+                  "domisili": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "pengalaman": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "kesiapan": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "KARYAWAN."
+                  },
+                  "ketersediaan": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "description": "PEKERJA_HARIAN."
+                  },
+                  "slug": {
+                    "type": "string",
+                    "description": "`{slug}` or `{slug}-{kode_link}`."
+                  },
+                  "nama": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "hp": {
+                    "type": "string",
+                    "description": "08…, 62… or +62…"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created (also for a silently dropped bot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Repeated `kunci`: the same receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`lowongan_tutup`, `persetujuan_berubah`, or `lamaran_sudah_ada`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`; `error.details.fields` maps each field to one Indonesian message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or unpublished vacancy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`terlalu_sering`: rate limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/karir/undangan/{token}": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "karir"
+        ],
+        "summary": "Open a personal link",
+        "operationId": "getApiV1KarirUndanganToken",
+        "security": [],
+        "description": "Masked name and phone only. `Referrer-Policy: no-referrer`. Opening a link never spends it.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirUndanganInfo"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`undangan_tidak_berlaku`: same answer for wrong, used, revoked, or closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`terlalu_sering`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "karir"
+        ],
+        "summary": "Submit through a personal link",
+        "operationId": "postApiV1KarirUndanganToken",
+        "security": [],
+        "description": "LAMAR: new Lamaran for the invited Kandidat (no nama/hp; stored person untouched). LENGKAPI: attaches `cv` and the consent to the existing Lamaran without changing its `sumber`. The link is spent in the same transaction as the save.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "setuju_rekrutmen",
+                  "versi_persetujuan",
+                  "kunci",
+                  "mulai_ms"
+                ],
+                "properties": {
+                  "setuju_rekrutmen": {
+                    "type": "string",
+                    "enum": [
+                      "1"
+                    ],
+                    "description": "Required."
+                  },
+                  "setuju_simpan": {
+                    "type": "string",
+                    "enum": [
+                      "0",
+                      "1"
+                    ]
+                  },
+                  "versi_persetujuan": {
+                    "type": "integer",
+                    "description": "Must equal the active version, else 409 `persetujuan_berubah` with the new text in `details`."
+                  },
+                  "dari": {
+                    "type": "string",
+                    "description": "Visit source, lowercase [a-z0-9_-], max 30. Attribution only."
+                  },
+                  "kunci": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 64,
+                    "description": "Once per form; a repeat answers 200 with the same receipt."
+                  },
+                  "situs": {
+                    "type": "string",
+                    "description": "Honeypot; must stay empty. Filled = fake 201, nothing stored."
+                  },
+                  "mulai_ms": {
+                    "type": "integer",
+                    "description": "ms epoch when the form opened; under 3 s ago = fake 201."
+                  },
+                  "cv": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "PDF only (checked from `%PDF-`), max 5 MB."
+                  },
+                  "domisili": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "pengalaman": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "kesiapan": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "KARYAWAN."
+                  },
+                  "ketersediaan": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "description": "PEKERJA_HARIAN."
+                  },
+                  "kontak_baru": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "LAMAR: suggested contact change; stored in the form snapshot only."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created (also for a silently dropped bot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Repeated `kunci`: the same receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`lowongan_tutup`, `persetujuan_berubah`, or `lamaran_sudah_ada`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`; `error.details.fields` maps each field to one Indonesian message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`undangan_tidak_berlaku`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`terlalu_sering`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -19,6 +20,13 @@ final class CvBerkas
     private const FOLDER = 'hris-cv/';
 
     private const GAMBAR = ['jpg', 'jpeg', 'png'];
+
+    /** Largest CV a candidate may upload on the public career website. */
+    public const MAKS_PUBLIK = 5 * 1024 * 1024;
+
+    public const PESAN_UKURAN = 'Ukuran CV maksimal 5 MB. Simpan ulang dari Canva atau aplikasi lain dengan ukuran lebih kecil.';
+
+    public const PESAN_BUKAN_PDF = 'CV harus berupa PDF.';
 
     /** @return array{path:string,nama:string,teks:?string} */
     public function unggah(string $base64, string $nama): array
@@ -51,6 +59,53 @@ final class CvBerkas
         Storage::disk('local')->put($path, $bytes);
 
         return ['path' => $path, 'nama' => $nama, 'teks' => $teks];
+    }
+
+    /**
+     * Public career upload check (multipart, PDF only). The type comes from the
+     * file's first bytes, never from its name or the browser's MIME claim.
+     *
+     * @return string|null the message for the candidate, or null when the file is acceptable
+     */
+    public static function periksaPdf(UploadedFile $f): ?string
+    {
+        if (! $f->isValid()) {
+            return in_array($f->getError(), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                ? self::PESAN_UKURAN : 'CV gagal diunggah. Coba pilih ulang berkasnya.';
+        }
+        $ukuran = (int) $f->getSize();
+        if ($ukuran > self::MAKS_PUBLIK) {
+            return self::PESAN_UKURAN;
+        }
+        $path = (string) $f->getRealPath();
+        $kepala = $ukuran > 0 && $path !== '' ? (string) @file_get_contents($path, false, null, 0, 5) : '';
+
+        return $kepala === '%PDF-' ? null : self::PESAN_BUKAN_PDF;
+    }
+
+    /**
+     * Store a PDF that periksaPdf() accepted. Text extraction is best effort:
+     * a failure (or an image-only PDF) leaves `teks` null and never rejects the CV.
+     *
+     * @return array{path:string,nama:string,teks:?string,sha256:string}
+     */
+    public function simpanPdf(UploadedFile $f): array
+    {
+        $bytes = (string) file_get_contents((string) $f->getRealPath());
+        $nama = trim((string) preg_replace('/[^\pL\pN._ -]+/u', '', basename((string) $f->getClientOriginalName())));
+        $nama = mb_substr($nama, 0, 150);
+        if (! str_ends_with(strtolower($nama), '.pdf')) {
+            $nama = ($nama === '' ? 'cv' : $nama).'.pdf';
+        }
+        try {
+            $teks = EkstraksiCv::dariPdf($bytes)['teks'];
+        } catch (\Throwable) {
+            $teks = '';
+        }
+        $path = self::FOLDER.strtolower((string) Str::ulid()).'.bin';
+        Storage::disk('local')->put($path, $bytes);
+
+        return ['path' => $path, 'nama' => $nama, 'teks' => $teks !== '' ? $teks : null, 'sha256' => hash('sha256', $bytes)];
     }
 
     public function salin(string $path): ?string

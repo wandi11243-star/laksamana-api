@@ -17,6 +17,7 @@ final class HrisLowongan extends CoreRecord
 
     protected function casts(): array
     {
-        return parent::casts() + ['tutup_tgl' => 'immutable_date', 'terbit_at' => 'immutable_datetime'];
+        return parent::casts() + ['tutup_tgl' => 'immutable_date', 'terbit_at' => 'immutable_datetime',
+            'waktu_kerja' => 'array', 'usia_min' => 'integer'];
     }
 }

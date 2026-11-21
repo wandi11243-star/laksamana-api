@@ -235,7 +235,8 @@ final class HrisKelolaController extends HrisBaseController
     {
         $me = $this->me($r);
         $d = $r->validate(['nama' => ['sometimes', 'string', 'max:60'], 'jenis' => ['sometimes', 'in:shift,kantor'],
-            'urutan' => ['sometimes', 'integer'], 'aktif' => ['sometimes', 'boolean'], 'berubah' => ['nullable', 'integer']]);
+            'urutan' => ['sometimes', 'integer'], 'aktif' => ['sometimes', 'boolean'], 'berubah' => ['nullable', 'integer'],
+            'karir_ringkas' => ['sometimes', 'nullable', 'string', 'max:200'], 'karir_deskripsi' => ['sometimes', 'nullable', 'string', 'max:5000']]);
 
         return $this->run(function () use ($me, $id, $d) {
             $this->lingkup->assertHr($me, 'Mengubah Divisi');

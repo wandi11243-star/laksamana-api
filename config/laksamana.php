@@ -242,6 +242,16 @@ return [
         'office_vue_url' => (string) env('OFFICE_VUE_URL', ''),
     ],
 
+    // Public career website (recruitment Phase 4, /api/v1/karir/*).
+    // `origins` are the only browser origins allowed on those paths (CORS_ALLOWED_ORIGINS does not apply there).
+    // `url` builds the share links shown to HR. `trusted_proxies` lists the proxies (IPs or CIDRs)
+    // whose X-Forwarded-For header is believed for rate limiting; empty = always use the socket address.
+    'karir' => [
+        'origins' => array_values(array_filter(array_map('trim', explode(',', (string) env('KARIR_ORIGINS', 'https://career.laksamanamuda.id,http://localhost:3005'))))),
+        'url' => rtrim((string) env('KARIR_URL', 'https://career.laksamanamuda.id'), '/'),
+        'trusted_proxies' => array_values(array_filter(array_map('trim', explode(',', (string) env('KARIR_TRUSTED_PROXIES', ''))))),
+    ],
+
     // howandi-life's own API_TOKEN (checked by its compat controller only). It is
     // embedded in the frontend HTML, so it is not a secret. Empty = open.
     'hlife_api_token' => env('HLIFE_API_TOKEN', 'HL-5mHh8Lfu8bpiPMkgtRphSmvM'),

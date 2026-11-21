@@ -223,6 +223,13 @@ final class HrisDivisiService
         if (array_key_exists('aktif', $in)) {
             $d->aktif = (bool) $in['aktif'];
         }
+        // Public copy for the career website; empty text clears it.
+        foreach (['karir_ringkas' => 200, 'karir_deskripsi' => 5000] as $kolom => $maks) {
+            if (array_key_exists($kolom, $in)) {
+                $teks = self::s($in[$kolom]);
+                $d->{$kolom} = $teks === '' ? null : mb_substr($teks, 0, $maks);
+            }
+        }
         $d->save();
         $this->audit->record($by, 'divisi_diubah', 'hris_divisi', $d->id, ['kode' => $d->kode]);
 
@@ -288,7 +295,8 @@ final class HrisDivisiService
 
         return ['id' => $d->id, 'kode' => $d->kode, 'nama' => $d->nama, 'jenis' => $d->jenis,
             'urutan' => (int) $d->urutan, 'aktif' => (bool) $d->aktif, 'anggota' => $anggota,
-            'kepala' => $kepala, 'berubah' => (int) $d->version];
+            'kepala' => $kepala, 'berubah' => (int) $d->version,
+            'karir_ringkas' => $d->karir_ringkas, 'karir_deskripsi' => $d->karir_deskripsi];
     }
 
     private function assertNamaBebas(string $nama, ?string $kecuali): void

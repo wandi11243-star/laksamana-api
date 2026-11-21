@@ -127,6 +127,15 @@ final class HrisSettingsService
         ],
         'rekrutmenKriteriaNilai' => ['KARYAWAN' => ['Sikap', 'Komunikasi', 'Pengalaman', 'Kecocokan jadwal'], 'PEKERJA_HARIAN' => ['Kecepatan', 'Kerapian', 'Sikap']],
         'rekrutmenLokasiWawancara' => '',
+        // Public career website (Phase 4). Draft consent wording, not yet checked by a lawyer (owner, 2026-11-21):
+        // HR edits it in Pengaturan and saving different text raises `versi` (see cleanKarirPersetujuan).
+        'karirPersetujuan' => [
+            'versi' => 1,
+            'rekrutmen' => 'Saya menyetujui Laksamana Muda memproses data pribadi yang saya isi pada formulir ini (nama, nomor WhatsApp, domisili, email, pengalaman, dan CV) untuk keperluan seleksi lowongan yang saya lamar. Data saya hanya dapat dilihat oleh tim HR dan pihak yang terlibat dalam seleksi. Saya dapat meminta penarikan persetujuan atau penghapusan data saya melalui kontak HR yang tertera di halaman ini.',
+            'simpan' => 'Saya menyetujui Laksamana Muda menyimpan data dan CV saya setelah proses lamaran ini selesai, supaya saya dapat dihubungi untuk lowongan berikutnya. Persetujuan ini pilihan. Bila tidak dicentang, data saya dihapus setelah lamaran ini diputuskan.',
+        ],
+        'karirKontakHr' => '',
+        'karirInstagram' => 'https://instagram.com/laksamanamuda.id',
         // Pekerja Harian (DW) punching on their own phone (#427 phase 2).
         // Off while `mulai` is empty. From `mulai` (WIB date) a DW may punch,
         // and the automatic attendance/ALFA job starts counting; `divisi`
@@ -222,6 +231,9 @@ final class HrisSettingsService
             'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
             'rekrutmenKriteriaNilai' => $this->cleanKriteriaNilai($v),
             'rekrutmenLokasiWawancara' => $this->cleanText($v, $k, 190),
+            'karirPersetujuan' => $this->cleanKarirPersetujuan($v),
+            'karirKontakHr' => $this->cleanText($v, $k, 190),
+            'karirInstagram' => $this->cleanKarirInstagram($v),
             'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
@@ -368,6 +380,45 @@ final class HrisSettingsService
         }
 
         return $out;
+    }
+
+    /**
+     * Two consent texts. The version is never typed by HR: it goes up by one
+     * when either text differs from the stored one, so every form already
+     * open is refused (`persetujuan_berubah`) and re-shows the new wording.
+     *
+     * @return array{versi:int,rekrutmen:string,simpan:string}
+     */
+    private function cleanKarirPersetujuan(mixed $v): array
+    {
+        if (! is_array($v)) {
+            throw new HrisError('validation_failed', 'Pengaturan karirPersetujuan harus berisi teks rekrutmen dan teks simpan.', 422);
+        }
+        $teks = [];
+        foreach (['rekrutmen' => 'rekrutmen', 'simpan' => 'simpan data'] as $key => $label) {
+            $nilai = isset($v[$key]) && is_string($v[$key]) ? trim($v[$key]) : '';
+            if ($nilai === '' || mb_strlen($nilai) > 4000) {
+                throw new HrisError('validation_failed', "Teks persetujuan {$label} wajib diisi, maksimal 4000 huruf.", 422);
+            }
+            $teks[$key] = $nilai;
+        }
+        $lama = $this->all()['karirPersetujuan'];
+        $versi = (int) ($lama['versi'] ?? 1);
+        if (trim((string) ($lama['rekrutmen'] ?? '')) !== $teks['rekrutmen'] || trim((string) ($lama['simpan'] ?? '')) !== $teks['simpan']) {
+            $versi++;
+        }
+
+        return ['versi' => $versi] + $teks;
+    }
+
+    private function cleanKarirInstagram(mixed $v): string
+    {
+        $url = $this->cleanText($v, 'karirInstagram', 190);
+        if ($url !== '' && preg_match('#^https?://\S+$#i', $url) !== 1) {
+            throw new HrisError('validation_failed', 'Link Instagram harus diawali https://.', 422);
+        }
+
+        return $url;
     }
 
     private function cleanText(mixed $v, string $key, int $max): string

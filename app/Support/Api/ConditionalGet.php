@@ -25,7 +25,8 @@ final class ConditionalGet
     public function handle(Request $request, Closure $next): Response
     {
         $response = $next($request);
-        if (! $request->isMethod('GET') || ! $request->is('api/v1/*')
+        // Public career answers are never cached (KarirHeaders sets no-store).
+        if (! $request->isMethod('GET') || ! $request->is('api/v1/*') || $request->is('api/v1/karir', 'api/v1/karir/*')
             || $response->getStatusCode() !== 200 || ! $response instanceof JsonResponse
             || $response->headers->has('ETag')) {
             return $response;
