@@ -44,7 +44,8 @@ function karirIsian(HrisLowongan $low, array $over = []): array
 {
     return $over + [
         'slug' => $low->slug, 'nama' => 'Rina Pratiwi', 'hp' => '0812 7788 1020', 'domisili' => 'Payung Sekaki',
-        'pengalaman' => 'Dua tahun jadi barista.', 'kesiapan' => 'Bisa mulai minggu depan', 'ketersediaan' => 'Senin sampai Jumat malam',
+        'pengalaman_lama' => 'SATU_TIGA', 'pengalaman' => 'Dua tahun jadi barista.', 'kesiapan' => 'SEMINGGU',
+        'ketersediaan_slot' => ['SEN_MALAM', 'SEN_PAGI'], 'ketersediaan' => 'Senin sampai Jumat malam',
         'setuju_rekrutmen' => '1', 'setuju_simpan' => '1', 'versi_persetujuan' => app(HrisKarirService::class)->persetujuan()['versi'],
         'kunci' => Str::random(24), 'situs' => '', 'mulai_ms' => PunchRules::ms() - 20000,
     ];
@@ -63,4 +64,12 @@ function karirCv(?string $isi = null, string $nama = 'cv.pdf'): UploadedFile
 function karirRekrutmen(): HrisRekrutmenService
 {
     return app(HrisRekrutmenService::class);
+}
+
+/** A tiny file whose first bytes make it a JPEG, PNG or WEBP (the career upload checks content, not decoding). */
+function karirFoto(string $jenis = 'jpeg', ?string $nama = null): UploadedFile
+{
+    $kepala = ['jpeg' => "\xFF\xD8\xFF\xE0\x00\x10JFIF", 'png' => "\x89PNG\r\n\x1a\n", 'webp' => "RIFF\x24\x00\x00\x00WEBPVP8 "][$jenis];
+
+    return UploadedFile::fake()->createWithContent($nama ?? 'foto.'.($jenis === 'jpeg' ? 'jpg' : $jenis), $kepala.str_repeat('x', 200));
 }

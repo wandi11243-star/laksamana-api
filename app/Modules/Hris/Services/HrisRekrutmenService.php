@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Services;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDivisi;
+use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -539,16 +540,47 @@ final class HrisRekrutmenService
         if (! $termasukTutup) {
             $q->where('hris_lowongan.status', 'BUKA');
         }
+        $rows = $q->limit(200)->get();
+        $asal = $this->asalHitung($rows->pluck('id')->all());
         $out = [];
-        foreach ($q->limit(200)->get() as $r) {
-            $out[] = $this->bentukLowongan($r);
+        foreach ($rows as $r) {
+            $out[] = $this->bentukLowongan($r, $asal[$r->id] ?? []);
         }
 
         return $out;
     }
 
-    public function bentukLowongan(HrisLowongan $r): array
+    /**
+     * Website applicants per Lowongan, grouped by `asal` (a missing `asal` is
+     * counted as "langsung"). One grouped query for the whole list.
+     *
+     * @param  array<int,string>  $ids
+     * @return array<string,array<string,int>> lowongan id => asal => count
+     */
+    private function asalHitung(array $ids): array
     {
+        if ($ids === []) {
+            return [];
+        }
+        $out = [];
+        foreach (HrisLamaran::query()->where('sumber', 'WEBSITE')->whereIn('lowongan_id', $ids)
+            ->selectRaw('lowongan_id, asal, count(*) as n')->groupBy('lowongan_id', 'asal')->get() as $r) {
+            $kunci = $r->asal === null || $r->asal === '' ? 'langsung' : (string) $r->asal;
+            $out[(string) $r->lowongan_id][$kunci] = ($out[(string) $r->lowongan_id][$kunci] ?? 0) + (int) $r->n;
+        }
+        // Largest source first, then by name, so the order is stable on every database.
+        foreach ($out as &$hitung) {
+            uksort($hitung, fn (string $a, string $b): int => [$hitung[$b], $a] <=> [$hitung[$a], $b]);
+        }
+        unset($hitung);
+
+        return $out;
+    }
+
+    /** @param  array<string,int>|null  $asalHitung already counted by daftarLowongan(); null = count this one now */
+    public function bentukLowongan(HrisLowongan $r, ?array $asalHitung = null): array
+    {
+        $asalHitung ??= $this->asalHitung([$r->id])[$r->id] ?? [];
         $attributes = $r->getAttributes();
         $divisiNama = array_key_exists('divisi_nama', $attributes)
             ? $r->divisi_nama
@@ -567,7 +599,9 @@ final class HrisRekrutmenService
             'slug' => $r->slug, 'kode_link' => $r->kode_link, 'tampil' => $r->tampil ?: 'WEBSITE',
             'tentang_peran' => $r->tentang_peran, 'tanggung_jawab' => $r->tanggung_jawab,
             'kualifikasi_publik' => $r->kualifikasi_publik, 'waktu_kerja' => array_values((array) ($r->waktu_kerja ?? [])),
-            'usia_min' => $r->usia_min === null ? null : (int) $r->usia_min, 'url_publik' => self::urlPublik($r)];
+            'usia_min' => $r->usia_min === null ? null : (int) $r->usia_min, 'url_publik' => self::urlPublik($r),
+            // Cast to an object so an empty count still encodes as {} and not [].
+            'asal_hitung' => (object) $asalHitung];
     }
 
     /** The address HR copies: `/lowongan/{slug}`, or `/lowongan/{slug}-{kode}` for a link-only Lowongan. Null until published. */
@@ -579,6 +613,32 @@ final class HrisRekrutmenService
         $akhir = $r->tampil === 'LINK' && $r->kode_link ? $r->slug.'-'.$r->kode_link : $r->slug;
 
         return (string) config('laksamana.karir.url').'/lowongan/'.$akhir;
+    }
+
+    /**
+     * A new DRAF copy of a Lowongan, whatever its status, for a vacancy that
+     * repeats. Copies the position, headcount, cost, text and public copy.
+     * Never the address (slug, link code), the publish stamp, the closing date
+     * or the link to the manpower request (that column is unique, and the
+     * request already belongs to the source).
+     */
+    public function duplikat(array $me, HrisLowongan $sumber): HrisLowongan
+    {
+        $this->assertHrAtauSuperadmin($me, 'Menduplikat lowongan');
+
+        return DB::connection('core')->transaction(function () use ($me, $sumber) {
+            $baru = HrisLowongan::query()->create([
+                'divisi' => $sumber->divisi, 'posisi' => $sumber->posisi, 'jenis_kerja' => $sumber->jenis_kerja,
+                'jumlah' => $sumber->jumlah, 'biaya_per_orang' => $sumber->biaya_per_orang,
+                'deskripsi' => $sumber->deskripsi, 'kriteria' => $sumber->kriteria, 'status' => 'DRAF',
+                'tentang_peran' => $sumber->tentang_peran, 'tanggung_jawab' => $sumber->tanggung_jawab,
+                'kualifikasi_publik' => $sumber->kualifikasi_publik, 'waktu_kerja' => $sumber->waktu_kerja,
+                'usia_min' => $sumber->usia_min, 'tampil' => $sumber->tampil ?: 'WEBSITE',
+            ]);
+            $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_diduplikat', 'hris_lowongan', $baru->id, ['sumber_id' => $sumber->id]);
+
+            return $baru->fresh();
+        });
     }
 
     public function tutupLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan

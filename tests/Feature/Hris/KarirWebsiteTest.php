@@ -158,8 +158,8 @@ it('stores a website application with its consent trail and a private CV', funct
     $k = HrisKandidat::query()->firstOrFail();
     expect($l->sumber)->toBe('WEBSITE')->and($l->tahap)->toBe('BARU')->and($l->asal)->toBe('wa')->and($l->nomor_sama)->toBeFalse()
         ->and($l->nomor_bukti)->toBe($r->json('data.nomor_bukti'))->and($l->kunci_kirim)->toBe($isian['kunci'])
-        ->and($l->formulir)->toEqual(['pengalaman' => 'Dua tahun jadi barista.', 'domisili' => 'Payung Sekaki',
-            'kesiapan' => 'Bisa mulai minggu depan', 'email' => 'rina@example.com'])
+        ->and($l->formulir)->toEqual(['pengalaman_lama' => 'SATU_TIGA', 'pengalaman' => 'Dua tahun jadi barista.', 'domisili' => 'Payung Sekaki',
+            'kesiapan' => 'SEMINGGU', 'email' => 'rina@example.com'])
         ->and($l->cv_nama)->toBe('cv.pdf')->and($l->teks_cv)->toContain('Barista berpengalaman')
         ->and($k->nama)->toBe('Rina Pratiwi')->and($k->hp)->toBe('+6281277881020')->and($k->sumber_awal)->toBe('WEBSITE');
     Storage::disk('local')->assertExists($l->cv_path);
@@ -196,13 +196,14 @@ it('keeps a PDF without readable text and still saves the application', function
     expect($l->cv_path)->not->toBeNull()->and($l->teks_cv)->toBeNull();
 });
 
-it('asks Pekerja Harian for availability instead of readiness', function () {
+it('asks Pekerja Harian for availability slots instead of readiness', function () {
     $low = karirLowongan(['posisi' => 'Runner', 'slug' => 'runner', 'jenis_kerja' => 'PEKERJA_HARIAN']);
-    $r = karirKirim(karirIsian($low, ['ketersediaan' => '']))->assertStatus(422);
-    expect($r->json('error.code'))->toBe('validation_failed')->and(array_keys($r->json('error.details.fields')))->toBe(['ketersediaan']);
+    $r = karirKirim(karirIsian($low, ['ketersediaan_slot' => []]))->assertStatus(422);
+    expect($r->json('error.code'))->toBe('validation_failed')->and(array_keys($r->json('error.details.fields')))->toBe(['ketersediaan_slot']);
 
     karirKirim(karirIsian($low, ['kesiapan' => '']))->assertCreated();
-    expect(HrisLamaran::query()->firstOrFail()->formulir)->toMatchArray(['ketersediaan' => 'Senin sampai Jumat malam'])
+    expect(HrisLamaran::query()->firstOrFail()->formulir)
+        ->toMatchArray(['ketersediaan_slot' => ['SEN_PAGI', 'SEN_MALAM'], 'ketersediaan' => 'Senin sampai Jumat malam'])
         ->not->toHaveKey('kesiapan');
 });
 
@@ -213,9 +214,9 @@ it('reports field errors in Indonesian next to the field', function () {
     $f = $r->json('error.details.fields');
     expect($r->json('error.code'))->toBe('validation_failed')
         ->and($f['nama'])->toBe('Nama wajib diisi.')->and($f['hp'])->toContain('Nomor WhatsApp')
-        ->and($f['domisili'])->toBe('Domisili wajib diisi.')->and($f['pengalaman'])->toBe('Pengalaman wajib diisi.')
+        ->and($f['domisili'])->toBe('Domisili wajib diisi.')->and($f['pengalaman_lama'])->toBe('Lama pengalaman wajib diisi.')
         ->and($f['kesiapan'])->toBe('Kesiapan mulai kerja wajib diisi.')->and($f['email'])->toBe('Format email belum benar.')
-        ->and($f['setuju_rekrutmen'])->toContain('persetujuan')
+        ->and($f['setuju_rekrutmen'])->toContain('persetujuan')->and($f)->not->toHaveKey('pengalaman')
         ->and(HrisLamaran::query()->count())->toBe(0);
 });
 
@@ -228,12 +229,15 @@ it('refuses a missing recruitment consent but lets the keep-data choice stay off
     expect(HrisKarirPersetujuan::query()->where('jenis', 'SIMPAN')->value('setuju'))->toBeFalse();
 });
 
-it('rejects a file that is not a PDF by its content, whatever its name says', function () {
+it('rejects a file that is neither PDF nor a photo by its content, whatever its name says', function () {
     $low = karirLowongan();
+    $pesan = 'CV harus berupa PDF atau foto (JPG, PNG).';
     $r = karirKirim(karirIsian($low) + ['cv' => karirCv('MZ bukan pdf, hanya diberi nama .pdf')])->assertStatus(422);
-    expect($r->json('error.details.fields.cv'))->toBe('CV harus berupa PDF.');
-    $r = karirKirim(karirIsian($low) + ['cv' => karirCv("\x89PNG\r\n\x1a\n", 'cv.png')])->assertStatus(422);
-    expect($r->json('error.details.fields.cv'))->toBe('CV harus berupa PDF.')
+    expect($r->json('error.details.fields.cv'))->toBe($pesan);
+    $r = karirKirim(karirIsian($low) + ['cv' => karirCv('GIF89a'.str_repeat('x', 40), 'cv.jpg')])->assertStatus(422);
+    expect($r->json('error.details.fields.cv'))->toBe($pesan);
+    $r = karirKirim(karirIsian($low) + ['cv' => karirCv('RIFF'.str_repeat('x', 40), 'cv.webp')])->assertStatus(422);
+    expect($r->json('error.details.fields.cv'))->toBe($pesan)
         ->and(HrisLamaran::query()->count())->toBe(0)->and(Storage::disk('local')->allFiles())->toBe([]);
 });
 

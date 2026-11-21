@@ -360,7 +360,7 @@ final class HrisLamaranService
             'lowongan_status' => $low?->status,
             'tahap' => $l->tahap, 'sumber' => $l->sumber, 'catatan' => $l->catatan,
             'alasan_tolak' => $l->alasan_tolak, 'alasan_catatan' => $l->alasan_catatan,
-            'ada_cv' => $l->cv_path !== null, 'cv_nama' => $l->cv_nama,
+            'ada_cv' => $l->cv_path !== null, 'cv_nama' => $l->cv_nama, 'cv_jenis' => $this->cv->jenisBerkas($l->cv_path),
             'dibuat' => $l->created_at?->getTimestampMs(),
             'diputus_at' => $l->diputus_at === null ? null : (int) $l->diputus_at,
             'berubah' => (int) $l->version,
@@ -770,6 +770,12 @@ final class HrisLamaranService
         }
 
         return $n;
+    }
+
+    /** Applications from the career website that HR has not looked at yet (stage BARU). */
+    public static function jumlahWebsiteBaru(): int
+    {
+        return HrisLamaran::query()->where('sumber', 'WEBSITE')->where('tahap', 'BARU')->count();
     }
 
     /** @return array<string,int> count per stage for one vacancy */

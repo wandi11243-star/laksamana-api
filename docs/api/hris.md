@@ -32,6 +32,8 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 | GET | `/hris/lowongan?tutup=1` | HR membaca semua lowongan termasuk draf dan yang ditutup. Tanpa parameter, hanya `BUKA` |
 | POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |
 | PATCH | `/hris/lowongan/{id}` | HR mengubah draf; wajib `berubah` |
+| POST | `/hris/lowongan/{id}/duplikat` | Lowongan `DRAF` baru (`201`, bentuk `bentukLowongan`) dari lowongan berstatus apa pun. Menyalin `posisi`, `divisi`, `jenis_kerja`, `jumlah`, `biaya_per_orang`, `deskripsi`, `kriteria`, `tentang_peran`, `tanggung_jawab`, `kualifikasi_publik`, `waktu_kerja`, `usia_min`, `tampil`. **Tidak** menyalin `slug`, `kode_link`, `terbit_at`/`terbit_oleh`, `tutup_tgl`, dan `permintaan_id` (kolom itu unik dan boleh kosong; permintaan tetap milik sumber, jadi salinan `permintaan_id = null`). Audit `lowongan_diduplikat` `{sumber_id}`. Bukan HR: `403`; id tak dikenal: `404` |
+| GET | `/hris/karir/ringkas` | `{lamaran_baru: int}`: lamaran `sumber = WEBSITE` tahap `BARU` (semua status lowongan), untuk lencana angka di menu Rekrutmen |
 | POST | `/hris/lowongan/{id}/terbit` | HR menerbitkan draf; posisi dan jumlah wajib terisi; wajib `berubah` |
 | POST | `/hris/lowongan/{id}/tutup` | HR menutup lowongan; wajib `berubah`; `tolak_sisa: true` menolak semua lamaran aktif dengan alasan Kuota sudah penuh |
 
@@ -1705,10 +1707,11 @@ hari ini (WIB), dicek di query (cron cPanel tidak bisa diandalkan).
 
 | Method | Path | Perilaku |
 |---|---|---|
-| GET | `/karir/lowongan?q=&divisi=&jenis=&waktu=` | Hanya `tampil = WEBSITE`, dikelompokkan per divisi. `divisi`, `jenis`, `waktu` boleh berisi beberapa nilai dipisah koma (atau `divisi[]=`). Antar filter DAN, dalam satu filter ATAU. `q` mencocokkan posisi atau nama divisi. Divisi tanpa lowongan cocok tidak ikut. `filter` (opsi sidebar) dihitung dari semua lowongan publik, tidak menyempit oleh filter aktif. `instagram` dari setelan `karirInstagram` |
+| GET | `/karir/lowongan?q=&divisi=&jenis=&waktu=` | Hanya `tampil = WEBSITE`, dikelompokkan per divisi. `divisi`, `jenis`, `waktu` boleh berisi beberapa nilai dipisah koma (atau `divisi[]=`). Antar filter DAN, dalam satu filter ATAU. `q` mencocokkan posisi atau nama divisi. Divisi tanpa lowongan cocok tidak ikut. `filter` (opsi sidebar) dihitung dari semua lowongan publik, tidak menyempit oleh filter aktif. `instagram` dari setelan `karirInstagram`. `pool_dw` `{slug, posisi}` atau `null`: lowongan pekerja harian yang dipilih HR (setelan `karirPoolDw`) selama masih terbuka publik atau hanya-link dan belum lewat tanggal; `slug` adalah yang bisa dibuka (`{slug}-{kode_link}` bila `LINK`) |
 | GET | `/karir/lowongan/{slug}` | `{slug}` untuk `tampil = WEBSITE`; `{slug}-{kode_link}` untuk lowongan terbit apa pun (wajib untuk `LINK`). Lowongan `TUTUP` atau lewat tanggal tetap dijawab dengan `terbuka: false`. Draf, tidak ada, atau `LINK` tanpa kode: `404 not_found` |
 | GET | `/karir/persetujuan` | `{versi, rekrutmen, simpan, kontak_hr}` |
 | POST | `/karir/lamaran` | multipart; lihat di bawah |
+| POST | `/karir/status` | JSON atau form `{nomor_bukti, hp}`; lihat "Cek status lamaran" di bawah |
 | GET | `/karir/undangan/{token}` | `{tujuan, nama_samar, hp_samar, lowongan, persetujuan}` |
 | POST | `/karir/undangan/{token}` | multipart; lihat di bawah |
 
@@ -1720,17 +1723,36 @@ kawan-kawan dikembalikan apa adanya; website yang mengubah baris `- ` menjadi bu
 menjadi paragraf.
 
 **`POST /karir/lamaran`** (multipart/form-data): `slug`, `nama` (≤120), `hp` (08/62/+62, 8–15 digit),
-`domisili` (≤120), `email?`, `pengalaman` (≤1000), `kesiapan` (KARYAWAN, ≤200) atau `ketersediaan`
-(PEKERJA_HARIAN, ≤300), `cv?` (PDF, ≤5 MB), `setuju_rekrutmen` (`1`), `setuju_simpan` (`0`/`1`),
+`domisili` (≤120), `email?`, `pengalaman_lama` (wajib), `pengalaman?` (cerita bebas, ≤1000),
+`kesiapan` (KARYAWAN, wajib) atau `ketersediaan_slot` (PEKERJA_HARIAN, wajib ≥1) dengan `ketersediaan?`
+(catatan, ≤300), `cv?` (PDF atau foto, ≤5 MB), `setuju_rekrutmen` (`1`), `setuju_simpan` (`0`/`1`),
 `versi_persetujuan`, `dari?`, `kunci` (16–64 karakter, `[A-Za-z0-9_-]`, sekali per formulir),
 `situs` (honeypot, harus kosong), `mulai_ms` (ms epoch saat formulir dibuka). Urutan pemeriksaan:
 
 1. `situs` terisi atau `mulai_ms` kurang dari 3 detik lalu: **201 palsu** dengan nomor bukti acak, tidak ada yang disimpan.
 2. `kunci` sudah pernah dipakai: **200** dengan bukti lamaran yang sama (idempotensi; tabrakan dua kiriman bersamaan juga dijawab 200).
 3. Lowongan tidak ada / draf / `LINK` tanpa kode: `404 not_found`; tutup atau lewat tanggal: `409 lowongan_tutup`.
-4. Validasi: `422 validation_failed`, `error.details.fields = {nama: "…"}` satu pesan Indonesia per isian. CV dicek dari `%PDF-` di awal berkas, bukan dari nama atau MIME: "CV harus berupa PDF."; di atas 5 MB: "Ukuran CV maksimal 5 MB. Simpan ulang dari Canva atau aplikasi lain dengan ukuran lebih kecil."
+4. Validasi: `422 validation_failed`, `error.details.fields = {nama: "…"}` satu pesan Indonesia per isian. CV dicek dari byte pertama berkas, bukan dari nama atau MIME: PDF (`%PDF`), JPEG, PNG, atau WEBP, selain itu "CV harus berupa PDF atau foto (JPG, PNG)."; di atas 5 MB: "Ukuran CV maksimal 5 MB. Simpan ulang dari Canva atau aplikasi lain dengan ukuran lebih kecil."
 5. `versi_persetujuan` bukan versi aktif: `409 persetujuan_berubah`, `error.details` berisi `{versi, rekrutmen, simpan, kontak_hr}` yang baru.
 6. Simpan: **201** `{nomor_bukti: "LM-7K3Q9X", posisi, waktu}`.
+
+Pilihan sekali tap (butir 1 rencana `2026-11-21-karir-kemudahan.md`):
+
+| Field | Nilai |
+|---|---|
+| `pengalaman_lama` | `BELUM` (Belum pernah), `KURANG_1` (Kurang dari 1 tahun), `SATU_TIGA` (1–3 tahun), `LEBIH_3` (Lebih dari 3 tahun). Wajib untuk LAMAR dan undangan LAMAR; opsional untuk LENGKAPI. Nilai lain: `422` di `details.fields.pengalaman_lama` |
+| `kesiapan` | KARYAWAN, wajib: `SEGERA`, `SEMINGGU`, `DUA_MINGGU`, `BULAN_DEPAN`. Teks bebas lama (≤200) tetap diterima dan disimpan apa adanya, jadi klien lama tidak rusak. Tidak dipakai untuk PEKERJA_HARIAN |
+| `ketersediaan_slot` | PEKERJA_HARIAN, wajib ≥1. Dikirim berulang (`ketersediaan_slot[]=SEN_PAGI`) atau satu string dipisah koma. Tiap nilai `{HARI}_{SHIFT}`, HARI ∈ `SEN SEL RAB KAM JUM SAB MIN`, SHIFT ∈ `PAGI SORE MALAM` (huruf besar-kecil bebas). Duplikat dibuang, urutan dirapikan (hari lalu shift). Nilai tak dikenal atau kosong: `422` di `details.fields.ketersediaan_slot`. Tidak dipakai untuk KARYAWAN |
+
+`pengalaman` (cerita bebas) dan `ketersediaan` (catatan) opsional. Jawaban disimpan di
+`hris_lamaran.formulir`: `pengalaman_lama`, `pengalaman` (bisa `null`), `domisili`, `email?`, lalu `kesiapan`
+(KARYAWAN) atau `ketersediaan_slot` (array) dan `ketersediaan` (catatan, bisa `null`) (PEKERJA_HARIAN).
+HR menampilkan label Indonesia dari kode; kode tak dikenal tampil apa adanya.
+
+**CV foto.** Berkas diterima bila byte pertamanya PDF (`%PDF`), JPEG (`FF D8 FF`), PNG (`89 50 4E 47`),
+atau WEBP (`RIFF....WEBP`), maksimal 5 MB. Disimpan privat (`hris-cv/`, `.bin`) dengan nama yang
+ekstensinya disesuaikan dengan isi sebenarnya. Teks hanya diekstraksi dari PDF; foto `teks_cv = null` dan
+lamaran tetap tersimpan. Pengecilan foto besar dilakukan website di browser.
 
 Batas kiriman: 10 per jam per pemanggil (`429 terlalu_sering`); baca dan tautan undangan punya batas
 per menit sendiri. Pemanggil dikenali dari alamat soket; `X-Forwarded-For` hanya dipercaya bila alamat
@@ -1741,8 +1763,7 @@ kalau tidak semua pelamar berbagi satu batas.
 Jalur publik **selalu membuat Kandidat baru** dan tidak pernah mencari atau menyebut Kandidat lama.
 Bila `hp_hash` sudah ada pada Kandidat lain, hanya `hris_lamaran.nomor_sama` yang menjadi `true`
 (terlihat HR). Jalur `hp_sudah_ada` HR tidak dipakai. Lamaran: `sumber = WEBSITE`, tahap `BARU`,
-`asal` (dari `dari`), `formulir` (pengalaman, domisili, kesiapan atau ketersediaan, email, dan
-`kontak_baru` / `lengkapi` bila ada), `kunci_kirim`, `nomor_bukti`. CV disimpan privat lewat `CvBerkas`;
+`asal` (dari `dari`), `formulir` (lihat di atas, plus `kontak_baru` / `lengkapi` bila ada), `kunci_kirim`, `nomor_bukti`. CV disimpan privat lewat `CvBerkas`;
 ekstraksi teks yang gagal tidak menggagalkan lamaran (ekstraksi PHP murni tidak bisa dibatasi
 waktunya, yang dibatasi adalah ukuran 5 MB). Dua baris `hris_karir_persetujuan` (`REKRUTMEN` dan
 `SIMPAN`) menyimpan salinan teks, versi, pilihan, `cv_sha256`, waktu server, dan `ip_hash` (HMAC, bukan
@@ -1758,7 +1779,31 @@ persis sama: `404 undangan_tidak_berlaku`. Membuka link, galat validasi, dan `pe
 menghabiskan undangan; undangan menjadi `TERPAKAI` dalam transaksi yang sama dengan penyimpanan.
 
 - `LAMAR`: isian seperti `/karir/lamaran` tanpa `slug`, `nama`, `hp`; boleh `kontak_baru` (≤200, hanya masuk `formulir`). Membuat Lamaran baru untuk Kandidat dari token (`sumber WEBSITE`, `undangan_id`); data Kandidat tidak ditimpa. Sudah ada lamaran di lowongan itu: `409 lamaran_sudah_ada`. Kirim ulang dengan `kunci` yang sama sesudah terpakai dijawab 200 dengan bukti yang sama.
-- `LENGKAPI`: `cv?`, `pengalaman?` (disimpan di `formulir.lengkapi`), persetujuan. CV menggantikan CV lama (berkasnya dihapus); `sumber`, tahap, dan data Kandidat tidak berubah. Lamaran tanpa `nomor_bukti` mendapat satu.
+- `LENGKAPI`: `cv?`, `pengalaman_lama?`, `pengalaman?` (disimpan di `formulir.lengkapi`), persetujuan. CV menggantikan CV lama (berkasnya dihapus); `sumber`, tahap, dan data Kandidat tidak berubah. Lamaran tanpa `nomor_bukti` mendapat satu.
+
+### Cek status lamaran
+
+`POST /karir/status` (JSON atau form): `nomor_bukti` (huruf besar-kecil bebas, `LM-` boleh dihilangkan)
+dan `hp` (format apa pun yang diterima `/karir/lamaran`). Cocok bila `nomor_bukti` ada dan `hp_hash`
+Kandidat lamaran itu sama dengan hash `hp` yang dinormalisasi. Jawaban:
+
+```json
+{ "data": { "nomor_bukti": "LM-7K3Q9X", "posisi": "Barista", "dikirim": "2026-11-21T03:00:00Z",
+            "status": "DITERIMA", "keterangan": "Lamaran sudah diterima HR dan menunggu ditinjau." } }
+```
+
+| `status` | Tahap | `keterangan` |
+|---|---|---|
+| `DITERIMA` | `BARU` | Lamaran sudah diterima HR dan menunggu ditinjau. |
+| `DIPROSES` | `DISARING`, `INTERVIEW`, `DITAWARI` | Lamaranmu sedang diproses. HR akan menghubungi lewat WhatsApp. |
+| `SELESAI` | `DITERIMA`, `DITOLAK`, `MUNDUR` | Proses seleksi untuk lamaran ini sudah selesai. Terima kasih sudah melamar. |
+
+Tidak pernah mengungkap ditolak atau diterima, nama, atau catatan HR. Semua kegagalan (nomor bukti tidak
+ada, nomor salah, isian kosong atau rusak) dijawab sama: `404 tidak_ditemukan`, "Nomor bukti atau nomor
+WhatsApp tidak cocok." Pembatas: `karir-undangan` (30 per menit per pemanggil) ditambah 10 percobaan
+**gagal** per jam per pemanggil (counter terpisah; yang berhasil tidak dihitung). Kelebihan:
+`429 terlalu_sering`, termasuk untuk jawaban yang benar sampai jam berikutnya. Header `no-store` dan
+`Referrer-Policy: no-referrer`.
 
 ### Rute HR (login, HR atau superadmin)
 
@@ -1774,11 +1819,25 @@ menghabiskan undangan; undangan menjadi `TERPAKAI` dalam transaksi yang sama den
 `bentukLowongan` (HR) bertambah: `slug`, `kode_link`, `tampil`, `tentang_peran`, `tanggung_jawab`,
 `kualifikasi_publik`, `waktu_kerja`, `usia_min`, `url_publik` (`{KARIR_URL}/lowongan/{slug}`, atau
 `…/{slug}-{kode_link}` bila `LINK`; `null` sebelum terbit). `KARIR_URL` (`laksamana.karir.url`) bawaan
-`https://career.laksamanamuda.id`. Lamaran (daftar: `asal`, `nomor_sama`; detail dan ringkasan
-kandidat: `asal`, `undangan_id`, `formulir`, `nomor_sama`, `nomor_bukti`; detail juga `persetujuan`
-berisi `{jenis, versi, setuju, waktu}`).
+`https://career.laksamanamuda.id`. `bentukLowongan` juga memuat `asal_hitung`: objek `{"<asal>": jumlah}` dari
+lamaran `sumber = WEBSITE` lowongan itu (`asal` kosong dihitung sebagai `"langsung"`; tanpa pelamar
+website jadi `{}`), satu query terkelompok untuk seluruh daftar. Lamaran (daftar: `asal`, `nomor_sama`; detail dan ringkasan
+kandidat: `asal`, `undangan_id`, `formulir`, `nomor_sama`, `nomor_bukti`, `cv_jenis`; detail juga
+`persetujuan` berisi `{jenis, versi, setuju, waktu}`). `cv_jenis` = `PDF` | `GAMBAR` | `null` (tanpa CV,
+atau DOCX/TXT unggahan HR), dibaca dari isi berkas. `GET /hris/lamaran/{id}/cv` mengirim `Content-Type`
+sesuai jenis berkas dan `Content-Disposition: inline` untuk PDF dan foto; jenis lain tetap unduhan.
 
 Setelan baru di `/hris/settings` (semua HR boleh mengubah): `karirPersetujuan`
 `{versi, rekrutmen, simpan}` (bawaan versi 1 dengan draf teks yang **belum dicek pengacara**; menyimpan
 teks yang berbeda menaikkan `versi` otomatis, `versi` kiriman diabaikan), `karirKontakHr` (teks, bawaan
-kosong), `karirInstagram` (`https://…` atau kosong, bawaan `https://instagram.com/laksamanamuda.id`).
+kosong), `karirInstagram` (`https://…` atau kosong, bawaan `https://instagram.com/laksamanamuda.id`),
+`karirPoolDw` (id lowongan `PEKERJA_HARIAN` untuk pendaftaran pekerja harian kapan saja, atau `null`;
+lowongan lain atau id tak dikenal: `422`. Objek `{lowongan_id}` diterima tetapi disimpan dan dibaca
+sebagai id polos).
+
+### Pemberitahuan lamaran baru
+
+`perhatian[]` pada `GET /hris/me/today` (HR) menambah item `lamaran_website_baru`, "N lamaran baru dari website belum
+ditinjau", layar `/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE`, bila ada lamaran `WEBSITE` tahap
+`BARU`. Item `lamaran_baru` yang lama (semua sumber, lowongan DRAF/BUKA) tetap. Ringkasan lewat WhatsApp
+tidak dikerjakan (belum ada pengirim WA).

@@ -95,6 +95,11 @@ final class HrisPerhatianService
             if ($baru > 0) {
                 $out[] = ['kode' => 'lamaran_baru', 'judul' => 'Lamaran baru belum dicek', 'pesan' => "{$baru} lamaran baru menunggu dicek.", 'layar' => '/kelola/rekrutmen/lamaran', 'tingkat' => 'info'];
             }
+            $website = HrisLamaranService::jumlahWebsiteBaru();
+            if ($website > 0) {
+                $out[] = ['kode' => 'lamaran_website_baru', 'judul' => 'Lamaran baru dari website', 'pesan' => "{$website} lamaran baru dari website belum ditinjau.",
+                    'layar' => '/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE', 'tingkat' => 'info'];
+            }
         }
         if ($this->lingkup->isPenyetujuRekrutmen($me)) {
             $menunggu = HrisPermintaanTenaga::query()->where('status', 'MENUNGGU_SETUJU')->count();

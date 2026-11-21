@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisKarirUndanganService;
+use App\Modules\Hris\Services\HrisLamaranService;
 use App\Modules\Hris\Services\HrisLingkup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,6 +44,18 @@ final class HrisKarirUndanganController extends HrisBaseController
         $d = $r->validate(['kandidat_id' => ['nullable', 'string', 'max:32'], 'lamaran_id' => ['nullable', 'string', 'max:32']]);
 
         return $this->run(fn () => $this->undangan->daftar(self::s($d['kandidat_id'] ?? ''), self::s($d['lamaran_id'] ?? '')));
+    }
+
+    /** Count for the badge on the Rekrutmen menu. */
+    public function ringkas(Request $r): JsonResponse
+    {
+        try {
+            $this->hr($r, 'Melihat ringkasan karir');
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+
+        return $this->run(fn () => ['lamaran_baru' => HrisLamaranService::jumlahWebsiteBaru()]);
     }
 
     public function store(Request $r): JsonResponse
