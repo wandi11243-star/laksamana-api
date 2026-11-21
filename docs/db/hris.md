@@ -21,6 +21,7 @@ Migrations (all on the `core` connection, apply in order after reviewing
 | B4 attention | `2026_10_15_120000_create_hris_b4_tables.php` | reminders, geofence |
 | B5 manpower | `2026_10_15_130000_create_hris_b5_tables.php` | `hris_permintaan_tenaga`, `hris_lowongan`, `hris_pelamar`, `hris_screening` |
 | Recruitment Phase 2 | `2026_11_09_120000_create_hris_recruitment_phase_two.php` | `hris_kandidat`, `hris_lamaran`, `hris_lamaran_riwayat` |
+| Recruitment Phase 4 | `2026_11_21_100000_add_karir_website_to_hris_recruitment.php` | `hris_karir_undangan`, `hris_karir_persetujuan`; public copy on `hris_divisi`/`hris_lowongan`, form snapshot and receipt on `hris_lamaran` |
 | B6 coordination | `2026_10_15_140000_create_hris_b6_tables.php` | tickets, onboarding |
 | faces | `2026_10_17_090000_add_info_to_hris_ketukan.php`, `2026_10_21_090000_add_blok_to_hris_ketukan.php`, `2026_10_21_100000_add_shift_bawaan_to_hris_karyawan.php` | ketukan info/blocks, `shift_bawaan` |
 | org | `2026_10_20_090000_create_hris_karyawan_tables.php` | `hris_karyawan`, `hris_karyawan_riwayat`, `hris_divisi`, `hris_divisi_kepala`, `hris_jabatan`, `hris_jabatan_level` |
@@ -270,6 +271,20 @@ and will be cleaned up later in a separate migration.
   nullable `user_id`, `onboarding_id`, `dw_pekerja_id`, and JSON `konversi_langkah`.
 - Recruitment settings in `hris_pengaturan`: `rekrutmenTemplatePesan`,
   `rekrutmenKriteriaNilai`, and `rekrutmenLokasiWawancara`; all HR may update them.
+- Recruitment Phase 4 (career website), migration `2026_11_21_100000_add_karir_website_to_hris_recruitment.php`:
+  - `hris_divisi`: `karir_ringkas` varchar(200) null, `karir_deskripsi` text null.
+  - `hris_lowongan`: `slug` varchar(140) null UNIQUE (stable, set when published), `kode_link` varchar(12) null,
+    `tampil` varchar(10) default `WEBSITE` (`WEBSITE|LINK`), `tentang_peran`, `tanggung_jawab`,
+    `kualifikasi_publik` text null, `waktu_kerja` JSON null (subset of `PAGI|SORE|MALAM|BERGANTIAN`), `usia_min` tinyint null.
+  - `hris_lamaran`: `asal` varchar(30) null, `undangan_id` ULID null (indexed, no FK), `formulir` JSON null,
+    `kunci_kirim` varchar(64) null UNIQUE, `nomor_sama` boolean default false, `nomor_bukti` varchar(12) null UNIQUE.
+  - `hris_karir_undangan`: `kandidat_id` FK (CASCADE), `lowongan_id` null, `lamaran_id` FK null (CASCADE),
+    `tujuan` (`LAMAR|LENGKAPI`), `token_hash` char(64) UNIQUE (SHA-256; the token itself is never stored),
+    `status` (`MENUNGGU|TERPAKAI|DICABUT`), `dibuat_oleh`, `terpakai_at`, `dicabut_at`.
+  - `hris_karir_persetujuan`: `lamaran_id` FK (CASCADE), `kandidat_id` FK (CASCADE), `jenis` (`REKRUTMEN|SIMPAN`),
+    `versi`, `teks` (the exact wording shown), `setuju`, `cv_sha256` char(64) null, `waktu` ms, `ip_hash` char(64) null.
+    Append-only; deleted together with the Kandidat by retention or HR deletion.
+  - Settings `karirPersetujuan` (`{versi, rekrutmen, simpan}`), `karirKontakHr`, `karirInstagram` in `hris_pengaturan`.
 
 - Comms/profile: `hris_pengumuman` (+`_divisi`, +`_grant`),
   `hris_perubahan_profil` — announce/profile migrations.

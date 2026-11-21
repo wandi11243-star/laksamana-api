@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Services;
 
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisKandidat;
+use App\Modules\Hris\Models\HrisKarirPersetujuan;
 use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLamaranRiwayat;
 use App\Modules\Hris\Models\HrisLowongan;
@@ -290,6 +291,7 @@ final class HrisLamaranService
                 'lowongan_id' => $r->lowongan_id, 'posisi' => $r->low_posisi,
                 'divisi' => $r->low_divisi, 'divisi_nama' => $namaDivisi[$r->low_divisi] ?? null,
                 'jenis_kerja' => $r->low_jenis_kerja, 'tahap' => $r->tahap, 'sumber' => $r->sumber,
+                'asal' => $r->asal, 'nomor_sama' => (bool) $r->nomor_sama,
                 'ada_cv' => $r->cv_path !== null, 'dibuat' => $r->created_at?->getTimestampMs(),
                 'berubah' => (int) $r->version, 'jadwal_berikut' => $jadwalByLamaran[$r->id] ?? null,
                 'konversi' => $r->konversi, 'aksi' => self::aksi((string) $r->tahap, (string) $r->low_jenis_kerja,
@@ -332,6 +334,9 @@ final class HrisLamaranService
             'kandidat' => $this->bentukKandidat($k, true),
             'lamaran_lain' => $lain,
             'riwayat' => $this->riwayatDari($l->id),
+            'persetujuan' => HrisKarirPersetujuan::query()->where('lamaran_id', $l->id)->orderBy('waktu')->orderBy('jenis')->get()
+                ->map(fn (HrisKarirPersetujuan $p) => ['jenis' => $p->jenis, 'versi' => (int) $p->versi,
+                    'setuju' => (bool) $p->setuju, 'waktu' => (int) $p->waktu])->all(),
         ];
     }
 
@@ -358,7 +363,9 @@ final class HrisLamaranService
             'ada_cv' => $l->cv_path !== null, 'cv_nama' => $l->cv_nama,
             'dibuat' => $l->created_at?->getTimestampMs(),
             'diputus_at' => $l->diputus_at === null ? null : (int) $l->diputus_at,
-            'berubah' => (int) $l->version];
+            'berubah' => (int) $l->version,
+            'asal' => $l->asal, 'undangan_id' => $l->undangan_id, 'formulir' => $l->formulir,
+            'nomor_sama' => (bool) $l->nomor_sama, 'nomor_bukti' => $l->nomor_bukti];
     }
 
     private function bentukKandidat(HrisKandidat $k, bool $bukaKontak): array
@@ -708,8 +715,12 @@ final class HrisLamaranService
         }
         $terakhir = max((int) $k->terakhir_aktif_at,
             (int) HrisLamaran::query()->where('kandidat_id', $k->id)->max('diputus_at'));
+        $dasar = PunchRules::tglWib($terakhir > 0 ? $terakhir : PunchRules::ms());
+        // Website applicants who declined "keep my data" (their latest answer) are due as soon as nothing is running.
+        $tanpaSimpan = HrisKarirPersetujuan::query()->where('kandidat_id', $k->id)->where('jenis', 'SIMPAN')
+            ->orderByDesc('waktu')->orderByDesc('id')->value('setuju');
         $bulan = max(1, (int) $this->settings->get('rekrutmenRetensiBulan', 12));
-        $tgl = HrisBalanceService::tambahBulan(PunchRules::tglWib($terakhir > 0 ? $terakhir : PunchRules::ms()), $bulan);
+        $tgl = $tanpaSimpan !== null && ! $tanpaSimpan ? $dasar : HrisBalanceService::tambahBulan($dasar, $bulan);
         if ($k->hapus_setelah?->format('Y-m-d') !== $tgl) {
             $k->fill(['hapus_setelah' => $tgl])->save();
         }

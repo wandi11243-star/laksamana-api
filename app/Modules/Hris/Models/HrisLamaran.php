@@ -14,7 +14,7 @@ final class HrisLamaran extends CoreRecord
 
     protected function casts(): array
     {
-        return parent::casts() + ['konversi_langkah' => 'array'];
+        return parent::casts() + ['konversi_langkah' => 'array', 'formulir' => 'array', 'nomor_sama' => 'boolean'];
     }
 
     public function kandidat()

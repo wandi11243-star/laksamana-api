@@ -13,6 +13,8 @@ use App\Modules\Hris\Http\V1\HrisDwDadakanController as DD;
 use App\Modules\Hris\Http\V1\HrisDwKoreksiController as DWK;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
+use App\Modules\Hris\Http\V1\HrisKarirController as KR;
+use App\Modules\Hris\Http\V1\HrisKarirUndanganController as KU;
 use App\Modules\Hris\Http\V1\HrisKelolaController as W;
 use App\Modules\Hris\Http\V1\HrisKeputusanController as KP;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
@@ -275,6 +277,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::patch('kandidat/{id}', [LM::class, 'updateKandidat'])->where('id', '[A-Za-z0-9-]+');
     Route::delete('kandidat/{id}', [LM::class, 'destroyKandidat'])->where('id', '[A-Za-z0-9-]+');
 
+    // Personal career links (recruitment Phase 4); the public side is the `karir` group at the end of this file.
+    Route::get('karir/undangan', [KU::class, 'index']);
+    Route::post('karir/undangan', [KU::class, 'store']);
+    Route::post('karir/undangan/{id}/cabut', [KU::class, 'cabut'])->where('id', '[A-Za-z0-9]+');
+
     // Coordination tickets via BD + read-only design requests (B6: R6),
     // onboarding checklist (B6: O1).
     Route::get('coordination', [T::class, 'index']);
@@ -396,4 +403,24 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('tim/persetujuan/koreksi-absen/{id}', [C::class, 'showKoreksiPersetujuan'])->where('id', '[A-Za-z0-9]+');
     Route::post('tim/koreksi-absen/{id}/batal', [C::class, 'batalKoreksi'])->where('id', '[A-Za-z0-9]+');
     Route::post('tim/koreksi-absen/{id}/putuskan', [C::class, 'putuskanKoreksi'])->where('id', '[A-Za-z0-9]+');
+});
+
+/*
+ * Public career website (recruitment Phase 4). No auth, no module grant: the
+ * website is a guest. `karir.header` sets no-store (and no-referrer on the
+ * invitation routes); CORS for this path is KarirCors; the limits are named in
+ * HrisServiceProvider. The invitation token in the path is a secret, so those
+ * routes also send no-referrer and have a tighter limit.
+ */
+Route::middleware('karir.header')->prefix('karir')->group(function () {
+    Route::middleware('throttle:karir-baca')->group(function () {
+        Route::get('lowongan', [KR::class, 'daftar']);
+        Route::get('lowongan/{slug}', [KR::class, 'detail'])->where('slug', '[A-Za-z0-9-]+');
+        Route::get('persetujuan', [KR::class, 'persetujuan']);
+    });
+    Route::post('lamaran', [KR::class, 'lamaran'])->middleware('throttle:karir-kirim');
+});
+Route::middleware(['karir.header:undangan', 'throttle:karir-undangan'])->prefix('karir')->group(function () {
+    Route::get('undangan/{token}', [KR::class, 'infoUndangan'])->where('token', '[A-Za-z0-9_-]+');
+    Route::post('undangan/{token}', [KR::class, 'kirimUndangan'])->where('token', '[A-Za-z0-9_-]+')->middleware('throttle:karir-kirim');
 });

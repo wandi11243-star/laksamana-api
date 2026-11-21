@@ -8,7 +8,9 @@ use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Recruitment: manpower requests with a configurable approval step and
@@ -247,34 +249,155 @@ final class HrisRekrutmenService
         });
     }
 
+    /** Fixed once published; BUKA refuses a different value for these. */
+    private const KOLOM_DRAF = ['posisi', 'jumlah', 'biaya_per_orang', 'kriteria'];
+
     public function ubahLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan
     {
-        $this->assertHrAtauSuperadmin($me, 'Mengubah draf lowongan');
+        $this->assertHrAtauSuperadmin($me, 'Mengubah lowongan');
         HrisDivisiService::assertVersion($row->version, $in);
-        if ($row->status !== 'DRAF') {
-            throw new HrisError('validation_failed', 'Hanya draf yang bisa diubah.', 422);
+        if (! in_array($row->status, ['DRAF', 'BUKA'], true)) {
+            throw new HrisError('validation_failed', 'Lowongan yang sudah ditutup tidak bisa diubah.', 422);
+        }
+        $buka = $row->status === 'BUKA';
+        if ($buka) {
+            foreach (self::KOLOM_DRAF as $kunci) {
+                if (array_key_exists($kunci, $in) && ! $this->samaDenganRow($row, $kunci, $in[$kunci])) {
+                    throw new HrisError('validation_failed', 'Posisi, jumlah, biaya, dan kriteria hanya bisa diubah selagi lowongan masih draf.', 422);
+                }
+            }
         }
         $biayaLama = $row->biaya_per_orang;
         $data = [];
         foreach (['posisi' => 120, 'deskripsi' => 10000, 'kriteria' => 2000] as $key => $max) {
-            if (array_key_exists($key, $in)) {
+            if (array_key_exists($key, $in) && ! ($buka && $key !== 'deskripsi')) {
                 $data[$key] = mb_substr(self::s($in[$key]), 0, $max);
             }
         }
-        if (array_key_exists('jumlah', $in)) {
+        if (array_key_exists('jumlah', $in) && ! $buka) {
             $data['jumlah'] = max(1, min(100, (int) $in['jumlah']));
         }
-        if (array_key_exists('biaya_per_orang', $in)) {
+        if (array_key_exists('biaya_per_orang', $in) && ! $buka) {
             $data['biaya_per_orang'] = $in['biaya_per_orang'] === null ? null : max(0, (int) $in['biaya_per_orang']);
         }
         if (array_key_exists('tutup_tgl', $in)) {
             $data['tutup_tgl'] = $in['tutup_tgl'] ?: null;
         }
+        foreach (['tentang_peran', 'tanggung_jawab', 'kualifikasi_publik'] as $key) {
+            if (array_key_exists($key, $in)) {
+                $teks = trim(self::s($in[$key]));
+                $data[$key] = $teks === '' ? null : mb_substr($teks, 0, 5000);
+            }
+        }
+        if (array_key_exists('waktu_kerja', $in)) {
+            $data['waktu_kerja'] = self::waktuKerja($in['waktu_kerja']);
+        }
+        if (array_key_exists('usia_min', $in)) {
+            $data['usia_min'] = self::usiaMin($in['usia_min']);
+        }
+        if (array_key_exists('tampil', $in)) {
+            $data['tampil'] = self::tampil($in['tampil']);
+        }
         $row->fill($data)->save();
-        $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_draf_diubah', 'hris_lowongan', $row->id,
-            array_key_exists('biaya_per_orang', $row->getChanges()) ? ['biaya_per_orang' => ['lama' => $biayaLama, 'baru' => $row->biaya_per_orang]] : []);
+        $berubah = array_values(array_diff(array_keys($row->getChanges()), ['updated_at', 'version']));
+        // A Lowongan published before the career website existed has no address yet; any save of it gives one.
+        if ($buka && $row->slug === null) {
+            $row = $this->beriAlamat($row);
+            $berubah = array_merge($berubah, ['slug', 'kode_link']);
+        }
+        if ($buka) {
+            if ($berubah !== []) {
+                $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_publik_diubah', 'hris_lowongan', $row->id, ['kunci' => $berubah]);
+            }
+        } else {
+            $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_draf_diubah', 'hris_lowongan', $row->id,
+                in_array('biaya_per_orang', $berubah, true) ? ['biaya_per_orang' => ['lama' => $biayaLama, 'baru' => $row->biaya_per_orang]] : []);
+        }
 
         return $row->fresh();
+    }
+
+    private function samaDenganRow(HrisLowongan $row, string $kunci, mixed $nilai): bool
+    {
+        if ($kunci === 'posisi' || $kunci === 'kriteria') {
+            return trim(self::s($nilai)) === trim((string) $row->{$kunci});
+        }
+
+        return $nilai === null ? $row->{$kunci} === null : (int) $nilai === (int) $row->{$kunci};
+    }
+
+    /** @return array<int,string> canonical order, no duplicates; empty list is allowed */
+    private static function waktuKerja(mixed $v): array
+    {
+        if (! is_array($v)) {
+            throw new HrisError('validation_failed', 'Waktu kerja harus berupa daftar pilihan.', 422);
+        }
+        $pilih = array_values(array_unique(array_map(fn ($x) => strtoupper(self::s($x)), $v)));
+        if (array_diff($pilih, HrisKarirService::WAKTU) !== []) {
+            throw new HrisError('validation_failed', 'Waktu kerja hanya boleh Pagi, Sore, Malam, atau Bergantian.', 422);
+        }
+
+        return array_values(array_intersect(HrisKarirService::WAKTU, $pilih));
+    }
+
+    private static function usiaMin(mixed $v): ?int
+    {
+        if ($v === null || $v === '') {
+            return null;
+        }
+        if (! is_numeric($v) || (int) $v < 15 || (int) $v > 70) {
+            throw new HrisError('validation_failed', 'Usia minimal harus antara 15 dan 70 tahun, atau dikosongkan.', 422);
+        }
+
+        return (int) $v;
+    }
+
+    private static function tampil(mixed $v): string
+    {
+        $t = strtoupper(self::s($v));
+        if (! in_array($t, ['WEBSITE', 'LINK'], true)) {
+            throw new HrisError('validation_failed', 'Tampil harus WEBSITE atau LINK.', 422);
+        }
+
+        return $t;
+    }
+
+    /**
+     * Give a published Lowongan its stable slug (from the position, `-2`, `-3`
+     * on a clash) and its random link code. The slug never changes afterwards,
+     * even when the position is edited, so shared links keep working.
+     */
+    private function beriAlamat(HrisLowongan $row): HrisLowongan
+    {
+        $dasar = Str::slug(mb_substr((string) $row->posisi, 0, 100));
+        $dasar = $dasar === '' ? 'lowongan' : $dasar;
+        for ($i = 1; $i <= 6; $i++) {
+            $slug = $i === 1 ? $dasar : $dasar.'-'.$i;
+            if (HrisLowongan::query()->where('slug', $slug)->where('id', '!=', $row->id)->exists()) {
+                continue;
+            }
+            try {
+                $row->fill(['slug' => $slug, 'kode_link' => $row->kode_link ?: self::kodeLink()])->save();
+
+                return $row;
+            } catch (UniqueConstraintViolationException) {
+                // Another publish took this slug a moment ago: try the next suffix.
+            }
+        }
+        $row->fill(['slug' => $dasar.'-'.strtolower(Str::random(6)), 'kode_link' => $row->kode_link ?: self::kodeLink()])->save();
+
+        return $row;
+    }
+
+    private static function kodeLink(): string
+    {
+        $huruf = 'abcdefghjkmnpqrstuvwxyz23456789';
+        $kode = '';
+        for ($i = 0; $i < 8; $i++) {
+            $kode .= $huruf[random_int(0, strlen($huruf) - 1)];
+        }
+
+        return $kode;
     }
 
     public function terbitkan(array $me, HrisLowongan $row, array $in): HrisLowongan
@@ -287,8 +410,13 @@ final class HrisRekrutmenService
             if ($row->status !== 'DRAF' || trim((string) $row->posisi) === '' || (int) $row->jumlah < 1) {
                 throw new HrisError('validation_failed', 'Posisi dan jumlah wajib diisi sebelum terbit.', 422);
             }
-            $row->fill(['status' => 'BUKA', 'terbit_at' => now(), 'terbit_oleh' => mb_substr(self::s($me['name'] ?? ''), 0, 120)])->save();
-            $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_diterbitkan', 'hris_lowongan', $row->id, []);
+            $tampil = array_key_exists('tampil', $in) ? self::tampil($in['tampil']) : ($row->tampil ?: 'WEBSITE');
+            $row->fill(['status' => 'BUKA', 'terbit_at' => now(), 'terbit_oleh' => mb_substr(self::s($me['name'] ?? ''), 0, 120),
+                'tampil' => $tampil])->save();
+            if ($row->slug === null) {
+                $row = $this->beriAlamat($row);
+            }
+            $this->audit->record(self::s($me['name'] ?? ''), 'lowongan_diterbitkan', 'hris_lowongan', $row->id, ['tampil' => $tampil]);
 
             return $row->fresh();
         });
@@ -435,7 +563,22 @@ final class HrisRekrutmenService
             'deskripsi' => $r->deskripsi, 'tutup_tgl' => $r->tutup_tgl?->format('Y-m-d'),
             'terbit_at' => $r->terbit_at?->toISOString(), 'terbit_oleh' => $r->terbit_oleh,
             'kriteria' => $r->kriteria, 'status' => $r->status, 'berubah' => (int) $r->version,
-            'hitung' => $hitung, 'diterima' => $hitung['DITERIMA']];
+            'hitung' => $hitung, 'diterima' => $hitung['DITERIMA'],
+            'slug' => $r->slug, 'kode_link' => $r->kode_link, 'tampil' => $r->tampil ?: 'WEBSITE',
+            'tentang_peran' => $r->tentang_peran, 'tanggung_jawab' => $r->tanggung_jawab,
+            'kualifikasi_publik' => $r->kualifikasi_publik, 'waktu_kerja' => array_values((array) ($r->waktu_kerja ?? [])),
+            'usia_min' => $r->usia_min === null ? null : (int) $r->usia_min, 'url_publik' => self::urlPublik($r)];
+    }
+
+    /** The address HR copies: `/lowongan/{slug}`, or `/lowongan/{slug}-{kode}` for a link-only Lowongan. Null until published. */
+    public static function urlPublik(HrisLowongan $r): ?string
+    {
+        if ($r->slug === null) {
+            return null;
+        }
+        $akhir = $r->tampil === 'LINK' && $r->kode_link ? $r->slug.'-'.$r->kode_link : $r->slug;
+
+        return (string) config('laksamana.karir.url').'/lowongan/'.$akhir;
     }
 
     public function tutupLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan

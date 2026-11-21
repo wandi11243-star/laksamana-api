@@ -9,7 +9,12 @@ use App\Modules\Hris\Services\CvScreener;
 use App\Modules\Hris\Services\DbCalendar;
 use App\Modules\Hris\Services\DefaultCutiEntitlement;
 use App\Modules\Hris\Services\HrisCalendar;
+use App\Modules\Hris\Services\KarirKlien;
 use App\Modules\Hris\Services\MetaMuseSparkScreener;
+use App\Support\Api\ApiResponse;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -35,6 +40,14 @@ class HrisServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        //
+        // Public career website (recruitment Phase 4). Keyed by the hashed caller address, see KarirKlien.
+        $tolak = fn (string $pesan) => fn (Request $r, array $headers) => ApiResponse::error('terlalu_sering', $pesan, 429)
+            ->withHeaders($headers);
+        RateLimiter::for('karir-kirim', fn (Request $r) => Limit::perHour(10)->by(KarirKlien::ipHash($r))
+            ->response($tolak('Terlalu banyak kiriman dari jaringan ini. Coba lagi dalam satu jam.')));
+        RateLimiter::for('karir-baca', fn (Request $r) => Limit::perMinute(120)->by(KarirKlien::ipHash($r))
+            ->response($tolak('Terlalu banyak permintaan. Coba lagi sebentar.')));
+        RateLimiter::for('karir-undangan', fn (Request $r) => Limit::perMinute(30)->by(KarirKlien::ipHash($r))
+            ->response($tolak('Terlalu banyak permintaan. Coba lagi sebentar.')));
     }
 }

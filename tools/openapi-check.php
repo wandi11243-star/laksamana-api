@@ -6,7 +6,7 @@ declare(strict_types=1);
  * OpenAPI drift check (#83, plan 024).
  *
  * Compares docs/api/openapi.json with the live `/api/v1` routes of the
- * account, jadwal, marketing, hris, menu and news modules and exits
+ * account, jadwal, marketing, hris, karir (public career website), menu and news modules and exits
  * non-zero, listing every difference: a route/method missing from the
  * document, or documented but not routed.
  *
@@ -23,7 +23,7 @@ declare(strict_types=1);
  */
 $root = dirname(__DIR__);
 $docPath = $root.'/docs/api/openapi.json';
-$prefixes = ['api/v1/account', 'api/v1/jadwal', 'api/v1/marketing', 'api/v1/hris', 'api/v1/menu', 'api/v1/news'];
+$prefixes = ['api/v1/account', 'api/v1/jadwal', 'api/v1/marketing', 'api/v1/hris', 'api/v1/karir', 'api/v1/menu', 'api/v1/news'];
 
 /** `api/v1/x/{id}` and `/api/v1/x/{user}` both normalise to `api/v1/x/{}`. */
 function normalize(string $path): string

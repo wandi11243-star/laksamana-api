@@ -3,6 +3,8 @@
 use App\Auth\Middleware\BatasiAkunDw;
 use App\Auth\Middleware\RequireModule;
 use App\Modules\Automation\Http\Middleware\RequireAutomationToken;
+use App\Modules\Hris\Http\Middleware\KarirCors;
+use App\Modules\Hris\Http\Middleware\KarirHeaders;
 use App\Modules\Hris\Services\HrisError;
 use App\Support\Api\ApiResponse;
 use App\Support\Api\ConditionalGet;
@@ -12,6 +14,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Validation\ValidationException;
@@ -29,7 +32,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'module' => RequireModule::class,
             'maintenance' => RejectModuleWrites::class,
             'automation.token' => RequireAutomationToken::class,
+            'karir.header' => KarirHeaders::class,
         ]);
+        // Public career paths get their own CORS origins (config laksamana.karir); the rest is unchanged.
+        $middleware->replace(HandleCors::class, KarirCors::class);
         // No `login` route exists: API guests never redirect there (they get a
         // JSON 401 via shouldRenderJsonWhen below); web guests fall back to `/`.
         $middleware->redirectGuestsTo(fn (Request $request) => '/');
