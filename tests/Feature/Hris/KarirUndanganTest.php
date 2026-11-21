@@ -203,8 +203,8 @@ it('does not spend a link on opening it, on a validation error or on a stale con
     test()->getJson('/api/v1/karir/undangan/'.$token)->assertOk();
     test()->getJson('/api/v1/karir/undangan/'.$token)->assertOk();
 
-    $salah = karirKirim(karirIsianUndangan(['pengalaman' => '', 'cv' => karirCv('bukan pdf')]), '/api/v1/karir/undangan/'.$token)->assertStatus(422);
-    expect(array_keys($salah->json('error.details.fields')))->toEqualCanonicalizing(['pengalaman', 'cv']);
+    $salah = karirKirim(karirIsianUndangan(['pengalaman_lama' => '', 'cv' => karirCv('bukan pdf')]), '/api/v1/karir/undangan/'.$token)->assertStatus(422);
+    expect(array_keys($salah->json('error.details.fields')))->toEqualCanonicalizing(['pengalaman_lama', 'cv']);
     karirKirim(karirIsianUndangan(['versi_persetujuan' => 99]), '/api/v1/karir/undangan/'.$token)->assertStatus(409)
         ->assertJsonPath('error.code', 'persetujuan_berubah');
     expect(HrisKarirUndangan::query()->findOrFail($u['id'])->status)->toBe('MENUNGGU')
@@ -235,7 +235,7 @@ it('adds a CV and consent to an existing Lamaran through a LENGKAPI link without
     expect($info->json('data.tujuan'))->toBe('LENGKAPI')->and($info->json('data.lowongan.slug'))->toBe('waiter');
 
     $isian = karirIsianUndangan(['pengalaman' => 'Tambahan: pernah jadi runner.']);
-    unset($isian['kesiapan'], $isian['ketersediaan'], $isian['domisili']);
+    unset($isian['kesiapan'], $isian['ketersediaan'], $isian['ketersediaan_slot'], $isian['domisili']);
     $r = karirKirim($isian + ['cv' => karirCv(karirPdf('CV dilengkapi'))], '/api/v1/karir/undangan/'.$token)->assertCreated();
     expect($r->json('data.posisi'))->toBe('Waiter')->and($r->json('data.nomor_bukti'))->toMatch('/^LM-/');
 

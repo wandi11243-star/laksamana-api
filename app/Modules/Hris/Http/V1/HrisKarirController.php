@@ -78,6 +78,11 @@ final class HrisKarirController
         return $this->kirim(fn () => $this->karir->kirimLamaran($r->except('cv'), self::cv($r), KarirKlien::ipHash($r)));
     }
 
+    public function status(Request $r): JsonResponse
+    {
+        return $this->run(fn () => $this->karir->status($r->only(['nomor_bukti', 'hp']), KarirKlien::ipHash($r)));
+    }
+
     public function infoUndangan(string $token): JsonResponse
     {
         return $this->run(fn () => $this->karir->infoUndangan($token));

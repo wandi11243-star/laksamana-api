@@ -71,6 +71,14 @@ final class HrisLowonganController extends HrisBaseController
         return $this->run(fn () => $this->rekrutmen->bentukLowongan($this->rekrutmen->terbitkan($me, $this->findLowongan($id), $d)));
     }
 
+    public function duplikatLowongan(Request $r, string $id): JsonResponse
+    {
+        $me = $this->me($r);
+        $this->hrAtauSuperadmin($me, 'Menduplikat lowongan');
+
+        return $this->run(fn () => $this->rekrutmen->bentukLowongan($this->rekrutmen->duplikat($me, $this->findLowongan($id))), 201);
+    }
+
     public function tutupLowongan(Request $r, string $id): JsonResponse
     {
         $me = $this->me($r);

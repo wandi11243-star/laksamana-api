@@ -281,6 +281,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('karir/undangan', [KU::class, 'index']);
     Route::post('karir/undangan', [KU::class, 'store']);
     Route::post('karir/undangan/{id}/cabut', [KU::class, 'cabut'])->where('id', '[A-Za-z0-9]+');
+    Route::get('karir/ringkas', [KU::class, 'ringkas']);
+    Route::post('lowongan/{id}/duplikat', [A::class, 'duplikatLowongan'])->where('id', '[A-Za-z0-9-]+');
 
     // Coordination tickets via BD + read-only design requests (B6: R6),
     // onboarding checklist (B6: O1).
@@ -423,4 +425,7 @@ Route::middleware('karir.header')->prefix('karir')->group(function () {
 Route::middleware(['karir.header:undangan', 'throttle:karir-undangan'])->prefix('karir')->group(function () {
     Route::get('undangan/{token}', [KR::class, 'infoUndangan'])->where('token', '[A-Za-z0-9_-]+');
     Route::post('undangan/{token}', [KR::class, 'kirimUndangan'])->where('token', '[A-Za-z0-9_-]+')->middleware('throttle:karir-kirim');
+    // A receipt number and a phone number are guessable secrets: same limit and headers as the invitation routes,
+    // plus the failed-attempt counter inside HrisKarirService::status().
+    Route::post('status', [KR::class, 'status']);
 });

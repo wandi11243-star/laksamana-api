@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPengaturan;
 
 /**
@@ -136,6 +137,8 @@ final class HrisSettingsService
         ],
         'karirKontakHr' => '',
         'karirInstagram' => 'https://instagram.com/laksamanamuda.id',
+        // id of the Pekerja Harian vacancy that takes sign-ups at any time (the "daftar jadi pekerja harian" card), or null.
+        'karirPoolDw' => null,
         // Pekerja Harian (DW) punching on their own phone (#427 phase 2).
         // Off while `mulai` is empty. From `mulai` (WIB date) a DW may punch,
         // and the automatic attendance/ALFA job starts counting; `divisi`
@@ -234,6 +237,7 @@ final class HrisSettingsService
             'karirPersetujuan' => $this->cleanKarirPersetujuan($v),
             'karirKontakHr' => $this->cleanText($v, $k, 190),
             'karirInstagram' => $this->cleanKarirInstagram($v),
+            'karirPoolDw' => $this->cleanKarirPoolDw($v),
             'finance' => $this->cleanIds($v, 'finance'),
             'jatahCuti' => $int($v, 0, 30, $k),
             'perhatianTelatMenit' => $int($v, 5, 240, $k),
@@ -409,6 +413,24 @@ final class HrisSettingsService
         }
 
         return ['versi' => $versi] + $teks;
+    }
+
+    /** A Lowongan id, or null for "no pool". `{lowongan_id}` is accepted too and stored as the bare id. */
+    private function cleanKarirPoolDw(mixed $v): ?string
+    {
+        $id = is_array($v) ? ($v['lowongan_id'] ?? null) : $v;
+        if ($id === null || (is_string($id) && trim($id) === '')) {
+            return null;
+        }
+        if (! is_string($id) || mb_strlen($id) > 32) {
+            throw new HrisError('validation_failed', 'Pengaturan karirPoolDw harus berisi id lowongan atau kosong.', 422);
+        }
+        $jenis = HrisLowongan::query()->whereKey(trim($id))->value('jenis_kerja');
+        if ($jenis !== 'PEKERJA_HARIAN') {
+            throw new HrisError('validation_failed', 'Pilih lowongan pekerja harian untuk pendaftaran pekerja harian.', 422);
+        }
+
+        return trim($id);
     }
 
     private function cleanKarirInstagram(mixed $v): string

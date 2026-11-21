@@ -14,6 +14,7 @@ use App\Modules\Hris\Models\HrisLowongan;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -35,12 +36,27 @@ final class HrisKarirService
 
     public const JENIS = ['KARYAWAN', 'PEKERJA_HARIAN'];
 
+    /** How long the applicant has worked in this field, as a one-tap choice. */
+    public const PENGALAMAN = ['BELUM', 'KURANG_1', 'SATU_TIGA', 'LEBIH_3'];
+
+    /** When a KARYAWAN applicant can start. Older free text (≤200) is still accepted and stored as typed. */
+    public const KESIAPAN = ['SEGERA', 'SEMINGGU', 'DUA_MINGGU', 'BULAN_DEPAN'];
+
+    public const HARI = ['SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB', 'MIN'];
+
+    public const SHIFT = ['PAGI', 'SORE', 'MALAM'];
+
+    /** Failed status lookups an address may make per hour before it is told to wait. */
+    private const MAKS_STATUS_GAGAL = 10;
+
     private const AKTOR = 'Website';
 
     /** A form submitted faster than this (ms) was not filled in by a person. */
     private const MIN_ISI_MS = 3000;
 
     private const BUKTI_HURUF = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+    private const PESAN_STATUS = 'Nomor bukti atau nomor WhatsApp tidak cocok.';
 
     private const PESAN_UNDANGAN = 'Link undangan ini sudah tidak berlaku. Hubungi HR Laksamana Muda bila Anda merasa ini keliru.';
 
@@ -164,7 +180,32 @@ final class HrisKarirService
                 'waktu' => $ada(self::WAKTU, fn (HrisLowongan $l, string $x) => in_array($x, (array) ($l->waktu_kerja ?? []), true)),
             ],
             'instagram' => self::s($this->settings->get('karirInstagram', '')),
+            'pool_dw' => $this->poolDw(),
         ];
+    }
+
+    /**
+     * The Pekerja Harian sign-up vacancy HR picked (`karirPoolDw`), as the slug
+     * the website can open. Null while it is unset, closed, past its date or
+     * not a Pekerja Harian vacancy any more.
+     *
+     * @return array{slug:string,posisi:string}|null
+     */
+    private function poolDw(): ?array
+    {
+        // Read fresh: a long-lived instance must not serve a pool HR just cleared.
+        $this->settings->lupakan();
+        $id = $this->settings->get('karirPoolDw');
+        $id = is_array($id) ? ($id['lowongan_id'] ?? null) : $id;
+        if (! is_string($id) || $id === '') {
+            return null;
+        }
+        $l = $this->dasarTerbuka()->where('id', $id)->where('jenis_kerja', 'PEKERJA_HARIAN')->first();
+        if (! $l) {
+            return null;
+        }
+
+        return ['slug' => $l->tampil === 'LINK' && $l->kode_link ? $l->slug.'-'.$l->kode_link : (string) $l->slug, 'posisi' => (string) $l->posisi];
     }
 
     /** `{slug}` for a WEBSITE Lowongan, `{slug}-{kode_link}` for any published one; closed ones still resolve. */
@@ -256,7 +297,7 @@ final class HrisKarirService
         $d = $this->validasi($in, $cv, 'LAMAR', (string) $low->jenis_kerja);
         $this->cekVersi($in);
 
-        $berkas = $cv ? $this->cv->simpanPdf($cv) : null;
+        $berkas = $cv ? $this->cv->simpan($cv) : null;
         try {
             $hasil = DB::connection('core')->transaction(function () use ($low, $d, $berkas, $kunci, $ipHash) {
                 $low = HrisLowongan::query()->lockForUpdate()->findOrFail($low->id);
@@ -367,13 +408,12 @@ final class HrisKarirService
             'setuju_rekrutmen' => ['accepted'],
             'setuju_simpan' => ['nullable', 'in:0,1,true,false,on,off'],
         ];
-        if ($mode === 'LENGKAPI') {
-            $rules['pengalaman'] = ['nullable', 'string', 'max:1000'];
-        } else {
-            $rules += ['domisili' => ['required', 'string', 'max:120'], 'email' => ['nullable', 'email', 'max:190'],
-                'pengalaman' => ['required', 'string', 'max:1000']];
+        $rules['pengalaman'] = ['nullable', 'string', 'max:1000'];
+        $rules['pengalaman_lama'] = [$mode === 'LENGKAPI' ? 'nullable' : 'required', 'string', 'in:'.implode(',', self::PENGALAMAN)];
+        if ($mode !== 'LENGKAPI') {
+            $rules += ['domisili' => ['required', 'string', 'max:120'], 'email' => ['nullable', 'email', 'max:190']];
             if ($jenisKerja === 'PEKERJA_HARIAN') {
-                $rules['ketersediaan'] = ['required', 'string', 'max:300'];
+                $rules['ketersediaan'] = ['nullable', 'string', 'max:300'];
             } else {
                 $rules['kesiapan'] = ['required', 'string', 'max:200'];
             }
@@ -395,9 +435,11 @@ final class HrisKarirService
             'kunci.max' => 'Muat ulang halaman ini, lalu kirim lagi.',
             'versi_persetujuan.integer' => 'Muat ulang halaman ini, lalu kirim lagi.',
             'setuju_simpan.in' => 'Pilihan simpan data tidak dikenal.',
+            'pengalaman_lama.in' => 'Pilih salah satu pilihan lama pengalaman yang tersedia.',
         ], [
-            'nama' => 'Nama', 'hp' => 'Nomor WhatsApp', 'domisili' => 'Domisili', 'email' => 'Email', 'pengalaman' => 'Pengalaman',
-            'kesiapan' => 'Kesiapan mulai kerja', 'ketersediaan' => 'Ketersediaan hari dan jam', 'kontak_baru' => 'Kontak baru',
+            'nama' => 'Nama', 'hp' => 'Nomor WhatsApp', 'domisili' => 'Domisili', 'email' => 'Email', 'pengalaman' => 'Cerita pengalaman',
+            'pengalaman_lama' => 'Lama pengalaman', 'kesiapan' => 'Kesiapan mulai kerja', 'ketersediaan' => 'Catatan ketersediaan',
+            'kontak_baru' => 'Kontak baru',
             'kunci' => 'Kunci', 'versi_persetujuan' => 'Versi persetujuan',
         ]);
         $fields = [];
@@ -412,7 +454,15 @@ final class HrisKarirService
                 $fields['hp'] = 'Nomor WhatsApp belum benar. Contoh: 081234567890.';
             }
         }
-        if ($cv !== null && ($salah = CvBerkas::periksaPdf($cv)) !== null) {
+        $slot = [];
+        if ($mode !== 'LENGKAPI' && $jenisKerja === 'PEKERJA_HARIAN') {
+            try {
+                $slot = self::slotKetersediaan($in['ketersediaan_slot'] ?? null);
+            } catch (HrisError $e) {
+                $fields['ketersediaan_slot'] = $e->getMessage();
+            }
+        }
+        if ($cv !== null && ($salah = CvBerkas::periksa($cv)) !== null) {
             $fields['cv'] = $salah;
         }
         if ($fields !== []) {
@@ -426,8 +476,8 @@ final class HrisKarirService
             'nama' => mb_substr(self::s($in['nama'] ?? ''), 0, 120), 'hp' => $hp,
             'domisili' => self::s($in['domisili'] ?? '') === '' ? null : self::s($in['domisili']),
             'email' => $email === '' ? null : $email,
-            'pengalaman' => self::s($in['pengalaman'] ?? ''),
-            'kesiapan' => self::s($in['kesiapan'] ?? ''), 'ketersediaan' => self::s($in['ketersediaan'] ?? ''),
+            'pengalaman' => self::s($in['pengalaman'] ?? ''), 'pengalaman_lama' => self::s($in['pengalaman_lama'] ?? ''),
+            'kesiapan' => self::s($in['kesiapan'] ?? ''), 'ketersediaan' => self::s($in['ketersediaan'] ?? ''), 'ketersediaan_slot' => $slot,
             'kontak_baru' => self::s($in['kontak_baru'] ?? ''),
             'simpan' => filter_var($in['setuju_simpan'] ?? false, FILTER_VALIDATE_BOOL),
             'versi' => (int) $in['versi_persetujuan'],
@@ -436,12 +486,44 @@ final class HrisKarirService
         ];
     }
 
+    /**
+     * `ketersediaan_slot` arrives as a repeated field or one comma-separated
+     * string. Each value is `{HARI}_{SHIFT}`; duplicates go, the order is
+     * fixed (day, then shift) so HR always reads the same grid.
+     *
+     * @return array<int,string>
+     */
+    public static function slotKetersediaan(mixed $v): array
+    {
+        $item = is_array($v) ? $v : (is_string($v) ? explode(',', $v) : []);
+        $ada = [];
+        foreach ($item as $x) {
+            $x = mb_strtoupper(self::s($x));
+            if ($x === '') {
+                continue;
+            }
+            [$hari, $shift] = array_pad(explode('_', $x, 2), 2, '');
+            if (! in_array($hari, self::HARI, true) || ! in_array($shift, self::SHIFT, true)) {
+                throw new HrisError('validation_failed', 'Ada pilihan hari atau shift yang tidak dikenal. Pilih ulang ketersediaanmu.', 422);
+            }
+            $ada[$x] = [array_search($hari, self::HARI, true), array_search($shift, self::SHIFT, true)];
+        }
+        if ($ada === []) {
+            throw new HrisError('validation_failed', 'Ketersediaan hari dan jam wajib diisi. Pilih minimal satu.', 422);
+        }
+        uasort($ada, fn (array $a, array $b) => $a <=> $b);
+
+        return array_keys($ada);
+    }
+
     /** The answers as typed, kept as a snapshot next to the Lamaran. */
     private function formulir(array $d, bool $denganKontak): array
     {
-        $f = ['pengalaman' => $d['pengalaman'], 'domisili' => $d['domisili']];
+        $f = ['pengalaman_lama' => $d['pengalaman_lama'], 'pengalaman' => $d['pengalaman'] === '' ? null : $d['pengalaman'],
+            'domisili' => $d['domisili']];
         if ($d['jenis_kerja'] === 'PEKERJA_HARIAN') {
-            $f['ketersediaan'] = $d['ketersediaan'];
+            $f['ketersediaan_slot'] = $d['ketersediaan_slot'];
+            $f['ketersediaan'] = $d['ketersediaan'] === '' ? null : $d['ketersediaan'];
         } else {
             $f['kesiapan'] = $d['kesiapan'];
         }
@@ -478,6 +560,48 @@ final class HrisKarirService
             HrisKarirPersetujuan::query()->create(['lamaran_id' => $l->id, 'kandidat_id' => $kandidatId, 'jenis' => $jenis,
                 'versi' => $d['versi'], 'teks' => $teks, 'setuju' => $setuju, 'cv_sha256' => $sha, 'waktu' => $waktu, 'ip_hash' => $ipHash]);
         }
+    }
+
+    // ---------------------------------------------------------------- status
+
+    /**
+     * POST /karir/status: the applicant's own receipt number plus the phone
+     * number they applied with. Every miss answers the same 404, and failed
+     * guesses are counted per caller so a number cannot be tried out.
+     * Never reveals the outcome (accepted or rejected), a name or HR's notes.
+     *
+     * @return array{nomor_bukti:string,posisi:string,dikirim:string,status:string,keterangan:string}
+     */
+    public function status(array $in, string $ipHash): array
+    {
+        $batas = 'karir-status-gagal:'.$ipHash;
+        if (RateLimiter::tooManyAttempts($batas, self::MAKS_STATUS_GAGAL)) {
+            throw new HrisError('terlalu_sering', 'Terlalu banyak percobaan yang tidak cocok. Coba lagi dalam satu jam.', 429);
+        }
+        $bukti = (string) preg_replace('/\s+/', '', mb_strtoupper(self::s($in['nomor_bukti'] ?? '')));
+        if (preg_match('/^[A-Z0-9]{6}$/', $bukti) === 1) {
+            $bukti = 'LM-'.$bukti;
+        }
+        try {
+            $hash = NomorHp::hash(self::s($in['hp'] ?? ''));
+        } catch (HrisError) {
+            $hash = null;
+        }
+        $l = $bukti !== '' && $hash !== null ? HrisLamaran::query()->where('nomor_bukti', $bukti)->first() : null;
+        $k = $l ? HrisKandidat::query()->find($l->kandidat_id) : null;
+        if (! $l || ! $k || ! hash_equals((string) $k->hp_hash, (string) $hash)) {
+            RateLimiter::hit($batas, 3600);
+            throw new HrisError('tidak_ditemukan', self::PESAN_STATUS, 404);
+        }
+        $low = HrisLowongan::query()->find($l->lowongan_id);
+        [$status, $keterangan] = match (true) {
+            $l->tahap === 'BARU' => ['DITERIMA', 'Lamaran sudah diterima HR dan menunggu ditinjau.'],
+            in_array($l->tahap, HrisLamaranService::AKHIR, true) => ['SELESAI', 'Proses seleksi untuk lamaran ini sudah selesai. Terima kasih sudah melamar.'],
+            default => ['DIPROSES', 'Lamaranmu sedang diproses. HR akan menghubungi lewat WhatsApp.'],
+        };
+
+        return ['nomor_bukti' => (string) $l->nomor_bukti, 'posisi' => (string) ($low->posisi ?? ''),
+            'dikirim' => $l->created_at->utc()->format('Y-m-d\TH:i:s\Z'), 'status' => $status, 'keterangan' => $keterangan];
     }
 
     // ---------------------------------------------------------------- invitations
@@ -587,7 +711,7 @@ final class HrisKarirService
         $d = $this->validasi($in, $cv, $lengkapi ? 'LENGKAPI' : 'LAMAR_UNDANGAN', (string) ($low->jenis_kerja ?? 'KARYAWAN'));
         $this->cekVersi($in);
 
-        $berkas = $cv ? $this->cv->simpanPdf($cv) : null;
+        $berkas = $cv ? $this->cv->simpan($cv) : null;
         $buang = null;
         try {
             $hasil = DB::connection('core')->transaction(function () use ($u, $d, $berkas, $kunci, $ipHash, $lengkapi, &$buang) {
@@ -645,9 +769,10 @@ final class HrisKarirService
             $buang = $lam->cv_path;
             $ubah += ['cv_path' => $berkas['path'], 'cv_nama' => $berkas['nama'], 'teks_cv' => $berkas['teks']];
         }
-        if ($d['pengalaman'] !== '') {
+        if ($d['pengalaman'] !== '' || $d['pengalaman_lama'] !== '') {
             $formulir = (array) ($lam->formulir ?? []);
-            $formulir['lengkapi'] = ['pengalaman' => $d['pengalaman'], 'waktu' => PunchRules::ms()];
+            $formulir['lengkapi'] = array_filter(['pengalaman_lama' => $d['pengalaman_lama'], 'pengalaman' => $d['pengalaman']], fn (string $x) => $x !== '')
+                + ['waktu' => PunchRules::ms()];
             $ubah['formulir'] = $formulir;
         }
         if ($lam->nomor_bukti === null) {
