@@ -67,6 +67,35 @@ The indexed columns are derived from the record exactly as legacy does: `start_d
 
 **`tickets.qr_token` is unique.** A create or update that reuses another ticket's token is refused with `409 duplicate` (the legacy `saveAll` would silently overwrite the other ticket instead, see #100).
 
+### Schedule batch (roster save)
+
+`POST /schedules/batch` writes many schedules at once: one `ems_save` lock and ONE transaction, so it is all or nothing. Registered before the `{resource}` routes (it does not clash with `POST /{resource}`).
+
+Body (all three lists optional, 1 to 300 operations in total):
+
+```json
+{ "create": [ {"talent_id": "t1", "date": "2026-12-01", "start_time": "19:45", "end_time": "22:30", "status": "Scheduled"} ],
+  "update": [ {"id": "id…", "version": 1764000000000, "fields": {"start_time": "20:00"}} ],
+  "delete": [ {"id": "id…", "version": 1764000000000} ] }
+```
+
+- **create**: stamped like `POST /schedules` (`id` optional, `createdAt`/`updatedAt`). Required: `talent_id` (non-empty string), `date` (`YYYY-MM-DD`, a real date), `start_time`/`end_time` (`HH:MM`, 24h, start < end). Other fields are stored as sent (an empty string stays `""`).
+- **update**: merged like `PATCH` (`createdAt` and friends cannot change; `fields.id`, if sent, must equal `id`). Only the keys present in `fields` are validated, so an old odd row can still be edited in other fields. When a time key is sent, start < end must hold on the merged row (first 5 characters; the column may hold `HH:MM:SS`).
+- **delete**: needs the version.
+- Ids must be unique across the three lists. Applied in the order update, delete, create.
+
+Success `200`: `{data: {created: [record…], updated: [record…], deleted: [id…]}, meta: {versions: {id: version}}}`. `versions` covers created and updated rows and is always a JSON object.
+
+| Status | `error.code` | When |
+|---|---|---|
+| 422 | `validation_failed` | Bad shape, 0 or more than 300 operations, a duplicate id, a bad date/time/talent. `details.baris` = `[{index, operation, reason}]` (`index` is the position inside its own list; every bad row is listed). Nothing is saved. |
+| 404 | `not_found` | Unknown id in `update`/`delete`. `details` = `{id, index, operation}`. |
+| 409 | `version_conflict` | Stale version. `details` = `{id, current}` (the live record). |
+| 409 | `already_exists` | A created `id` is taken. `details.id`. |
+| 409 | `jadwal_bentrok` | Double booking, checked **on the server** after all operations are applied. A created row, or an updated row whose talent, date, time or status changed, may not overlap another row of the same talent on the same date unless one of them is `Cancelled` (overlap = `a.start < b.end && b.start < a.end`; back-to-back is fine; times compare on their first 5 characters). Covers stored rows and the other rows of the same request. `details.bentrok` = `[{id, talent_id, date, start_time, end_time, dengan: {id, start_time, end_time}}]`; a pair inside the request is listed once. Everything is rolled back. |
+
+Without the `event` module: `403 module_not_granted`.
+
 ## Event details
 
 One document per event (rundown, budget, sponsors, …), the app's `eventDetails[eventId]`.
@@ -100,6 +129,26 @@ Keys: `entertainmentRules` (list, default `[]`), `role` (string, default `"Direc
 | GET | `/settings/{key}` | Value + version |
 | PUT | `/settings/{key}` | Body `{"value": …}` (not `null`, which legacy treats as "not sent"). Version required. |
 
+### `jamTalent` (v1 only)
+
+Default talent hours for the roster screen. It lives in the same `settings` table but is **not** one of the three keys above: `GET /settings`, `GET /state`, legacy `getAll`/`saveAll` and `admin/reset` do not know it and never touch it.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/settings/jamTalent` | Value + `meta.version` (content hash). Default `{"kategori": {}, "talent": {}}`. |
+| PUT | `/settings/jamTalent` | Body `{"value": {kategori, talent}}`. Version required (`If-Match` or `?version=`): `428 version_required`, `409 version_conflict` (`details.current`), like the other settings. |
+
+```json
+{ "kategori": { "Band": [ { "id": "b1", "nama": "Utama", "mulai": "19:45", "selesai": "22:30", "hari": [], "bawaan": true } ] },
+  "talent":   { "<talent_id>": { "mulai": "20:00", "selesai": "22:00" } } }
+```
+
+- `kategori`: map category → list of slots `{id, nama, mulai, selesai, hari, bawaan}`. `id` is unique inside its category. `hari` is a list of integers 0..6 (0 = Monday … 6 = Sunday); `[]` = every day. `bawaan` is a boolean.
+- `talent`: map talent id → `{mulai, selesai}`.
+- Times are `HH:MM` (24h) with `mulai` < `selesai`. Anything else is `422 validation_failed` (`details.errors` lists the problems).
+- `kategori` and `talent` are **always JSON objects**, also when empty or when a key looks numeric, in responses and in the stored value; the version hash is computed on that same form, so the version a GET returns is the one the next PUT checks. `hari` is stored sorted and de-duplicated; unknown keys are dropped.
+- Changing it never changes saved schedules.
+
 ## Files
 
 Talent documents (KTP, NPWP, contracts, portfolio), transfer receipts and event posters. Stored on disk as `ev_<16 hex>.<ext>` in `EVENT_DATA_DIR/files`, the same folder and names as the old backend. Records keep only the pointer `{key, name, size, at}`.
@@ -124,8 +173,9 @@ There is **no orphan cleanup**, on purpose: a KTP scan that is still referenced 
 | 404 | `not_found` | Unknown id / key, or a `batalDari` that names no check-in |
 | 409 | `already_exists` | Create with a taken id (record or check-in) |
 | 409 | `duplicate` | A reused ticket `qr_token` |
-| 409 | `version_conflict` | Stale version; `details.current` is the live record / value |
-| 422 | `validation_failed` / `invalid_file` | Bad body, bad date, bad file, a `batalDari` that is not a check-in id, cancelling a cancellation, or a `ticket_id` that does not match the cancelled check-in |
+| 409 | `version_conflict` | Stale version; `details.current` is the live record / value (batch: also `details.id`) |
+| 409 | `jadwal_bentrok` | Schedule batch: double booking, `details.bentrok` |
+| 422 | `validation_failed` / `invalid_file` | Bad body, bad `jamTalent`, bad schedule batch (`details.baris`), bad date, bad file, a `batalDari` that is not a check-in id, cancelling a cancellation, or a `ticket_id` that does not match the cancelled check-in |
 | 428 | `version_required` | Update/delete (or replacing an existing detail) without a version |
 
 ## Admin — reset (G-13, #187)

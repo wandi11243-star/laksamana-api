@@ -179,30 +179,40 @@ class EventRecords
      */
     public function create(string $resource, array $data, array $by): array
     {
-        return $this->write(function () use ($resource, $data, $by) {
-            $def = self::def($resource);
-            $id = trim(RowSync::strRaw($data['id'] ?? '') ?? '');
-            if ($id === '') {
-                $id = self::newId();
-            }
-            if ($this->find($resource, $id)) {
-                throw new EventConflict('exists');
-            }
-            $now = self::nowMs();
-            $data['id'] = $id;
-            if ($def['key'] === 'events') {
-                $data['createdBy'] = $by['name'];
-                $data['createdById'] = $by['id'];
-            }
-            $data['createdAt'] = $now;
-            if (($def['created_field'] ?? null) === 'created' && empty($data['created'])) {
-                $data['created'] = gmdate('Y-m-d\TH:i:s.v\Z'); // orders: the app's ISO `created`
-            }
-            $data['updatedAt'] = $now;
-            $this->upsert($def, $data);
+        return $this->write(fn () => $this->createUnlocked($resource, $data, $by));
+    }
 
-            return $this->find($resource, $id);
-        });
+    /**
+     * create() without the lock and transaction: the caller (create, or the
+     * schedule batch) already holds ems_save inside a transaction.
+     *
+     * @param  array{id:string,name:string}  $by
+     * @return array{record:array, version:int}
+     */
+    public function createUnlocked(string $resource, array $data, array $by): array
+    {
+        $def = self::def($resource);
+        $id = trim(RowSync::strRaw($data['id'] ?? '') ?? '');
+        if ($id === '') {
+            $id = self::newId();
+        }
+        if ($this->find($resource, $id)) {
+            throw new EventConflict('exists');
+        }
+        $now = self::nowMs();
+        $data['id'] = $id;
+        if ($def['key'] === 'events') {
+            $data['createdBy'] = $by['name'];
+            $data['createdById'] = $by['id'];
+        }
+        $data['createdAt'] = $now;
+        if (($def['created_field'] ?? null) === 'created' && empty($data['created'])) {
+            $data['created'] = gmdate('Y-m-d\TH:i:s.v\Z'); // orders: the app's ISO `created`
+        }
+        $data['updatedAt'] = $now;
+        $this->upsert($def, $data);
+
+        return $this->find($resource, $id);
     }
 
     /**
@@ -212,47 +222,55 @@ class EventRecords
      */
     public function update(string $resource, string $id, array $data, int $baseVersion, bool $merge): ?array
     {
-        return $this->write(function () use ($resource, $id, $data, $baseVersion, $merge) {
-            $def = self::def($resource);
-            $cur = $this->find($resource, $id);
-            if (! $cur) {
-                return null;
-            }
-            if ($cur['version'] !== $baseVersion) {
-                throw new EventConflict('stale', $cur['record']);
-            }
-            $next = $merge ? array_replace($cur['record'], $data) : $data;
-            $next['id'] = $id;
-            // Birth facts survive a replace: created_at never changes, and neither
-            // does who entered the event.
-            foreach (['createdAt', 'created', 'createdBy', 'createdById'] as $k) {
-                if (array_key_exists($k, $cur['record'])) {
-                    $next[$k] = $cur['record'][$k];
-                }
-            }
-            $next['updatedAt'] = max(self::nowMs(), $cur['version'] + 1);
-            $this->upsert($def, $next);
+        return $this->write(fn () => $this->updateUnlocked($resource, $id, $data, $baseVersion, $merge));
+    }
 
-            return $this->find($resource, $id);
-        });
+    /** update() without the lock and transaction (see createUnlocked). */
+    public function updateUnlocked(string $resource, string $id, array $data, int $baseVersion, bool $merge): ?array
+    {
+        $def = self::def($resource);
+        $cur = $this->find($resource, $id);
+        if (! $cur) {
+            return null;
+        }
+        if ($cur['version'] !== $baseVersion) {
+            throw new EventConflict('stale', $cur['record']);
+        }
+        $next = $merge ? array_replace($cur['record'], $data) : $data;
+        $next['id'] = $id;
+        // Birth facts survive a replace: created_at never changes, and neither
+        // does who entered the event.
+        foreach (['createdAt', 'created', 'createdBy', 'createdById'] as $k) {
+            if (array_key_exists($k, $cur['record'])) {
+                $next[$k] = $cur['record'][$k];
+            }
+        }
+        $next['updatedAt'] = max(self::nowMs(), $cur['version'] + 1);
+        $this->upsert($def, $next);
+
+        return $this->find($resource, $id);
     }
 
     /** @return bool false = not found */
     public function delete(string $resource, string $id, int $baseVersion): bool
     {
-        return $this->write(function () use ($resource, $id, $baseVersion) {
-            $def = self::def($resource);
-            $cur = $this->find($resource, $id);
-            if (! $cur) {
-                return false;
-            }
-            if ($cur['version'] !== $baseVersion) {
-                throw new EventConflict('stale', $cur['record']);
-            }
-            $this->db()->delete("DELETE FROM `{$def['table']}` WHERE `{$def['id']}` = ?", [$id]);
+        return $this->write(fn () => $this->deleteUnlocked($resource, $id, $baseVersion));
+    }
 
-            return true;
-        });
+    /** delete() without the lock and transaction (see createUnlocked). */
+    public function deleteUnlocked(string $resource, string $id, int $baseVersion): bool
+    {
+        $def = self::def($resource);
+        $cur = $this->find($resource, $id);
+        if (! $cur) {
+            return false;
+        }
+        if ($cur['version'] !== $baseVersion) {
+            throw new EventConflict('stale', $cur['record']);
+        }
+        $this->db()->delete("DELETE FROM `{$def['table']}` WHERE `{$def['id']}` = ?", [$id]);
+
+        return true;
     }
 
     private function upsert(array $def, array $row): void
@@ -276,7 +294,7 @@ class EventRecords
     }
 
     /** Every v1 write: the legacy ems_save lock + one transaction. */
-    private function write(\Closure $fn): mixed
+    public function write(\Closure $fn): mixed
     {
         return EventState::locked(fn () => $this->db()->transaction($fn));
     }
@@ -439,7 +457,11 @@ class EventRecords
     /** @return array{value:mixed, version:string} */
     public function setting(string $key): array
     {
-        $v = $this->state->setting($key, EventSchema::SETTINGS[$key]);
+        $v = $this->state->setting($key, EventSchema::SETTINGS[$key] ?? EventSchema::SETTINGS_V1[$key]);
+        if ($key === 'jamTalent') {
+            // Both maps must stay JSON objects (assoc decode turns {} into []).
+            $v = EventJadwal::canonJamTalent($v);
+        }
 
         return ['value' => $v, 'version' => self::settingVersion($v)];
     }

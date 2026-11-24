@@ -29,6 +29,16 @@ final class EventSchema
         'layoutTemplates' => [],
     ];
 
+    /**
+     * Settings documents that exist only in /api/v1. Deliberately NOT in SETTINGS:
+     * getAll, saveAll, /state, GET /settings and admin/reset only know SETTINGS, so
+     * the old app and the old routes never see or rewrite these keys.
+     */
+    public const SETTINGS_V1 = [
+        // Default talent hours: {kategori: {<category>: [slot...]}, talent: {<talent_id>: {mulai, selesai}}}
+        'jamTalent' => ['kategori' => [], 'talent' => []],
+    ];
+
     /** Tables counted by stats, in legacy order. */
     public const STATS_TABLES = ['talents', 'events', 'event_details', 'schedules', 'recurring_rules',
         'talent_payments', 'ticket_classes', 'seats', 'orders', 'tickets',
