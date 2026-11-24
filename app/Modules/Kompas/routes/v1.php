@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Kompas\Http\V1\CashierAksesController as CA;
 use App\Modules\Kompas\Http\V1\InvestorAnalyticsController as IA;
 use App\Modules\Kompas\Http\V1\KompasController as C;
 use App\Modules\Kompas\Http\V1\PosKasirController as P;
@@ -36,6 +37,10 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     Route::post('bri/ignored', [V::class, 'ignoreDp']);
     Route::delete('bri/ignored/{dpId}', [V::class, 'unignoreDp']);
     Route::post('bri/{id}/cancel', [V::class, 'cancelMutation']);
+
+    // Cashier › Kelola Akses: screens closed per crew member (cashier holders read, its admin writes)
+    Route::get('cashier/access', [CA::class, 'show']);
+    Route::put('cashier/access', [CA::class, 'put']);
 
     // Investor Compass (module investor; report writes: its admin) and Analytics (module analytics)
     Route::get('investor/summary', [IA::class, 'summary']);

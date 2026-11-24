@@ -24,7 +24,7 @@ Status: complete. The contract covers the **revenue core** (#28), the **void log
 | Rokok, Rekap Rokok, Setelan Rokok | `GET/PUT /sections/rokok`, `/sections/rokok_items` |
 | Void (Catatan Void) | `/voids`, `/voids/settings` |
 | QRIS BRI, DP | `/bri` (DPs themselves: reservasi contract) |
-| Akses | `GET/PUT /sections/settings` (the page matrix lives in the blob's settings) |
+| Akses (Kelola Akses) | `GET/PUT /cashier/access` — screens closed per crew member (below) |
 
 **Finance › Omset** (`deploy/finance/omset`): Input Omset Harian and Breakdown Sumber Omset use `GET/PUT /days/{date}` (the breakdown lives in the day rows' `bd`); Report uses `/reports/{date}`; Compliment uses `/sections/compliments`; Piutang uses `/sections/piutang`; Akses uses `/sections/settings`. Employees and PICs use `/sections/employees`.
 
@@ -105,6 +105,17 @@ These are accountability records: **nothing is deleted**. A wrong entry is cance
 | DELETE | `/bri/ignored/{dpId}` | Lifts the mark |
 
 Validation failures keep the legacy Indonesian messages → `422 invalid_request` (with `details.kurang` or `details.gagal`).
+
+## Cashier › Kelola Akses — `/cashier/access` (module cashier)
+
+Which Cashier screens are closed for which crew member, as one document `{officeUserId: [screen keys]}`; a person with nothing closed is absent. Screen keys: `report piutang compliment voidb rokok rokokset rokokrekap kasir dp bri` (unknown keys are dropped; `akses` itself is admin-only and cannot be closed here). The module admin always sees everything.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/cashier/access` | Every holder of module `cashier` (the menu needs it). `data` = the document, `meta.version` = its hash (also `ETag`). |
+| PUT | `/cashier/access` | Module **admin** of cashier only (`403 forbidden`). Body `{"value": {…}}` = the complete document. `If-Match` (or `?version=`) = the version read; missing → `428 version_required`, stale → `409 version_conflict` with `details.current`. |
+
+This hides screens in the app (menu and URL guard); the data endpoints they use stay open to every cashier holder. The document is stored in core (`kompas_akses_halaman`) whichever storage Kompas is on.
 
 ## POS cashier app — `/pos` (module pos)
 
