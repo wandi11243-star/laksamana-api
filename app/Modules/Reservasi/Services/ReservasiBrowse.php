@@ -84,6 +84,24 @@ final class ReservasiBrowse
     }
 
     /**
+     * The Riwayat archive rule: a booking dated before `$today`, or one that
+     * is already closed as No-show / Cancelled whatever its date (twin of
+     * barisArsip() in laksamana-office-vue). Kept on the server so Riwayat can
+     * page it: the client no longer holds the whole window to filter it.
+     */
+    public function archiveRows(array $rows, string $today): array
+    {
+        return array_values(array_filter($rows, function ($r) use ($today) {
+            if (! is_array($r)) {
+                return false;
+            }
+
+            return strcmp(self::s($r, 'date'), $today) < 0
+                || in_array(self::normStatus(self::s($r, 'status')), ['No-show', 'Cancelled'], true);
+        }));
+    }
+
+    /**
      * Display order, twin of recapList()'s sort: date+time ascending, STABLE.
      * usort is stable since PHP 8.0, but the explicit index twin
      * (rsv_urut_stabil) keeps rows with equal date+time from swapping pages.

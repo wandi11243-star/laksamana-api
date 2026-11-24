@@ -50,8 +50,10 @@ class ReservasiController
             'page' => ['nullable', 'integer', 'min:1'], 'perPage' => ['nullable', 'integer', 'min:1', 'max:100'],
             'q' => ['nullable', 'string', 'max:200'], 'status' => ['nullable', 'string', 'max:32'],
             'vip' => ['nullable', 'boolean'], 'idPrefix' => ['nullable', 'string', 'max:64'],
+            'arsip' => ['nullable', 'boolean'], 'urut' => ['nullable', 'in:asc,desc'],
         ]);
-        $sempit = ($f['vip'] ?? null) !== null || ($f['idPrefix'] ?? null) !== null;
+        $sempit = ($f['vip'] ?? null) !== null || ($f['idPrefix'] ?? null) !== null
+            || ($f['arsip'] ?? null) !== null || ($f['urut'] ?? null) !== null;
         if (($f['page'] ?? null) === null && ($f['perPage'] ?? null) === null
             && ($f['q'] ?? null) === null && ($f['status'] ?? null) === null && ! $sempit) {
             $rows = $this->records->list($f['from'] ?? null, $f['to'] ?? null);
@@ -68,12 +70,19 @@ class ReservasiController
             $rows = array_values(array_filter($rows,
                 fn ($x) => is_array($x) && str_starts_with((string) ($x['id'] ?? ''), (string) $f['idPrefix'])));
         }
+        if (filter_var($f['arsip'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $rows = $this->browse->archiveRows($rows, ReservasiBrowse::today());
+        }
         $meta = ['total' => count($rows), 'ver' => $this->state->ver()];
         if (($f['status'] ?? null) !== null) {
             $meta['batal'] = $found['batal'];
         }
         if (($f['page'] ?? null) !== null || ($f['perPage'] ?? null) !== null) {
-            $cut = $this->browse->page($this->browse->sortDisplay($rows), $f['page'] ?? null, $f['perPage'] ?? null);
+            $ordered = $this->browse->sortDisplay($rows);
+            if (($f['urut'] ?? null) === 'desc') {
+                $ordered = array_reverse($ordered);
+            }
+            $cut = $this->browse->page($ordered, $f['page'] ?? null, $f['perPage'] ?? null);
             $meta['total'] = $cut['total'];
             $meta['page'] = $cut['page'];
             $meta['perPage'] = $cut['perPage'];

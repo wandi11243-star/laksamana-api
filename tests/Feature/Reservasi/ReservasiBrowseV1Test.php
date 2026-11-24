@@ -127,6 +127,30 @@ it('G-08: page cuts the matches in Recap display order with meta.total counting 
     $this->withToken($token)->getJson('/api/v1/reservasi/reservations?'.brWindow().'&perPage=500')->assertStatus(422);
 });
 
+it('Riwayat: arsip keeps past or closed rows and urut=desc pages them newest first', function () {
+    $token = brToken(officeUser('u-andry'));
+    brSeed($token);
+    // The only row dated before today; the seeds are 2031, so just the
+    // Cancelled one of them is archive (closed whatever its date).
+    $this->withToken($token)->postJson('/api/v1/reservasi/reservations', [
+        'name' => 'Eko183', 'phone' => '0855-5555', 'date' => '2020-02-02', 'time' => '19:00',
+        'table' => 'D4', 'status' => 'Checked-in', 'pax' => 2, 'createdAt' => 5000,
+    ])->assertCreated();
+    $url = '/api/v1/reservasi/reservations?from=2020-01-01&to=2031-05-03&q=183';
+
+    $arsip = $this->withToken($token)->getJson($url.'&arsip=1&page=1&perPage=10')->assertOk();
+    expect(array_column($arsip->json('data'), 'name'))->toBe(['Eko183', 'Cit183'])
+        ->and($arsip->json('meta.total'))->toBe(2);
+
+    $baru = $this->withToken($token)->getJson($url.'&arsip=1&urut=desc&page=1&perPage=1')->assertOk();
+    expect(array_column($baru->json('data'), 'name'))->toBe(['Cit183'])
+        ->and($baru->json('meta'))->toMatchArray(['total' => 2, 'page' => 1, 'perPage' => 1]);
+
+    // Without arsip the same window keeps every row.
+    $semua = $this->withToken($token)->getJson($url.'&page=1&perPage=10')->assertOk();
+    expect($semua->json('meta.total'))->toBe(5);
+});
+
 it('G-08: audit pages and searches text, unchanged without the new params', function () {
     $token = brToken(officeUser('u-andry'));
     $this->withToken($token)->postJson('/api/v1/reservasi/audit', ['action' => 'Uji183 Verifikasi', 'detail' => 'Uji183 lunas'])->assertCreated();
