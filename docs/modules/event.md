@@ -58,6 +58,13 @@ All actions are open unless the optional `API_TOKEN` is set. A GET without `acti
 - **`file`** (`key`): streams the file; empty key or `..` → 400, missing → 404 (empty bodies).
 - **`ping`**, **`stats`** (`env`, `db`, `versi` 2026-08-11, per-table counts, `blobChars`/`blobMB`).
 
+## v1-only additions (talent roster, 2026-11)
+
+No migration, no new table, no legacy change.
+
+- **`settings/jamTalent`** (`EventSchema::SETTINGS_V1`, deliberately outside `EventSchema::SETTINGS`): default talent hours per category and per talent, in the existing `settings` table (`event_pengaturan` on core). `getAll`, `saveAll`, `/state`, `GET /settings` and `admin/reset` only know `SETTINGS`, so the old app never sees or rewrites it. `EventJadwal::canonJamTalent` casts both maps to objects (assoc `json_decode` turns `{}` into `[]`), and the stored JSON and the version hash use that form.
+- **`POST /schedules/batch`** (`EventJadwal`): create/update/delete of schedules in one `ems_save` lock + one transaction, using `EventRecords`' `createUnlocked`/`updateUnlocked`/`deleteUnlocked` (the single-record endpoints wrap the same helpers in the lock, so a row is stamped and versioned identically). The lock is never nested. After all operations are applied it checks double booking per touched row with one query (same talent, same `tanggal`, not `Cancelled`, overlap on the first 5 characters of the TIME columns) and rolls back with `409 jadwal_bentrok`. Works on the legacy connection and on `core` (`EventSchema::table`/`idCol`). Contract: `docs/api/event.md`.
+
 ## Accepted differences
 
 - `backend` in ping/stats/saveAll says `laravel` (was `php-mysql`).

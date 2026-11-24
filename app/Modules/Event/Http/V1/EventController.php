@@ -4,9 +4,11 @@ namespace App\Modules\Event\Http\V1;
 
 use App\Modules\Event\Services\EventConflict;
 use App\Modules\Event\Services\EventFiles;
+use App\Modules\Event\Services\EventJadwal;
 use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventSchema;
 use App\Modules\Event\Services\EventState;
+use App\Modules\Event\Services\JadwalError;
 use App\Support\Api\ApiResponse;
 use App\Support\RowSync;
 use Illuminate\Http\JsonResponse;
@@ -34,6 +36,7 @@ class EventController
         private readonly EventState $state,
         private readonly EventRecords $records,
         private readonly EventFiles $files,
+        private readonly EventJadwal $jadwal,
     ) {}
 
     public function state(): JsonResponse
@@ -276,6 +279,54 @@ class EventController
         }
 
         return self::withVersion($s['value'], $s['version']);
+    }
+
+    /**
+     * PUT settings/jamTalent: same {"value": …} + If-Match contract as the other
+     * settings, but the value is validated and stored in canonical form
+     * (both maps are JSON objects, also when empty).
+     */
+    public function putJamTalent(Request $r): JsonResponse
+    {
+        $body = self::body($r);
+        if ($body === null || ! array_key_exists('value', $body) || $body['value'] === null) {
+            return ApiResponse::error('validation_failed', 'Send {"value": …} (not null).', 422);
+        }
+        $checked = EventJadwal::validateJamTalent($body['value']);
+        if ($checked['errors']) {
+            return ApiResponse::error('validation_failed', 'jamTalent is invalid: '.$checked['errors'][0], 422,
+                ['errors' => array_slice($checked['errors'], 0, 50)]);
+        }
+        $v = self::rawVersion($r);
+        if ($v === null) {
+            return self::versionRequired();
+        }
+        try {
+            $s = $this->records->putSetting('jamTalent', $checked['value'], $v);
+        } catch (EventConflict $e) {
+            return self::conflictFor($e);
+        }
+
+        return self::withVersion($s['value'], $s['version']);
+    }
+
+    // ─────────────────────────── schedule batch ──
+
+    /** POST schedules/batch: {create:[…], update:[{id,version,fields}], delete:[{id,version}]}, all or nothing. */
+    public function scheduleBatch(Request $r): JsonResponse
+    {
+        $body = self::body($r);
+        if ($body === null) {
+            return self::badBody();
+        }
+        $user = $r->user();
+        try {
+            $res = $this->jadwal->batch($body, ['id' => (string) $user->getKey(), 'name' => (string) $user->name]);
+        } catch (JadwalError $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status, $e->details);
+        }
+
+        return ApiResponse::ok($res['data'], ['versions' => (object) $res['versions']]);
     }
 
     // ─────────────────────────── files ──

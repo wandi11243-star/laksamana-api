@@ -27,6 +27,15 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
     Route::get('settings/{key}', [C::class, 'setting'])->where('key', $keys);
     Route::put('settings/{key}', [C::class, 'putSetting'])->where('key', $keys);
 
+    // v1-only settings document (not in /settings, /state or the legacy routes):
+    // default talent hours per category and per talent. Not matched by `$keys` above.
+    Route::get('settings/jamTalent', [C::class, 'setting'])->defaults('key', 'jamTalent');
+    Route::put('settings/jamTalent', [C::class, 'putJamTalent']);
+
+    // Talent schedule roster: many schedule writes in one transaction. Registered
+    // before the `{resource}` routes below; `{resource}/{id}` has no POST anyway.
+    Route::post('schedules/batch', [C::class, 'scheduleBatch']);
+
     // event details (rundown, budget, sponsors…): one document per event
     Route::get('event-details', [C::class, 'details']);
     Route::get('event-details/{eventId}', [C::class, 'detail']);
