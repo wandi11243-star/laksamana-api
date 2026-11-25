@@ -23,4 +23,6 @@ Artisan::command('bd:mulai-task-berulang', function (BdRecords $records) {
     $records->startScheduledTasks();
 })->purpose('Move scheduled recurring tasks to Doing');
 
-Schedule::command('bd:mulai-task-berulang')->dailyAt('00:01')->timezone('Asia/Jakarta')->withoutOverlapping();
+// Hourly at :00, not a minute like 00:01: the production cron runs every 5 minutes, so other
+// minutes never match. Idempotent; the midnight WIB run moves the day's tasks, later runs catch up.
+Schedule::command('bd:mulai-task-berulang')->hourly()->timezone('Asia/Jakarta')->withoutOverlapping();

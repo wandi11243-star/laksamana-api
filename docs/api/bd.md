@@ -59,7 +59,7 @@ The indexed columns are extracted exactly as legacy does. `div` goes to `divisi`
 
 ## Recurring tasks
 
-For a task with a valid `ulang` pattern, `deadline` is the scheduled work date. If omitted or empty, task writes keep the existing deadline, use `start`, or default to today in Asia/Jakarta. At 00:01 WIB each day, the scheduler moves due recurring To Do and Backlog tasks to Doing. The deadline stays fixed and open tasks show as overdue from the following day.
+For a task with a valid `ulang` pattern, `deadline` is the scheduled work date. If omitted or empty, task writes keep the existing deadline, use `start`, or default to today in Asia/Jakarta. At 00:00 WIB (rechecked hourly), the scheduler moves due recurring To Do and Backlog tasks to Doing. The deadline stays fixed and open tasks show as overdue from the following day.
 
 Saving a recurring task as Done creates its next occurrence in the same transaction, initially To Do. The API picks the first date in its pattern after today, honors series end conditions, and links the new row through `ulangDari`. Posting a successor from an older Office client returns the existing successor if one has already been created.
 
