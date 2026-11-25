@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Bd\Services\BdRecords;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -17,3 +18,11 @@ Schedule::command('hris:harian')->dailyAt('01:10')->timezone('Asia/Jakarta');
 // Pekerja Harian attendance (#427 phase 2): automatic ALFA for a no-show and the
 // forgotten-clock-out flag. Idempotent, and a no-op until absenDw.mulai is set.
 Schedule::command('hris:dw-kehadiran')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
+
+Artisan::command('bd:mulai-task-berulang', function (BdRecords $records) {
+    $records->startScheduledTasks();
+})->purpose('Move scheduled recurring tasks to Doing');
+
+// Hourly at :00, not a minute like 00:01: the production cron runs every 5 minutes, so other
+// minutes never match. Idempotent; the midnight WIB run moves the day's tasks, later runs catch up.
+Schedule::command('bd:mulai-task-berulang')->hourly()->timezone('Asia/Jakarta')->withoutOverlapping();

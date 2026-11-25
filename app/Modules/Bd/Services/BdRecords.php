@@ -97,11 +97,25 @@ class BdRecords
             if ($this->find($resource, $id, true)) {
                 throw new BdConflict('exists');
             }
+            // Older Office tabs still post the successor after saving Done.
+            if ($resource === 'tasks' && is_string($row['ulangDari'] ?? null) && $row['ulangDari'] !== '') {
+                foreach ($this->list('tasks') as $task) {
+                    if (($task['ulangDari'] ?? null) === $row['ulangDari']) {
+                        return $this->find('tasks', $task['id']);
+                    }
+                }
+            }
             $now = BdState::nowMs();
             $row = ['id' => $id] + $row;
             $row['createdAt'] = $row['createdAt'] ?? $now;
             $row['updatedAt'] = $now;
+            if ($resource === 'tasks') {
+                $this->prepareRecurringTask($row);
+            }
             $this->state->writeRow(self::def($resource), $row, $now, RowSync::ms($row['createdAt']), false);
+            if ($resource === 'tasks' && ($row['status'] ?? null) === 'Done') {
+                $this->createNextOccurrence($row, $now);
+            }
 
             return $this->find($resource, $id);
         });
@@ -127,10 +141,131 @@ class BdRecords
             $row['createdAt'] = $cur['row']['createdAt'] ?? ($row['createdAt'] ?? 0);
             $stamp = max(BdState::nowMs(), $cur['version'] + 1);
             $row['updatedAt'] = $stamp;
+            if ($resource === 'tasks') {
+                $this->prepareRecurringTask($row, $cur['row']);
+            }
             $this->state->writeRow(self::def($resource), $row, $stamp, RowSync::ms($row['createdAt']), false);
+            if ($resource === 'tasks' && ($row['status'] ?? null) === 'Done' && ($cur['row']['status'] ?? null) !== 'Done') {
+                $this->createNextOccurrence($row, $stamp);
+            }
 
             return $this->find($resource, $id);
         });
+    }
+
+    public function startScheduledTasks(): void
+    {
+        $today = now('Asia/Jakarta')->toDateString();
+        $this->locked(function () use ($today) {
+            $def = self::def('tasks');
+            $table = BdState::table($def['table']);
+            $rows = $this->db()->table($table)
+                ->where(fn ($query) => $query
+                    ->whereIn('status', ['To Do', 'Backlog'])
+                    ->where(fn ($dates) => $dates->where('deadline', '<=', $today)->orWhereNull('deadline'))
+                    ->orWhere(fn ($open) => $open->where('status', 'Doing')->whereNull('deadline')))
+                ->whereRaw("JSON_EXTRACT(data, '$.ulang') IS NOT NULL")
+                ->get(['data', 'updated_at']);
+
+            foreach ($rows as $record) {
+                $row = json_decode((string) $record->data, true);
+                if (! is_array($row) || ! BdUlang::sah($row['ulang'] ?? null)) {
+                    continue;
+                }
+                $this->prepareRecurringTask($row, [], $today);
+                $stamp = max(BdState::nowMs(), (int) $record->updated_at + 1);
+                $row['updatedAt'] = $stamp;
+                $this->state->writeRow($def, $row, $stamp, RowSync::ms($row['createdAt'] ?? 0), false);
+            }
+        });
+    }
+
+    private function prepareRecurringTask(array &$row, array $previous = [], ?string $today = null): void
+    {
+        if (! BdUlang::sah($row['ulang'] ?? null)) {
+            return;
+        }
+
+        $today ??= now('Asia/Jakarta')->toDateString();
+        if (! self::validDate($row['deadline'] ?? null)) {
+            $row['deadline'] = collect([$previous['deadline'] ?? null, $row['start'] ?? null, $today])
+                ->first(self::validDate(...));
+        }
+        if (($row['deadline'] <= $today) && in_array($row['status'] ?? 'To Do', ['To Do', 'Backlog'], true)) {
+            $row['status'] = 'Doing';
+            unset($row['pindahKe']);
+        }
+    }
+
+    private static function validDate(mixed $date): bool
+    {
+        return BdUlang::tglSah($date)
+            && checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4));
+    }
+
+    private function createNextOccurrence(array $task, int $stamp): void
+    {
+        $today = now('Asia/Jakarta')->toDateString();
+        $tomorrow = (new \DateTimeImmutable($today))->modify('+1 day')->format('Y-m-d');
+        $next = BdUlang::deadlineBerikut($task, $tomorrow);
+        if ($next === null) {
+            return;
+        }
+
+        $rows = array_column($this->list('tasks'), null, 'id');
+        foreach ($rows as $row) {
+            if (($row['ulangDari'] ?? null) === $task['id']) {
+                return;
+            }
+        }
+
+        $count = 0;
+        $seen = [];
+        for ($row = $task; $row && ! isset($seen[$row['id']]); $row = $rows[$row['ulangDari'] ?? ''] ?? null) {
+            $seen[$row['id']] = true;
+            $count += 1 + (is_array($row['terlewat'] ?? null) ? count($row['terlewat']) : 0);
+        }
+        if (BdUlang::seriBerakhir($task, $next, $count)) {
+            return;
+        }
+
+        $offset = (new \DateTimeImmutable($task['deadline']))->diff(new \DateTimeImmutable($next))->days;
+        $shift = static fn (string $date): string => (new \DateTimeImmutable($date))->modify("+$offset days")->format('Y-m-d');
+        $successor = array_intersect_key($task, array_flip([
+            'name', 'desc', 'div', 'priority', 'important', 'urgent', 'type', 'project',
+            'ulang', 'daily', 'tags', 'pic', 'pics', 'jam', 'reviewers',
+        ]));
+        $successor += [
+            'id' => 't'.self::rand7(),
+            'status' => 'To Do',
+            'deadline' => $next,
+            'ulangDari' => $task['id'],
+            'progress' => 0,
+            'dependsOn' => [],
+            'createdAt' => $stamp,
+            'updatedAt' => $stamp,
+        ];
+        if (self::validDate($task['start'] ?? null)) {
+            $successor['start'] = $shift($task['start']);
+        }
+        $successor['subtasks'] = [];
+        foreach (is_array($task['subtasks'] ?? null) ? $task['subtasks'] : [] as $subtask) {
+            if (! is_array($subtask)) {
+                continue;
+            }
+            $step = ['id' => 's'.self::rand7(), 't' => $subtask['t'] ?? '', 'done' => false];
+            if (self::validDate($subtask['d'] ?? null)) {
+                $step['d'] = $shift($subtask['d']);
+            }
+            if (! empty($subtask['note'])) {
+                $step['note'] = $subtask['note'];
+            }
+            $successor['subtasks'][] = $step;
+        }
+        while ($this->find('tasks', $successor['id'])) {
+            $successor['id'] = 't'.self::rand7();
+        }
+        $this->state->writeRow(self::def('tasks'), $successor, $stamp, $stamp, false);
     }
 
     /** @return bool false = not found ; throws BdConflict('stale') */

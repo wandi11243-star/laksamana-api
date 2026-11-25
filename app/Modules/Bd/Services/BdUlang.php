@@ -33,7 +33,9 @@ class BdUlang
     /** Parse a pattern; null = not recurring. */
     public static function parse(mixed $u): ?array
     {
-        $u = (string) ($u ?? '');
+        if (! is_string($u)) {
+            return null;
+        }
         if (isset(self::PRESETS[$u])) {
             $p = self::PRESETS[$u];
 
@@ -166,7 +168,7 @@ class BdUlang
         $aman = 0;
         $m = $r['tiap'];
         while ($aman++ < 60) {
-            $x = new \DateTimeImmutable($d->format('Y-m-01 +'.$m.' months'));
+            $x = $d->modify('first day of this month')->modify("+$m months");
             $hasil = ($r['mode'] ?? '') === 'akhir'
                 ? self::hariAkhirBulan((int) $x->format('Y'), (int) $x->format('m') - 1, $dow)
                 : self::hariKeN((int) $x->format('Y'), (int) $x->format('m') - 1, $dow, $n);
@@ -184,17 +186,22 @@ class BdUlang
     {
         $u = $t['ulang'] ?? '';
         $dl = $t['deadline'] ?? '';
-        if (! self::sah($u) || ! self::tglSah($dl)) {
+        $pattern = self::parse($u);
+        if (! $pattern || ! self::tglSah($dl)) {
             return null;
         }
         $hari = $hariIni ?? gmdate('Y-m-d');
         $n = self::langkah($dl, $u);
-        $aman = 0;
-        while ($n < $hari && $aman++ < 400) {
+        if (self::tglSah($n) && $n < $hari && in_array($pattern['satuan'], ['hari', 'minggu'], true)) {
+            $cycleDays = $pattern['tiap'] * ($pattern['satuan'] === 'minggu' ? 7 : 1);
+            $days = (new \DateTimeImmutable($n))->diff(new \DateTimeImmutable($hari))->days;
+            $n = self::tambahHari($n, intdiv($days, $cycleDays) * $cycleDays);
+        }
+        while (self::tglSah($n) && $n < $hari) {
             $n = self::langkah($n, $u);
         }
 
-        return $n;
+        return self::tglSah($n) ? $n : null;
     }
 
     /**
@@ -231,7 +238,7 @@ class BdUlang
     {
         $d = new \DateTimeImmutable($iso);
         $tg = (int) $d->format('d');
-        $x = new \DateTimeImmutable($d->format('Y-m-01 +'.$n.' months'));
+        $x = $d->modify('first day of this month')->modify("+$n months");
         $akhir = (int) $x->format('t');
 
         return $x->setDate((int) $x->format('Y'), (int) $x->format('m'), min($tg, $akhir))->format('Y-m-d');

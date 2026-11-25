@@ -4,6 +4,12 @@ require_once __DIR__.'/helpers.php';
 
 use App\Modules\Bd\Services\BdUlang;
 
+it('finds the next monthly and yearly occurrence', function () {
+    expect(BdUlang::langkah('2026-11-25', 'bulanan_akhir'))->toBe('2026-12-30')
+        ->and(BdUlang::langkah('2026-01-31', 'bulanan'))->toBe('2026-02-28')
+        ->and(BdUlang::langkah('2024-02-29', 'tahunan'))->toBe('2025-02-28');
+});
+
 /* Vertical slice BD: reviewers + pindahKe ride in the row JSON (state/saveAll/addPo compat);
    t.ulang k/... keeps old presets unchanged, ended series birth nothing. */
 
