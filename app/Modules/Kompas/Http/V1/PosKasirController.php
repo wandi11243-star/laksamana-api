@@ -78,6 +78,33 @@ class PosKasirController
         return ApiResponse::ok($out, [], 201);
     }
 
+    /** POST /pos/orders/{id}/void — POS module admin, with a required version. */
+    public function voidOrder(Request $r, string $id): JsonResponse
+    {
+        if ($denied = $this->gate($r)) {
+            return $denied;
+        }
+        $uid = (string) $r->user()->getKey();
+        if (! $this->access->isModuleAdmin($uid, 'pos')) {
+            return ApiResponse::error('forbidden', 'Hanya admin modul POS yang boleh melakukan void.', 403);
+        }
+        $version = self::version($r);
+        if ($version <= 0) {
+            return ApiResponse::error('precondition_required', 'Versi order wajib diisi.', 428);
+        }
+        $out = $this->pos->voidOrder($id, $version, $r->json('alasan'), $this->actor($r), $uid);
+        if (empty($out['ok'])) {
+            if (! empty($out['konflik'])) {
+                return ApiResponse::error('version_conflict', $out['error'], 409, ['server' => $out['server']]);
+            }
+
+            return ApiResponse::error(! empty($out['missing']) ? 'not_found' : 'invalid_request', $out['error'], ! empty($out['missing']) ? 404 : 422);
+        }
+        unset($out['ok']);
+
+        return ApiResponse::ok($out);
+    }
+
     /** PUT /pos/setting {users, menu?, menuBaru?, sc?, pb1?} — shared setting; module admin of pos only. */
     public function putSetting(Request $r): JsonResponse
     {

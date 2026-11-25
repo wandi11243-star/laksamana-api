@@ -36,7 +36,7 @@ class CampaignAnalytics
 {
     public const TIKTOK_SCOPE = 'user.info.basic,user.info.profile,user.info.stats,video.list';
 
-    public const IG_SCOPE = 'instagram_business_basic,instagram_business_manage_insights';
+    public const IG_SCOPE = 'instagram_business_basic,instagram_business_manage_insights,instagram_business_manage_comments';
 
     public const IG_GRAPH = 'https://graph.instagram.com/v23.0';
 
@@ -2084,6 +2084,68 @@ class CampaignAnalytics
         return $tok;
     }
 
+    private function igCommentToken(): string
+    {
+        $token = $this->igToken();
+        $scope = (string) ($this->db()->selectOne('SELECT scope FROM cg_akun WHERE platform = ?', ['instagram'])->scope ?? '');
+        if (! in_array('instagram_business_manage_comments', array_map('trim', explode(',', $scope)), true)) {
+            throw new RuntimeException('Izin kelola komentar belum diberikan. Hubungkan Instagram lagi di Insight dan izinkan pengelolaan komentar.');
+        }
+
+        return $token;
+    }
+
+    public function igComments(): array
+    {
+        $tok = $this->igCommentToken();
+        $posts = [];
+        foreach ($this->db()->select("SELECT post_id, judul, url, cover, comments FROM cg_post WHERE platform='instagram' AND hilang=0 AND comments > 0 ORDER BY tayang_at DESC LIMIT 12") as $p) {
+            $post = ['id' => (string) $p->post_id, 'judul' => (string) $p->judul, 'url' => (string) $p->url, 'cover' => (string) $p->cover, 'jumlah' => (int) $p->comments, 'komentar' => [], 'galat' => ''];
+            try {
+                $query = http_build_query(['fields' => 'id,text,timestamp,username,like_count,hidden,replies{id,text,timestamp,username,like_count,hidden}', 'limit' => 50, 'access_token' => $tok]);
+                $r = $this->http('GET', self::IG_GRAPH.'/'.rawurlencode($post['id']).'/comments?'.$query, [], null, 25);
+                if (! isset($r['data']['data']) || ! is_array($r['data']['data'])) {
+                    throw new RuntimeException(self::igError($r, 'Komentar tidak terbaca'));
+                }
+                $post['komentar'] = $r['data']['data'];
+                $post['selanjutnya'] = ! empty($r['data']['paging']['next']);
+            } catch (RuntimeException $e) {
+                $post['galat'] = $e->getMessage();
+            }
+            $posts[] = $post;
+        }
+
+        return ['posts' => $posts];
+    }
+
+    public function igCommentChange(string $id, string $action, mixed $value = null): array
+    {
+        if (! preg_match('/^[0-9]{5,30}$/', $id)) {
+            throw new RuntimeException('Komentar tidak dikenal.');
+        }
+        if ($action === 'reply' && trim((string) $value) === '') {
+            throw new RuntimeException('Balasan masih kosong.');
+        }
+        $tok = $this->igCommentToken();
+        $url = self::IG_GRAPH.'/'.rawurlencode($id);
+        if ($action === 'reply') {
+            $r = $this->http('POST', $url.'/replies', ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query(['message' => trim((string) $value), 'access_token' => $tok]), 30);
+            if (empty($r['data']['id'])) {
+                throw new RuntimeException(self::igError($r, 'Instagram menolak balasan'));
+            }
+
+            return ['id' => (string) $r['data']['id']];
+        }
+        $r = $action === 'hide'
+            ? $this->http('POST', $url, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query(['hide' => $value ? 'true' : 'false', 'access_token' => $tok]), 30)
+            : $this->http('DELETE', $url.'?'.http_build_query(['access_token' => $tok]), [], null, 30);
+        if (empty($r['data']['success'])) {
+            throw new RuntimeException(self::igError($r, 'Instagram menolak perubahan'));
+        }
+
+        return ['ok' => true];
+    }
+
     private function igInsightMedia(string $tok, string $id): ?array
     {
         foreach (['views,reach,saved,shares', 'reach,saved', 'reach'] as $m) {
@@ -2887,6 +2949,18 @@ class CampaignAnalytics
         }
 
         return ['hasil' => $out];
+    }
+
+    /** Minimal Google review data for Service Excellent claim suggestions. */
+    public function googleClaimCandidates(): array
+    {
+        $from = now('Asia/Jakarta')->startOfDay()->subDays(30)->timestamp * 1000;
+        $until = now('Asia/Jakarta')->addDay()->startOfDay()->timestamp * 1000;
+        $db = $this->db();
+        $reviews = $db->select('SELECT g.id, g.penulis, g.rating, LEFT(g.teks, 160) teks, g.waktu_ms, g.url, t.nama tnama FROM cg_greview g LEFT JOIN cg_gtempat t ON t.id = g.tempat_id WHERE g.waktu_ms >= ? AND g.waktu_ms < ? ORDER BY g.waktu_ms DESC', [$from, $until]);
+        $sources = $db->select('SELECT DISTINCT sumber FROM cg_gtempat WHERE aktif = 1');
+
+        return ['review' => $reviews, 'sumber' => array_map(fn ($row) => $row->sumber, $sources), 'syncAt' => (int) $this->setting('google_sync_at', '0')];
     }
 
     /** Full read: places, 120 days of daily snapshots, reviews, account (no tokens), stored AI. */

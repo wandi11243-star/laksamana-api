@@ -16,6 +16,10 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 
 Status: complete. The compat core and dual lock are #32; the per-screen completion is #33.
 
+### Google claim suggestions
+
+`GET /api/v1/service-excellent/google-claim-candidates` requires the `service_excellent` module and an explicit `admin` entry in `master.seCrew`, resolved by user ID then name. It returns `{data: {review, sumber, syncAt}}`: `review` contains `id`, `penulis`, `rating`, `teks` (up to 160 characters), `waktu_ms`, `url`, and `tnama` for reviews in the last 30 Jakarta calendar days through today; `sumber` lists active source types and `syncAt` is the last Google sync timestamp in milliseconds. This read does not contact Google; the scheduled `konten:google-sync` (every 3 hours) and the Konten Sync button keep the stored reviews fresh. Places-only data is incomplete. Results are suggestions and verification remains manual. A missing explicit admin roster entry receives 403 even when the client uses its empty-roster bootstrap fallback.
+
 ## Screen → endpoint map
 
 ### Reservasi Panel (`deploy/reservasi`, module reservasi)

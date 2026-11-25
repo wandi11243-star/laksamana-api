@@ -81,6 +81,10 @@ Route::middleware(['auth:sanctum', 'module:konten|campaign'])->prefix('konten/an
     Route::post('oauth/tiktok/start', [CA::class, 'tiktokStart']);
     Route::post('oauth/tiktok/sync', [CA::class, 'tiktokSync']);
     Route::post('oauth/tiktok/disconnect', [CA::class, 'tiktokDisconnect']);
+    Route::get('instagram/comments', [CA::class, 'igComments']);
+    Route::post('instagram/comments/{id}/reply', [CA::class, 'igCommentReply']);
+    Route::post('instagram/comments/{id}/hide', [CA::class, 'igCommentHide']);
+    Route::delete('instagram/comments/{id}', [CA::class, 'igCommentDelete']);
     Route::post('oauth/instagram/start', [CA::class, 'igStart']);
     Route::post('oauth/instagram/sync', [CA::class, 'igSync']);
     Route::post('oauth/instagram/disconnect', [CA::class, 'igDisconnect']);

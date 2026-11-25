@@ -370,6 +370,30 @@ class CampaignController
         return $this->safe(fn () => $this->analytics->tiktokDisconnect($this->actor($r)));
     }
 
+    public function igComments(): JsonResponse
+    {
+        return $this->safe(fn () => $this->analytics->igComments());
+    }
+
+    public function igCommentReply(Request $r, string $id): JsonResponse
+    {
+        $v = $r->validate(['pesan' => 'required|string|max:2200']);
+
+        return $this->safe(fn () => $this->analytics->igCommentChange($id, 'reply', $v['pesan']));
+    }
+
+    public function igCommentHide(Request $r, string $id): JsonResponse
+    {
+        $v = $r->validate(['sembunyi' => 'required|boolean']);
+
+        return $this->safe(fn () => $this->analytics->igCommentChange($id, 'hide', $v['sembunyi']));
+    }
+
+    public function igCommentDelete(string $id): JsonResponse
+    {
+        return $this->safe(fn () => $this->analytics->igCommentChange($id, 'delete'));
+    }
+
     public function igStart(Request $r): JsonResponse
     {
         return $this->safe(fn () => $this->analytics->igStart($this->actor($r)));
