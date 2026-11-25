@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Bd\Services\BdRecords;
+use App\Modules\Konten\Services\CampaignAnalytics;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -26,3 +27,18 @@ Artisan::command('bd:mulai-task-berulang', function (BdRecords $records) {
 // Hourly at :00, not a minute like 00:01: the production cron runs every 5 minutes, so other
 // minutes never match. Idempotent; the midnight WIB run moves the day's tasks, later runs catch up.
 Schedule::command('bd:mulai-task-berulang')->hourly()->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// Google Review pull for Konten > Google Review and the Service Excellent
+// "Cek Google". Without it the stored reviews were only as fresh as the last
+// manual sync. The same call as the Sync button; every 3 hours because each
+// Places request is billed by Google (Business Profile places skip Places).
+Artisan::command('konten:google-sync', function (CampaignAnalytics $analytics) {
+    $hasil = $analytics->googleSync();
+    $this->info("{$hasil['jumlah']} ulasan ditarik");
+    foreach ($hasil['galat'] as $galat) {
+        $this->warn($galat);
+    }
+})->purpose('Pull Google reviews (Business Profile and Places)');
+
+// At :00, which the 5-minute production cron matches.
+Schedule::command('konten:google-sync')->everyThreeHours()->timezone('Asia/Jakarta')->withoutOverlapping();

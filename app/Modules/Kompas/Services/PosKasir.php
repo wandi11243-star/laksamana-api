@@ -149,7 +149,7 @@ class PosKasir
         $idCol = self::idCol();
         $db->beginTransaction();
         try {
-            $lama = $db->selectOne('SELECT `data`, `updated_at` FROM `'.$o.'` WHERE `'.$idCol.'` = ? FOR UPDATE', [$id]);
+            $lama = $db->selectOne('SELECT `status`, `data`, `updated_at` FROM `'.$o.'` WHERE `'.$idCol.'` = ? FOR UPDATE', [$id]);
             // The CLIENT-HELD version (base) is compared, not the send stamp:
             // a cashier that opened an order and saves it AFTER another device
             // paid it has the newer stamp, and "newest wins" would flip a paid
@@ -164,6 +164,22 @@ class PosKasir
                 return ['ok' => false, 'konflik' => true, 'server' => $srv,
                     'error' => 'Order ini sudah diubah di perangkat lain.'];
             }
+            // A paid order stays paid and a void never changes through this door.
+            // Answered as a conflict WITH the stored row: both clients adopt
+            // it and drop the order from their upload queue — a bare refusal
+            // would be retried forever and hold every later order behind it.
+            if ($lama && ($lama->status === 'void' || ($lama->status === 'paid' && $status !== 'paid'))) {
+                $db->commit();
+                $srv = json_decode($lama->data, true);
+                if (is_array($srv)) {
+                    $srv['updatedAt'] = (int) $lama->updated_at;
+                }
+
+                return ['ok' => false, 'konflik' => true, 'server' => $srv,
+                    'error' => 'Order lunas atau void tidak dapat diubah melalui penyimpanan biasa.'];
+            }
+            unset($order['voidAt'], $order['voidOleh'], $order['voidOlehId'], $order['voidSetuju'], $order['voidAlasan']);
+            $ua = max($ua, $lama ? (int) $lama->updated_at + 1 : 1);
             unset($order['_naik'], $order['_base']);
             $order['updatedAt'] = $ua;
             $json = json_encode($order, JSON_UNESCAPED_UNICODE);
@@ -180,6 +196,47 @@ class PosKasir
         }
 
         return ['ok' => true, 'id' => $id, 'updatedAt' => $ua];
+    }
+
+    /** Void a persisted paid order while retaining its original data. */
+    public function voidOrder(string $id, int $base, mixed $reason, string $actor, string $actorId): array
+    {
+        if (! is_string($reason) || mb_strlen(trim($reason)) < 3 || mb_strlen(trim($reason)) > 160) {
+            return ['ok' => false, 'error' => 'Alasan void wajib diisi (3–160 karakter).'];
+        }
+        $db = $this->db();
+        $table = self::tOrder();
+        $idCol = self::idCol();
+
+        return $db->transaction(function () use ($db, $table, $idCol, $id, $base, $reason, $actor, $actorId) {
+            $row = $db->selectOne('SELECT `status`, `data`, `updated_at` FROM `'.$table.'` WHERE `'.$idCol.'` = ? FOR UPDATE', [$id]);
+            if (! $row) {
+                return ['ok' => false, 'missing' => true, 'error' => 'Order tidak ditemukan.'];
+            }
+            $order = json_decode($row->data, true);
+            if ((int) $row->updated_at !== $base) {
+                if (is_array($order)) {
+                    $order['updatedAt'] = (int) $row->updated_at;
+                }
+
+                return ['ok' => false, 'konflik' => true, 'server' => $order, 'error' => 'Order ini sudah diubah di perangkat lain.'];
+            }
+            if ($row->status !== 'paid' || ! is_array($order)) {
+                return ['ok' => false, 'error' => 'Hanya order lunas yang dapat di-void.'];
+            }
+            $now = max((int) round(microtime(true) * 1000), (int) $row->updated_at + 1);
+            $order['status'] = 'void';
+            $order['voidAt'] = $now;
+            $order['voidOleh'] = $actor;
+            $order['voidOlehId'] = $actorId;
+            $order['voidSetuju'] = $actor;
+            $order['voidAlasan'] = trim($reason);
+            $order['updatedAt'] = $now;
+            $db->update('UPDATE `'.$table.'` SET `status`=?, `data`=?, `updated_at`=?, `oleh`=? WHERE `'.$idCol.'`=?',
+                ['void', json_encode($order, JSON_UNESCAPED_UNICODE), $now, self::potong($actor), $id]);
+
+            return ['ok' => true, 'order' => $order];
+        });
     }
 
     /** Shared setting (users & PIN, menu, SC/PB1 percent). Printer settings are never stored. */
@@ -277,7 +334,7 @@ class PosKasir
                 $id = isset($order['id']) ? trim((string) $order['id']) : '';
                 $status = isset($order['status']) ? (string) $order['status'] : '';
                 if ($id === '' || strlen($id) > 40 || ! preg_match('/^[A-Za-z0-9_.-]+$/', $id)
-                    || ! in_array($status, ['open', 'paid', 'batal'], true)
+                    || ! in_array($status, ['open', 'paid', 'batal', 'void'], true)
                     || ! isset($order['items']) || ! is_array($order['items'])) {
                     $tolak++;
 

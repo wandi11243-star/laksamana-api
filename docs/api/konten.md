@@ -225,3 +225,7 @@ Secrets precedence: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
 The OAuth redirect URI is
 `{API_PUBLIC_URL}/api/v1/konten/analytics/oauth/google/callback` (must be
 registered in the Google Cloud OAuth client, dev and production).
+
+### Komentar Instagram
+
+Di bawah /konten/analytics, akses memerlukan modul konten atau campaign. GET /instagram/comments mengambil komentar langsung untuk maksimal 12 postingan tersinkron (maksimal 50 komentar per postingan; selanjutnya menunjukkan hasil terpotong). POST /instagram/comments/{id}/reply menerima {pesan} (maksimal 2.200 karakter), POST /instagram/comments/{id}/hide menerima {sembunyi: boolean}, dan DELETE /instagram/comments/{id} menghapus komentar di Instagram. Akun yang sudah terhubung harus dihubungkan lagi di Insight dan menyetujui izin instagram_business_manage_comments; izin aplikasi Meta juga harus tersedia.

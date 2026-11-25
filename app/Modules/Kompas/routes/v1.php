@@ -57,6 +57,7 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     // POS cashier app — shared order storage across devices (module pos)
     Route::get('pos/orders', [P::class, 'orders']);
     Route::post('pos/orders', [P::class, 'saveOrder']);
+    Route::post('pos/orders/{id}/void', [P::class, 'voidOrder']);
     Route::put('pos/setting', [P::class, 'putSetting']);
     Route::get('pos/backup', [P::class, 'backup']);
     Route::post('pos/restore', [P::class, 'restore']);

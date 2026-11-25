@@ -170,4 +170,31 @@ it('v1: a non-admin pos holder reads and saves orders but cannot touch the setti
     $this->postJson('/api/v1/kompas/pos/orders', ['order' => posOrder(posUid())], $h($kasir))->assertCreated();
     $this->putJson('/api/v1/kompas/pos/setting', posSetting(), $h($kasir))->assertStatus(403);
     $this->postJson('/api/v1/kompas/pos/restore', ['orders' => []], $h($kasir))->assertStatus(403);
+    $this->postJson('/api/v1/kompas/pos/orders/example/void', ['base' => 1, 'alasan' => 'Salah'], $h($kasir))->assertStatus(403);
+});
+
+it('v1: only a versioned paid order can be voided and its history is immutable', function () {
+    posAllow('u-wandi', true);
+    $headers = ['Authorization' => 'Bearer '.loginAs(officeUser('u-wandi'))];
+    $id = posUid();
+    $paid = array_merge(posOrder($id), ['status' => 'paid', 'payments' => [['method' => 'CASH', 'amount' => 36000]]]);
+    $version = $this->postJson('/api/v1/kompas/pos/orders', ['order' => $paid], $headers)->assertCreated()->json('data.updatedAt');
+    $url = "/api/v1/kompas/pos/orders/$id/void";
+    $this->postJson($url, ['alasan' => 'Salah input'], $headers)->assertStatus(428);
+    $this->postJson($url, ['base' => $version, 'alasan' => ' '], $headers)->assertStatus(422);
+    $this->postJson($url, ['base' => $version + 1, 'alasan' => 'Salah input'], $headers)->assertStatus(409);
+    // A refusal carries the stored row, so a client can drop it from its queue.
+    $this->postJson('/api/v1/kompas/pos/orders', ['order' => array_merge($paid, ['status' => 'batal']), 'base' => $version], $headers)
+        ->assertStatus(409)->assertJsonPath('error.details.server.status', 'paid');
+    $void = $this->postJson($url, ['base' => $version, 'alasan' => 'Salah input'], $headers)
+        ->assertOk()->assertJsonPath('data.order.status', 'void')->assertJsonPath('data.order.voidOlehId', 'u-wandi')
+        ->assertJsonPath('data.order.voidAlasan', 'Salah input')->json('data.order');
+    expect($void['payments'])->toBe($paid['payments'])->and($void['updatedAt'])->toBeGreaterThan($version);
+    $this->postJson('/api/v1/kompas/pos/orders', ['order' => $paid, 'base' => $void['updatedAt']], $headers)
+        ->assertStatus(409)->assertJsonPath('error.details.server.status', 'void');
+    // A backup that holds a void restores it: the trail must survive.
+    $lain = posUid();
+    $this->postJson('/api/v1/kompas/pos/restore', ['orders' => [array_merge($void, ['id' => $lain])]], $headers)
+        ->assertCreated()->assertJsonPath('data.baru', 1)->assertJsonPath('data.tolak', 0);
+    $this->postJson($url, ['base' => $void['updatedAt'], 'alasan' => 'Salah input'], $headers)->assertStatus(422);
 });

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Reservasi\Http\V1\GoogleClaimController;
 use App\Modules\Reservasi\Http\V1\ReservasiController as C;
 use App\Modules\Reservasi\Http\V1\ReservasiRecapController as Recap;
 use Illuminate\Support\Facades\Route;
@@ -43,3 +44,6 @@ Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent|cashier|f
     Route::post('audit', [C::class, 'storeAudit']);
     Route::get('files/{key}', [C::class, 'file'])->where('key', '.+');
 });
+
+// Narrow read for the manual Service Excellent Google check.
+Route::middleware(['auth:sanctum', 'module:service_excellent'])->get('service-excellent/google-claim-candidates', [GoogleClaimController::class, 'index']);

@@ -275,3 +275,30 @@ it('refuses research without an AI key, exactly like legacy', function () {
         ->assertStatus(422)->assertJsonPath('error.message',
             'API key Meta (Muse Spark) belum diisi. Admin modul bisa mengisinya di Pengaturan.');
 });
+
+it('lists and moderates Instagram comments through Graph', function () {
+    cgDb()->update("INSERT INTO cg_akun (platform, open_id, access_token, refresh_token, token_exp, refresh_exp, scope, oleh, at) VALUES ('instagram', 'ig', 'test-token', '', 9999999999999, 9999999999999, ?, 'test', 1) ON DUPLICATE KEY UPDATE access_token=VALUES(access_token), token_exp=VALUES(token_exp), scope=VALUES(scope)", [CampaignAnalytics::IG_SCOPE]);
+    cgDb()->update("INSERT INTO cg_post (platform, post_id, judul, url, cover, tayang_at, views, likes, comments, shares, durasi, sync_at, hilang) VALUES ('instagram', '123456789', 'Test', '', '', 9999999999999, 0, 0, 1, 0, 0, 0, 0) ON DUPLICATE KEY UPDATE comments=1, hilang=0");
+    Http::fake(function ($request) {
+        if (str_contains($request->url(), '/comments')) {
+            return Http::response(['data' => [['id' => '123456', 'text' => 'Halo']]]);
+        }
+        if (str_contains($request->url(), '/replies')) {
+            return Http::response(['id' => '654321']);
+        }
+
+        return Http::response(['success' => true]);
+    });
+    $this->withToken(cgToken())->getJson('/api/v1/konten/analytics/instagram/comments')->assertOk()->assertJsonPath('data.posts.0.komentar.0.text', 'Halo');
+    $this->postJson('/api/v1/konten/analytics/instagram/comments/123456/reply', ['pesan' => 'Terima kasih'])->assertOk()->assertJsonPath('data.id', '654321');
+    $this->postJson('/api/v1/konten/analytics/instagram/comments/123456/hide', ['sembunyi' => true])->assertOk();
+    $this->deleteJson('/api/v1/konten/analytics/instagram/comments/123456')->assertOk();
+    Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_contains($r->url(), '/123456'));
+});
+
+it('requires reconnect for Instagram comment permission', function () {
+    cgDb()->update("INSERT INTO cg_akun (platform, open_id, access_token, refresh_token, token_exp, refresh_exp, scope, oleh, at) VALUES ('instagram', 'ig', 'test-token', '', 9999999999999, 9999999999999, 'instagram_business_basic', 'test', 1) ON DUPLICATE KEY UPDATE access_token=VALUES(access_token), token_exp=VALUES(token_exp), scope=VALUES(scope)");
+    Http::fake();
+    $this->withToken(cgToken())->getJson('/api/v1/konten/analytics/instagram/comments')->assertStatus(422);
+    Http::assertNothingSent();
+});
