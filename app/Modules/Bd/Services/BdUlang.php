@@ -33,7 +33,9 @@ class BdUlang
     /** Parse a pattern; null = not recurring. */
     public static function parse(mixed $u): ?array
     {
-        $u = (string) ($u ?? '');
+        if (! is_string($u)) {
+            return null;
+        }
         if (isset(self::PRESETS[$u])) {
             $p = self::PRESETS[$u];
 
@@ -184,17 +186,22 @@ class BdUlang
     {
         $u = $t['ulang'] ?? '';
         $dl = $t['deadline'] ?? '';
-        if (! self::sah($u) || ! self::tglSah($dl)) {
+        $pattern = self::parse($u);
+        if (! $pattern || ! self::tglSah($dl)) {
             return null;
         }
         $hari = $hariIni ?? gmdate('Y-m-d');
         $n = self::langkah($dl, $u);
-        $aman = 0;
-        while ($n < $hari && $aman++ < 400) {
+        if (self::tglSah($n) && $n < $hari && in_array($pattern['satuan'], ['hari', 'minggu'], true)) {
+            $cycleDays = $pattern['tiap'] * ($pattern['satuan'] === 'minggu' ? 7 : 1);
+            $days = (new \DateTimeImmutable($n))->diff(new \DateTimeImmutable($hari))->days;
+            $n = self::tambahHari($n, intdiv($days, $cycleDays) * $cycleDays);
+        }
+        while (self::tglSah($n) && $n < $hari) {
             $n = self::langkah($n, $u);
         }
 
-        return $n;
+        return self::tglSah($n) ? $n : null;
     }
 
     /**

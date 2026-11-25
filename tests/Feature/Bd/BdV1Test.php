@@ -2,6 +2,7 @@
 
 require_once __DIR__.'/helpers.php';
 
+use App\Modules\Bd\Services\BdRecords;
 use App\Support\Modules;
 
 /* u-novi holds module `bd`; u-adit does not. */
@@ -38,6 +39,37 @@ it('creates, patches and deletes a task with version checks', function () {
     $this->withToken($token)->deleteJson("/api/v1/bd/tasks/$id?version=$v1")->assertStatus(409);
     $this->withToken($token)->deleteJson("/api/v1/bd/tasks/$id?version=$v2")->assertOk();
     expect(Modules::db('bd')->selectOne(bdSql('SELECT id FROM tasks WHERE id = ?'), [$id]))->toBeNull();
+});
+
+it('starts a recurring task on schedule and creates a single successor after late completion', function () {
+    $this->freezeTime();
+    $today = now('Asia/Jakarta')->toDateString();
+    $token = loginAs(officeUser('u-novi'));
+    $task = $this->withToken($token)->postJson('/api/v1/bd/tasks', [
+        'name' => 'Daily recurring task',
+        'status' => 'To Do',
+        'ulang' => 'harian',
+    ])->assertCreated()->assertJsonPath('data.deadline', $today)->assertJsonPath('data.status', 'Doing');
+    $id = $task->json('data.id');
+
+    $this->travel(1)->days();
+    $this->artisan('bd:mulai-task-berulang')->assertSuccessful();
+    $this->getJson("/api/v1/bd/tasks/$id")->assertOk()
+        ->assertJsonPath('data.status', 'Doing')->assertJsonPath('data.deadline', $today);
+    $this->patchJson("/api/v1/bd/tasks/$id?version=".$task->json('meta.version'), ['status' => 'Done'])
+        ->assertOk()->assertJsonPath('data.status', 'Done');
+
+    $successors = fn () => array_values(array_filter(app(BdRecords::class)->list('tasks'), fn ($row) => ($row['ulangDari'] ?? null) === $id));
+    $next = now('Asia/Jakarta')->addDay()->toDateString();
+    expect($successors())->toHaveCount(1)
+        ->and($successors()[0])->toMatchArray(['status' => 'To Do', 'deadline' => $next, 'progress' => 0]);
+    $this->postJson('/api/v1/bd/tasks', ['name' => 'Old client successor', 'ulangDari' => $id])
+        ->assertCreated()->assertJsonPath('data.id', $successors()[0]['id']);
+    expect($successors())->toHaveCount(1);
+
+    $this->travel(1)->days();
+    $this->artisan('bd:mulai-task-berulang')->assertSuccessful();
+    expect($successors()[0])->toMatchArray(['status' => 'Doing', 'deadline' => $next]);
 });
 
 it('adds purchase orders in batch and records a realisation as the session user', function () {
