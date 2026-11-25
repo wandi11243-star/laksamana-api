@@ -168,7 +168,7 @@ class BdUlang
         $aman = 0;
         $m = $r['tiap'];
         while ($aman++ < 60) {
-            $x = new \DateTimeImmutable($d->format('Y-m-01 +'.$m.' months'));
+            $x = $d->modify('first day of this month')->modify("+$m months");
             $hasil = ($r['mode'] ?? '') === 'akhir'
                 ? self::hariAkhirBulan((int) $x->format('Y'), (int) $x->format('m') - 1, $dow)
                 : self::hariKeN((int) $x->format('Y'), (int) $x->format('m') - 1, $dow, $n);
@@ -238,7 +238,7 @@ class BdUlang
     {
         $d = new \DateTimeImmutable($iso);
         $tg = (int) $d->format('d');
-        $x = new \DateTimeImmutable($d->format('Y-m-01 +'.$n.' months'));
+        $x = $d->modify('first day of this month')->modify("+$n months");
         $akhir = (int) $x->format('t');
 
         return $x->setDate((int) $x->format('Y'), (int) $x->format('m'), min($tg, $akhir))->format('Y-m-d');
