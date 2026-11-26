@@ -4,7 +4,7 @@ ADR-0005: the API runs on the Rumahweb cPanel that also hosts laksamana-office, 
 
 | Target | Host (proposed) | When it deploys |
 |---|---|---|
-| dev | `dev-api.laksamanamuda.id` | automatically, after `ci` passes on `main` |
+| dev | `dev-api.laksamanamuda.id` | manually (Actions ? deploy ? Run workflow ? target: dev) |
 | production | `api.laksamanamuda.id` | only by hand: Actions → **deploy** → Run workflow → target `production` |
 
 Claude and the agents never deploy or touch a server (CLAUDE.md §0): GitHub Actions uploads, the owner does the server-side steps below.
@@ -113,7 +113,7 @@ cd ~/<app folder> && php artisan config:cache && php artisan route:cache   # eve
 ```
 
 - `tools/deploy-ssh.sh` does this itself.
-- The FTP workflow cannot run artisan, so it deletes both cache files over FTP before uploading. The app then runs **uncached** (correct, just slower) until someone runs the line above. Dev deploys by FTP automatically after `ci`, so dev is often uncached; that is expected.
+- The FTP workflow cannot run artisan, so it deletes both cache files over FTP before uploading. The app then runs **uncached** (correct, just slower) until someone runs the line above. Dev can be deployed manually through the FTP workflow, so dev is often uncached; that is expected.
 - If a cache command fails, run `php artisan config:clear && php artisan route:clear` (the app works uncached) and report the error.
 - **Under a cached config, `env()` returns null everywhere except `config/*.php`.** App code reads settings with `config('…')` only; the `env()` call lives in `config/` (Konten secrets and URLs, the Reservasi/InfoPagi prod pins: `config/laksamana.php`). `tests/Unit/NoEnvOutsideConfigTest.php` fails CI on any new `env()` outside `config/`. (A first `config:cache` on 2026-10-21 hit exactly this and was rolled back until the reads were moved.)
 

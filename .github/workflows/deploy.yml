@@ -1,6 +1,6 @@
 # Deploy laksamana-api to the Rumahweb cPanel by FTP (ADR-0005, runbook: docs/deploy.md).
 #
-#   - dev:        automatically, after `ci` passes on main.
+#   - dev:        manually (Actions ? deploy ? Run workflow ? target: dev).
 #   - production: only by hand (Actions → deploy → Run workflow → target: production).
 #
 # Each target is a GitHub Environment (`dev`, `production`) holding the secrets
@@ -24,10 +24,6 @@
 name: deploy
 
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       target:
@@ -37,16 +33,15 @@ on:
         default: dev
 
 concurrency:
-  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || 'dev' }}
+  group: deploy-${{ inputs.target }}
   cancel-in-progress: false
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'dev' }}
+    environment: ${{ inputs.target }}
     env:
-      SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+      SHA: ${{ github.sha }}
       APP_HOST: ${{ vars.APP_HOST }}
     steps:
       - name: Is this environment set up?

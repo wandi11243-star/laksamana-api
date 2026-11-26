@@ -1,4 +1,4 @@
-# Every push and every PR: PHP lint, Pint style check, the DB-free Unit
+# Run manually from GitHub Actions: PHP lint, Pint style check, the DB-free Unit
 # suite, and route:list (catches broken route files). No MySQL service on
 # purpose in `ci`: the Unit suite and route:list make zero DB connections
 # (verified locally against a closed port). The Feature suite needs the
@@ -10,8 +10,7 @@
 name: ci
 
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   ci:
