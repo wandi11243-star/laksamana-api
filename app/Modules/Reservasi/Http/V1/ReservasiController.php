@@ -8,6 +8,7 @@ use App\Modules\Reservasi\Services\HapusReservasiGate;
 use App\Modules\Reservasi\Services\ReservasiAnalytics;
 use App\Modules\Reservasi\Services\ReservasiBrowse;
 use App\Modules\Reservasi\Services\ReservasiConflict;
+use App\Modules\Reservasi\Services\ReservasiDanaMasuk;
 use App\Modules\Reservasi\Services\ReservasiGuests;
 use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Modules\Reservasi\Services\ReservasiState;
@@ -402,6 +403,33 @@ class ReservasiController
         $out = $this->ringkas->period($mode, $date);
 
         return ApiResponse::ok($out, ['ver' => $this->state->ver()]);
+    }
+
+    /**
+     * One page of the Dana Masuk table (one row per transfer) with the numbers
+     * its cards and tabs show. `from`/`to` pick the window on the BOOKING date
+     * (what the screen always loaded); `basis`, `bank`, `status`, `q` and `tab`
+     * work on the transfers inside it. READ-ONLY.
+     */
+    public function danaMasuk(Request $r): JsonResponse
+    {
+        $f = $r->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d'],
+            'basis' => ['nullable', 'in:reservasi,masuk'], 'tab' => ['nullable', 'in:perlu,sudah,tolak'],
+            'status' => ['nullable', 'in:semua,belumScan,selisih'],
+            'bank' => ['nullable', 'string', 'max:100'], 'q' => ['nullable', 'string', 'max:200'],
+            'page' => ['nullable', 'integer', 'min:1'], 'perPage' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        $out = ReservasiDanaMasuk::susun($this->records->list($f['from'] ?? null, $f['to'] ?? null), $f);
+        $hal = $this->browse->page($out['rows'],
+            isset($f['page']) ? (int) $f['page'] : null,
+            isset($f['perPage']) ? (int) $f['perPage'] : null);
+        unset($out['rows']);
+
+        return ApiResponse::ok($hal['rows'], [
+            'total' => $hal['total'], 'page' => $hal['page'], 'perPage' => $hal['perPage'],
+            ...$out, 'ver' => $this->state->ver(),
+        ]);
     }
 
     /**

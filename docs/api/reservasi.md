@@ -4,7 +4,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 
 - **Base URL:** `/api/v1/reservasi`
 - **Auth:** `Authorization: Bearer <token>`, obtained from `POST /api/v1/auth/login {login, pin}`. The account needs the `reservasi` **or** `service_excellent` Modul: they are two Panels of the same Backend and the same master blob. Akses Halaman inside each Panel stays in `master.perms` / `master.sePerms`, as it is in the old client-side matrix.
-- **Dana Masuk door (G-14):** holders of `cashier` or `finance` also reach the endpoints the Dana Masuk (DP) page uses — `GET /reservations`, `GET /reservations/{id}`, `PATCH /reservations/{id}`, `GET /master/{section}` / `GET /master-sections?names=dpMethods`, `POST /audit`, `GET /files/{key}`, plus the compact reads `GET /analytics` and `GET /dps` (api#311) — as the old Office did through `deploy/reservasi/?embed=finance` (Cashier and Kas Kecil embed that page, with verify/reject rights). When such a User holds **neither** `reservasi` nor `service_excellent`, the API narrows it further:
+- **Dana Masuk door (G-14):** holders of `cashier` or `finance` also reach the endpoints the Dana Masuk (DP) page uses — `GET /reservations`, `GET /reservations/{id}`, `PATCH /reservations/{id}`, `GET /master/{section}` / `GET /master-sections?names=dpMethods`, `POST /audit`, `GET /files/{key}`, plus the compact reads `GET /analytics` and `GET /dps` (api#311) and the paged `GET /dana-masuk` — as the old Office did through `deploy/reservasi/?embed=finance` (Cashier and Kas Kecil embed that page, with verify/reject rights). When such a User holds **neither** `reservasi` nor `service_excellent`, the API narrows it further:
   - `PATCH /reservations/{id}` may only write the DP fields (`dps`, `dpStatus`, `dpMethod`, `dpAmount`, `dpProofData`, `dpProofName`) and the transfer fields (`tf` + an upper-case letter: `tfDate`, `tfStatus`, `tfOcrText`, …), plus `status` for the one move Dana Masuk owns, `Pending` → `Confirmed`. A key sent back with its current value is not a write and passes. Anything else → **403 `forbidden`** with `details.fields` listing the refused keys, and nothing is written.
   - `GET /master/{section}` and `GET /master-sections?names=...` answer only `dpMethods` (the batch endpoint only succeeds when every name is `dpMethods`); any other section → **403 `module_not_granted`**.
   - Everything else (`POST`/`PUT`/`DELETE /reservations`, `GET /master`, `GET /audit`, master writes, `PUT /files/{key}`) stays **403 `module_not_granted`**.
@@ -127,6 +127,16 @@ The old screens page these tables from the server (`halRecap`/`halDana`/`halAudi
 
 - The range (both bounds `YYYY-MM-DD`, either optional) picks the transfer date **or** the reservation date, and keeps instalments without a transfer date (twin of `dpsBulan()`); without bounds every instalment counts. `meta.total` counts the rows, `meta.ver` is the global version. Read-only, open through the Dana Masuk door.
 
+## Dana Masuk table
+
+`GET /dana-masuk?from&to&basis&tab&status&bank&q&page&perPage` pages the Dana Masuk screen by **transfer** (one DP instalment with an amount or a proof), which paging reservations cannot do. Read-only, open through the Dana Masuk door.
+
+- `from`/`to` pick the window on the **booking** date. Inside it, `basis` (`reservasi` default, or `masuk`) says which date the same range filters: booking date, or transfer date falling back to the booking date.
+- `tab`: `perlu` (default: neither verified nor rejected), `sudah`, `tolak`. `status`: `belumScan` or `selisih` (`semua` = none). `bank` matches the shown label (`tfBank`, else the method without "Transfer "; `QR_CODE` reads `QR Agent`). `q` matches guest name, phone, bank and sender.
+- `page` (default 1, clamped to the pages that exist) and `perPage` (default 10, max 100). Newest transfer first.
+- `data`: `[{ke, dari, r}]` — `r` is the stored reservation, the row is its instalment number `ke` of `dari`. A flat deposit without `dps[]` is `ke` 1 of 1.
+- `meta`: `total` (matches in the tab), `page`, `perPage`, `ver`, and the numbers the screen shows: `ringkas` (all filters except `tab`: `jumlah`, `total` without rejected, `terverifikasi`, `belum`, `ditolak`, `tanpaBukti`, `belumScan`, `selisih`, `cicilan`, `perlu`, `sudah`, `tolak`, `perBank[{bank,n,sum}]`), `perReservasi{jumlah,total}` and `perMasuk{jumlah,total,tanpaTglTf}` (same filters, one per date basis, rejected left out), `cadangan{jumlah,total}` (basis `masuk` rows without a transfer date), `bank[]` and `belumPindai` (unread image proofs; both over the whole window, unfiltered) and `demo[]` (built-in demo reservations in the window).
+
 ## Photos and files
 Photos never stay inline. A `data:` URI in a photo field is written to `<RESERVASI_DATA_DIR>/files/<key>.txt` and replaced with `@f:<key>`.
 
@@ -155,6 +165,7 @@ Photos never stay inline. A `data:` URI in a photo field is written to `<RESERVA
 | GET | `/reservations?from&to&page&perPage&q&status&vip&idPrefix&arsip&urut` | Reservations whose date is in range (either bound optional), in `created_at` order. `q` (name/phone/table), `status`, `vip=1` (VIP rows only) and `idPrefix=` (ids starting with it) narrow it, `page`/`perPage` cut it — see *Paging, filters and export*. `meta.total`, `meta.ver` |
 | GET | `/analytics?mode&date` | Period performance + whole-range summary for the Analitik screen (api#311) — see *Analytics* |
 | GET | `/dps?tfFrom&tfTo` | DP instalments in range, flattened like `muatDp` for KompasBri (api#311) — see *DP instalments* |
+| GET | `/dana-masuk?from&to&basis&tab&status&bank&q&page&perPage` | One page of the Dana Masuk table (one row per transfer) with its card and tab numbers — see *Dana Masuk table* |
 | GET | `/reservations/export?from&to&q&status` | The same filter as the list as CSV (the Recap columns); paging ignored, every match exported |
 | GET | `/ver?from&to&q&status` | Poll guard for the dashboard map tab: the global `_ver` counter (`data.ver`), one indexed settings read. Window params are validated but the counter is global — a write outside the window costs one redundant fetch, never a stale screen. Any failure → full pull |
 | GET | `/reservations/{id}` | One reservation + `meta.version` / `ETag` |
