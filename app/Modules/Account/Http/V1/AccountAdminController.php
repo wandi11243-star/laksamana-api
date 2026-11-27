@@ -5,6 +5,7 @@ namespace App\Modules\Account\Http\V1;
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Account\Services\PinWajibGanti;
 use App\Support\Api\ApiResponse;
 use App\Support\Modules;
 use Illuminate\Http\JsonResponse;
@@ -86,7 +87,14 @@ class AccountAdminController
             }
         }
 
-        return self::result($this->account->saveUserCore($body), $id === null ? 201 : 200);
+        // a new account, or a PIN the admin just reset: its owner picks a new PIN at the next login
+        $pinBaru = $id === null || (($request->input('pin') ?? '') !== '' && (string) $request->input('pin') !== (string) $old['pin']);
+        $r = $this->account->saveUserCore($body);
+        if (! empty($r['ok']) && $pinBaru) {
+            app(PinWajibGanti::class)->tandai((string) ($r['id'] ?? $id));
+        }
+
+        return self::result($r, $id === null ? 201 : 200);
     }
 
     public function setActive(Request $request, string $id): JsonResponse
@@ -122,7 +130,13 @@ class AccountAdminController
             'pin' => ['nullable', 'string', 'max:16'],
         ]);
 
-        return self::result($this->account->investorAccountCore((string) $request->user()->getKey(), $body));
+        $r = $this->account->investorAccountCore((string) $request->user()->getKey(), $body);
+        // a newly created investor account (not a link to an existing one) changes its PIN first
+        if (! empty($r['ok']) && trim((string) ($body['userId'] ?? '')) === '') {
+            app(PinWajibGanti::class)->tandai((string) $r['id']);
+        }
+
+        return self::result($r);
     }
 
     public function setAdmin(Request $request, string $id): JsonResponse
@@ -219,6 +233,9 @@ class AccountAdminController
         try {
             $r = Modules::db('account')->transaction(function () use ($body, $active, $id, $request, &$refused) {
                 $r = $this->account->rosterSaveUserCore($body);
+                if (! empty($r['ok']) && $id === null) {
+                    app(PinWajibGanti::class)->tandai((string) $r['id']); // new crew: default PIN, change it first
+                }
                 if (! empty($r['ok']) && $active !== null) {
                     $ra = $this->account->setActiveCore((string) $request->user()->getKey(), (string) ($id ?? $r['id']), $active);
                     if (empty($ra['ok'])) {

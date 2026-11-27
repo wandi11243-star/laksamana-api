@@ -45,6 +45,9 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     // Investor Compass (module investor; report writes: its admin) and Analytics (module analytics)
     Route::get('investor/summary', [IA::class, 'summary']);
     Route::get('investor/agenda', [IA::class, 'agenda']);
+    Route::get('investor/settings', [IA::class, 'investorSettings']);
+    Route::put('investor/settings', [IA::class, 'putInvestorSettings']); // investor admin
+    Route::get('investor/management-fee', [IA::class, 'managementFee']); // fee recipients + admin
     Route::get('investor/reports', [IA::class, 'reports']);
     Route::get('investor/reports/{bulan}/{jenis}', [IA::class, 'report'])->where('bulan', '\d{4}-\d{2}');
     Route::put('investor/reports/{bulan}/{jenis}', [IA::class, 'putReport']);
