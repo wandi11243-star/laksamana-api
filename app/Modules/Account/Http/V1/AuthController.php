@@ -5,6 +5,7 @@ namespace App\Modules\Account\Http\V1;
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Support\Api\ApiResponse;
@@ -27,6 +28,7 @@ class AuthController
         private readonly OfficeAccess $access,
         private readonly AccountService $account,
         private readonly AccountRepository $users,
+        private readonly PinWajibGanti $pinWajib,
     ) {}
 
     public function login(Request $request): JsonResponse
@@ -72,6 +74,8 @@ class AuthController
                 'email' => mb_strtolower(trim((string) ($row['email'] ?? '')), 'UTF-8'),
                 'noHp' => (string) ($row['no_hp'] ?? ''),
                 'ulid' => $this->users->userUlid($row['id']),
+                // the PIN was set by someone else: choose an own PIN before anything else
+                'harusGantiPin' => $this->pinWajib->harus((string) $row['id']),
             ],
         ]);
     }
@@ -103,6 +107,7 @@ class AuthController
             'noHp' => (string) ($row['no_hp'] ?? ''),
             'talentaId' => (string) ($row['talenta_id'] ?? ''),
             'ulid' => $this->users->userUlid((string) $row['id']),
+            'harusGantiPin' => $this->pinWajib->harus((string) $row['id']),
         ]);
     }
 
@@ -125,7 +130,11 @@ class AuthController
         if (! $row || trim((string) $row['pin']) !== trim($data['currentPin'])) {
             return ApiResponse::error('invalid_credentials', 'Current PIN is wrong.', 422);
         }
+        if (trim($data['newPin']) === trim((string) $row['pin'])) {
+            return ApiResponse::error('same_pin', 'The new PIN must differ from the current one.', 422);
+        }
         $this->users->updatePinById($id, $data['newPin']);
+        $this->pinWajib->hapus($id);
 
         return ApiResponse::ok(['changed' => true]);
     }
