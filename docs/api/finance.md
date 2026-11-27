@@ -42,6 +42,8 @@ Some finance pages only **display data owned by other modules**: kompas' sales r
 | Pengaturan (`pengaturan`) | `GET/PUT /vault/setting` |
 | Akses Halaman (`akses`) | `GET /vault/access`, `PUT /vault/access/matrix`, `PUT /vault/access/roles/{userId}` |
 
+The investor list reserves the record ID `management-fee` for fee payments that belong to management rather than an individual investor. Investor Compass excludes that record. Investor records can classify each `returns[]` payment with `jenis`: `investor` or `management_fee`. Omitted values keep their legacy meaning as investor payments. Both categories debit the wallet in `dari`; only investor payments appear in Investor Compass and reduce the outstanding capital.
+
 The vendor list both Panels show comes from stock (`stock-api-mysql/vendors.php`, stock contract).
 
 ## Kas Kecil — `/api/v1/finance/petty-cash`
