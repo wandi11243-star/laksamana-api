@@ -246,6 +246,18 @@ class InvestorAnalytics
         $modal = 0;
         $per = [];
         $jumlahSemua = 0;
+        // total management fee (owner, 28 Nov 2026: shown on Dividen): the "management-fee"
+        // record plus every return of kind management_fee — the total only, never who got it
+        $fee = 0;
+        $feeRiwayat = [];
+        foreach ($inv as $i) {
+            foreach (is_array($i) && is_array($i['returns'] ?? null) ? $i['returns'] : [] as $r) {
+                if (is_array($r) && (($i['id'] ?? null) === 'management-fee' || ($r['jenis'] ?? null) === 'management_fee') && KompasState::tgl($r['date'] ?? '')) {
+                    $fee += KompasState::num($r['amount'] ?? 0);
+                    $feeRiwayat[] = ['tgl' => KompasState::tgl($r['date'] ?? ''), 'nominal' => KompasState::num($r['amount'] ?? 0)];
+                }
+            }
+        }
         foreach ($inv as $i) {
             if (! is_array($i) || ($i['id'] ?? null) === 'management-fee') {
                 continue;
@@ -279,13 +291,14 @@ class InvestorAnalytics
             $per[] = ['nama' => $nama, 'modal' => $modalI, 'kembali' => $kembaliI, 'kali' => $nI,
                 'kepemilikan' => KompasState::num($i['ownership'] ?? 0), 'terhubung' => $akun !== ''];
         }
+        usort($feeRiwayat, fn ($a, $b) => strcmp($b['tgl'], $a['tgl']));
         // newest first: what an investor opens first is "when was I last paid"
         usort($riwayat, fn ($a, $b) => strcmp($b['tgl'], $a['tgl']));
 
         return ['riwayat' => $riwayat, 'total' => array_sum(array_column($riwayat, 'nominal')), 'modal' => $modal,
             'investor' => count($per), 'per' => $per,
             // the full count is none of a plain investor's business
-            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'gagal' => false];
+            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'managementFee' => $fee, 'managementFeeRiwayat' => $feeRiwayat, 'gagal' => false];
     }
 
     /**
