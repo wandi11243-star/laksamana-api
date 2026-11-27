@@ -53,7 +53,8 @@ class InvestorAnalyticsController
     /** GET investor/calendar?dari=&sampai= — events (also past) + reservations per day; at most 62 days. */
     public function calendar(Request $r, InvestorSetelan $set): JsonResponse
     {
-        if ($deny = $this->gateInvestor($r, $set, 'event')) {
+        // the calendar is the Radar board: Investor Compass (event page) AND module radar
+        if (($deny = $this->gateInvestor($r, $set, 'event')) || ($deny = $this->gate($r, 'radar'))) {
             return $deny;
         }
         $dari = (string) $r->query('dari', '');
