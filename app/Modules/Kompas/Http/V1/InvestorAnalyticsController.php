@@ -6,6 +6,7 @@ use App\Auth\OfficeAccess;
 use App\Modules\Kompas\Services\EsbProfitLoss;
 use App\Modules\Kompas\Services\EsbSales;
 use App\Modules\Kompas\Services\InvestorAnalytics;
+use App\Modules\Kompas\Services\InvestorSetelan;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -178,9 +179,10 @@ class InvestorAnalyticsController
     }
 
     /** GET esb/profit-loss/saved?year= — the report saved by the last Refresh, plus the refresh history; never calls ESB. */
-    public function esbProfitLossSaved(Request $r, EsbProfitLoss $esb): JsonResponse
+    public function esbProfitLossSaved(Request $r, EsbProfitLoss $esb, InvestorSetelan $set): JsonResponse
     {
-        if ($deny = $this->gate($r, 'analytics')) {
+        // Analytics, or Investor Compass with at least "Lihat" on its Laba Rugi page
+        if ($this->gate($r, 'analytics') && ($deny = $this->gateInvestor($r, $set, 'labarugi'))) {
             return $deny;
         }
         $out = $esb->simpanan($r->query('year', date('Y')));
@@ -189,9 +191,10 @@ class InvestorAnalyticsController
     }
 
     /** POST esb/profit-loss/refresh {year} — asks ESB again, saves the report and logs who refreshed when. */
-    public function esbProfitLossRefresh(Request $r, EsbProfitLoss $esb): JsonResponse
+    public function esbProfitLossRefresh(Request $r, EsbProfitLoss $esb, InvestorSetelan $set): JsonResponse
     {
-        if ($deny = $this->gate($r, 'analytics')) {
+        // Analytics, or "Ubah" on the Investor Laba Rugi page (the investor admin has it)
+        if ($this->gate($r, 'analytics') && ($deny = $this->gateInvestor($r, $set, 'labarugi', 2))) {
             return $deny;
         }
         $out = $esb->refresh($r->input('year', date('Y')), $this->actor($r));
@@ -199,7 +202,73 @@ class InvestorAnalyticsController
         return $out['ok'] ? ApiResponse::ok($out['data']) : ApiResponse::error($out['code'], $out['error'], $out['status']);
     }
 
+    // ─────────────────────────── investor settings & management fee ──
+
+    /** GET investor/settings — the viewer's levels; matrix and roles for "akses" viewers; the fee composition for the admin. */
+    public function investorSettings(Request $r, InvestorSetelan $set): JsonResponse
+    {
+        if ($deny = $this->gate($r, 'investor')) {
+            return $deny;
+        }
+        $uid = (string) $r->user()->getKey();
+        $admin = $this->isAdmin($r, 'investor');
+        $izin = $set->izin($uid, $admin);
+        $s = $set->baca();
+        $out = ['saya' => $izin, 'bawaan' => InvestorSetelan::BAWAAN, 'peranList' => InvestorSetelan::PERAN, 'halaman' => InvestorSetelan::HALAMAN];
+        if ($izin['tingkat']['akses'] >= 1) {
+            $out += ['matrix' => $s['matrix'], 'roles' => $s['roles']];
+        }
+        if ($admin) {
+            $out['fee'] = $s['fee'];
+        }
+
+        return ApiResponse::ok($out, ['version' => InvestorSetelan::versi($s)]);
+    }
+
+    /** PUT investor/settings {matrix?, roles?, fee?} — investor admin only; If-Match = version. */
+    public function putInvestorSettings(Request $r, InvestorSetelan $set): JsonResponse
+    {
+        if ($deny = $this->admin($r, 'investor')) {
+            return $deny;
+        }
+        $v = self::version($r);
+        if ($v === null) {
+            return self::versionRequired();
+        }
+        if (! hash_equals(InvestorSetelan::versi($set->baca()), $v)) {
+            return ApiResponse::error('version_conflict', 'The investor settings were changed by someone else.', 409);
+        }
+        $out = $set->simpan($r->json()->all());
+        if (! $out['ok']) {
+            return ApiResponse::error('invalid_request', $out['error'], 422);
+        }
+
+        return ApiResponse::ok(['saved' => true], ['version' => InvestorSetelan::versi($out['data'])]);
+    }
+
+    /** GET investor/management-fee — deposits per month; the viewer's share (admin: every recipient). */
+    public function managementFee(Request $r, InvestorSetelan $set): JsonResponse
+    {
+        if ($deny = $this->gateInvestor($r, $set, 'fee')) {
+            return $deny;
+        }
+
+        return ApiResponse::ok($set->managementFee((string) $r->user()->getKey(), $this->isAdmin($r, 'investor')));
+    }
+
     // ─────────────────────────── helpers ──
+
+    /** Module investor plus at least $min on that Investor Compass page. */
+    private function gateInvestor(Request $r, InvestorSetelan $set, string $hal, int $min = 1): ?JsonResponse
+    {
+        if ($deny = $this->gate($r, 'investor')) {
+            return $deny;
+        }
+        $izin = $set->izin((string) $r->user()->getKey(), $this->isAdmin($r, 'investor'));
+
+        return $izin['tingkat'][$hal] >= $min ? null
+            : ApiResponse::error('forbidden', "No access to the investor page [$hal].", 403);
+    }
 
     private function gate(Request $r, string $module): ?JsonResponse
     {
