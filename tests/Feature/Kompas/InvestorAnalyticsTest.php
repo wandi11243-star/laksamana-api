@@ -28,7 +28,7 @@ it('investorRingkas sums from the daily map and reads dividends from Brankas in-
     // service (InvestorAnalytics), so the fixture must not touch bk_state directly
     $brankas = app(Brankas::class);
     $blob = $brankas->read()['data'];
-    $blob['investor'] = [['name' => 'Inv A', 'capital' => '100.000.000', 'returns' => [['date' => '2026-09-01', 'amount' => 5000000], ['date' => 'x', 'amount' => 1]]]];
+    $blob['investor'] = [['name' => 'Inv A', 'capital' => '100.000.000', 'returns' => [['date' => '2026-09-01', 'amount' => 5000000], ['date' => '2026-09-02', 'amount' => 500000, 'jenis' => 'management_fee'], ['date' => 'x', 'amount' => 1]]]];
     $brankas->save($blob, 'investor test');
 
     $res = iaPost(['action' => 'investorRingkas', 'sesi' => legacySesi(officeUser('u-dwipa'))])->assertOk()->assertJsonPath('ok', true);

@@ -245,7 +245,7 @@ class InvestorAnalytics
         $per = [];
         $jumlahSemua = 0;
         foreach ($inv as $i) {
-            if (! is_array($i)) {
+            if (! is_array($i) || ($i['id'] ?? null) === 'management-fee') {
                 continue;
             }
             $jumlahSemua++;
@@ -263,7 +263,7 @@ class InvestorAnalytics
             $kembaliI = 0;
             $nI = 0;
             foreach (is_array($i['returns'] ?? null) ? $i['returns'] : [] as $r) {
-                if (! is_array($r)) {
+                if (! is_array($r) || ($r['jenis'] ?? null) === 'management_fee') {
                     continue;
                 }
                 $t = KompasState::tgl($r['date'] ?? '');
