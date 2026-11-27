@@ -35,6 +35,14 @@ return [
         'url' => env('ESB_URL'),
     ],
 
+    // ESB Core API (P&L report for Analytics › Pengeluaran). JWT from /auth/login;
+    // the account opens the company's books: server config only.
+    'esb_core' => [
+        'url' => env('ESB_CORE_URL'),
+        'username' => env('ESB_CORE_USERNAME'),
+        'password' => env('ESB_CORE_PASSWORD'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

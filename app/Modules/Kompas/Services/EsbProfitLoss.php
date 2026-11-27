@@ -1,0 +1,181 @@
+<?php
+
+namespace App\Modules\Kompas\Services;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+
+/**
+ * ESB Core API — Profit & Loss month-to-month (GET /report/profit-loss/month-to-month),
+ * for Analytics › Pengeluaran. Unlike the POS sales API (EsbSales, static token),
+ * ESB Core issues a JWT from POST /auth/login; the username/password live in
+ * server config only (services.esb_core) and the token is cached server side.
+ *
+ * The report is reshaped into {periods, sections{key: {total, periods, accounts}}}:
+ * the per-area detail rows of ESB are summed per period. EBITDA and "dana keluar"
+ * are derived here so every client reads the same figures:
+ *   dana keluar = HPP + beban operasional (cash out)
+ *   EBITDA      = penjualan − diskon − HPP − beban operasional
+ *   depresiasi  = depreciation & amortization, non-cash, shown separately
+ *   EBIT        = EBITDA − depresiasi
+ */
+class EsbProfitLoss
+{
+    public const DEFAULT_URL = 'https://services.esb.co.id/core';
+
+    private const SECTIONS = ['sales', 'discounts', 'cogs', 'operationalExpenses', 'depreciationAmortizationExpenses', 'otherExpenses', 'interests', 'taxes'];
+
+    private const TOKEN_KEY = 'esb_core_token';
+
+    /** @return array<string, mixed> */
+    public function monthToMonth(mixed $year, array $branchIds = [], array $areaIds = []): array
+    {
+        $user = trim((string) config('services.esb_core.username'));
+        $pass = (string) config('services.esb_core.password');
+        if ($user === '' || $pass === '') {
+            return self::fail('esb_not_configured', 503, 'Akun ESB Core belum dipasang di server (ESB_CORE_USERNAME / ESB_CORE_PASSWORD).');
+        }
+        $year = filter_var($year, FILTER_VALIDATE_INT);
+        if ($year === false || $year < 2000 || $year > 2100) {
+            return self::fail('invalid_request', 422, 'Tahun tidak sah.');
+        }
+        foreach ([$branchIds, $areaIds] as $ids) {
+            foreach ($ids as $id) {
+                if (filter_var($id, FILTER_VALIDATE_INT) === false) {
+                    return self::fail('invalid_request', 422, 'ID cabang/area harus angka.');
+                }
+            }
+        }
+
+        $query = array_filter([
+            'year' => (string) $year,
+            'branchIDs' => array_map('intval', $branchIds) ?: null,
+            'areaIDs' => array_map('intval', $areaIds) ?: null,
+        ], fn ($v) => $v !== null);
+
+        try {
+            $res = $this->get('/report/profit-loss/month-to-month', $query);
+            // a cached token may have expired early: log in again once
+            if ($res instanceof Response && in_array($res->status(), [401, 403], true)) {
+                Cache::forget(self::TOKEN_KEY);
+                $res = $this->get('/report/profit-loss/month-to-month', $query);
+            }
+        } catch (ConnectionException $e) {
+            return self::fail('esb_error', 502, 'ESB tidak terhubung: '.$e->getMessage());
+        }
+        if (is_array($res)) {
+            return $res; // login failure
+        }
+
+        $code = $res->status();
+        if ($code === 401 || $code === 403) {
+            return self::fail('esb_token_rejected', 502, "ESB Core menolak akses laporan (HTTP $code). Cek hak akses akun ESB-nya.");
+        }
+        $d = $res->json();
+        if ($code >= 400 || ! is_array($d) || ! is_array($d['result'] ?? null)) {
+            $msg = is_array($d) && isset($d['message']) ? (string) $d['message'] : substr($res->body(), 0, 200);
+
+            return self::fail('esb_error', 502, "ESB menjawab HTTP $code: $msg");
+        }
+
+        return ['ok' => true, 'data' => self::reshape($d['result'], $year)];
+    }
+
+    /** @return Response|array<string, mixed> */
+    private function get(string $path, array $query): Response|array
+    {
+        $token = $this->token();
+        if (is_array($token)) {
+            return $token;
+        }
+
+        return Http::withToken($token)->acceptJson()->connectTimeout(15)->timeout(60)
+            ->get(self::base().$path, $query);
+    }
+
+    /** @return string|array<string, mixed> token, or a failure */
+    private function token(): string|array
+    {
+        $t = Cache::get(self::TOKEN_KEY);
+        if (is_string($t) && $t !== '') {
+            return $t;
+        }
+        $res = Http::acceptJson()->connectTimeout(15)->timeout(30)->post(self::base().'/auth/login', [
+            'username' => trim((string) config('services.esb_core.username')),
+            'password' => (string) config('services.esb_core.password'),
+        ]);
+        $t = $res->json('result.accessToken');
+        if ($res->failed() || ! is_string($t) || $t === '') {
+            return self::fail('esb_login_failed', 502, 'Login ESB Core gagal (HTTP '.$res->status().'). Username/password di server salah atau akunnya terkunci.');
+        }
+        // ESB does not document the lifetime; 30 minutes is safe, a 401 forces a new login anyway
+        Cache::put(self::TOKEN_KEY, $t, now()->addMinutes(30));
+
+        return $t;
+    }
+
+    private static function base(): string
+    {
+        return rtrim(trim((string) config('services.esb_core.url')) ?: self::DEFAULT_URL, '/');
+    }
+
+    /** @return array<string, mixed> */
+    public static function reshape(array $r, int $year): array
+    {
+        $periods = [];
+        $sections = [];
+        foreach (self::SECTIONS as $key) {
+            $accounts = [];
+            $sum = [];
+            foreach (is_array($r[$key] ?? null) ? $r[$key] : [] as $acc) {
+                if (! is_array($acc)) {
+                    continue;
+                }
+                $per = [];
+                foreach (is_array($acc['details'] ?? null) ? $acc['details'] : [] as $det) {
+                    foreach (is_array($det['periods'] ?? null) ? $det['periods'] : [] as $p) {
+                        $k = (string) ($p['key'] ?? '');
+                        if ($k === '') {
+                            continue;
+                        }
+                        $periods[$k] = true;
+                        $per[$k] = ($per[$k] ?? 0) + (float) ($p['value'] ?? 0);
+                    }
+                }
+                $total = (float) ($acc['allTotal'] ?? $acc['total'] ?? array_sum($per));
+                foreach ($per as $k => $v) {
+                    $sum[$k] = ($sum[$k] ?? 0) + $v;
+                }
+                $accounts[] = ['account' => (string) ($acc['account'] ?? ''), 'description' => (string) ($acc['description'] ?? ''), 'total' => $total, 'periods' => $per];
+            }
+            usort($accounts, fn ($a, $b) => abs($b['total']) <=> abs($a['total']));
+            $sections[$key] = ['total' => array_sum(array_column($accounts, 'total')), 'periods' => $sum, 'accounts' => $accounts];
+        }
+
+        $keys = array_keys($periods);
+        sort($keys, SORT_NATURAL);
+        $at = fn (string $s, ?string $k) => $k === null ? $sections[$s]['total'] : ($sections[$s]['periods'][$k] ?? 0);
+        $calc = function (?string $k) use ($at) {
+            $net = $at('sales', $k) - abs($at('discounts', $k));
+            $out = abs($at('cogs', $k)) + abs($at('operationalExpenses', $k));
+            $dep = abs($at('depreciationAmortizationExpenses', $k));
+            $ebitda = $net - $out;
+
+            return ['penjualanBersih' => $net, 'danaKeluar' => $out, 'hpp' => abs($at('cogs', $k)), 'operasional' => abs($at('operationalExpenses', $k)), 'ebitda' => $ebitda, 'depresiasi' => $dep, 'ebit' => $ebitda - $dep];
+        };
+
+        return [
+            'year' => $year,
+            'periods' => $keys,
+            'sections' => $sections,
+            'ringkasan' => ['total' => $calc(null), 'perPeriode' => array_combine($keys, array_map($calc, $keys)) ?: []],
+        ];
+    }
+
+    private static function fail(string $code, int $status, string $error): array
+    {
+        return ['ok' => false, 'code' => $code, 'status' => $status, 'error' => $error];
+    }
+}
