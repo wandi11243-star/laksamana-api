@@ -34,7 +34,8 @@ class InvestorSetelan
     private const BERKAS = 'investor/setelan.json';
 
     /**
-     * Level per role and page (0 none, 1 view, 2 change):
+     * Default level per role and page (0 none, 1 view, 2 change); Kelola Akses
+     * may override any of them per role (the stored matrix):
      *   investor   — everything except Management Fee; no Kelola Akses
      *   management — everything; no Kelola Akses
      *   admin      — everything, and manages Kelola Akses
@@ -62,12 +63,25 @@ class InvestorSetelan
             $peran = 'admin';
         }
         $penerima = $this->penerima($uid) !== null;
-        $t = self::BAWAAN[$peran];
+        // the role's levels: the stored matrix (Kelola Akses) over the defaults
+        $t = [];
+        foreach (self::HALAMAN as $h) {
+            $t[$h] = (int) ($s['matrix'][$peran][$h] ?? self::BAWAAN[$peran][$h]);
+        }
+        $t['labarugi'] = min($t['labarugi'], 1); // refresh lives in Analytics
+        if ($peran === 'admin') {
+            $t['akses'] = 2; // the admin role can never lock itself out of Kelola Akses
+        }
+        if ($admin) {
+            $t = array_map(fn ($v) => max($v, 1), $t); // the module admin opens everything
+            $t['akses'] = 2;
+            $t['labarugi'] = 1;
+        }
         if ($penerima) {
             $t['fee'] = max($t['fee'], 1);
         }
 
-        return ['peran' => $peran, 'admin' => $peran === 'admin', 'penerimaFee' => $penerima, 'tingkat' => $t];
+        return ['peran' => $peran, 'admin' => $t['akses'] >= 2, 'penerimaFee' => $penerima, 'tingkat' => $t];
     }
 
     private static function peranDari(mixed $p): string
