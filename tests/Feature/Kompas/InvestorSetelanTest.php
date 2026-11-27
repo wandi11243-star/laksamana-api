@@ -13,14 +13,15 @@ it('lets only the investor admin save the settings, with the version', function 
         ->assertStatus(422);
     test()->withToken($admin)->putJson('/api/v1/kompas/investor/settings', ['fee' => ['penerima' => [['akunId' => 'u-dwipa', 'nama' => 'Dwipa', 'persen' => 100]]]], ['If-Match' => 'x'])
         ->assertStatus(409);
-    test()->withToken($admin)->putJson('/api/v1/kompas/investor/settings', ['fee' => ['penerima' => [['akunId' => 'u-dwipa', 'nama' => 'Dwipa', 'persen' => 100]]], 'matrix' => ['investor' => ['dividen' => 0]]], ['If-Match' => $v])
+    test()->withToken($admin)->putJson('/api/v1/kompas/investor/settings', ['fee' => ['penerima' => [['akunId' => 'u-dwipa', 'nama' => 'Dwipa', 'persen' => 100]]], 'roles' => ['u-dwipa' => 'management']], ['If-Match' => $v])
         ->assertOk();
 });
 
 it('shows a plain investor only their own levels and keeps the fee list from them', function () {
-    Storage::disk('local')->put('investor/setelan.json', json_encode(['matrix' => ['investor' => ['dividen' => 0]], 'fee' => ['penerima' => [['akunId' => 'u-dwipa', 'nama' => 'Dwipa', 'persen' => 100]]]]));
+    Storage::disk('local')->put('investor/setelan.json', json_encode(['roles' => ['u-dwipa' => 'investor'], 'fee' => ['penerima' => [['akunId' => 'u-dwipa', 'nama' => 'Dwipa', 'persen' => 100]]]]));
     $res = test()->withToken(loginAs(officeUser('u-dwipa')))->getJson('/api/v1/kompas/investor/settings')->assertOk();
-    expect($res->json('data.saya.tingkat.dividen'))->toBe(0)
+    expect($res->json('data.saya.tingkat.fee'))->toBe(1) // a recipient opens the fee page even as investor
+        ->and($res->json('data.saya.tingkat.akses'))->toBe(0)
         ->and($res->json('data.saya.penerimaFee'))->toBeTrue()
         ->and($res->json('data.fee'))->toBeNull()
         ->and($res->json('data.matrix'))->toBeNull();
