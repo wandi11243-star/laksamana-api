@@ -15,6 +15,8 @@ use RuntimeException;
  */
 class ReservasiRecords
 {
+    public const PUBLIC_CLOSURES = 'publicClosures';
+
     public function __construct(private readonly ReservasiState $state) {}
 
     private function db(): ConnectionInterface
@@ -78,6 +80,15 @@ class ReservasiRecords
             if ($cur && $cur['version'] !== $base) {
                 throw new ReservasiConflict('stale', $cur);
             }
+            $previous = $cur['row'] ?? [];
+            $slotChanged = ($previous['date'] ?? null) !== ($row['date'] ?? null)
+                || ($previous['time'] ?? null) !== ($row['time'] ?? null)
+                || ! empty($previous['vip']);
+            $walkIn = ($row['source'] ?? '') === 'Walk-in' && ($row['status'] ?? '') === 'Datang';
+            if ($slotChanged && empty($row['vip']) && ! $walkIn
+                && self::isPublicClosed($row['date'] ?? '', $row['time'] ?? '', $this->section(self::PUBLIC_CLOSURES))) {
+                throw new \RuntimeException('Reservasi umum ditutup pada jam yang dipilih. Pilih jam setelah penutupan.');
+            }
             $now = (int) floor(microtime(true) * 1000);
             $row['updatedAt'] = max($now, ($cur['version'] ?? 0) + 1);
             $row['createdAt'] = $cur['row']['createdAt'] ?? ($row['createdAt'] ?? $now);
@@ -92,6 +103,23 @@ class ReservasiRecords
 
             return $this->find($id);
         });
+    }
+
+    public static function isPublicClosed(string $date, string $time, mixed $closures): bool
+    {
+        if (! is_array($closures) || ! preg_match('/^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/D', trim($time), $parts) || (int) $parts[1] > 23) {
+            return false;
+        }
+
+        $slot = sprintf('%sT%02d:%s', $date, (int) $parts[1], $parts[2]);
+        foreach ($closures as $closure) {
+            if (is_array($closure) && is_string($closure['from'] ?? null) && is_string($closure['to'] ?? null)
+                && $slot >= $closure['from'] && $slot < $closure['to']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function delete(string $id, int $base, ?array $audit = null): bool
@@ -241,6 +269,11 @@ class ReservasiRecords
             $cur = $this->master();
             if (! hash_equals($cur['version'], $base)) {
                 throw new ReservasiConflict('stale', ['master' => $cur['value']]);
+            }
+            // Public closure schedules are managed through the dedicated versioned section.
+            unset($value[self::PUBLIC_CLOSURES]);
+            if (isset($cur['value'][self::PUBLIC_CLOSURES])) {
+                $value[self::PUBLIC_CLOSURES] = $cur['value'][self::PUBLIC_CLOSURES];
             }
             $this->state->saveMaster($value);
             $this->state->bumpVer();
