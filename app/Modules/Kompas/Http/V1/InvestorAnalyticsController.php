@@ -30,17 +30,19 @@ class InvestorAnalyticsController
 
     // ─────────────────────────── investor ──
 
-    public function summary(Request $r): JsonResponse
+    public function summary(Request $r, InvestorSetelan $set): JsonResponse
     {
         if ($denied = $this->gate($r, 'investor')) {
             return $denied;
         }
-        // a module admin sees every investor, anyone else only their own (server-side filter)
+        // every investor for the module admin or a role with Dividen = 2 ("semua investor",
+        // Kelola Akses); anyone else only their own (server-side filter)
         $id = (string) $r->user()->getKey();
         $admin = $this->isAdmin($r, 'investor');
+        $semua = $admin || $set->izin($id, $admin)['tingkat']['dividen'] >= 2;
         $viewer = ['id' => $id, 'name' => (string) ($this->access->userById($id)['name'] ?? '')];
 
-        return ApiResponse::ok($this->svc->summary($viewer, $admin), ['canUpload' => $admin]);
+        return ApiResponse::ok($this->svc->summary($viewer, $semua), ['canUpload' => $admin]);
     }
 
     public function agenda(Request $r): JsonResponse

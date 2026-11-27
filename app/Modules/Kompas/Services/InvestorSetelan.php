@@ -40,11 +40,12 @@ class InvestorSetelan
      *   management — everything; no Kelola Akses
      *   admin      — everything, and manages Kelola Akses
      * Laba Rugi is read-only for all: it is refreshed from Analytics only.
+     * Dividen: 1 = only the viewer's own investor record, 2 = every investor.
      */
     public const BAWAAN = [
         'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
-        'management' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
-        'admin' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
+        'management' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
+        'admin' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
     ];
 
     /**
@@ -75,6 +76,7 @@ class InvestorSetelan
         if ($admin) {
             $t = array_map(fn ($v) => max($v, 1), $t); // the module admin opens everything
             $t['akses'] = 2;
+            $t['dividen'] = 2;
             $t['labarugi'] = 1;
         }
         if ($penerima) {
