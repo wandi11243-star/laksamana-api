@@ -192,3 +192,9 @@ Photos never stay inline. A `data:` URI in a photo field is written to `<RESERVA
 | 409 | `already_exists`, `version_conflict` (`details.current`) |
 | 422 | `validation_failed`, `invalid_request` |
 | 428 | `version_required` |
+
+### Public reservation closures
+
+`GET /master/publicClosures` returns the versioned schedule. Reservation admins use `PUT /master/publicClosures` with `If-Match` and `{value: [{from, to}]}`. Both timestamps use `YYYY-MM-DDTHH:mm` in Asia/Jakarta. The interval includes the start and excludes the end. An empty list clears the schedule.
+
+The v1 reservation create and reschedule paths reject regular bookings within the interval. VIP reservations, walk-ins already seated, and edits that leave the booking time unchanged can proceed.

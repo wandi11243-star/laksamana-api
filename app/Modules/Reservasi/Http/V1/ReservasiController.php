@@ -293,6 +293,20 @@ class ReservasiController
             return ApiResponse::error('validation_failed', 'Send {"value": …}.', 422);
         }
 
+        if ($section === ReservasiRecords::PUBLIC_CLOSURES) {
+            $user = $r->user();
+            $id = (string) $user->getKey();
+            if (! $this->access->isModuleAdmin($id, 'reservasi') && $this->state->role($id, (string) $user->name) !== 'admin') {
+                return ApiResponse::error('forbidden', 'Hanya admin Reservasi yang bisa mengatur penutupan.', 403);
+            }
+            $r->validate([
+                'value' => ['present', 'array', 'list', 'max:100'],
+                'value.*' => ['required', 'array:from,to'],
+                'value.*.from' => ['required', 'date_format:Y-m-d\\TH:i'],
+                'value.*.to' => ['required', 'date_format:Y-m-d\\TH:i', 'after:value.*.from'],
+            ]);
+        }
+
         return $this->write(fn () => $this->records->putSection($section, $body['value'], $v));
     }
 
