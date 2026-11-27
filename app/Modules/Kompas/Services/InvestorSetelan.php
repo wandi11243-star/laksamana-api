@@ -43,7 +43,7 @@ class InvestorSetelan
      * Dividen: 1 = only the viewer's own investor record, 2 = every investor.
      */
     public const BAWAAN = [
-        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
+        'investor' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
         'management' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
         'admin' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
     ];
