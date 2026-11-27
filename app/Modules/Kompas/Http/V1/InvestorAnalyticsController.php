@@ -50,6 +50,23 @@ class InvestorAnalyticsController
         return $this->gate($r, 'investor') ?? ApiResponse::ok($this->svc->agenda());
     }
 
+    /** GET investor/calendar?dari=&sampai= — events (also past) + reservations per day; at most 62 days. */
+    public function calendar(Request $r, InvestorSetelan $set): JsonResponse
+    {
+        // the calendar is the Radar board: Investor Compass (event page) AND module radar
+        if (($deny = $this->gateInvestor($r, $set, 'event')) || ($deny = $this->gate($r, 'radar'))) {
+            return $deny;
+        }
+        $dari = (string) $r->query('dari', '');
+        $sampai = (string) $r->query('sampai', '');
+        $ok = fn (string $t) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $t) === 1;
+        if (! $ok($dari) || ! $ok($sampai) || $dari > $sampai || (strtotime($sampai) - strtotime($dari)) > 62 * 86400) {
+            return ApiResponse::error('invalid_request', 'dari/sampai harus YYYY-MM-DD, paling jauh 62 hari.', 422);
+        }
+
+        return ApiResponse::ok($this->svc->kalender($dari, $sampai));
+    }
+
     public function reports(Request $r): JsonResponse
     {
         return $this->gate($r, 'investor') ?? ApiResponse::ok($this->svc->reports());

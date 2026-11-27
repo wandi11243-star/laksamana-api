@@ -6,6 +6,8 @@ use App\Modules\Bd\Services\BdState;
 use App\Modules\Event\Services\EventState;
 use App\Modules\Finance\Services\Brankas;
 use App\Modules\Marketing\Services\MarketingState;
+use App\Modules\Radar\Services\RadarRules;
+use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Support\Modules;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Str;
@@ -244,6 +246,18 @@ class InvestorAnalytics
         $modal = 0;
         $per = [];
         $jumlahSemua = 0;
+        // total management fee (owner, 28 Nov 2026: shown on Dividen): the "management-fee"
+        // record plus every return of kind management_fee — the total only, never who got it
+        $fee = 0;
+        $feeRiwayat = [];
+        foreach ($inv as $i) {
+            foreach (is_array($i) && is_array($i['returns'] ?? null) ? $i['returns'] : [] as $r) {
+                if (is_array($r) && (($i['id'] ?? null) === 'management-fee' || ($r['jenis'] ?? null) === 'management_fee') && KompasState::tgl($r['date'] ?? '')) {
+                    $fee += KompasState::num($r['amount'] ?? 0);
+                    $feeRiwayat[] = ['tgl' => KompasState::tgl($r['date'] ?? ''), 'nominal' => KompasState::num($r['amount'] ?? 0)];
+                }
+            }
+        }
         foreach ($inv as $i) {
             if (! is_array($i) || ($i['id'] ?? null) === 'management-fee') {
                 continue;
@@ -277,13 +291,14 @@ class InvestorAnalytics
             $per[] = ['nama' => $nama, 'modal' => $modalI, 'kembali' => $kembaliI, 'kali' => $nI,
                 'kepemilikan' => KompasState::num($i['ownership'] ?? 0), 'terhubung' => $akun !== ''];
         }
+        usort($feeRiwayat, fn ($a, $b) => strcmp($b['tgl'], $a['tgl']));
         // newest first: what an investor opens first is "when was I last paid"
         usort($riwayat, fn ($a, $b) => strcmp($b['tgl'], $a['tgl']));
 
         return ['riwayat' => $riwayat, 'total' => array_sum(array_column($riwayat, 'nominal')), 'modal' => $modal,
             'investor' => count($per), 'per' => $per,
             // the full count is none of a plain investor's business
-            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'gagal' => false];
+            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'managementFee' => $fee, 'managementFeeRiwayat' => $feeRiwayat, 'gagal' => false];
     }
 
     /**
@@ -325,6 +340,66 @@ class InvestorAnalytics
     }
 
     /** agenda_investor — upcoming events (Marketing + Event, max 200) and running/upcoming promos (BD, max 50). No client data, no prices. */
+    /**
+     * The Investor calendar (owner, 28 Nov 2026): Marketing + Event events of
+     * [dari, sampai] INCLUDING past days, and per day the reservations that are
+     * not cancelled or no-show (count + pax only: no names, no money).
+     *
+     * @return array{event: array, reservasi: array<string, array{jumlah: int, pax: int}>, gagal: array}
+     */
+    public function kalender(string $dari, string $sampai): array
+    {
+        $gagal = [];
+        $ev = [];
+        $dalam = fn (string $t) => strcmp($t, $dari) >= 0 && strcmp($t, $sampai) <= 0;
+        $mkt = self::moduleState(MarketingState::class);
+        if ($mkt === null) {
+            $gagal[] = 'Marketing';
+        } else {
+            foreach (is_array($mkt['events'] ?? null) ? $mkt['events'] : [] as $e) {
+                if (! is_array($e) || ! ($t = KompasState::tgl($e['tanggal'] ?? '')) || ! $dalam($t)) {
+                    continue;
+                }
+                $d = is_array($e['detail'] ?? null) ? $e['detail'] : [];
+                $ev[] = ['tgl' => $t, 'jam' => self::teks($d['tamuDatang'] ?? '', 5), 'judul' => self::teks($e['nama'] ?? '') ?: '(tanpa nama)',
+                    'tempat' => self::teks($d['area'] ?? '', 60), 'jenis' => self::teks($e['jenis'] ?? '', 40),
+                    'pax' => KompasState::num($e['pax'] ?? 0), 'sumber' => 'Marketing'];
+            }
+        }
+        $evt = self::moduleState(EventState::class);
+        if ($evt === null) {
+            $gagal[] = 'Event';
+        } else {
+            foreach (is_array($evt['events'] ?? null) ? $evt['events'] : [] as $e) {
+                $m = is_array($e) ? self::splitTime($e['start_datetime'] ?? ($e['tanggal'] ?? '')) : null;
+                if (! $m || ! $dalam($m['tgl'])) {
+                    continue;
+                }
+                $ev[] = ['tgl' => $m['tgl'], 'jam' => $m['jam'], 'judul' => self::teks($e['title'] ?? '') ?: '(tanpa judul)',
+                    'tempat' => self::teks($e['venue'] ?? '', 60), 'jenis' => self::teks($e['category'] ?? '', 40),
+                    'pax' => KompasState::num($e['capacity'] ?? 0), 'sumber' => 'Event'];
+            }
+        }
+        usort($ev, fn ($a, $b) => strcmp($a['tgl'].($a['jam'] ?: '99:99'), $b['tgl'].($b['jam'] ?: '99:99')));
+
+        $rsv = [];
+        try {
+            foreach (app(ReservasiRecords::class)->list($dari, $sampai) as $r) {
+                $t = is_array($r) ? KompasState::tgl($r['date'] ?? '') : null;
+                if (! $t || RadarRules::isCancelled($r) || RadarRules::isNoShow($r)) {
+                    continue;
+                }
+                $rsv[$t]['jumlah'] = ($rsv[$t]['jumlah'] ?? 0) + 1;
+                $rsv[$t]['pax'] = ($rsv[$t]['pax'] ?? 0) + KompasState::num($r['pax'] ?? 0);
+            }
+        } catch (Throwable) {
+            $gagal[] = 'Reservasi';
+        }
+        ksort($rsv);
+
+        return ['event' => $ev, 'reservasi' => $rsv, 'gagal' => $gagal];
+    }
+
     public function agenda(): array
     {
         $hariIni = self::todayWib();
