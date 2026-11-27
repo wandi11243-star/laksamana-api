@@ -54,6 +54,8 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     Route::put('analytics/access', [IA::class, 'putAccess']);
     Route::get('esb/sales', [IA::class, 'esbSales']); // analytics, cashier or kompas
     Route::get('esb/profit-loss', [IA::class, 'esbProfitLoss']); // module analytics
+    Route::get('esb/profit-loss/saved', [IA::class, 'esbProfitLossSaved']); // module analytics
+    Route::post('esb/profit-loss/refresh', [IA::class, 'esbProfitLossRefresh']); // module analytics
 
     // POS cashier app — shared order storage across devices (module pos)
     Route::get('pos/orders', [P::class, 'orders']);

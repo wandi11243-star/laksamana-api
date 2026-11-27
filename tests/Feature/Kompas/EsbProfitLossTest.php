@@ -3,6 +3,7 @@
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 
 /* GET /api/v1/kompas/esb/profit-loss — ESB Core P&L month-to-month + EBITDA. u-wandi is superadmin. */
@@ -59,5 +60,33 @@ it('reports a failed login', function () {
 it('rejects a bad year before calling ESB', function () {
     Http::fake();
     plGet('year=abc')->assertStatus(422);
+    Http::assertNothingSent();
+});
+
+it('saves the report on Refresh, serves it without calling ESB and logs who refreshed', function () {
+    Storage::fake('local');
+    $tok = loginAs(officeUser('u-wandi'));
+    test()->withToken($tok)->getJson('/api/v1/kompas/esb/profit-loss/saved?year=2026')
+        ->assertOk()->assertJsonPath('data.laporan', null)->assertJsonPath('data.riwayat', []);
+
+    Http::fake([
+        'core.test/core/auth/login' => Http::response(['result' => ['accessToken' => 'jwt-1']]),
+        'core.test/core/report/*' => Http::sequence()
+            ->push(['result' => ['sales' => [plAcc('Penjualan', ['2026-01' => 1000])]]])
+            ->push(['message' => 'down'], 500),
+    ]);
+    test()->withToken($tok)->postJson('/api/v1/kompas/esb/profit-loss/refresh', ['year' => 2026])
+        ->assertOk()->assertJsonPath('data.laporan.periods', ['2026-01'])->assertJsonPath('data.riwayat.0.ok', true);
+    test()->withToken($tok)->postJson('/api/v1/kompas/esb/profit-loss/refresh', ['year' => 2026])
+        ->assertStatus(502)->assertJsonPath('error.code', 'esb_error');
+
+    Http::fake();
+    $res = test()->withToken($tok)->getJson('/api/v1/kompas/esb/profit-loss/saved?year=2026')->assertOk();
+    expect($res->json('data.laporan.periods'))->toBe(['2026-01'])
+        ->and($res->json('data.diambil'))->not->toBeNull()
+        ->and($res->json('data.oleh'))->toBeString()->not->toBe('')
+        ->and($res->json('data.riwayat'))->toHaveCount(2)
+        ->and($res->json('data.riwayat.0.ok'))->toBeFalse()
+        ->and($res->json('data.riwayat.1.ok'))->toBeTrue();
     Http::assertNothingSent();
 });

@@ -177,6 +177,28 @@ class InvestorAnalyticsController
         return $out['ok'] ? ApiResponse::ok($out['data']) : ApiResponse::error($out['code'], $out['error'], $out['status']);
     }
 
+    /** GET esb/profit-loss/saved?year= — the report saved by the last Refresh, plus the refresh history; never calls ESB. */
+    public function esbProfitLossSaved(Request $r, EsbProfitLoss $esb): JsonResponse
+    {
+        if ($deny = $this->gate($r, 'analytics')) {
+            return $deny;
+        }
+        $out = $esb->simpanan($r->query('year', date('Y')));
+
+        return $out['ok'] ? ApiResponse::ok($out['data']) : ApiResponse::error($out['code'], $out['error'], $out['status']);
+    }
+
+    /** POST esb/profit-loss/refresh {year} — asks ESB again, saves the report and logs who refreshed when. */
+    public function esbProfitLossRefresh(Request $r, EsbProfitLoss $esb): JsonResponse
+    {
+        if ($deny = $this->gate($r, 'analytics')) {
+            return $deny;
+        }
+        $out = $esb->refresh($r->input('year', date('Y')), $this->actor($r));
+
+        return $out['ok'] ? ApiResponse::ok($out['data']) : ApiResponse::error($out['code'], $out['error'], $out['status']);
+    }
+
     // ─────────────────────────── helpers ──
 
     private function gate(Request $r, string $module): ?JsonResponse

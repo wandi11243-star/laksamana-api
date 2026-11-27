@@ -175,6 +175,8 @@ Figures investors see are **already summed** from the single daily map: no staff
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/esb/profit-loss?year=YYYY[&branchIDs[]=N][&areaIDs[]=N]` | ESB Core `GET /report/profit-loss/month-to-month`, reshaped to `{year, periods[], sections{sales,discounts,cogs,operationalExpenses,depreciationAmortizationExpenses,otherExpenses,interests,taxes: {total, periods{key: n}, accounts[{account, description, total, periods}]}}, ringkasan{total, perPeriode{key}}}`. `ringkasan` = `{penjualanBersih, danaKeluar (HPP + operasional), hpp, operasional, ebitda (penjualan bersih − dana keluar), depresiasi (non-cash, apart), ebit}`. Server logs in with `ESB_CORE_USERNAME`/`ESB_CORE_PASSWORD` (optional `ESB_CORE_URL`, default production) and caches the JWT 30 min; never returned. Errors: `503 esb_not_configured`, `422 invalid_request`, `502 esb_login_failed`, `502 esb_token_rejected`, `502 esb_error` |
+| GET | `/esb/profit-loss/saved?year=YYYY` | The report saved by the last successful Refresh, never calls ESB: `{laporan (same shape as above) \| null, diambil (ISO time) \| null, oleh, riwayat[{waktu, oleh, ok, pesan?}]}` (newest first, max 20). Stored in `storage/app/private/esb-profit-loss/<year>.json`. Error: `422 invalid_request` |
+| POST | `/esb/profit-loss/refresh` body `{year}` | Asks ESB again (same errors as GET). Success: saves the report and returns the `saved` shape. Every ESB attempt, also a failed one, is logged in `riwayat` with the acting user's name; a failure keeps the last good report |
 
 ## Errors
 

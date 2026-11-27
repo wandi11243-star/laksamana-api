@@ -6,6 +6,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * ESB Core API — Profit & Loss month-to-month (GET /report/profit-loss/month-to-month),
@@ -28,6 +29,74 @@ class EsbProfitLoss
     private const SECTIONS = ['sales', 'discounts', 'cogs', 'operationalExpenses', 'depreciationAmortizationExpenses', 'otherExpenses', 'interests', 'taxes'];
 
     private const TOKEN_KEY = 'esb_core_token';
+
+    private const RIWAYAT_MAX = 20;
+
+    /**
+     * The report saved by the last Refresh for $year, so opening the page never
+     * calls ESB: {laporan: reshaped report|null, diambil: ISO time|null, oleh, riwayat[]}.
+     *
+     * @return array<string, mixed>
+     */
+    public function simpanan(mixed $year): array
+    {
+        $year = filter_var($year, FILTER_VALIDATE_INT);
+        if ($year === false || $year < 2000 || $year > 2100) {
+            return self::fail('invalid_request', 422, 'Tahun tidak sah.');
+        }
+
+        return ['ok' => true, 'data' => self::baca($year)];
+    }
+
+    /**
+     * Asks ESB again, saves the report on success and logs every attempt (also a
+     * failed one) in the year's refresh history. A failure keeps the last good report.
+     *
+     * @return array<string, mixed>
+     */
+    public function refresh(mixed $year, string $oleh, array $branchIds = [], array $areaIds = []): array
+    {
+        $out = $this->monthToMonth($year, $branchIds, $areaIds);
+        if (in_array($out['code'] ?? null, ['invalid_request', 'esb_not_configured'], true)) {
+            return $out;
+        }
+        $year = (int) $year;
+        $s = self::baca($year);
+        $kini = now()->toIso8601String();
+        array_unshift($s['riwayat'], array_filter(
+            ['waktu' => $kini, 'oleh' => $oleh, 'ok' => (bool) $out['ok'], 'pesan' => $out['ok'] ? null : $out['error']],
+            fn ($v) => $v !== null,
+        ));
+        $s['riwayat'] = array_slice($s['riwayat'], 0, self::RIWAYAT_MAX);
+        if ($out['ok']) {
+            $s['laporan'] = $out['data'];
+            $s['diambil'] = $kini;
+            $s['oleh'] = $oleh;
+        }
+        Storage::disk('local')->put(self::berkas($year), (string) json_encode($s, JSON_UNESCAPED_UNICODE));
+
+        return $out['ok'] ? ['ok' => true, 'data' => $s] : $out;
+    }
+
+    private static function berkas(int $year): string
+    {
+        return "esb-profit-loss/$year.json";
+    }
+
+    /** @return array{laporan: ?array, diambil: ?string, oleh: ?string, riwayat: array} */
+    private static function baca(int $year): array
+    {
+        $disk = Storage::disk('local');
+        $d = $disk->exists(self::berkas($year)) ? json_decode((string) $disk->get(self::berkas($year)), true) : null;
+        $d = is_array($d) ? $d : [];
+
+        return [
+            'laporan' => is_array($d['laporan'] ?? null) ? $d['laporan'] : null,
+            'diambil' => $d['diambil'] ?? null,
+            'oleh' => $d['oleh'] ?? null,
+            'riwayat' => is_array($d['riwayat'] ?? null) ? array_values($d['riwayat']) : [],
+        ];
+    }
 
     /** @return array<string, mixed> */
     public function monthToMonth(mixed $year, array $branchIds = [], array $areaIds = []): array
