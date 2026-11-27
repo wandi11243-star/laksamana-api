@@ -170,6 +170,12 @@ Figures investors see are **already summed** from the single daily map: no staff
 |---|---|---|
 | GET | `/esb/sales?dari=YYYY-MM-DD&sampai=YYYY-MM-DD&page=N` | ONE page of raw ESB bills (port of `esbHalaman`): `{bills, page, pageCount, totalCount, perPage}`. Counts come from the `X-Pagination-*` headers or the body meta; not found = `null` (stop at the first empty page). The client loops the pages (a month is ~270) and parses the bills itself; nothing is written. The ESB token is server config (`ESB_TOKEN`, optional `ESB_URL`) and never returned. Errors: `503 esb_not_configured`, `422 invalid_request` (date / page), `502 esb_token_rejected` (ESB said 401/403: replace the token, do not retry), `502 esb_error` |
 
+### ESB Core P&L — `/esb/profit-loss` (module analytics)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/esb/profit-loss?year=YYYY[&branchIDs[]=N][&areaIDs[]=N]` | ESB Core `GET /report/profit-loss/month-to-month`, reshaped to `{year, periods[], sections{sales,discounts,cogs,operationalExpenses,depreciationAmortizationExpenses,otherExpenses,interests,taxes: {total, periods{key: n}, accounts[{account, description, total, periods}]}}, ringkasan{total, perPeriode{key}}}`. `ringkasan` = `{penjualanBersih, danaKeluar (HPP + operasional), hpp, operasional, ebitda (penjualan bersih − dana keluar), depresiasi (non-cash, apart), ebit}`. Server logs in with `ESB_CORE_USERNAME`/`ESB_CORE_PASSWORD` (optional `ESB_CORE_URL`, default production) and caches the JWT 30 min; never returned. Errors: `503 esb_not_configured`, `422 invalid_request`, `502 esb_login_failed`, `502 esb_token_rejected`, `502 esb_error` |
+
 ## Errors
 
 | Status | code |

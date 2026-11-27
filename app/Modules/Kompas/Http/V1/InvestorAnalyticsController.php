@@ -3,6 +3,7 @@
 namespace App\Modules\Kompas\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Kompas\Services\EsbProfitLoss;
 use App\Modules\Kompas\Services\EsbSales;
 use App\Modules\Kompas\Services\InvestorAnalytics;
 use App\Support\Api\ApiResponse;
@@ -160,6 +161,18 @@ class InvestorAnalyticsController
             return ApiResponse::error('module_not_granted', 'Your account has no access to module [analytics], [cashier] or [kompas].', 403);
         }
         $out = $esb->page((string) $r->query('dari', ''), (string) $r->query('sampai', ''), $r->query('page', 1));
+
+        return $out['ok'] ? ApiResponse::ok($out['data']) : ApiResponse::error($out['code'], $out['error'], $out['status']);
+    }
+
+    /** GET esb/profit-loss?year=&branchIDs[]=&areaIDs[]= — ESB Core P&L month-to-month with EBITDA (Analytics › Pengeluaran). */
+    public function esbProfitLoss(Request $r, EsbProfitLoss $esb): JsonResponse
+    {
+        if ($deny = $this->gate($r, 'analytics')) {
+            return $deny;
+        }
+        $ids = fn (string $k) => array_values(array_filter((array) $r->query($k, []), fn ($v) => $v !== '' && $v !== null));
+        $out = $esb->monthToMonth($r->query('year', date('Y')), $ids('branchIDs'), $ids('areaIDs'));
 
         return $out['ok'] ? ApiResponse::ok($out['data']) : ApiResponse::error($out['code'], $out['error'], $out['status']);
     }
