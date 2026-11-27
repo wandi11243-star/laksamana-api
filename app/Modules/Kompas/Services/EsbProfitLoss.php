@@ -51,6 +51,8 @@ class EsbProfitLoss
 
         $query = array_filter([
             'year' => (string) $year,
+            // ESB returns January up to `month`: the current year stops at this month, a past year runs to December
+            'month' => $year === (int) now()->format('Y') ? (int) now()->format('n') : ($year > (int) now()->format('Y') ? 1 : 12),
             'branchIDs' => array_map('intval', $branchIds) ?: null,
             'areaIDs' => array_map('intval', $areaIds) ?: null,
         ], fn ($v) => $v !== null);
@@ -124,7 +126,30 @@ class EsbProfitLoss
     /** @return array<string, mixed> */
     public static function reshape(array $r, int $year): array
     {
+        // ESB (seen live, Nov 2026): details[].periods hold the months BEFORE the asked
+        // month, keyed "January 2026"; the asked month itself is the row's `total`,
+        // named by dynamicHeaders.totalInCurrentPeriod; `allTotal` is all of them.
+        $current = (string) ($r['dynamicHeaders']['totalInCurrentPeriod'] ?? '');
         $periods = [];
+        $series = function (array $row) use ($current, &$periods): array {
+            $per = [];
+            foreach (is_array($row['details'] ?? null) ? $row['details'] : [] as $det) {
+                foreach (is_array($det['periods'] ?? null) ? $det['periods'] : [] as $p) {
+                    $k = (string) ($p['key'] ?? '');
+                    if ($k !== '') {
+                        $periods[$k] = true;
+                        $per[$k] = ($per[$k] ?? 0) + (float) ($p['value'] ?? 0);
+                    }
+                }
+            }
+            if ($current !== '' && ! isset($per[$current])) {
+                $periods[$current] = true;
+                $per[$current] = (float) ($row['total'] ?? 0);
+            }
+
+            return $per;
+        };
+
         $sections = [];
         foreach (self::SECTIONS as $key) {
             $accounts = [];
@@ -133,37 +158,33 @@ class EsbProfitLoss
                 if (! is_array($acc)) {
                     continue;
                 }
-                $per = [];
-                foreach (is_array($acc['details'] ?? null) ? $acc['details'] : [] as $det) {
-                    foreach (is_array($det['periods'] ?? null) ? $det['periods'] : [] as $p) {
-                        $k = (string) ($p['key'] ?? '');
-                        if ($k === '') {
-                            continue;
-                        }
-                        $periods[$k] = true;
-                        $per[$k] = ($per[$k] ?? 0) + (float) ($p['value'] ?? 0);
-                    }
-                }
-                $total = (float) ($acc['allTotal'] ?? $acc['total'] ?? array_sum($per));
+                $per = $series($acc);
                 foreach ($per as $k => $v) {
                     $sum[$k] = ($sum[$k] ?? 0) + $v;
                 }
-                $accounts[] = ['account' => (string) ($acc['account'] ?? ''), 'description' => (string) ($acc['description'] ?? ''), 'total' => $total, 'periods' => $per];
+                $accounts[] = ['account' => (string) ($acc['account'] ?? ''), 'description' => (string) ($acc['description'] ?? ''), 'total' => array_sum($per), 'periods' => $per];
             }
             usort($accounts, fn ($a, $b) => abs($b['total']) <=> abs($a['total']));
-            $sections[$key] = ['total' => array_sum(array_column($accounts, 'total')), 'periods' => $sum, 'accounts' => $accounts];
+            $sections[$key] = ['total' => array_sum($sum), 'periods' => $sum, 'accounts' => $accounts];
+        }
+        // ESB's own subtotals (netSales, EBITDA, EBIT) win over our arithmetic when sent
+        $official = [];
+        foreach (['netSales', 'earningBeforeInterestTaxDepreciationAmortization', 'earningBeforeInterestTax'] as $s) {
+            if (is_array($r['summaries'][$s] ?? null)) {
+                $official[$s] = $series($r['summaries'][$s]);
+            }
         }
 
-        $keys = array_keys($periods);
-        sort($keys, SORT_NATURAL);
+        $keys = array_keys($periods); // ESB order: January first
         $at = fn (string $s, ?string $k) => $k === null ? $sections[$s]['total'] : ($sections[$s]['periods'][$k] ?? 0);
-        $calc = function (?string $k) use ($at) {
-            $net = $at('sales', $k) - abs($at('discounts', $k));
+        $of = fn (string $s, ?string $k) => isset($official[$s]) ? ($k === null ? array_sum($official[$s]) : ($official[$s][$k] ?? 0)) : null;
+        $calc = function (?string $k) use ($at, $of) {
+            $net = $of('netSales', $k) ?? $at('sales', $k) - abs($at('discounts', $k));
             $out = abs($at('cogs', $k)) + abs($at('operationalExpenses', $k));
             $dep = abs($at('depreciationAmortizationExpenses', $k));
-            $ebitda = $net - $out;
+            $ebitda = $of('earningBeforeInterestTaxDepreciationAmortization', $k) ?? $net - $out;
 
-            return ['penjualanBersih' => $net, 'danaKeluar' => $out, 'hpp' => abs($at('cogs', $k)), 'operasional' => abs($at('operationalExpenses', $k)), 'ebitda' => $ebitda, 'depresiasi' => $dep, 'ebit' => $ebitda - $dep];
+            return ['penjualanBersih' => $net, 'danaKeluar' => $out, 'hpp' => abs($at('cogs', $k)), 'operasional' => abs($at('operationalExpenses', $k)), 'ebitda' => $ebitda, 'depresiasi' => $dep, 'ebit' => $of('earningBeforeInterestTax', $k) ?? $ebitda - $dep];
         };
 
         return [
