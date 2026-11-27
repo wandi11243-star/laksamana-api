@@ -23,42 +23,72 @@ use Throwable;
  */
 class InvestorSetelan
 {
-    public const PERAN = ['investor', 'mitra', 'pengurus'];
+    /** Owner, 28 Nov 2026: three roles, each with fixed pages (the matrix is no longer used). */
+    public const PERAN = ['investor', 'management', 'admin'];
+
+    /** Roles of the first version, read as their nearest new role. */
+    private const PERAN_LAMA = ['mitra' => 'investor', 'pengurus' => 'management'];
 
     public const HALAMAN = ['labarugi', 'dividen', 'fee', 'event', 'promo', 'akses'];
 
     private const BERKAS = 'investor/setelan.json';
 
-    /** Default level per role and page (0 none, 1 view, 2 change); the stored matrix overrides. */
+    /**
+     * Default level per role and page (0 none, 1 view, 2 change); Kelola Akses
+     * may override any of them per role (the stored matrix):
+     *   investor   — everything except Management Fee; no Kelola Akses
+     *   management — everything; no Kelola Akses
+     *   admin      — everything, and manages Kelola Akses
+     * Laba Rugi is read-only for all: it is refreshed from Analytics only.
+     */
     public const BAWAAN = [
-        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
-        'mitra' => ['labarugi' => 1, 'dividen' => 0, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
-        'pengurus' => ['labarugi' => 2, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 1],
+        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
+        'management' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
+        'admin' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
     ];
 
     /**
-     * The viewer's level per page. The investor admin has 2 everywhere. The fee
-     * page also needs a seat in the fee composition (or admin): its level alone
-     * never opens it.
+     * The viewer's level per page, from their role. The module admin of
+     * investor counts as role admin. A seat in the fee composition always opens
+     * the fee page (their own share), whatever the role. `admin` = may manage
+     * Kelola Akses and see every fee recipient.
      *
      * @return array{peran: string, admin: bool, penerimaFee: bool, tingkat: array<string, int>}
      */
     public function izin(string $uid, bool $admin): array
     {
         $s = $this->baca();
-        $peran = $s['roles'][$uid] ?? 'investor';
-        $peran = in_array($peran, self::PERAN, true) ? $peran : 'investor';
+        $peran = self::peranDari($s['roles'][$uid] ?? 'investor');
+        if ($admin) {
+            $peran = 'admin';
+        }
         $penerima = $this->penerima($uid) !== null;
+        // the role's levels: the stored matrix (Kelola Akses) over the defaults
         $t = [];
         foreach (self::HALAMAN as $h) {
-            $lv = $admin ? 2 : (int) ($s['matrix'][$peran][$h] ?? self::BAWAAN[$peran][$h]);
-            if ($h === 'fee' && ! $admin && ! $penerima) {
-                $lv = 0;
-            }
-            $t[$h] = $lv;
+            $t[$h] = (int) ($s['matrix'][$peran][$h] ?? self::BAWAAN[$peran][$h]);
+        }
+        $t['labarugi'] = min($t['labarugi'], 1); // refresh lives in Analytics
+        if ($peran === 'admin') {
+            $t['akses'] = 2; // the admin role can never lock itself out of Kelola Akses
+        }
+        if ($admin) {
+            $t = array_map(fn ($v) => max($v, 1), $t); // the module admin opens everything
+            $t['akses'] = 2;
+            $t['labarugi'] = 1;
+        }
+        if ($penerima) {
+            $t['fee'] = max($t['fee'], 1);
         }
 
-        return ['peran' => $peran, 'admin' => $admin, 'penerimaFee' => $penerima, 'tingkat' => $t];
+        return ['peran' => $peran, 'admin' => $t['akses'] >= 2, 'penerimaFee' => $penerima, 'tingkat' => $t];
+    }
+
+    private static function peranDari(mixed $p): string
+    {
+        $p = is_string($p) ? (self::PERAN_LAMA[$p] ?? $p) : 'investor';
+
+        return in_array($p, self::PERAN, true) ? $p : 'investor';
     }
 
     /** @return array{matrix: array, roles: array, fee: array{penerima: array}} */
@@ -70,7 +100,7 @@ class InvestorSetelan
 
         return [
             'matrix' => is_array($d['matrix'] ?? null) ? $d['matrix'] : [],
-            'roles' => is_array($d['roles'] ?? null) ? $d['roles'] : [],
+            'roles' => array_map(fn ($p) => self::peranDari($p), is_array($d['roles'] ?? null) ? $d['roles'] : []),
             'fee' => ['penerima' => array_values(is_array($d['fee']['penerima'] ?? null) ? $d['fee']['penerima'] : [])],
         ];
     }

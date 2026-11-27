@@ -191,10 +191,10 @@ class InvestorAnalyticsController
     }
 
     /** POST esb/profit-loss/refresh {year} — asks ESB again, saves the report and logs who refreshed when. */
-    public function esbProfitLossRefresh(Request $r, EsbProfitLoss $esb, InvestorSetelan $set): JsonResponse
+    public function esbProfitLossRefresh(Request $r, EsbProfitLoss $esb): JsonResponse
     {
-        // Analytics, or "Ubah" on the Investor Laba Rugi page (the investor admin has it)
-        if ($this->gate($r, 'analytics') && ($deny = $this->gateInvestor($r, $set, 'labarugi', 2))) {
+        // Analytics only: Investor Compass reads the report Analytics refreshed (owner, 28 Nov 2026)
+        if ($deny = $this->gate($r, 'analytics')) {
             return $deny;
         }
         $out = $esb->refresh($r->input('year', date('Y')), $this->actor($r));
@@ -218,7 +218,7 @@ class InvestorAnalyticsController
         if ($izin['tingkat']['akses'] >= 1) {
             $out += ['matrix' => $s['matrix'], 'roles' => $s['roles']];
         }
-        if ($admin) {
+        if ($izin['admin']) {
             $out['fee'] = $s['fee'];
         }
 
@@ -228,7 +228,8 @@ class InvestorAnalyticsController
     /** PUT investor/settings {matrix?, roles?, fee?} — investor admin only; If-Match = version. */
     public function putInvestorSettings(Request $r, InvestorSetelan $set): JsonResponse
     {
-        if ($deny = $this->admin($r, 'investor')) {
+        // the investor module admin, or someone whose investor role is admin
+        if ($deny = $this->gateInvestor($r, $set, 'akses', 2)) {
             return $deny;
         }
         $v = self::version($r);
@@ -253,7 +254,9 @@ class InvestorAnalyticsController
             return $deny;
         }
 
-        return ApiResponse::ok($set->managementFee((string) $r->user()->getKey(), $this->isAdmin($r, 'investor')));
+        $uid = (string) $r->user()->getKey();
+
+        return ApiResponse::ok($set->managementFee($uid, $set->izin($uid, $this->isAdmin($r, 'investor'))['admin']));
     }
 
     // ─────────────────────────── helpers ──
