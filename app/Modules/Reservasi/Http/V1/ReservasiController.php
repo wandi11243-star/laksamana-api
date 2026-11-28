@@ -294,11 +294,7 @@ class ReservasiController
         }
 
         if ($section === ReservasiRecords::PUBLIC_CLOSURES) {
-            $user = $r->user();
-            $id = (string) $user->getKey();
-            if (! $this->access->isModuleAdmin($id, 'reservasi') && $this->state->role($id, (string) $user->name) !== 'admin') {
-                return ApiResponse::error('forbidden', 'Hanya admin Reservasi yang bisa mengatur penutupan.', 403);
-            }
+            // Any Reservasi user may set public closures (owner, Nov 2026), not only admins.
             $r->validate([
                 'value' => ['present', 'array', 'list', 'max:100'],
                 'value.*' => ['required', 'array:from,to'],
