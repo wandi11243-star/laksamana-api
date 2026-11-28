@@ -315,6 +315,12 @@ goes straight back into their chat.
   only after the guest agrees to the summary.
 - Either env empty → `503 not_configured` (the page tells the guest to reply
   with the table code instead). Relay failure → `502 relay_failed`.
+- **One choice per link.** After a successful pick the token is marked used
+  (cache, until it expires): `denah-data` and `denah-pilih` then answer
+  `410 used` with `details.wa`. A guest who picked the wrong table replies
+  *ganti meja* and the bot sends a new link.
+- `denah-data` and a successful pick carry `wa` (`DENAH_WA_NUMBER`, digits
+  only) for the page's "Kembali ke WhatsApp" button (`https://wa.me/<wa>`).
 
 ## `meta.errors` — degenerate answers stay 200
 

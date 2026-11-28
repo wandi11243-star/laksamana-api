@@ -156,3 +156,20 @@ it('says so when picking is not configured or the relay fails', function () {
     Http::fake(['n8n.example.test/*' => Http::response('down', 500)]);
     denahPilihPost(denahPilihToken(), ['U2'])->assertStatus(502)->assertJsonPath('error.code', 'relay_failed');
 });
+
+it('lets a link send one choice only, then points back to WhatsApp', function () {
+    denahMockFeed();
+    config(['denah.wa_number' => '+62 856-5839-2519']);
+    Http::fake(['n8n.example.test/*' => Http::response(['ok' => true])]);
+    $token = denahPilihToken();
+
+    $this->getJson('/api/v1/automation/denah-data?t='.$token)->assertOk()->assertJsonPath('data.wa', '6285658392519');
+    denahPilihPost($token, ['U2'])->assertOk()->assertJsonPath('data.wa', '6285658392519');
+
+    denahPilihPost($token, ['U3'])->assertStatus(410)->assertJsonPath('error.code', 'used')->assertJsonPath('error.details.wa', '6285658392519');
+    $this->getJson('/api/v1/automation/denah-data?t='.$token)->assertStatus(410)->assertJsonPath('error.code', 'used');
+    Http::assertSentCount(1);
+
+    // A new link (the bot's answer to "ganti meja") works again.
+    denahPilihPost(denahPilihToken(401, 1), ['U3'])->assertOk();
+});

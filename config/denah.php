@@ -26,4 +26,10 @@ return [
     */
     'pilih_webhook' => (string) env('DENAH_PILIH_WEBHOOK', ''),
     'pilih_secret' => (string) env('DENAH_PILIH_SECRET', ''),
+
+    /*
+    | The bot's WhatsApp number: the seat picker's "Kembali ke WhatsApp"
+    | button opens wa.me/<number> once the choice is sent.
+    */
+    'wa_number' => (string) env('DENAH_WA_NUMBER', '6285658392519'),
 ];
