@@ -121,6 +121,62 @@ class ReservasiHarian
         ];
     }
 
+    /**
+     * Rows from $from to $to for the PUBLIC guest seat picker: only what the
+     * plan needs to colour a table and time its lock. Never names, phones,
+     * notes or money; ids are replaced by a counter.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function publicRows(string $from, string $to): array
+    {
+        $this->validDate($from);
+        $this->validDate($to);
+        $db = ReadDb::for('reservasi');
+        $t = ReservasiState::t('reservations');
+        $raw = $db->select("SELECT tanggal, data FROM {$t} WHERE tanggal BETWEEN ? AND ?", [$from, $to]);
+
+        $out = [];
+        foreach ($raw as $r) {
+            $d = json_decode((string) $r->data, true);
+            if (! is_array($d) || (string) ($d['status'] ?? '') === 'Cancelled') {
+                continue;
+            }
+            $table = self::tables($d);
+            if ($table === '-') {
+                continue;
+            }
+            $row = [
+                'id' => 'r'.(count($out) + 1),
+                'name' => 'Tamu',
+                'date' => substr((string) ($d['date'] ?? $r->tanggal ?? ''), 0, 10),
+                'time' => substr((string) ($d['time'] ?? $d['jam'] ?? ''), 0, 5),
+                'table' => $table,
+                'status' => (string) ($d['status'] ?? ''),
+                'pax' => (int) ($d['pax'] ?? 0),
+            ];
+            foreach (['timeEnd', 'tableAsli'] as $k) {
+                if (is_string($d[$k] ?? null) && $d[$k] !== '') {
+                    $row[$k] = $d[$k];
+                }
+            }
+            foreach (['leftAt', 'checkinAt', 'actualPax'] as $k) {
+                if (is_numeric($d[$k] ?? null)) {
+                    $row[$k] = (int) $d[$k];
+                }
+            }
+            if (! empty($d['sharing'])) {
+                $row['sharing'] = true;
+            }
+            if (is_array($d['arrivals'] ?? null)) {
+                $row['arrivals'] = array_values(array_map(fn ($a): array => ['pax' => (int) (is_array($a) ? ($a['pax'] ?? 0) : 0)], $d['arrivals']));
+            }
+            $out[] = $row;
+        }
+
+        return $out;
+    }
+
     private function validDate(string $date): string
     {
         if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {

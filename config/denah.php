@@ -17,4 +17,13 @@
 */
 return [
     'public_base' => rtrim((string) env('DENAH_PUBLIC_BASE', env('APP_URL', 'http://localhost')), '/'),
+
+    /*
+    | Seat picker (links minted with `conversation`): the guest's confirmed
+    | choice is POSTed to this n8n webhook with the shared secret in the
+    | X-Denah-Secret header. Either one empty = picking is switched off and
+    | the page tells the guest to reply with the table code instead.
+    */
+    'pilih_webhook' => (string) env('DENAH_PILIH_WEBHOOK', ''),
+    'pilih_secret' => (string) env('DENAH_PILIH_SECRET', ''),
 ];
