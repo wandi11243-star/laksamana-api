@@ -175,6 +175,27 @@ final class VenueMaster
         return $dow === 0 || $dow === 5 || $dow === 6;
     }
 
+    /** The master sections a seat picker needs to draw the plan; nothing else leaves. */
+    public const PUBLIC_SECTIONS = ['layouts', 'layoutOverrides', 'layoutOverrides2', 'layoutTanggal', 'hariWeekend', 'layoutHari', 'dineEstMin', 'clashLeadMin'];
+
+    /**
+     * The plan sections of the master (PUBLIC_SECTIONS only — no perms,
+     * prices or closures), for the guest seat picker. Empty when the master
+     * cannot be read: the picker then falls back to its built-in plans.
+     *
+     * @return array<string, mixed>
+     */
+    public static function publicSections(): array
+    {
+        try {
+            $master = self::readMaster();
+        } catch (Throwable) {
+            return [];
+        }
+
+        return array_intersect_key($master, array_flip(self::PUBLIC_SECTIONS));
+    }
+
     /** Master blob from the reservasi settings row (plain JSON, see ReservasiState::enc). */
     private static function readMaster(): array
     {

@@ -26,4 +26,8 @@ Route::middleware(['auth:sanctum', 'automation.token', 'throttle:30,1'])->prefix
  */
 Route::middleware(['throttle:30,1'])->prefix('automation')->group(function () {
     Route::get('denah', [FeedController::class, 'denah']);
+    // Guest seat picker in Office (office-vue /d/<token>): the plan + booked
+    // tables without any guest data, and the confirmed choice back to the chat.
+    Route::get('denah-data', [FeedController::class, 'denahData']);
+    Route::post('denah-pilih', [FeedController::class, 'denahPilih'])->middleware('throttle:10,1');
 });

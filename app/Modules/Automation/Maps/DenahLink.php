@@ -27,6 +27,10 @@ use DateTimeZone;
  * requested (the 8-byte compact payload has no room for it); plain links
  * without `current` always mint v2.
  *
+ * A link minted for one chat also carries `conv`: the Chatwoot conversation
+ * id (a plain integer, not PII). Only such links turn the page into a seat
+ * picker whose choice is posted back into that chat (POST /d/<token>/pilih).
+ *
  * No env() here (config:cache would freeze it); the key comes from config.
  */
 final class DenahLink
@@ -43,7 +47,7 @@ final class DenahLink
     private const SECONDS_PER_DAY = 86400;
 
     /** @return array{token:string,expiresAt:int}|null null when the payload is invalid */
-    public static function mint(string $date, string $time, int $now, string $current = '', int $pax = 0): ?array
+    public static function mint(string $date, string $time, int $now, string $current = '', int $pax = 0, int $conv = 0): ?array
     {
         if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
             return null;
@@ -54,13 +58,16 @@ final class DenahLink
         // A highlighted "current" table or a pax recommendation does not fit
         // the 8-byte compact payload, so those links keep the v1 JSON format
         // (with `cur` / `pax`). Plain links without either always mint v2.
-        if ($current !== '' || $pax > 0) {
+        if ($current !== '' || $pax > 0 || $conv > 0) {
             $payloadArr = ['v' => 1, 'date' => $date, 'time' => $time, 'exp' => $now + self::TTL_SECONDS];
             if ($current !== '') {
                 $payloadArr['cur'] = substr($current, 0, 24);
             }
             if ($pax > 0 && $pax < 1000) {
                 $payloadArr['pax'] = $pax;
+            }
+            if ($conv > 0) {
+                $payloadArr['conv'] = $conv;
             }
             $payload = json_encode($payloadArr);
             if (! is_string($payload)) {
@@ -87,7 +94,7 @@ final class DenahLink
     }
 
     /**
-     * @return array{ok:true,date:string,time:string,exp:int,current:string,pax:int}|array{ok:false,error:'invalid'|'expired'}
+     * @return array{ok:true,date:string,time:string,exp:int,current:string,pax:int,conv:int}|array{ok:false,error:'invalid'|'expired'}
      */
     public static function verify(string $token, int $now): array
     {
@@ -137,7 +144,7 @@ final class DenahLink
             return ['ok' => false, 'error' => 'expired'];
         }
 
-        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => '', 'pax' => 0];
+        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => '', 'pax' => 0, 'conv' => 0];
     }
 
     /**
@@ -165,7 +172,9 @@ final class DenahLink
             $pax = 0;
         }
 
-        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => isset($payload['cur']) ? (string) $payload['cur'] : '', 'pax' => $pax];
+        $conv = isset($payload['conv']) ? (int) $payload['conv'] : 0;
+
+        return ['ok' => true, 'date' => $date, 'time' => $time, 'exp' => $exp, 'current' => isset($payload['cur']) ? (string) $payload['cur'] : '', 'pax' => $pax, 'conv' => max(0, $conv)];
     }
 
     /** Truncated HMAC tag over the encoded body. */

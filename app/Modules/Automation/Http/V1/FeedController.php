@@ -9,6 +9,7 @@ use App\Modules\Automation\Feeds\InfoPagi;
 use App\Modules\Automation\Feeds\ReservasiHarian;
 use App\Modules\Automation\Maps\DenahLink;
 use App\Modules\Automation\Maps\DenahMap;
+use App\Modules\Automation\Maps\VenueMaster;
 use App\Support\Api\ApiResponse;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -16,6 +17,7 @@ use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Http;
 
 /**
  * /api/v1/automation/* — the read-only n8n feeds (#234).
@@ -30,6 +32,9 @@ use Illuminate\Http\Response;
  */
 class FeedController
 {
+    /** Most tables one guest may pick on the denah in one go. */
+    private const PILIH_MAX = 8;
+
     public function __construct(
         private readonly ReservasiHarian $reservasi,
         private readonly InfoPagi $info,
@@ -123,6 +128,11 @@ class FeedController
     /**
      * POST /api/v1/automation/denah-link — mint a temporary public denah URL
      * for one date + time (n8n attaches it to the draft/confirm message).
+     *
+     * With `conversation` (the Chatwoot conversation id) the token also
+     * unlocks the guest seat picker in Office (office-vue /d/<token>): it
+     * reads GET denah-data and sends the confirmed tables to POST denah-pilih,
+     * which relays them back into that chat.
      */
     public function denahLink(Request $request): JsonResponse
     {
@@ -131,9 +141,10 @@ class FeedController
             'time' => ['required', 'date_format:H:i'],
             'current' => ['nullable', 'string', 'max:24'],
             'pax' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'conversation' => ['nullable', 'integer', 'min:0', 'max:2147483647'],
         ]);
 
-        $minted = DenahLink::mint((string) $v['date'], (string) $v['time'], time(), (string) ($v['current'] ?? ''), (int) ($v['pax'] ?? 0));
+        $minted = DenahLink::mint((string) $v['date'], (string) $v['time'], time(), (string) ($v['current'] ?? ''), (int) ($v['pax'] ?? 0), (int) ($v['conversation'] ?? 0));
         if ($minted === null) {
             return ApiResponse::error('invalid_request', 'date must be YYYY-MM-DD and time HH:MM.', 422);
         }
@@ -179,6 +190,129 @@ class FeedController
         return response($html)
             ->header('Content-Type', 'text/html; charset=utf-8')
             ->header('Cache-Control', 'no-store');
+    }
+
+    /**
+     * GET /api/v1/automation/denah-data?t= — PUBLIC (no login): what the
+     * Office guest seat picker (office-vue /d/<token>) draws. The plan
+     * sections of the reservasi master and the bookings a day either side
+     * (a 01:00 booking holds its table from the night before), stripped of
+     * every guest detail. `pick` is true only for links minted for a chat.
+     */
+    public function denahData(Request $request): JsonResponse
+    {
+        $checked = DenahLink::verify((string) $request->query('t', ''), time());
+        if (! $checked['ok']) {
+            return $checked['error'] === 'expired'
+                ? ApiResponse::error('expired', 'Link denah sudah kedaluwarsa. Minta link baru ke asisten reservasi ya Kak.', 410)
+                : ApiResponse::error('invalid', 'Link denah tidak valid.', 403);
+        }
+        $date = $checked['date'];
+        $day = new DateTimeImmutable($date.'T00:00:00');
+
+        try {
+            $rows = $this->reservasi->publicRows($day->modify('-1 day')->format('Y-m-d'), $day->modify('+1 day')->format('Y-m-d'));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('unavailable', 'Data reservasi tidak bisa dibaca saat ini. Coba lagi sebentar ya Kak.', 503);
+        }
+
+        return ApiResponse::ok([
+            'date' => $date,
+            'time' => $checked['time'],
+            'expiresAt' => $checked['exp'],
+            'pax' => (int) ($checked['pax'] ?? 0),
+            'pick' => (int) ($checked['conv'] ?? 0) > 0,
+            'maxTables' => self::PILIH_MAX,
+            'master' => (object) VenueMaster::publicSections(),
+            'reservations' => $rows,
+        ], $this->meta('denah-data', $date, []));
+    }
+
+    /**
+     * POST /api/v1/automation/denah-pilih — PUBLIC (no login): the guest's
+     * confirmed table choice from the Office seat picker.
+     * Body: {"t": "<token>", "tables": ["U1", "U2"]}.
+     *
+     * Only links minted for a chat (`conv` in the token) accept a choice. The
+     * tables must exist on that date's plan and still be free; the choice is
+     * then relayed to the n8n webhook (DENAH_PILIH_WEBHOOK, shared secret in
+     * X-Denah-Secret), which posts it into the chat and lets the bot continue.
+     * Nothing is stored here; the reservation itself is still made by the bot
+     * after the guest agrees to the summary.
+     */
+    public function denahPilih(Request $request): JsonResponse
+    {
+        $checked = DenahLink::verify((string) $request->input('t', ''), time());
+        if (! $checked['ok']) {
+            return $checked['error'] === 'expired'
+                ? ApiResponse::error('expired', 'Link denah sudah kedaluwarsa. Minta link baru ke asisten reservasi ya Kak.', 410)
+                : ApiResponse::error('invalid', 'Link denah tidak valid.', 403);
+        }
+        $conv = (int) ($checked['conv'] ?? 0);
+        if ($conv <= 0) {
+            return ApiResponse::error('not_pickable', 'Link denah ini hanya untuk dilihat. Balas kode mejanya di chat ya Kak.', 403);
+        }
+
+        $raw = $request->input('tables');
+        $raw = is_array($raw) ? $raw : [];
+        $tables = [];
+        foreach ($raw as $t) {
+            $t = is_scalar($t) ? trim((string) $t) : '';
+            if ($t !== '' && strlen($t) <= 24 && ! in_array($t, $tables, true)) {
+                $tables[] = $t;
+            }
+        }
+        if ($tables === [] || count($tables) > self::PILIH_MAX) {
+            return ApiResponse::error('invalid_tables', 'Pilih 1 sampai '.self::PILIH_MAX.' meja ya Kak.', 422);
+        }
+
+        $ids = array_flip(VenueMaster::tableIds($checked['date']));
+        $unknown = array_values(array_filter($tables, fn (string $t): bool => ! isset($ids[$t])));
+        if ($unknown !== []) {
+            return ApiResponse::error('invalid_tables', 'Meja tidak dikenal: '.implode(', ', $unknown).'.', 422);
+        }
+
+        try {
+            $booked = $this->denah->bookedFor($checked['date'], $checked['time']);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('unavailable', 'Data reservasi tidak bisa dibaca saat ini. Coba lagi sebentar ya Kak.', 503);
+        }
+        $current = (string) ($checked['current'] ?? '');
+        $taken = array_values(array_filter($tables, fn (string $t): bool => isset($booked[$t]) && $t !== $current));
+        if ($taken !== []) {
+            return ApiResponse::error('taken', 'Meja '.implode(', ', $taken).' baru saja terisi. Silakan pilih meja lain ya Kak.', 409, ['tables' => $taken]);
+        }
+
+        $url = (string) config('denah.pilih_webhook', '');
+        $secret = (string) config('denah.pilih_secret', '');
+        if ($url === '' || $secret === '') {
+            return ApiResponse::error('not_configured', 'Pilih meja online belum aktif. Balas kode mejanya di chat ya Kak.', 503);
+        }
+
+        try {
+            $res = Http::acceptJson()->connectTimeout(5)->timeout(20)
+                ->withHeaders(['X-Denah-Secret' => $secret])
+                ->post($url, [
+                    'conversation_id' => $conv,
+                    'date' => $checked['date'],
+                    'time' => $checked['time'],
+                    'pax' => (int) ($checked['pax'] ?? 0),
+                    'tables' => $tables,
+                ]);
+            $ok = $res->successful();
+        } catch (\Throwable $e) {
+            report($e);
+            $ok = false;
+        }
+        if (! $ok) {
+            return ApiResponse::error('relay_failed', 'Pilihan meja belum terkirim. Coba lagi, atau balas kode mejanya di chat ya Kak.', 502);
+        }
+
+        return ApiResponse::ok(['tables' => $tables], ['feed' => 'denah-pilih']);
     }
 
     private function meta(string $feed, string $date, array $errors): array

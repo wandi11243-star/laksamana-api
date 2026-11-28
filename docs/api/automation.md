@@ -288,6 +288,34 @@ The n8n workflow needs no change — it attaches whatever URL the API returns.
 - A source failure renders `503` ("coba lagi"), never a map that pretends
   everything is free.
 
+### Guest seat picker: `GET denah-data` + `POST denah-pilih`
+
+The guest picks tables themselves on the Office plan (office-vue `/d/<token>`,
+the same `DenahPeta` the crew uses, with the date's own layout) and the choice
+goes straight back into their chat.
+
+| | |
+|---|---|
+| Mint | `POST denah-link` with `conversation` (Chatwoot conversation id) → v1 token carrying `conv` |
+| Data | `GET /api/v1/automation/denah-data?t=<token>` — public → `{date, time, expiresAt, pax, pick, maxTables, master, reservations}` |
+| Pick | `POST /api/v1/automation/denah-pilih` — public, body `{t, tables: ["21", "22"]}` (1–8 tables) |
+| Relay | the API POSTs `{conversation_id, date, time, pax, tables}` to `DENAH_PILIH_WEBHOOK` with header `X-Denah-Secret: DENAH_PILIH_SECRET` |
+
+- `pick` is `true` only when the token carries `conv`; other links stay view-only (`403 not_pickable` on pick).
+- `master` holds only the plan sections (`layouts`, `layoutOverrides`,
+  `layoutOverrides2`, `layoutTanggal`, `hariWeekend`, `layoutHari`,
+  `dineEstMin`, `clashLeadMin`) — no perms, prices or closures.
+- `reservations` covers a day either side of the date, Cancelled rows dropped,
+  each row stripped to `id` (a counter), `name: "Tamu"`, `date`, `time`,
+  `table`, `status`, `pax` and the lock fields (`timeEnd`, `tableAsli`,
+  `leftAt`, `checkinAt`, `actualPax`, `sharing`, `arrivals[].pax`).
+- On pick the tables must exist on the date's plan and still be free
+  (same 180-minute buffer): a taken table answers `409 taken` with
+  `details.tables`. Nothing is stored; the bot still writes the reservation
+  only after the guest agrees to the summary.
+- Either env empty → `503 not_configured` (the page tells the guest to reply
+  with the table code instead). Relay failure → `502 relay_failed`.
+
 ## `meta.errors` — degenerate answers stay 200
 
 A failed section is **not** a 500. The feed answers 200 with the section empty
