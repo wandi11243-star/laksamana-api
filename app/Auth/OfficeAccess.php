@@ -53,6 +53,28 @@ class OfficeAccess
 
     private ?array $activeModules = null;
 
+    private ?array $inactiveModules = null;
+
+    /** @return array<string,true> registered modules switched off in Kelola Akses. */
+    public function inactiveModules(): array
+    {
+        if ($this->inactiveModules !== null) {
+            return $this->inactiveModules;
+        }
+        $out = [];
+        try {
+            foreach ($this->users->moduleRows(true) as $m) {
+                if (! $m['active']) {
+                    $out[$m['key']] = true;
+                }
+            }
+        } catch (Throwable) {
+            // cannot read the registry = keep access as is
+        }
+
+        return $this->inactiveModules = $out;
+    }
+
     public function __construct(
         private readonly AccountRepository $users,
         private readonly Divisi $divisi,
@@ -332,6 +354,11 @@ class OfficeAccess
             if (! $this->allowedRestricted($uid, $r)) {
                 unset($eff[$r['module']]);
             }
+        }
+        // 4) a module switched off in Kelola Akses is closed for everyone,
+        //    built-ins and explicit grants included
+        foreach ($this->inactiveModules() as $k => $_) {
+            unset($eff[$k]);
         }
         $out = array_keys($eff);
         sort($out);
