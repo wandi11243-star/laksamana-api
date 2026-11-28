@@ -12,7 +12,7 @@ The read-only coordination board (laksamana-office `deploy/radar`, "Pusat Koordi
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/board?from=&to=` | `{agenda, reservations, fbFormats, sumber, bolehUang, from, to}`. Both dates optional (default today −31 … today +62, WIB); at most 400 days → **422** otherwise. |
+| GET | `/board?from=&to=` | `{agenda, reservations, hiburan, fbFormats, sumber, bolehUang, from, to}`. Both dates optional (default today −31 … today +62, WIB); at most 400 days → **422** otherwise. |
 | GET | `/agenda/{sumber}/{id}` | One agenda item for the detail panel / Detail Lengkap. `sumber` = `mkt`, `evt` or `vip`. **404** when the item is not on the board (only what will happen can be opened). |
 | GET | `/promos` | `{promos, arsip, sumber}` — running and upcoming BD promos. |
 | GET | `/files/{key}` | The binary of a Marketing **event attachment** shown on the board (layout, voucher, rundown files). Any other key — payment receipts included — → **404**. |
@@ -28,6 +28,10 @@ The read-only coordination board (laksamana-office `deploy/radar`, "Pusat Koordi
 | `evt` | Event `events[]` | `start_datetime` / `end_datetime`, **shifted to WIB** when zoned (`Z`, `±hh:mm`); plain values as is | `venue` | `capacity` | — |
 
 Only what will happen (agPasti): Marketing `Deal`, `Confirmed`, `Event Done`; Event `Approval`, `Upcoming`, `Event Done` (the statuses of the Event module since Oct 2026, = `EVT_STATUS_HASIL`) plus the old names `Today`, `Finished` for rows not saved since; Planning and Prospect never; VIP every row without `batalAt` that is not cancelled / no-show.
+
+### `hiburan[]`
+
+Daily entertainment from Event › Talent Schedule (MC, DJ, Band …), read-only and separate from `agenda`: never counted as an event or in pax. `{id, tanggal, mulai, selesai, talent, kategori, status}`; Cancelled rows are left out; no fee, no phone. Source id `hib` in `sumber`.
 
 ### `reservations[]`
 
