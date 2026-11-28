@@ -213,6 +213,32 @@ class CampaignController
     }
 
     /** Campaign admin only (route gate `module:campaign,admin`). */
+    public function tumbuh(Request $r): JsonResponse
+    {
+        $v = $r->validate(['hari' => 'nullable|integer|min:7|max:365']);
+
+        return $this->safe(fn () => $this->analytics->tumbuh((int) ($v['hari'] ?? 30)));
+    }
+
+    public function ads(Request $r): JsonResponse
+    {
+        $v = $r->validate(['periode' => 'nullable|in:7,30,max']);
+
+        return $this->safe(fn () => $this->analytics->adsBaca((string) ($v['periode'] ?? '30')));
+    }
+
+    public function adsSync(): JsonResponse
+    {
+        return $this->safe(fn () => $this->analytics->adsSync());
+    }
+
+    public function adsAi(Request $r): JsonResponse
+    {
+        $v = $r->validate(['periode' => 'nullable|in:7,30,max']);
+
+        return $this->safe(fn () => $this->analytics->adsAi((string) ($v['periode'] ?? '30')));
+    }
+
     public function adsUbah(Request $r): JsonResponse
     {
         $v = $r->validate([

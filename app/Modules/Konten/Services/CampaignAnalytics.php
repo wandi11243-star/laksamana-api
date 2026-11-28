@@ -34,6 +34,8 @@ use RuntimeException;
  */
 class CampaignAnalytics
 {
+    use CampaignGrowth;
+
     public const TIKTOK_SCOPE = 'user.info.basic,user.info.profile,user.info.stats,video.list';
 
     public const IG_SCOPE = 'instagram_business_basic,instagram_business_manage_insights,instagram_business_manage_comments';
@@ -188,38 +190,37 @@ class CampaignAnalytics
     /** CREATE TABLE IF NOT EXISTS for the cg_* tables (same shape as cg_pastikan). */
     private function createTables(): void
     {
-        $db = $this->db();
-        $db->statement("CREATE TABLE IF NOT EXISTS cg_insight (id VARCHAR(40) PRIMARY KEY, platform VARCHAR(20), kategori VARCHAR(60),
+        $this->createMissingTable('cg_insight', "CREATE TABLE IF NOT EXISTS cg_insight (id VARCHAR(40) PRIMARY KEY, platform VARCHAR(20), kategori VARCHAR(60),
             temuan TEXT, url VARCHAR(600), tgl_tayang DATE NULL, metrik VARCHAR(255), aksi TEXT, sumber VARCHAR(20) DEFAULT 'manual',
             arsip TINYINT DEFAULT 0, dibuat_oleh VARCHAR(120), dibuat_at BIGINT, diubah_oleh VARCHAR(120), diubah_at BIGINT,
             KEY tgl_tayang (tgl_tayang))");
-        $db->statement("CREATE TABLE IF NOT EXISTS cg_jadwal (id VARCHAR(40) PRIMARY KEY, platform VARCHAR(20), judul VARCHAR(200),
+        $this->createMissingTable('cg_jadwal', "CREATE TABLE IF NOT EXISTS cg_jadwal (id VARCHAR(40) PRIMARY KEY, platform VARCHAR(20), judul VARCHAR(200),
             caption TEXT, tanggal DATE NULL, jam VARCHAR(5), status VARCHAR(20) DEFAULT 'DRAF', insight_id VARCHAR(40),
             pic VARCHAR(120), tautan VARCHAR(600), catatan TEXT,
             dibuat_oleh VARCHAR(120), dibuat_at BIGINT, diubah_oleh VARCHAR(120), diubah_at BIGINT,
             KEY tanggal (tanggal))");
-        $db->statement("CREATE TABLE IF NOT EXISTS cg_riset (id VARCHAR(40) PRIMARY KEY, jenis VARCHAR(20) DEFAULT 'tren',
+        $this->createMissingTable('cg_riset', "CREATE TABLE IF NOT EXISTS cg_riset (id VARCHAR(40) PRIMARY KEY, jenis VARCHAR(20) DEFAULT 'tren',
             topik VARCHAR(255), platform VARCHAR(40), catatan TEXT, hasil MEDIUMTEXT, model VARCHAR(60), oleh VARCHAR(120), at BIGINT)");
-        $db->statement('CREATE TABLE IF NOT EXISTS cg_post (platform VARCHAR(20), post_id VARCHAR(80), judul TEXT, url VARCHAR(600),
+        $this->createMissingTable('cg_post', 'CREATE TABLE IF NOT EXISTS cg_post (platform VARCHAR(20), post_id VARCHAR(80), judul TEXT, url VARCHAR(600),
             cover VARCHAR(900), tayang_at BIGINT, views BIGINT, likes BIGINT, comments BIGINT, shares BIGINT, durasi INT,
             sync_at BIGINT, hilang TINYINT DEFAULT 0, reach BIGINT NULL, saves BIGINT NULL, insight_at BIGINT,
             PRIMARY KEY (platform, post_id))');
-        $db->statement('CREATE TABLE IF NOT EXISTS cg_akun (platform VARCHAR(20) PRIMARY KEY, nama VARCHAR(160), avatar VARCHAR(900),
+        $this->createMissingTable('cg_akun', 'CREATE TABLE IF NOT EXISTS cg_akun (platform VARCHAR(20) PRIMARY KEY, nama VARCHAR(160), avatar VARCHAR(900),
             follower BIGINT, open_id VARCHAR(120), access_token TEXT, refresh_token TEXT, token_exp BIGINT, refresh_exp BIGINT,
             scope VARCHAR(255), sync_at BIGINT, sync_galat VARCHAR(400), oleh VARCHAR(120), at BIGINT,
             bio TEXT, profil_url VARCHAR(400), terverifikasi TINYINT DEFAULT 0,
             following BIGINT DEFAULT 0, likes_total BIGINT DEFAULT 0, jml_video BIGINT DEFAULT 0, stats_ada TINYINT DEFAULT 0)');
-        $db->statement("CREATE TABLE IF NOT EXISTS cg_bank (id VARCHAR(40) PRIMARY KEY, judul VARCHAR(200), platform VARCHAR(20),
+        $this->createMissingTable('cg_bank', "CREATE TABLE IF NOT EXISTS cg_bank (id VARCHAR(40) PRIMARY KEY, judul VARCHAR(200), platform VARCHAR(20),
             format VARCHAR(80), pilar VARCHAR(80), hook TEXT, caption TEXT, tanggal DATE NULL, jam VARCHAR(5), alasan TEXT,
             sumber VARCHAR(20) DEFAULT 'manual', batch VARCHAR(40), status VARCHAR(20) DEFAULT 'IDE', jadwal_id VARCHAR(40),
             dibuat_oleh VARCHAR(120), dibuat_at BIGINT, diubah_oleh VARCHAR(120), diubah_at BIGINT,
             KEY tanggal (tanggal))");
-        $db->statement('CREATE TABLE IF NOT EXISTS cg_setting (k VARCHAR(60) PRIMARY KEY, v TEXT)');
+        $this->createMissingTable('cg_setting', 'CREATE TABLE IF NOT EXISTS cg_setting (k VARCHAR(60) PRIMARY KEY, v TEXT)');
         /* Google Review (lib_greview.php): places the business watches. id is
            the place_id (Places) or "accounts/A/locations/L" (Business
            Profile); place_id is kept apart so two sources for the same place
            are recognised. */
-        $db->statement("CREATE TABLE IF NOT EXISTS cg_gtempat (id VARCHAR(190) NOT NULL PRIMARY KEY,
+        $this->createMissingTable('cg_gtempat', "CREATE TABLE IF NOT EXISTS cg_gtempat (id VARCHAR(190) NOT NULL PRIMARY KEY,
             sumber VARCHAR(10) NOT NULL DEFAULT '', place_id VARCHAR(190) NOT NULL DEFAULT '',
             nama VARCHAR(255) NOT NULL DEFAULT '', alamat VARCHAR(500) NOT NULL DEFAULT '',
             rating DECIMAL(3,2) NULL, total INT NULL, url VARCHAR(600) NOT NULL DEFAULT '',
@@ -227,13 +228,13 @@ class CampaignAnalytics
             galat VARCHAR(600) NOT NULL DEFAULT '')");
         /* Daily rating & review-count snapshot — the only way to see the
            rating move, since Google keeps no history. */
-        $db->statement('CREATE TABLE IF NOT EXISTS cg_gtempat_harian (tempat_id VARCHAR(190) NOT NULL,
+        $this->createMissingTable('cg_gtempat_harian', 'CREATE TABLE IF NOT EXISTS cg_gtempat_harian (tempat_id VARCHAR(190) NOT NULL,
             tgl DATE NOT NULL, rating DECIMAL(3,2) NULL, total INT NULL,
             PRIMARY KEY (tempat_id, tgl))');
         /* id = sha1(review resource name): resource names can run past 190
            chars, and a truncated PK would make two reviews overwrite each
            other. */
-        $db->statement('CREATE TABLE IF NOT EXISTS cg_greview (id VARCHAR(40) NOT NULL PRIMARY KEY,
+        $this->createMissingTable('cg_greview', 'CREATE TABLE IF NOT EXISTS cg_greview (id VARCHAR(40) NOT NULL PRIMARY KEY,
             nama_res VARCHAR(600) NOT NULL DEFAULT \'\', sumber VARCHAR(10) NOT NULL DEFAULT \'\',
             tempat_id VARCHAR(190) NOT NULL DEFAULT \'\', penulis VARCHAR(200) NOT NULL DEFAULT \'\',
             penulis_url VARCHAR(600) NOT NULL DEFAULT \'\', foto VARCHAR(900) NOT NULL DEFAULT \'\',
@@ -244,14 +245,26 @@ class CampaignAnalytics
             tangani_at BIGINT NOT NULL DEFAULT 0, pertama_at BIGINT NOT NULL DEFAULT 0,
             sync_at BIGINT NOT NULL DEFAULT 0,
             KEY idx_gr_tempat (tempat_id), KEY idx_gr_waktu (waktu_ms))');
+    }
+
+    private function ensureAdsLog(): void
+    {
         /* Audit perubahan iklan Meta lewat Kelola (jeda/lanjutkan, budget):
            siapa mengubah objek apa, dari apa ke apa. Append-only. */
-        $db->statement("CREATE TABLE IF NOT EXISTS cg_ads_log (id VARCHAR(40) NOT NULL PRIMARY KEY,
+        $this->createMissingTable('cg_ads_log', "CREATE TABLE IF NOT EXISTS cg_ads_log (id VARCHAR(40) NOT NULL PRIMARY KEY,
             jenis VARCHAR(20) NOT NULL DEFAULT '', objek_id VARCHAR(80) NOT NULL DEFAULT '',
             nama VARCHAR(255) NOT NULL DEFAULT '', aksi VARCHAR(40) NOT NULL DEFAULT '',
             sebelum VARCHAR(255) NOT NULL DEFAULT '', sesudah VARCHAR(255) NOT NULL DEFAULT '',
             oleh VARCHAR(120) NOT NULL DEFAULT '', at BIGINT NOT NULL DEFAULT 0,
             KEY idx_ads_log_objek (objek_id))");
+    }
+
+    private function createMissingTable(string $name, string $ddl): void
+    {
+        $db = $this->db();
+        if (! $db->getSchemaBuilder()->hasTable($name)) {
+            $db->statement($ddl);
+        }
     }
 
     // ─────────────────────────── settings ──
@@ -1640,6 +1653,7 @@ class CampaignAnalytics
             if ($punyaAksi === $punyaBudget) {
                 throw new RuntimeException('Isi salah satu: aksi (jeda/lanjutkan) atau budget.');
             }
+            $this->ensureAdsLog();
             $obj = $this->adsObject($jenis, $id);
             if ($punyaAksi) {
                 $aksi = strtolower(trim((string) $d['aksi']));
@@ -1843,6 +1857,9 @@ class CampaignAnalytics
                         (int) ($user['follower_count'] ?? 0), (int) ($user['following_count'] ?? 0),
                         (int) ($user['likes_count'] ?? 0), (int) ($user['video_count'] ?? 0),
                         in_array('user.info.stats', $granted, true) ? 1 : 0, 'tiktok']);
+                if (in_array('user.info.stats', $granted, true)) {
+                    $this->tiktokPotret($user);
+                }
             }
 
             $fields = 'id,title,video_description,create_time,cover_image_url,share_url,view_count,like_count,comment_count,share_count,duration';
@@ -2191,6 +2208,7 @@ class CampaignAnalytics
                     self::cut((string) ($p['biography'] ?? ''), 1000),
                     $uname !== '' ? 'https://www.instagram.com/'.rawurlencode($uname).'/' : '',
                     (int) ($p['followers_count'] ?? 0), (int) ($p['follows_count'] ?? 0), (int) ($p['media_count'] ?? 0), 'instagram']);
+            $this->igHarian($tok, (int) ($p['followers_count'] ?? 0));
 
             $fields = 'id,caption,media_type,media_product_type,permalink,timestamp,thumbnail_url,media_url,like_count,comments_count';
             $n = 0;

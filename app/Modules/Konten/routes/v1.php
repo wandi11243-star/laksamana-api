@@ -70,6 +70,10 @@ Route::middleware(['auth:sanctum', 'module:konten|campaign'])->prefix('konten/an
     // Meta Ads langsung: kartu Jalan (live Graph) + info objek. Ubah butuh
     // campaign admin (grup di bawah).
     Route::get('ads/jalan', [CA::class, 'adsJalan']);
+    Route::get('growth', [CA::class, 'tumbuh']);
+    Route::get('ads', [CA::class, 'ads']);
+    Route::post('ads/sync', [CA::class, 'adsSync']);
+    Route::post('ads/ai', [CA::class, 'adsAi']);
     Route::get('ads/objek', [CA::class, 'adsObject']);
 
     Route::post('bank', [CA::class, 'saveBank']);
