@@ -24,7 +24,7 @@ use Throwable;
  */
 class RadarBoard
 {
-    private const SUMBER = ['mkt' => 'Marketing', 'evt' => 'Event', 'rsv' => 'Reservasi', 'bd' => 'BD OS'];
+    private const SUMBER = ['mkt' => 'Marketing', 'evt' => 'Event', 'rsv' => 'Reservasi', 'bd' => 'BD OS', 'hib' => 'Entertainment'];
 
     public function __construct(
         private readonly OfficeAccess $access,
@@ -65,6 +65,8 @@ class RadarBoard
             'events' => $this->event->eventsForRange($from, $to),
             'nEvents' => $this->event->countEvents(),
         ], $sumber);
+        // Daily entertainment (Event › Talent Schedule): its own list, never mixed into the agenda or pax.
+        $hib = $this->try('hib', fn () => $this->event->talentForRange($from, $to), $sumber);
         $rsv = $this->try('rsv', fn () => $this->reservasi->list($from, $to), $sumber);
 
         $mktEvents = is_array($mkt) ? (is_array($mkt['events'] ?? null) ? $mkt['events'] : []) : [];
@@ -81,6 +83,7 @@ class RadarBoard
 
         $sumber['mkt']['n'] = is_array($mkt) ? (int) ($mkt['nEvents'] ?? 0) : 0;
         $sumber['evt']['n'] = is_array($evt) ? (int) ($evt['nEvents'] ?? 0) : 0;
+        $sumber['hib']['n'] = is_array($hib) ? count($hib) : 0;
         $sumber['rsv']['n'] = count(array_filter($reservations, fn ($r) => ! RadarRules::isCancelled($r)));
 
         $fb = is_array($mkt) && is_array($mkt['fbFormats'] ?? null) ? array_values($mkt['fbFormats']) : null;
@@ -88,6 +91,7 @@ class RadarBoard
         return [
             'agenda' => $agenda,
             'reservations' => $reservations,
+            'hiburan' => is_array($hib) ? $hib : [],
             'fbFormats' => $fb,
             'sumber' => array_values($sumber),
             'bolehUang' => $money,

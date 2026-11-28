@@ -512,6 +512,38 @@ class EventState
         return $out;
     }
 
+    /**
+     * Radar › Entertainment: the talent roster (MC, DJ, Band …) for [from, to],
+     * narrow: date, hours, talent name and category, status. Never the fee or
+     * the talent's phone. Cancelled rows are left out. Read-only; the roster is
+     * edited only in Event › Talent Schedule.
+     *
+     * @return list<array{id:string,tanggal:string,mulai:string,selesai:string,talent:string,kategori:string,status:string}>
+     */
+    public function talentForRange(string $from, string $to): array
+    {
+        $s = $this->emsDef('schedules');
+        $t = $this->emsDef('talents');
+        $out = [];
+        foreach ($this->db()->select(
+            "SELECT s.`{$s['id']}` AS id, s.`tanggal`, s.`start_time`, s.`end_time`, s.`status`, t.`name`, t.`category`
+               FROM `{$s['table']}` s LEFT JOIN `{$t['table']}` t ON t.`{$t['id']}` = s.`talent_id`
+              WHERE s.`tanggal` BETWEEN ? AND ? AND COALESCE(s.`status`, '') <> 'Cancelled'
+              ORDER BY s.`tanggal`, s.`start_time`", [$from, $to]) as $r) {
+            $out[] = [
+                'id' => (string) $r->id,
+                'tanggal' => substr((string) $r->tanggal, 0, 10),
+                'mulai' => substr((string) $r->start_time, 0, 5),
+                'selesai' => substr((string) $r->end_time, 0, 5),
+                'talent' => (string) ($r->name ?? ''),
+                'kategori' => (string) ($r->category ?? ''),
+                'status' => (string) ($r->status ?? ''),
+            ];
+        }
+
+        return $out;
+    }
+
     /** COUNT of events (the board's `n`, which must stay whole-table). */
     public function countEvents(): int
     {
