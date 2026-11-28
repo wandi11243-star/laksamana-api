@@ -17,6 +17,7 @@ use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -34,6 +35,9 @@ class FeedController
 {
     /** Most tables one guest may pick on the denah in one go. */
     private const PILIH_MAX = 8;
+
+    /** Shown when a seat-picker link was already used to send a choice. */
+    private const PESAN_TERPAKAI = 'Pilihan meja dari link ini sudah terkirim. Kalau mau ganti meja, balas *ganti meja* di WhatsApp ya Kak, nanti dikirim link denah baru.';
 
     public function __construct(
         private readonly ReservasiHarian $reservasi,
@@ -207,6 +211,9 @@ class FeedController
                 ? ApiResponse::error('expired', 'Link denah sudah kedaluwarsa. Minta link baru ke asisten reservasi ya Kak.', 410)
                 : ApiResponse::error('invalid', 'Link denah tidak valid.', 403);
         }
+        if (self::sudahDipakai((string) $request->query('t', ''))) {
+            return ApiResponse::error('used', self::PESAN_TERPAKAI, 410, ['wa' => self::nomorWa()]);
+        }
         $date = $checked['date'];
         $day = new DateTimeImmutable($date.'T00:00:00');
 
@@ -225,6 +232,7 @@ class FeedController
             'pax' => (int) ($checked['pax'] ?? 0),
             'pick' => (int) ($checked['conv'] ?? 0) > 0,
             'maxTables' => self::PILIH_MAX,
+            'wa' => self::nomorWa(),
             'master' => (object) VenueMaster::publicSections(),
             'reservations' => $rows,
         ], $this->meta('denah-data', $date, []));
@@ -253,6 +261,10 @@ class FeedController
         $conv = (int) ($checked['conv'] ?? 0);
         if ($conv <= 0) {
             return ApiResponse::error('not_pickable', 'Link denah ini hanya untuk dilihat. Balas kode mejanya di chat ya Kak.', 403);
+        }
+        $token = (string) $request->input('t', '');
+        if (self::sudahDipakai($token)) {
+            return ApiResponse::error('used', self::PESAN_TERPAKAI, 410, ['wa' => self::nomorWa()]);
         }
 
         $raw = $request->input('tables');
@@ -312,7 +324,26 @@ class FeedController
             return ApiResponse::error('relay_failed', 'Pilihan meja belum terkirim. Coba lagi, atau balas kode mejanya di chat ya Kak.', 502);
         }
 
-        return ApiResponse::ok(['tables' => $tables], ['feed' => 'denah-pilih']);
+        // One choice per link: a wrong pick is fixed with a new link from the bot ("ganti meja").
+        Cache::put(self::kunciDipakai($token), time(), max(60, (int) $checked['exp'] - time() + 60));
+
+        return ApiResponse::ok(['tables' => $tables, 'wa' => self::nomorWa()], ['feed' => 'denah-pilih']);
+    }
+
+    private static function kunciDipakai(string $token): string
+    {
+        return 'denah-dipakai:'.hash('sha256', $token);
+    }
+
+    private static function sudahDipakai(string $token): bool
+    {
+        return $token !== '' && Cache::has(self::kunciDipakai($token));
+    }
+
+    /** The bot's WhatsApp number (digits only) for the "back to WhatsApp" button. */
+    private static function nomorWa(): string
+    {
+        return preg_replace('/\D/', '', (string) config('denah.wa_number', '')) ?? '';
     }
 
     private function meta(string $feed, string $date, array $errors): array
