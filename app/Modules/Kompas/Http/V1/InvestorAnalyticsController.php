@@ -35,11 +35,12 @@ class InvestorAnalyticsController
         if ($denied = $this->gate($r, 'investor')) {
             return $denied;
         }
-        // every investor for the module admin or a role with Dividen = 2 ("semua investor",
-        // Kelola Akses); anyone else only their own (server-side filter)
+        // every investor for the module admin and the admin / management roles (owner,
+        // 29 Nov 2026); a plain investor only their own, whatever the matrix says
+        // (server-side filter)
         $id = (string) $r->user()->getKey();
         $admin = $this->isAdmin($r, 'investor');
-        $semua = $admin || $set->izin($id, $admin)['tingkat']['dividen'] >= 2;
+        $semua = $admin || InvestorSetelan::lihatSemua($set->izin($id, $admin));
         $viewer = ['id' => $id, 'name' => (string) ($this->access->userById($id)['name'] ?? '')];
 
         return ApiResponse::ok($this->svc->summary($viewer, $semua), ['canUpload' => $admin]);
@@ -235,7 +236,7 @@ class InvestorAnalyticsController
         $s = $set->baca();
         $out = ['saya' => $izin, 'bawaan' => InvestorSetelan::BAWAAN, 'peranList' => InvestorSetelan::PERAN, 'halaman' => InvestorSetelan::HALAMAN];
         if ($izin['tingkat']['akses'] >= 1) {
-            $out += ['matrix' => $s['matrix'], 'roles' => $s['roles']];
+            $out += ['matrix' => $s['matrix'], 'roles' => $s['roles'], 'lihatSemua' => $s['lihatSemua'] + InvestorSetelan::LIHAT_SEMUA_BAWAAN];
         }
         if ($izin['admin']) {
             $out['fee'] = $s['fee'];
@@ -244,7 +245,7 @@ class InvestorAnalyticsController
         return ApiResponse::ok($out, ['version' => InvestorSetelan::versi($s)]);
     }
 
-    /** PUT investor/settings {matrix?, roles?, fee?} — investor admin only; If-Match = version. */
+    /** PUT investor/settings {matrix?, roles?, lihatSemua?, fee?} — investor admin only; If-Match = version. */
     public function putInvestorSettings(Request $r, InvestorSetelan $set): JsonResponse
     {
         // the investor module admin, or someone whose investor role is admin
@@ -274,8 +275,23 @@ class InvestorAnalyticsController
         }
 
         $uid = (string) $r->user()->getKey();
+        $out = $set->managementFee($uid, true); // owner, 30 Nov 2026: whoever opens the fee page sees every recipient
 
-        return ApiResponse::ok($set->managementFee($uid, $set->izin($uid, $this->isAdmin($r, 'investor'))['admin']));
+        // Capital return (owner, 29 Nov 2026): for someone who is both an investor and a
+        // fee recipient — their own dividends plus their own fee share, against their capital.
+        $out['balikModal'] = null;
+        if ($out['saya'] !== null) {
+            $div = $this->svc->dividends(['id' => $uid, 'name' => (string) ($this->access->userById($uid)['name'] ?? '')], false);
+            $modal = (float) ($div['modal'] ?? 0);
+            if ($modal > 0) {
+                $dividen = (float) ($div['total'] ?? 0);
+                $fee = (float) ($out['saya']['nominal'] ?? 0);
+                $out['balikModal'] = ['modal' => $modal, 'dividen' => $dividen, 'fee' => $fee,
+                    'persen' => round(($dividen + $fee) / $modal * 100, 1)];
+            }
+        }
+
+        return ApiResponse::ok($out);
     }
 
     // ─────────────────────────── helpers ──
