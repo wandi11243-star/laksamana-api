@@ -39,14 +39,14 @@ class InvestorSetelan
     /**
      * Default level per role and page (0 none, 1 view, 2 change); Kelola Akses
      * may override any of them per role (the stored matrix):
-     *   investor   — everything (Management Fee too, owner 30 Nov 2026); no Kelola Akses
+     *   investor   — everything except Management Fee; no Kelola Akses
      *   management — everything; no Kelola Akses
      *   admin      — everything, and manages Kelola Akses
      * Laba Rugi is read-only for all: it is refreshed from Analytics only.
      * Dividen: 1 = only the viewer's own investor record, 2 = every investor.
      */
     public const BAWAAN = [
-        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
+        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
         'management' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
         'admin' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
     ];
