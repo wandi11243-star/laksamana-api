@@ -33,6 +33,9 @@ class InvestorSetelan
 
     private const BERKAS = 'investor/setelan.json';
 
+    /** Owner, 30 Nov 2026: per role, whether Dividen shows every investor or only its own record (fee recipients are always visible). Set in Kelola Akses. */
+    public const LIHAT_SEMUA_BAWAAN = ['investor' => false, 'management' => true, 'admin' => true];
+
     /**
      * Default level per role and page (0 none, 1 view, 2 change); Kelola Akses
      * may override any of them per role (the stored matrix):
@@ -43,7 +46,7 @@ class InvestorSetelan
      * Dividen: 1 = only the viewer's own investor record, 2 = every investor.
      */
     public const BAWAAN = [
-        'investor' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
+        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
         'management' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
         'admin' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
     ];
@@ -82,8 +85,17 @@ class InvestorSetelan
         if ($penerima) {
             $t['fee'] = max($t['fee'], 1);
         }
+        $semua = $admin || (bool) ($s['lihatSemua'][$peran] ?? self::LIHAT_SEMUA_BAWAAN[$peran]);
+        // Dividen: the "see everyone" switch decides own record (1) or every investor (2)
+        $t['dividen'] = $t['dividen'] >= 1 ? ($semua ? 2 : 1) : 0;
 
-        return ['peran' => $peran, 'admin' => $t['akses'] >= 2, 'penerimaFee' => $penerima, 'tingkat' => $t];
+        return ['peran' => $peran, 'admin' => $t['akses'] >= 2, 'penerimaFee' => $penerima, 'lihatSemua' => $semua, 'tingkat' => $t];
+    }
+
+    /** Sees every investor and every fee recipient, or only their own data: the role's switch in Kelola Akses. */
+    public static function lihatSemua(array $izin): bool
+    {
+        return (bool) ($izin['lihatSemua'] ?? false);
     }
 
     private static function peranDari(mixed $p): string
@@ -104,6 +116,7 @@ class InvestorSetelan
             'matrix' => is_array($d['matrix'] ?? null) ? $d['matrix'] : [],
             'roles' => array_map(fn ($p) => self::peranDari($p), is_array($d['roles'] ?? null) ? $d['roles'] : []),
             'fee' => ['penerima' => array_values(is_array($d['fee']['penerima'] ?? null) ? $d['fee']['penerima'] : [])],
+            'lihatSemua' => array_map('boolval', array_intersect_key(is_array($d['lihatSemua'] ?? null) ? $d['lihatSemua'] : [], self::LIHAT_SEMUA_BAWAAN)),
         ];
     }
 
@@ -148,6 +161,18 @@ class InvestorSetelan
                 }
             }
             $s['roles'] = $r;
+        }
+        if (array_key_exists('lihatSemua', $body)) {
+            if (! is_array($body['lihatSemua'])) {
+                return ['ok' => false, 'error' => 'lihatSemua harus objek'];
+            }
+            $ls = [];
+            foreach (self::PERAN as $p) {
+                if (array_key_exists($p, $body['lihatSemua'])) {
+                    $ls[$p] = (bool) $body['lihatSemua'][$p];
+                }
+            }
+            $s['lihatSemua'] = $ls;
         }
         if (array_key_exists('fee', $body)) {
             $daftar = $body['fee']['penerima'] ?? null;
