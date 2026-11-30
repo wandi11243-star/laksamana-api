@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 /**
  * Campaign analytics (the Konten Analytics panel, formerly the standalone
@@ -266,8 +267,22 @@ class CampaignAnalytics
     {
         $db = $this->db();
         if ($db->getSchemaBuilder()->hasTable($table) && ! $db->getSchemaBuilder()->hasColumn($table, $column)) {
-            $db->statement("ALTER TABLE {$table} ADD {$column} {$ddl}");
+            // The DB user may lack ALTER (cPanel): the page keeps working
+            // without the column, and the column is added by hand.
+            try {
+                $db->statement("ALTER TABLE {$table} ADD {$column} {$ddl}");
+            } catch (Throwable $e) {
+                Log::warning("Konten: kolom {$table}.{$column} belum bisa ditambah: ".$e->getMessage());
+            }
         }
+    }
+
+    /** Whether cg_greview has the balasan_ai column (see addMissingColumn). */
+    private function adaKolomAi(): bool
+    {
+        static $ada = null;
+
+        return $ada ??= $this->db()->getSchemaBuilder()->hasColumn('cg_greview', 'balasan_ai');
     }
 
     private function createMissingTable(string $name, string $ddl): void
@@ -2726,8 +2741,8 @@ class CampaignAnalytics
               penulis_url=VALUES(penulis_url), foto=VALUES(foto), rating=VALUES(rating), teks=VALUES(teks),
               waktu_ms=VALUES(waktu_ms), url=VALUES(url),
               balasan_oleh=IF(VALUES(sumber)='gbp' AND NOT (TRIM(VALUES(balasan)) <=> TRIM(balasan)), '', balasan_oleh),
-              balasan_ai=IF(VALUES(sumber)='gbp' AND NOT (TRIM(VALUES(balasan)) <=> TRIM(balasan)), 0, balasan_ai),
-              balasan=IF(VALUES(sumber)='gbp', VALUES(balasan), balasan),
+".($this->adaKolomAi() ? "              balasan_ai=IF(VALUES(sumber)='gbp' AND NOT (TRIM(VALUES(balasan)) <=> TRIM(balasan)), 0, balasan_ai),
+" : '')."              balasan=IF(VALUES(sumber)='gbp', VALUES(balasan), balasan),
               balasan_at=IF(VALUES(sumber)='gbp', VALUES(balasan_at), balasan_at), sync_at=VALUES(sync_at)",
             [sha1($r['nama_res']), self::cut($r['nama_res'], 590), $r['sumber'], $r['tempat_id'],
                 self::cut($r['penulis'], 190), self::cut($r['penulis_url'], 590), self::cut($r['foto'], 890),
@@ -3002,7 +3017,7 @@ class CampaignAnalytics
         $tempat = $db->select('SELECT * FROM cg_gtempat ORDER BY aktif DESC, nama ASC');
         $harian = $db->select('SELECT * FROM cg_gtempat_harian WHERE tgl >= ? ORDER BY tgl ASC', [self::wibDate(-120)]);
         $review = $db->select('SELECT id, sumber, tempat_id, penulis, penulis_url, foto, rating, teks, waktu_ms, url,
-            balasan, balasan_at, balasan_oleh, balasan_ai, ditangani, tangani_catatan, tangani_oleh, tangani_at, pertama_at
+            balasan, balasan_at, balasan_oleh, '.($this->adaKolomAi() ? 'balasan_ai' : '0 balasan_ai').', ditangani, tangani_catatan, tangani_oleh, tangani_at, pertama_at
             FROM cg_greview ORDER BY waktu_ms DESC LIMIT 3000');
         $totalTersimpan = (int) $db->selectOne('SELECT COUNT(*) c FROM cg_greview')->c;
         $akun = $db->selectOne("SELECT nama, refresh_exp, sync_at, sync_galat, oleh, at FROM cg_akun WHERE platform = 'google'");
@@ -3064,8 +3079,11 @@ class CampaignAnalytics
             throw new RuntimeException(self::googleError($res, 'Google menolak balasan'));
         }
         $now = self::nowMs();
-        $this->db()->update('UPDATE cg_greview SET balasan = ?, balasan_at = ?, balasan_oleh = ?, balasan_ai = ? WHERE id = ?',
-            [$teks, $now, $by, ! empty($d['ai']) ? 1 : 0, $r->id]);
+        $this->db()->update('UPDATE cg_greview SET balasan = ?, balasan_at = ?, balasan_oleh = ? WHERE id = ?',
+            [$teks, $now, $by, $r->id]);
+        if ($this->adaKolomAi()) {
+            $this->db()->update('UPDATE cg_greview SET balasan_ai = ? WHERE id = ?', [! empty($d['ai']) ? 1 : 0, $r->id]);
+        }
 
         return ['ok' => true, 'at' => $now];
     }
@@ -3083,7 +3101,7 @@ class CampaignAnalytics
         if ($res['kode'] !== 200 && $res['kode'] !== 204 && $res['kode'] !== 404) {
             throw new RuntimeException(self::googleError($res, 'Google menolak menghapus balasan'));
         }
-        $this->db()->update("UPDATE cg_greview SET balasan = NULL, balasan_at = 0, balasan_oleh = '', balasan_ai = 0 WHERE id = ?", [$r->id]);
+        $this->db()->update("UPDATE cg_greview SET balasan = NULL, balasan_at = 0, balasan_oleh = ''".($this->adaKolomAi() ? ', balasan_ai = 0' : '')." WHERE id = ?", [$r->id]);
 
         return ['ok' => true];
     }
