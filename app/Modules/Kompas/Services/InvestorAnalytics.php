@@ -292,19 +292,16 @@ class InvestorAnalytics
                 'kepemilikan' => KompasState::num($i['ownership'] ?? 0), 'terhubung' => $akun !== ''];
         }
         usort($feeRiwayat, fn ($a, $b) => strcmp($b['tgl'], $a['tgl']));
-        // a plain investor sees the fee split evenly over every investor (owner, 30 Nov 2026)
-        $feeRata = ! $all && $jumlahSemua > 0;
-        if ($feeRata) {
-            $fee = round($fee / $jumlahSemua, 2);
-            $feeRiwayat = array_map(fn ($r) => ['tgl' => $r['tgl'], 'nominal' => round($r['nominal'] / $jumlahSemua, 2)], $feeRiwayat);
-        }
+        // a plain investor's even share of the fee, counted into their own dividend
+        // (owner, 30 Nov 2026); the fee itself is still shown as the whole total
+        $feeBagian = ! $all && $jumlahSemua > 0 ? round($fee / $jumlahSemua, 2) : null;
         // newest first: what an investor opens first is "when was I last paid"
         usort($riwayat, fn ($a, $b) => strcmp($b['tgl'], $a['tgl']));
 
         return ['riwayat' => $riwayat, 'total' => array_sum(array_column($riwayat, 'nominal')), 'modal' => $modal,
             'investor' => count($per), 'per' => $per,
             // the full count is none of a plain investor's business
-            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'managementFee' => $fee, 'managementFeeRiwayat' => $feeRiwayat, 'managementFeeRata' => $feeRata, 'gagal' => false];
+            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'managementFee' => $fee, 'managementFeeRiwayat' => $feeRiwayat, 'managementFeeBagian' => $feeBagian, 'gagal' => false];
     }
 
     /**
