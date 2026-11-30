@@ -208,10 +208,28 @@ class BdController
         return self::withVersion($d['value'], $d['version']);
     }
 
+    /**
+     * WhatsApp groups for the agenda form: name, members' phone numbers (to
+     * show who gets tagged where) and whether a BD admin hid it. ?segar=1
+     * reads WhatsApp again instead of the 10-minute cache.
+     */
+    public function waGrup(Request $r): JsonResponse
+    {
+        try {
+            $grup = \App\Support\Gowa::grup($r->boolean('segar'));
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('wa_tidak_aktif', $e->getMessage(), 503);
+        }
+        $atur = (array) $this->records->document('waGrup')['value'];
+        $out = array_map(fn ($g) => $g + ['tampil' => ($atur[$g['jid']] ?? true) !== false], $grup);
+
+        return ApiResponse::ok($out);
+    }
+
     /** Body: {"value": …}. `aksesHalaman` (Kelola Akses) is for BD admins only. */
     public function putDocument(Request $r, string $key): JsonResponse
     {
-        if ($key === 'aksesHalaman' && ! $this->access->isModuleAdmin((string) $r->user()->getKey(), 'bd')) {
+        if (in_array($key, ['aksesHalaman', 'waGrup'], true) && ! $this->access->isModuleAdmin((string) $r->user()->getKey(), 'bd')) {
             return ApiResponse::error('forbidden', 'Hanya admin Task Management yang boleh mengatur akses halaman.', 403);
         }
         $body = self::body($r);

@@ -36,7 +36,8 @@ class BdRecords
 
     /** settings key => default (same as legacy getAll) */
     /** aksesHalaman: {officeUserId: [hidden screen keys]} — set by BD admins (Kelola Akses). */
-    public const DOCUMENTS = ['focus' => 'object', 'approverSets' => 'list', 'promos' => 'list', 'tagWarna' => 'object', 'aksesHalaman' => 'object'];
+    /** waGrup: {groupJid: false} — WhatsApp groups hidden from the agenda form (BD admins). */
+    public const DOCUMENTS = ['focus' => 'object', 'approverSets' => 'list', 'promos' => 'list', 'tagWarna' => 'object', 'aksesHalaman' => 'object', 'waGrup' => 'object'];
 
     public function __construct(private readonly BdState $state) {}
 

@@ -21,8 +21,10 @@ Route::middleware(['auth:sanctum', 'module:bd'])->prefix('bd')->group(function (
 
     // settings documents: focus (daily focus per person), approverSets (PR signers), promos, tagWarna (task tag colors),
     // aksesHalaman (screens hidden per crew member; BD admins write it)
-    $docs = 'focus|approverSets|promos|tagWarna|aksesHalaman';
+    $docs = 'focus|approverSets|promos|tagWarna|aksesHalaman|waGrup';
     Route::get('settings', [C::class, 'documents']);
+    // WhatsApp groups of the company number + members' phones (agenda form)
+    Route::get('wa/grup', [C::class, 'waGrup']);
     Route::get('settings/{key}', [C::class, 'document'])->where('key', $docs);
     Route::put('settings/{key}', [C::class, 'putDocument'])->where('key', $docs);
 
