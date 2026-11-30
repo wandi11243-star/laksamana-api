@@ -3010,13 +3010,136 @@ class CampaignAnalytics
     }
 
     /** Full read: places, 120 days of daily snapshots, reviews, account (no tokens), stored AI. */
-    public function googleRead(): array
+    /** Topic keywords (mirrors TOPIK in konten/greview.vue). */
+    private const GR_TOPIK = [
+        'makanan' => '/makan|food|menu|rasa|enak|lezat|steak|ayam|ikan|nasi|mie|pasta|pizza|dessert|porsi|sambal|seafood|daging/u',
+        'minuman' => '/minum|kopi|coffee|jus|juice|teh |tea|mocktail|cocktail|drink|es /u',
+        'pelayanan' => '/layan|service|staf|staff|pelayan|waiter|ramah|friendly|sopan|lama|lambat|cepat|tunggu/u',
+        'suasana' => '/suasana|tempat|nyaman|cozy|view|pemandangan|musik|music|live|dekor|interior|ambience|atmosph|instagramable|aesthetic/u',
+        'harga' => '/harga|price|mahal|murah|worth|terjangkau|pricey|bayar|tagihan|bill/u',
+        'kebersihan' => '/bersih|kotor|clean|dirty|toilet|wc|bau|lalat|kecoa/u',
+        'lokasi' => '/parkir|parking|lokasi|location|akses|jalan|macet|strategis/u',
+        'reservasi' => '/reserv|booking|book |acara|event|ulang tahun|birthday|meeting|rombongan|wedding/u',
+    ];
+
+    /** Priority score (mirrors skorPrioritas in useGoogleReview.ts). */
+    private static function grSkor(object $r, string $urgensi): int
+    {
+        if ((int) $r->ditangani === 1) {
+            return 0;
+        }
+        $dasar = [1 => 100, 2 => 80, 3 => 50, 4 => 12, 5 => 0][(int) round((float) $r->rating)] ?? 0;
+        if (! $dasar && $urgensi === '') {
+            return 0;
+        }
+        $umur = $r->waktu_ms ? (self::nowMs() - (int) $r->waktu_ms) / 86400000 : 999;
+        $s = $dasar + min(25, mb_strlen((string) $r->teks) / 30)
+            + ($umur <= 3 ? 25 : ($umur <= 7 ? 15 : ($umur <= 30 ? 5 : 0)))
+            + (['segera' => 40, 'tinggi' => 25, 'sedang' => 10][$urgensi] ?? 0)
+            - ($r->balasan ? 20 : 0);
+
+        return max(0, (int) round($s));
+    }
+
+    private static function grTingkat(int $skor): string
+    {
+        return $skor >= 110 ? 'segera' : ($skor >= 75 ? 'tinggi' : ($skor >= 40 ? 'sedang' : ''));
+    }
+
+    /**
+     * One page of reviews, filtered and scored on the server, plus the
+     * numbers the screen shows for the chosen place (owner request, Nov
+     * 2026: the list loads per page instead of every row at once).
+     */
+    public function googleReviews(array $q): array
+    {
+        $this->ensureTables();
+        $tempat = (string) ($q['tempat'] ?? '');
+        $saring = (string) ($q['saring'] ?? 'semua');
+        $cari = mb_strtolower(trim((string) ($q['cari'] ?? '')));
+        $topik = (string) ($q['topik'] ?? '');
+        $per = max(5, min(100, (int) ($q['per'] ?? 20)));
+        $hal = max(1, (int) ($q['hal'] ?? 1));
+
+        $ai = json_decode($this->setting('gr_ai'), true);
+        $urg = [];
+        foreach ((is_array($ai) ? ($ai['tangani'] ?? []) : []) as $t) {
+            if (is_array($t) && isset($t['id'])) {
+                $urg[(string) $t['id']] = (string) ($t['urgensi'] ?? '');
+            }
+        }
+
+        $sql = 'SELECT id, sumber, tempat_id, penulis, penulis_url, foto, rating, teks, waktu_ms, url,
+            balasan, balasan_at, balasan_oleh, '.($this->adaKolomAi() ? 'balasan_ai' : '0 balasan_ai').', ditangani, tangani_catatan, tangani_oleh, tangani_at, pertama_at
+            FROM cg_greview'.($tempat !== '' ? ' WHERE tempat_id = ?' : '').' ORDER BY waktu_ms DESC LIMIT 3000';
+        $rows = $this->db()->select($sql, $tempat !== '' ? [$tempat] : []);
+
+        $batas30 = self::nowMs() - 30 * 86400000;
+        $ring = ['total' => 0, 'jumlah30' => 0, 'rating30' => 0.0, 'belumBalas' => 0, 'segera' => 0,
+            'distribusi' => [5 => 0, 4 => 0, 3 => 0, 2 => 0, 1 => 0], 'topik' => array_fill_keys(array_keys(self::GR_TOPIK), 0)];
+        $lolos = [];
+        foreach ($rows as $r) {
+            $r->skor = self::grSkor($r, $urg[$r->id] ?? '');
+            $r->tingkat = self::grTingkat($r->skor);
+            $teks = ' '.mb_strtolower((string) $r->teks).' ';
+            $r->topik = [];
+            foreach (self::GR_TOPIK as $id => $pola) {
+                if (preg_match($pola, $teks)) {
+                    $r->topik[] = $id;
+                    $ring['topik'][$id]++;
+                }
+            }
+            $bintang = (int) $r->rating;
+            $ring['total']++;
+            if (isset($ring['distribusi'][$bintang])) {
+                $ring['distribusi'][$bintang]++;
+            }
+            if ((int) $r->waktu_ms >= $batas30) {
+                $ring['jumlah30']++;
+                $ring['rating30'] += (float) $r->rating;
+            }
+            if (! $r->balasan && $bintang <= 3) {
+                $ring['belumBalas']++;
+            }
+            if ($r->tingkat === 'segera') {
+                $ring['segera']++;
+            }
+
+            $ok = match ($saring) {
+                'tangani' => $r->tingkat !== '',
+                'segera' => $r->tingkat === 'segera',
+                'belum' => ! $r->balasan,
+                'rendah' => $bintang <= 3,
+                'dibalas' => (bool) $r->balasan,
+                'selesai' => (int) $r->ditangani === 1,
+                default => true,
+            };
+            if ($ok && $topik !== '' && ! in_array($topik, $r->topik, true)) {
+                $ok = false;
+            }
+            if ($ok && $cari !== '' && ! str_contains(mb_strtolower($r->penulis.' '.$r->teks.' '.$r->balasan), $cari)) {
+                $ok = false;
+            }
+            if ($ok) {
+                $lolos[] = $r;
+            }
+        }
+        $ring['rating30'] = $ring['jumlah30'] ? round($ring['rating30'] / $ring['jumlah30'], 1) : null;
+        if ($saring === 'tangani') {
+            usort($lolos, fn ($a, $b) => $b->skor <=> $a->skor);
+        }
+
+        return ['rows' => array_slice($lolos, ($hal - 1) * $per, $per), 'total' => count($lolos),
+            'hal' => $hal, 'per' => $per, 'ringkas' => $ring];
+    }
+
+    public function googleRead(bool $tanpaReview = false): array
     {
         $this->ensureTables();
         $db = $this->db();
         $tempat = $db->select('SELECT * FROM cg_gtempat ORDER BY aktif DESC, nama ASC');
         $harian = $db->select('SELECT * FROM cg_gtempat_harian WHERE tgl >= ? ORDER BY tgl ASC', [self::wibDate(-120)]);
-        $review = $db->select('SELECT id, sumber, tempat_id, penulis, penulis_url, foto, rating, teks, waktu_ms, url,
+        $review = $tanpaReview ? [] : $db->select('SELECT id, sumber, tempat_id, penulis, penulis_url, foto, rating, teks, waktu_ms, url,
             balasan, balasan_at, balasan_oleh, '.($this->adaKolomAi() ? 'balasan_ai' : '0 balasan_ai').', ditangani, tangani_catatan, tangani_oleh, tangani_at, pertama_at
             FROM cg_greview ORDER BY waktu_ms DESC LIMIT 3000');
         $totalTersimpan = (int) $db->selectOne('SELECT COUNT(*) c FROM cg_greview')->c;

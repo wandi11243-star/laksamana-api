@@ -468,9 +468,23 @@ class CampaignController
 
     // ─────────────────────────── Google Review ──
 
-    public function googleState(): JsonResponse
+    public function googleState(Request $r): JsonResponse
     {
-        return ApiResponse::ok($this->analytics->googleRead());
+        return ApiResponse::ok($this->analytics->googleRead($r->boolean('ringkas')));
+    }
+
+    public function googleReviews(Request $r): JsonResponse
+    {
+        $v = $r->validate([
+            'tempat' => 'nullable|string|max:60',
+            'saring' => 'nullable|in:tangani,segera,belum,rendah,dibalas,selesai,semua',
+            'cari' => 'nullable|string|max:200',
+            'topik' => 'nullable|string|max:30',
+            'hal' => 'nullable|integer|min:1',
+            'per' => 'nullable|integer|min:5|max:100',
+        ]);
+
+        return $this->safe(fn () => $this->analytics->googleReviews($v));
     }
 
     public function googleSync(): JsonResponse

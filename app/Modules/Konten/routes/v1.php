@@ -96,6 +96,7 @@ Route::middleware(['auth:sanctum', 'module:konten|campaign'])->prefix('konten/an
     // Google Review (menu Analytics): two sources — Business Profile OAuth
     // (full reviews + replies) and Places API key (read-only top-up).
     Route::get('google', [CA::class, 'googleState']);
+    Route::get('google/reviews', [CA::class, 'googleReviews']);
     Route::post('google/sync', [CA::class, 'googleSync']);
     Route::post('google/start', [CA::class, 'googleStart']);
     Route::post('google/reply', [CA::class, 'googleReply']);
