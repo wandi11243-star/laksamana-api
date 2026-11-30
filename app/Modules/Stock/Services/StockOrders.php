@@ -257,6 +257,7 @@ class StockOrders
         if (StockCk::gudangDariBatch($batchName) === 'bar' && StockCk::adaKolomGudang()) {
             $hasil['langsung'] = $this->terimaBatch($batchId);
         }
+        StockNotif::orderBaru($hasil, $orders);
 
         return $hasil;
     }

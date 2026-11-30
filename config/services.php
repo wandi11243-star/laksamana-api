@@ -28,6 +28,12 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Web Push via the laksamana-push service (PushKirim in app/Support)
+    'push' => [
+        'url' => env('PUSH_URL', 'https://teamv1.laksamanamuda.id/push'),
+        'key' => env('PUSH_SEND_KEY'),
+    ],
+
     // POS ESB sales API (kompas esb/sales). The token opens every sale of the
     // company: server config only, never sent to a browser.
     'esb' => [
