@@ -34,6 +34,17 @@ return [
         'key' => env('PUSH_SEND_KEY'),
     ],
 
+    // Company WhatsApp through GOWA (App\Support\Gowa) for Task Management
+    // agenda messages. GOWA_AUTH = "user:password" (basic auth), GOWA_DEVICE_ID
+    // the X-Device-Id header. GOWA_UJI = one number that receives EVERY message
+    // instead (test mode; nothing reaches a group).
+    'gowa' => [
+        'url' => env('GOWA_URL', 'https://gowa.laksamanamuda.id'),
+        'auth' => env('GOWA_AUTH'),
+        'device' => env('GOWA_DEVICE_ID'),
+        'uji' => env('GOWA_UJI'),
+    ],
+
     // POS ESB sales API (kompas esb/sales). The token opens every sale of the
     // company: server config only, never sent to a browser.
     'esb' => [

@@ -28,6 +28,13 @@ Artisan::command('bd:mulai-task-berulang', function (BdRecords $records) {
 // minutes never match. Idempotent; the midnight WIB run moves the day's tasks, later runs catch up.
 Schedule::command('bd:mulai-task-berulang')->hourly()->timezone('Asia/Jakarta')->withoutOverlapping();
 
+// Task Management "Reminder" agendas: push at H-1 09:00, the day 07:00 and
+// 30 minutes before. Every 5 minutes (the production cron); each moment once.
+Artisan::command('bd:agenda-reminder', function (BdAgendaReminder $reminder) {
+    $this->info($reminder->jalankan().' notifikasi');
+})->purpose('Send Task Management reminder notifications');
+Schedule::command('bd:agenda-reminder')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
+
 // Google Review pull for Konten > Google Review and the Service Excellent
 // "Cek Google". Without it the stored reviews were only as fresh as the last
 // manual sync. The same call as the Sync button; every 3 hours because each

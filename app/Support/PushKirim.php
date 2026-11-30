@@ -22,13 +22,28 @@ class PushKirim
         if ($base === '' || $key === '' || ! $ids) {
             return;
         }
-        app()->terminating(function () use ($base, $key, $ids, $title, $body, $url, $tag) {
-            try {
-                Http::timeout(8)->withHeaders(['x-push-key' => $key])
-                    ->post($base.'/send', ['userIds' => $ids, 'title' => $title, 'body' => $body, 'url' => $url, 'tag' => $tag]);
-            } catch (Throwable $e) {
-                Log::warning('push gagal: '.$e->getMessage());
-            }
-        });
+        app()->terminating(fn () => self::kirimSekarang($ids, $title, $body, $url, $tag));
+    }
+
+    /**
+     * The same push, sent now (scheduled jobs, where there is no response to
+     * wait for). A missing config or a failure is only logged.
+     *
+     * @param  array<int,string>  $userIds
+     */
+    public static function kirimSekarang(array $userIds, string $title, string $body, string $url = '/', ?string $tag = null): void
+    {
+        $base = rtrim((string) config('services.push.url'), '/');
+        $key = (string) config('services.push.key');
+        $ids = array_values(array_unique(array_filter(array_map('strval', $userIds))));
+        if ($base === '' || $key === '' || ! $ids) {
+            return;
+        }
+        try {
+            Http::timeout(8)->withHeaders(['x-push-key' => $key])
+                ->post($base.'/send', ['userIds' => $ids, 'title' => $title, 'body' => $body, 'url' => $url, 'tag' => $tag]);
+        } catch (Throwable $e) {
+            Log::warning('push gagal: '.$e->getMessage());
+        }
     }
 }
