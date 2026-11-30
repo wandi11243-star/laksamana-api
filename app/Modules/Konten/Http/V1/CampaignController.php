@@ -488,6 +488,7 @@ class CampaignController
         $v = $r->validate([
             'id' => 'required|string|max:40',
             'teks' => 'nullable|string',
+            'ai' => 'nullable|boolean',
         ]);
 
         return $this->safe(fn () => $this->analytics->googleReply($v, $this->actor($r)));
