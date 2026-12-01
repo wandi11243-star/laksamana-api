@@ -2,6 +2,7 @@
 
 use App\Modules\Event\Http\V1\EventAdminController as AD;
 use App\Modules\Event\Http\V1\EventController as C;
+use App\Modules\Event\Http\V1\EventDesainController as D;
 use Illuminate\Support\Facades\Route;
 
 // The Event Planner's page permissions (Akses Halaman per peran) are enforced by
@@ -34,6 +35,13 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
     // talent days off per date / category / slot (dashboard H-3 warning, Talent Schedule)
     Route::get('settings/jadwalOff', [C::class, 'setting'])->defaults('key', 'jadwalOff');
     Route::put('settings/jadwalOff', [C::class, 'putJadwalOff']);
+
+    // Request Design & Content: Event's requests in Marketing's design store (asal=event), read by Konten's queues
+    Route::get('design-requests', [D::class, 'index']);
+    Route::post('design-requests', [D::class, 'store']);
+    Route::get('design-requests/{id}', [D::class, 'show'])->where('id', '[A-Za-z0-9_-]+');
+    Route::patch('design-requests/{id}', [D::class, 'patch'])->where('id', '[A-Za-z0-9_-]+');
+    Route::delete('design-requests/{id}', [D::class, 'destroy'])->where('id', '[A-Za-z0-9_-]+');
 
     // Talent schedule roster: many schedule writes in one transaction. Registered
     // before the `{resource}` routes below; `{resource}/{id}` has no POST anyway.
