@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Event\Services\EventJadwal;
 use App\Modules\Event\Services\EventSchema;
 use App\Support\Modules;
 use Illuminate\Testing\TestResponse;
@@ -408,4 +409,17 @@ it('stores jadwalOff per date, drops empty days, keeps the last duplicate and ch
     $this->flushHeaders();
     jdwRaw('PUT', $url, '{"value":{"2031-02-30":[{"kategori":"DJ","slot":""}]}}', $put->json('meta.version'))
         ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+});
+
+test('validateMitra keeps known string fields and requires id + nama', function () {
+    $ok = EventJadwal::validateMitra([
+        ['id' => 'm1', 'nama' => ' Riau Barber ', 'pic' => 'Andi', 'x' => 'drop'],
+    ]);
+    expect($ok['errors'])->toBe([])
+        ->and($ok['value'][0]['nama'])->toBe('Riau Barber')
+        ->and($ok['value'][0])->not->toHaveKey('x');
+
+    $bad = EventJadwal::validateMitra([['id' => 'm1', 'nama' => ''], ['id' => 'm1', 'nama' => 'B']]);
+    expect($bad['errors'])->toHaveCount(2);
+    expect(EventJadwal::validateMitra(['a' => 1])['errors'])->not->toBe([]);
 });

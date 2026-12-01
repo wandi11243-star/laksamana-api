@@ -39,6 +39,8 @@ final class EventSchema
         'jamTalent' => ['kategori' => [], 'talent' => []],
         // Talent days off: {"YYYY-MM-DD": [{kategori, slot, alasan}]}; slot = a jamTalent slot id, '' = the whole day
         'jadwalOff' => [],
+        // Partner database (Event › Database Mitra): [{id, nama, pic, wa, email, bidang, alamat, catatan}]
+        'mitra' => [],
     ];
 
     /** Tables counted by stats, in legacy order. */
