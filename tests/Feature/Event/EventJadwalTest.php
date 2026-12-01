@@ -387,3 +387,25 @@ it('detects a clash when an update moves a row onto another date or time', funct
     $this->flushHeaders();
     jdwBatch(['update' => [['id' => 'jdw_b_'.$t, 'version' => $vb, 'fields' => ['start_time' => '20:00', 'end_time' => '21:00']]]])->assertOk();
 });
+
+// ───────────────────────────── jadwalOff ──
+
+it('stores jadwalOff per date, drops empty days, keeps the last duplicate and checks the version', function () {
+    $url = '/api/v1/event/settings/jadwalOff';
+    $v0 = $this->withToken(loginAs(officeUser('u-andry')))->getJson($url)->assertOk()->json('meta.version');
+    $this->flushHeaders();
+    $doc = '{"value":{"2031-08-03":[{"kategori":"DJ","slot":"","alasan":"a"},{"kategori":"DJ","slot":"","alasan":"b"}],'
+        .'"2031-08-02":[{"kategori":"Band","slot":"b1"}],"2031-08-04":[]}}';
+    $put = jdwRaw('PUT', $url, $doc, $v0)->assertOk();
+    expect($put->json('data'))->toBe([
+        '2031-08-02' => [['kategori' => 'Band', 'slot' => 'b1', 'alasan' => '']],
+        '2031-08-03' => [['kategori' => 'DJ', 'slot' => '', 'alasan' => 'b']],
+    ]);
+    $this->flushHeaders();
+    jdwRaw('PUT', $url, $doc, $v0)->assertStatus(409);
+    $this->flushHeaders();
+    jdwRaw('PUT', $url, $doc)->assertStatus(428);
+    $this->flushHeaders();
+    jdwRaw('PUT', $url, '{"value":{"2031-02-30":[{"kategori":"DJ","slot":""}]}}', $put->json('meta.version'))
+        ->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+});

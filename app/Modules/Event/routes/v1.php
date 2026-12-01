@@ -31,6 +31,9 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
     // default talent hours per category and per talent. Not matched by `$keys` above.
     Route::get('settings/jamTalent', [C::class, 'setting'])->defaults('key', 'jamTalent');
     Route::put('settings/jamTalent', [C::class, 'putJamTalent']);
+    // talent days off per date / category / slot (dashboard H-3 warning, Talent Schedule)
+    Route::get('settings/jadwalOff', [C::class, 'setting'])->defaults('key', 'jadwalOff');
+    Route::put('settings/jadwalOff', [C::class, 'putJadwalOff']);
 
     // Talent schedule roster: many schedule writes in one transaction. Registered
     // before the `{resource}` routes below; `{resource}/{id}` has no POST anyway.

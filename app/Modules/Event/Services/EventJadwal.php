@@ -192,6 +192,81 @@ class EventJadwal
             'hari' => $hari, 'bawaan' => $slot['bawaan']];
     }
 
+    // ───────────────────────────── jadwalOff document ──
+
+    /** Most entries a single day may carry (categories × slots). */
+    private const OFF_MAX_PER_DAY = 100;
+
+    /** The days-off map as a JSON OBJECT, also when empty (see canonJamTalent). */
+    public static function canonJadwalOff(mixed $v): object
+    {
+        return (object) self::asMap($v);
+    }
+
+    /**
+     * Validate a PUT value of jadwalOff (owner request, Dec 2026): a category —
+     * or one of its jamTalent slots — needs no talent that day, so the
+     * dashboard's "jadwal belum diisi" warning skips it. Days with no entry
+     * are dropped; duplicates (same category + slot) keep the last reason.
+     *
+     * @return array{value: object, errors: list<string>}
+     */
+    public static function validateJadwalOff(mixed $value): array
+    {
+        $errors = [];
+        if (! is_array($value) || ($value !== [] && array_is_list($value))) {
+            return ['value' => self::canonJadwalOff(null), 'errors' => ['value: must be an object (date => list of {kategori, slot, alasan})']];
+        }
+        $out = [];
+        foreach ($value as $tgl => $daftar) {
+            $tgl = (string) $tgl;
+            if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl) || ! checkdate((int) substr($tgl, 5, 2), (int) substr($tgl, 8, 2), (int) substr($tgl, 0, 4))) {
+                $errors[] = "$tgl: keys must be dates YYYY-MM-DD";
+
+                continue;
+            }
+            if (! is_array($daftar) || ! array_is_list($daftar) || count($daftar) > self::OFF_MAX_PER_DAY) {
+                $errors[] = "$tgl: must be a list of at most ".self::OFF_MAX_PER_DAY.' entries';
+
+                continue;
+            }
+            $hari = [];
+            foreach ($daftar as $i => $o) {
+                $p = "{$tgl}[$i]";
+                if (! is_array($o) || ($o !== [] && array_is_list($o))) {
+                    $errors[] = "$p: must be an object {kategori, slot, alasan}";
+
+                    continue;
+                }
+                $kat = $o['kategori'] ?? null;
+                $slot = $o['slot'] ?? '';
+                $alasan = $o['alasan'] ?? '';
+                if (! is_string($kat) || trim($kat) === '' || mb_strlen($kat) > 100) {
+                    $errors[] = "$p.kategori: must be a non-empty string of at most 100 characters";
+
+                    continue;
+                }
+                if (! is_string($slot) || strlen($slot) > 64) {
+                    $errors[] = "$p.slot: must be a slot id (at most 64 characters) or '' for the whole day";
+
+                    continue;
+                }
+                if (! is_string($alasan) || mb_strlen($alasan) > 200) {
+                    $errors[] = "$p.alasan: must be a string of at most 200 characters";
+
+                    continue;
+                }
+                $hari[trim($kat).'|'.$slot] = ['kategori' => trim($kat), 'slot' => $slot, 'alasan' => trim($alasan)];
+            }
+            if ($hari) {
+                $out[$tgl] = array_values($hari);
+            }
+        }
+        ksort($out);
+
+        return ['value' => (object) $out, 'errors' => $errors];
+    }
+
     // ───────────────────────────── schedule batch ──
 
     /**

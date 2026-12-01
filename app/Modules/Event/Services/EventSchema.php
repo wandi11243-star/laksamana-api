@@ -37,6 +37,8 @@ final class EventSchema
     public const SETTINGS_V1 = [
         // Default talent hours: {kategori: {<category>: [slot...]}, talent: {<talent_id>: {mulai, selesai}}}
         'jamTalent' => ['kategori' => [], 'talent' => []],
+        // Talent days off: {"YYYY-MM-DD": [{kategori, slot, alasan}]}; slot = a jamTalent slot id, '' = the whole day
+        'jadwalOff' => [],
     ];
 
     /** Tables counted by stats, in legacy order. */
