@@ -47,7 +47,7 @@ class AccountLegacyController extends LegacyController
             'setModuleAccess' => $a->setModuleAccess($b),
             'listModuleMembers' => $a->listModuleMembers($b),
             'listModuleRoster' => $a->listModuleRoster($b),
-            'listDivisiRoster' => $a->listDivisiRoster(),
+            'listDivisiRoster' => $a->listDivisiRoster($b),
             'rosterSaveUser' => $a->rosterSaveUser($b),
             'rosterSetActive' => $a->rosterSetActive($b),
             'rosterHapusUser' => $a->rosterDeleteUser($b),

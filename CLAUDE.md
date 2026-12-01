@@ -95,7 +95,7 @@ other modules. `menu`, `news` and `homepage` live in `core`
 3. `Http/Legacy/<Name>LegacyController` — `match ($req->action)` → service → exact legacy
    envelope (Envelope::okData / error / flat / statusError / raw streams). Keep open
    endpoints open (ping, stats, cross-module reads like shiftHari, headIds, jadwalDW, eventsHari,
-   dpMasuk, designReqs, listDivisiRoster, listModuleRoster, probeTulis).
+   dpMasuk, designReqs, probeTulis).
    Session-gated actions: `app(Sesi::class)->user($req)` / `requireModule(...)` and the
    `Sesi::reject*()` helpers (exact `sesi_tidak_sah:` / `tanpa_modul:` / `tidak_berhak:` messages).
    The acting user's NAME always comes from the session, never from the request body.
