@@ -71,7 +71,8 @@ class BdAgendaReminder
             $selesaiHari = $hari->endOfDay();
 
             $momen = [];
-            if ($pakaiWa && ! empty($a['createdAt'])) {
+            // A recurring series announces itself once, on its first date's row.
+            if ($pakaiWa && ! empty($a['createdAt']) && (int) ($a['seriKe'] ?? 0) === 0) {
                 $dibuat = CarbonImmutable::createFromTimestampMs((int) $a['createdAt'], 'Asia/Jakarta');
                 $momen['buat'] = [$dibuat, min($dibuat->addDay(), $selesaiHari)];
             }
@@ -152,6 +153,7 @@ class BdAgendaReminder
         $kapanTeks = "$hariNama, {$hari->day} $bulan {$hari->year}".($jam !== '' ? " · $jam".(! empty($a['end']) ? '–'.substr((string) $a['end'], 0, 5) : '').' WIB' : ' · sepanjang hari');
         $inti = "📅 *{$kapan}: ".($a['title'] ?? 'Agenda')."*\n🗓️ {$kapanTeks}"
             .(! empty($a['lokasi']) ? "\n📍 ".$a['lokasi'] : '')
+            .(! empty($a['seriPola']) && $kapan === 'Agenda baru' ? "\n🔁 ".$a['seriPola'] : '')
             .(! empty($a['ket']) ? "\n\n".$a['ket'] : '');
 
         $n = 0;
