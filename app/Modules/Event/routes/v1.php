@@ -35,6 +35,9 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
     // talent days off per date / category / slot (dashboard H-3 warning, Talent Schedule)
     Route::get('settings/jadwalOff', [C::class, 'setting'])->defaults('key', 'jadwalOff');
     Route::put('settings/jadwalOff', [C::class, 'putJadwalOff']);
+    // partner database (Event › Database Mitra; picked in a partnership event's briefing)
+    Route::get('settings/mitra', [C::class, 'setting'])->defaults('key', 'mitra');
+    Route::put('settings/mitra', [C::class, 'putMitra']);
 
     // Request Design & Content: Event's requests in Marketing's design store (asal=event), read by Konten's queues
     Route::get('design-requests', [D::class, 'index']);

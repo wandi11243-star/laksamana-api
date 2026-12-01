@@ -211,6 +211,55 @@ class EventJadwal
      *
      * @return array{value: object, errors: list<string>}
      */
+    /**
+     * Partner database: a list of at most 1000 {id, nama, …} rows. Every field
+     * is a string (max 2000 chars); id and nama are required, ids unique.
+     *
+     * @return array{value: list<array<string,string>>, errors: list<string>}
+     */
+    public static function validateMitra(mixed $value): array
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            return ['value' => [], 'errors' => ['value: must be a list of partners']];
+        }
+        if (count($value) > 1000) {
+            return ['value' => [], 'errors' => ['value: at most 1000 partners']];
+        }
+        $errors = [];
+        $out = [];
+        $ids = [];
+        $keys = ['id', 'nama', 'pic', 'wa', 'email', 'bidang', 'alamat', 'catatan'];
+        foreach ($value as $i => $row) {
+            if (! is_array($row) || array_is_list($row) && $row !== []) {
+                $errors[] = "value[$i]: must be an object";
+
+                continue;
+            }
+            $clean = [];
+            foreach ($keys as $k) {
+                $v = $row[$k] ?? '';
+                if (! is_string($v) && ! is_int($v) && ! is_float($v)) {
+                    $errors[] = "value[$i].$k: must be a string";
+                    $v = '';
+                }
+                $v = trim((string) $v);
+                if (mb_strlen($v) > 2000) {
+                    $errors[] = "value[$i].$k: at most 2000 characters";
+                }
+                $clean[$k] = $v;
+            }
+            if ($clean['id'] === '' || $clean['nama'] === '') {
+                $errors[] = "value[$i]: id and nama are required";
+            } elseif (isset($ids[$clean['id']])) {
+                $errors[] = "value[$i].id: duplicate";
+            }
+            $ids[$clean['id']] = true;
+            $out[] = $clean;
+        }
+
+        return ['value' => $out, 'errors' => $errors];
+    }
+
     public static function validateJadwalOff(mixed $value): array
     {
         $errors = [];

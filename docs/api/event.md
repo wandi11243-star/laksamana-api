@@ -163,6 +163,19 @@ Talent days off (owner request, Dec 2026): a category, or one of its `jamTalent`
                   { "kategori": "Band", "slot": "b1", "alasan": "" } ] }
 ```
 
+### `mitra` (v1 only)
+
+Partner database (owner request, Dec 2026): Event › Database Mitra, and the partner picker of a partnership event's briefing (E.2). A list of at most 1000 rows; every field is a string (max 2000), `id` and `nama` are required and ids are unique. Unknown keys are dropped.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/settings/mitra` | Value + `meta.version`. Default `[]`. |
+| PUT | `/settings/mitra` | Body `{"value": [row…]}`. Version required, `409`/`428` like `jamTalent`, `422` with `details.errors`. |
+
+```json
+[ { "id": "mtr1", "nama": "Riau Barber", "pic": "Andi", "wa": "0812…", "email": "", "bidang": "Komunitas", "alamat": "", "catatan": "" } ]
+```
+
 - Keys are real dates `YYYY-MM-DD`; each is a list of at most 100 entries `{kategori, slot, alasan}`.
 - `kategori`: 1–100 characters. `slot`: a `jamTalent` slot id of that category, or `''` = the whole day. `alasan`: at most 200 characters.
 - Dates with an empty list are dropped; the same `kategori` + `slot` twice keeps the last one. Stored sorted by date, always a JSON object.
