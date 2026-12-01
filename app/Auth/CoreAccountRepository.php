@@ -168,12 +168,6 @@ class CoreAccountRepository extends AccountRepository
             [...$vals, ...$args]);
     }
 
-    public function updatePinByName(string $name, string $pin): int
-    {
-        return $this->updateWhere(['pin' => self::s($pin)], 'LOWER(TRIM(nama)) = ? AND aktif = 1',
-            [mb_strtolower(self::s($name), 'UTF-8')]);
-    }
-
     public function updatePinById(string $id, string $pin): void
     {
         $this->updateWhere(['pin' => self::s($pin)], 'legacy_id = ?', [self::s($id)]);
