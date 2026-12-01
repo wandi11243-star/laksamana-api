@@ -481,6 +481,27 @@ class MarketingQueries
         return ['reqs' => $out, 'opsi' => $this->blob('extra:designreqopsi')];
     }
 
+    /**
+     * Konten file keys attached to design requests (refs {t:'file', v:key}),
+     * cancelled ones included. KontenFiles::keysInUse() keeps them out of its
+     * hourly orphan sweep.
+     *
+     * @return list<string>
+     */
+    public function designFileKeys(): array
+    {
+        $keys = [];
+        foreach ($this->listedRows('designreqs') as $r) {
+            foreach ((is_array($r) && is_array($r['refs'] ?? null) ? $r['refs'] : []) as $ref) {
+                if (is_array($ref) && ($ref['t'] ?? '') === 'file' && is_string($ref['v'] ?? null) && $ref['v'] !== '') {
+                    $keys[] = $ref['v'];
+                }
+            }
+        }
+
+        return $keys;
+    }
+
     /** One request INCLUDING reference images. */
     public function designRequest(string $id): array
     {
