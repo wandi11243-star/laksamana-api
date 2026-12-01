@@ -310,6 +310,34 @@ class EventController
         return self::withVersion($s['value'], $s['version']);
     }
 
+    /**
+     * PUT settings/jadwalOff: talent days off per date (whole category or one
+     * jamTalent slot). Same {"value": …} + If-Match contract as jamTalent.
+     */
+    public function putJadwalOff(Request $r): JsonResponse
+    {
+        $body = self::body($r);
+        if ($body === null || ! array_key_exists('value', $body) || $body['value'] === null) {
+            return ApiResponse::error('validation_failed', 'Send {"value": …} (not null).', 422);
+        }
+        $checked = EventJadwal::validateJadwalOff($body['value']);
+        if ($checked['errors']) {
+            return ApiResponse::error('validation_failed', 'jadwalOff is invalid: '.$checked['errors'][0], 422,
+                ['errors' => array_slice($checked['errors'], 0, 50)]);
+        }
+        $v = self::rawVersion($r);
+        if ($v === null) {
+            return self::versionRequired();
+        }
+        try {
+            $s = $this->records->putSetting('jadwalOff', $checked['value'], $v);
+        } catch (EventConflict $e) {
+            return self::conflictFor($e);
+        }
+
+        return self::withVersion($s['value'], $s['version']);
+    }
+
     // ─────────────────────────── schedule batch ──
 
     /** POST schedules/batch: {create:[…], update:[{id,version,fields}], delete:[{id,version}]}, all or nothing. */

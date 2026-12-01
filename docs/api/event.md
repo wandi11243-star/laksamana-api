@@ -149,6 +149,25 @@ Default talent hours for the roster screen. It lives in the same `settings` tabl
 - `kategori` and `talent` are **always JSON objects**, also when empty or when a key looks numeric, in responses and in the stored value; the version hash is computed on that same form, so the version a GET returns is the one the next PUT checks. `hari` is stored sorted and de-duplicated; unknown keys are dropped.
 - Changing it never changes saved schedules.
 
+### `jadwalOff` (v1 only)
+
+Talent days off (owner request, Dec 2026): a category, or one of its `jamTalent` slots, needs no talent on a date. The Event dashboard's "jadwal talent belum diisi" warning (today … H+3) skips what is off; Talent Schedule shows it. Like `jamTalent` it is not one of the three legacy keys.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/settings/jadwalOff` | Value + `meta.version`. Default `{}`. |
+| PUT | `/settings/jadwalOff` | Body `{"value": {date: [entry…]}}`. Version required, `409`/`428` like `jamTalent`. |
+
+```json
+{ "2026-12-03": [ { "kategori": "DJ", "slot": "", "alasan": "Renovasi stage" },
+                  { "kategori": "Band", "slot": "b1", "alasan": "" } ] }
+```
+
+- Keys are real dates `YYYY-MM-DD`; each is a list of at most 100 entries `{kategori, slot, alasan}`.
+- `kategori`: 1–100 characters. `slot`: a `jamTalent` slot id of that category, or `''` = the whole day. `alasan`: at most 200 characters.
+- Dates with an empty list are dropped; the same `kategori` + `slot` twice keeps the last one. Stored sorted by date, always a JSON object.
+- Never changes saved schedules.
+
 ## Files
 
 Talent documents (KTP, NPWP, contracts, portfolio), transfer receipts and event posters. Stored on disk as `ev_<16 hex>.<ext>` in `EVENT_DATA_DIR/files`, the same folder and names as the old backend. Records keep only the pointer `{key, name, size, at}`.

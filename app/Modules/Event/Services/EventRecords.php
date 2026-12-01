@@ -461,6 +461,8 @@ class EventRecords
         if ($key === 'jamTalent') {
             // Both maps must stay JSON objects (assoc decode turns {} into []).
             $v = EventJadwal::canonJamTalent($v);
+        } elseif ($key === 'jadwalOff') {
+            $v = EventJadwal::canonJadwalOff($v);
         }
 
         return ['value' => $v, 'version' => self::settingVersion($v)];
