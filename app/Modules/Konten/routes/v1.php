@@ -11,6 +11,10 @@ use Illuminate\Support\Facades\Route;
 // Content uses the same form, Dec 2026).
 Route::middleware(['auth:sanctum', 'module:konten|marketing|event'])->prefix('konten')->group(function () {
     Route::get('design-options', [C::class, 'designOptions']);
+    // Attachments of a design request (t:'file' refs, key into Konten's store): Event and
+    // Marketing upload them with the request, Konten's queue opens them (Dec 2026).
+    Route::post('files', [C::class, 'upload']);
+    Route::get('files/{key}', [C::class, 'file'])->where('key', '[A-Za-z0-9._-]+');
 });
 
 Route::middleware(['auth:sanctum', 'module:konten'])->prefix('konten')->group(function () {
@@ -25,10 +29,6 @@ Route::middleware(['auth:sanctum', 'module:konten'])->prefix('konten')->group(fu
     // settings documents (settings, perms, seeded)
     Route::get('documents/{doc}', [C::class, 'document']);
     Route::put('documents/{doc}', [C::class, 'putDocument']);
-
-    // files
-    Route::post('files', [C::class, 'upload']);
-    Route::get('files/{key}', [C::class, 'file'])->where('key', '[A-Za-z0-9._-]+');
 
     // per-platform performance figures living inside the content row
     Route::put('content/{id}/performance', [C::class, 'performance']);

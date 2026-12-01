@@ -108,6 +108,8 @@ Documents: `settings`, `perms`, `seeded`.
 | POST | `/files` | Multipart `file`, or JSON `{dataBase64, mimeType, fileName}`. ≤8 MB, images or PDF. Returns 201 `{key, name, url}`. |
 | GET | `/files/{key}` | Streams the file. |
 
+`POST /files` and `GET /files/{key}` are also open to the `marketing` and `event` modules: design-request attachments (`refs` entries `{t: "file", v: <key>, n: <name>}`) are uploaded by Event/Marketing and opened from Konten's Design / Editing Queue.
+
 Store the returned `key` inside the record (e.g. in an attachment field or a `?action=receipt&key=` URL). Files that no record in `content`, `assets` or `bank` references are hard-deleted 1 hour after upload.
 
 ## Admin — restore from backup (G-13, #187)

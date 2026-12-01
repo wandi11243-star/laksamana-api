@@ -2,6 +2,7 @@
 
 namespace App\Modules\Konten\Services;
 
+use App\Modules\Marketing\Services\MarketingQueries;
 use App\Support\Modules;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -144,6 +145,11 @@ class KontenFiles
                 }
             }
         }
+        // Design-request attachments live in Marketing's store (Event/Marketing upload
+        // them here, Dec 2026). If that store cannot be read, gc() must not sweep.
+        foreach (app(MarketingQueries::class)->designFileKeys() as $k) {
+            $live[$k] = true;
+        }
 
         return $live;
     }
@@ -155,7 +161,11 @@ class KontenFiles
         if (! is_dir($dir)) {
             return 0;
         }
-        $live = $this->keysInUse();
+        try {
+            $live = $this->keysInUse();
+        } catch (\Throwable) {
+            return 0; // unsure which files are referenced: delete nothing
+        }
         $limit = time() - self::GC_SAFE_SECONDS;
         $buang = 0;
         foreach (scandir($dir) ?: [] as $f) {
