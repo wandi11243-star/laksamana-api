@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Bd\Services\BdAgendaReminder;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Konten\Services\CampaignAnalytics;
 use Illuminate\Foundation\Inspiring;
