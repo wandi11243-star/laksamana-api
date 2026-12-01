@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Bd\Services\BdRecords;
+use App\Modules\Event\Services\EventSelesaiOtomatis;
 use App\Modules\Konten\Services\CampaignAnalytics;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -34,6 +35,12 @@ Artisan::command('bd:agenda-reminder', function (BdAgendaReminder $reminder) {
     $this->info($reminder->jalankan().' notifikasi');
 })->purpose('Send Task Management reminder notifications');
 Schedule::command('bd:agenda-reminder')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// Event module: an Upcoming event whose date has passed becomes Event Done (owner request, Dec 2026).
+Artisan::command('event:selesai-otomatis', function (EventSelesaiOtomatis $s) {
+    $this->info($s->jalankan().' event ditandai Event Done');
+})->purpose('Mark past Upcoming events as Event Done');
+Schedule::command('event:selesai-otomatis')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
 
 // Google Review pull for Konten > Google Review and the Service Excellent
 // "Cek Google". Without it the stored reviews were only as fresh as the last

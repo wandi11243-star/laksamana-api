@@ -7,8 +7,9 @@ use Illuminate\Support\Facades\Route;
 
 // Design options for Marketing's Request Design form (G-16): brands and active
 // crew only, none of the other Konten state. The legacy form read these straight
-// from konten getAll; this narrow read opens to both modules.
-Route::middleware(['auth:sanctum', 'module:konten|marketing'])->prefix('konten')->group(function () {
+// from konten getAll; this narrow read opens to both modules (and Event, whose Request Design &
+// Content uses the same form, Dec 2026).
+Route::middleware(['auth:sanctum', 'module:konten|marketing|event'])->prefix('konten')->group(function () {
     Route::get('design-options', [C::class, 'designOptions']);
 });
 

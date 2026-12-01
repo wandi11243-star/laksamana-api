@@ -473,6 +473,7 @@ class MarketingQueries
                 'platforms' => isset($r['platforms']) && is_array($r['platforms']) ? array_values($r['platforms']) : [],
                 'picMinta' => isset($r['picNama']) ? (string) $r['picNama'] : '', 'picId' => isset($r['pic']) ? (string) $r['pic'] : '',
                 'nRef' => isset($r['refs']) && is_array($r['refs']) ? count($r['refs']) : 0,
+                'asal' => (($r['asal'] ?? '') === 'event') ? 'event' : 'marketing',
                 'status' => $st, 'pic' => isset($p['picNama']) ? (string) $p['picNama'] : '', 'doneAt' => isset($p['at']) ? (string) $p['at'] : '',
             ];
         }
