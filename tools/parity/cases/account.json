@@ -115,14 +115,6 @@
       }
     },
     {
-      "name": "changePin bad",
-      "body": {
-        "action": "changePin",
-        "name": "Admin",
-        "newPin": "12"
-      }
-    },
-    {
       "name": "rosterSetActive forbidden",
       "body": {
         "action": "rosterSetActive",

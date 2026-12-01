@@ -212,14 +212,7 @@ class AccountRepository
         return $r ? (array) $r : null;
     }
 
-    /** Legacy changePin: by name, active only. Returns affected rows. */
-    public function updatePinByName(string $name, string $pin): int
-    {
-        return $this->db()->update('UPDATE `users` SET pin = ? WHERE LOWER(TRIM(name)) = ? AND active = 1',
-            [self::s($pin), mb_strtolower(self::s($name), 'UTF-8')]);
-    }
-
-    /** v1 changePin: by id (the caller is already authenticated). */
+    /** changePin (v1 and legacy): by id, the caller is already authenticated. */
     public function updatePinById(string $id, string $pin): void
     {
         $this->db()->update('UPDATE `users` SET pin = ? WHERE id = ?', [self::s($pin), self::s($id)]);

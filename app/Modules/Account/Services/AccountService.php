@@ -164,22 +164,27 @@ class AccountService
 
     public function changePin(array $body): array
     {
+        // Legacy took {name, newPin} only, so anyone who knew a name could set that
+        // account's PIN. The account now comes from the Office session (`sesi`).
+        // Only that token counts: accepting a Bearer token here would skip the
+        // current-PIN check of v1 `PUT /me/pin`.
+        $u = $this->sessions->user(self::s($body['sesi'] ?? ''));
+        if (! $u) {
+            return ['ok' => false, 'error' => 'invalid_token'];
+        }
+        // `name` is optional and never selects the account; a different one is refused
+        // so a caller does not change its own PIN while believing it changed another.
         $name = self::s($body['name'] ?? '');
-        if ($name === '') {
-            return ['ok' => false, 'error' => 'missing'];
+        if ($name !== '' && mb_strtolower($name, 'UTF-8') !== mb_strtolower(self::s($u['name']), 'UTF-8')) {
+            return ['ok' => false, 'error' => 'forbidden'];
         }
         $next = self::s($body['newPin'] ?? '');
         if (! preg_match('/^\d{4,8}$/', $next)) {
             return ['ok' => false, 'error' => 'bad_pin'];
         }
-        $n = $this->users->updatePinByName($name, $next);
-        if ($n > 0) {
-            return ['ok' => true];
-        }
+        $this->users->updatePinById(self::s($u['id']), $next);
 
-        return $this->access->userByCredentials($name, $next)
-            ? ['ok' => true]
-            : ['ok' => false, 'error' => 'not_found'];
+        return ['ok' => true];
     }
 
     public function setUsername(array $body): array
