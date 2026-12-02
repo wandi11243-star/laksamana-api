@@ -820,18 +820,78 @@ class AccountService
 
     public function listModuleRoster(array $body): array
     {
-        if (! $this->officeSession($body)) {
+        $caller = $this->officeSession($body);
+        if (! $caller) {
             return ['ok' => false, 'error' => 'invalid_token'];
         }
         $module = self::s($body['module'] ?? '');
         if ($module === '') {
             return ['ok' => false, 'error' => 'missing_module'];
         }
+        $viewer = self::s($caller['id']);
 
-        return ['ok' => true, 'members' => $this->moduleMembers($module, true)];
+        return ['ok' => true, 'members' => $this->moduleMembers($module, true, $viewer)]
+            + $this->rosterFlags($viewer);
     }
 
-    public function moduleMembers(string $module, bool $withAdminFlag): array
+    /**
+     * Who may see crew personal data in a roster (LM-SEC-005 stage 2, owner decision
+     * 2026-12-02). Every Office page reads the roster but nearly all need only name +
+     * division. Phone, Talenta Employee ID, e-mail and the six HR columns are for the
+     * people who manage the crew:
+     *   hr: superadmin, admin of `jadwal` (covers Tim HRD), admin of `hr`, member of `hr`
+     *       -> noHp + email + talentaId + HR columns
+     *   hp: the above + members of `marketing` (their PIC dropdown uses the phone)
+     *       -> noHp only
+     * The viewer's OWN row is always complete. Everything else is blanked with '' (the
+     * keys stay, so pages reading `u.noHp || ''` keep their shape).
+     *
+     * @return array{hr: bool, hp: bool}
+     */
+    public function rosterAccess(string $viewerId): array
+    {
+        $mods = $this->access->modules($viewerId);
+        $hr = $this->access->isModuleAdmin($viewerId, 'jadwal')
+            || $this->access->isModuleAdmin($viewerId, 'hr')
+            || in_array('hr', $mods, true);
+
+        return ['hr' => $hr, 'hp' => $hr || in_array('marketing', $mods, true)];
+    }
+
+    /** hrTerlihat/hpTerlihat: lets a page tell "really empty" from "hidden from you". */
+    private function rosterFlags(string $viewerId): array
+    {
+        $a = $this->rosterAccess($viewerId);
+
+        return ['hrTerlihat' => $a['hr'], 'hpTerlihat' => $a['hp']];
+    }
+
+    private function restrictRoster(array $rows, string $viewerId): array
+    {
+        $a = $this->rosterAccess($viewerId);
+        if ($a['hr']) {
+            return $rows;
+        }
+        $hrKeys = array_keys(OfficeAccess::HR_COLUMNS);
+        foreach ($rows as $i => $r) {
+            if (self::s($r['id'] ?? '') === $viewerId) {
+                continue;
+            }
+            if (! $a['hp']) {
+                $rows[$i]['noHp'] = '';
+            }
+            $rows[$i]['email'] = '';
+            $rows[$i]['talentaId'] = '';
+            foreach ($hrKeys as $k) {
+                $rows[$i][$k] = '';
+            }
+        }
+
+        return $rows;
+    }
+
+    /** $viewerId null = internal caller (unrestricted); a string = apply the rules above. */
+    public function moduleMembers(string $module, bool $withAdminFlag, ?string $viewerId = null): array
     {
         $out = [];
         foreach ($this->allUsers() as $u) {
@@ -854,16 +914,18 @@ class AccountService
             $out[] = $row;
         }
 
-        return $out;
+        return $viewerId === null ? $out : $this->restrictRoster($out, $viewerId);
     }
 
     public function listDivisiRoster(array $body): array
     {
-        if (! $this->officeSession($body)) {
+        $caller = $this->officeSession($body);
+        if (! $caller) {
             return ['ok' => false, 'error' => 'invalid_token'];
         }
+        $viewer = self::s($caller['id']);
 
-        return ['ok' => true, 'members' => $this->divisiRoster()];
+        return ['ok' => true, 'members' => $this->divisiRoster($viewer)] + $this->rosterFlags($viewer);
     }
 
     /**
@@ -876,8 +938,8 @@ class AccountService
         return $this->sessions->user(self::s($body['sesi'] ?? ''));
     }
 
-    /** All users + Tim + HR columns, never the PIN. */
-    public function divisiRoster(): array
+    /** All users + Tim + HR columns, never the PIN. $viewerId null = internal (unrestricted). */
+    public function divisiRoster(?string $viewerId = null): array
     {
         $out = [];
         foreach ($this->allUsers() as $u) {
@@ -892,7 +954,7 @@ class AccountService
             ]);
         }
 
-        return $out;
+        return $viewerId === null ? $out : $this->restrictRoster($out, $viewerId);
     }
 
     // ------------------------------------------------------------ one-time import (idempotent)
