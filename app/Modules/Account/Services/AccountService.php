@@ -249,16 +249,14 @@ class AccountService
 
     public function sessionRefresh(array $body): array
     {
-        $id = self::s($body['userId'] ?? '');
-        if ($id === '') {
-            return ['ok' => false, 'error' => 'missing'];
-        }
-        $u = $this->access->userById($id);
+        $u = $this->officeSession($body);
         if (! $u) {
-            return ['ok' => false, 'error' => 'not_found'];
+            return ['ok' => false, 'error' => 'invalid_token'];
         }
-        if ((int) $u['active'] !== 1) {
-            return ['ok' => false, 'error' => 'inactive'];
+        // `userId` is optional and never selects the account.
+        $id = self::s($body['userId'] ?? '');
+        if ($id !== '' && $id !== self::s($u['id'])) {
+            return ['ok' => false, 'error' => 'forbidden'];
         }
         $p = $this->access->profile($u);
         unset($p['headDivisi']);
@@ -808,7 +806,7 @@ class AccountService
         return ['ok' => true, 'id' => $userId, 'name' => $nama];
     }
 
-    // ------------------------------------------------------------ rosters (open reads)
+    // ------------------------------------------------------------ rosters
 
     public function listModuleMembers(array $body): array
     {
@@ -822,6 +820,9 @@ class AccountService
 
     public function listModuleRoster(array $body): array
     {
+        if (! $this->officeSession($body)) {
+            return ['ok' => false, 'error' => 'invalid_token'];
+        }
         $module = self::s($body['module'] ?? '');
         if ($module === '') {
             return ['ok' => false, 'error' => 'missing_module'];
@@ -856,9 +857,23 @@ class AccountService
         return $out;
     }
 
-    public function listDivisiRoster(): array
+    public function listDivisiRoster(array $body): array
     {
+        if (! $this->officeSession($body)) {
+            return ['ok' => false, 'error' => 'invalid_token'];
+        }
+
         return ['ok' => true, 'members' => $this->divisiRoster()];
+    }
+
+    /**
+     * Owner of the Office session token in `sesi`, or null. The legacy rosters and
+     * sessionRefresh answered anyone; they carry phone numbers, HR columns and access
+     * profiles. Only the legacy token counts here: new apps use the v1 routes.
+     */
+    private function officeSession(array $body): ?array
+    {
+        return $this->sessions->user(self::s($body['sesi'] ?? ''));
     }
 
     /** All users + Tim + HR columns, never the PIN. */

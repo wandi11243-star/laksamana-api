@@ -37,47 +37,6 @@
       }
     },
     {
-      "name": "listDivisiRoster",
-      "body": {
-        "action": "listDivisiRoster"
-      }
-    },
-    {
-      "name": "listModuleRoster jadwal",
-      "body": {
-        "action": "listModuleRoster",
-        "module": "jadwal"
-      }
-    },
-    {
-      "name": "listModuleRoster dw",
-      "body": {
-        "action": "listModuleRoster",
-        "module": "dw"
-      }
-    },
-    {
-      "name": "listModuleRoster missing",
-      "body": {
-        "action": "listModuleRoster"
-      }
-    },
-    {
-      "name": "sessionRefresh every user",
-      "each": "SELECT id FROM users",
-      "body": {
-        "action": "sessionRefresh",
-        "userId": "$each"
-      }
-    },
-    {
-      "name": "sessionRefresh unknown",
-      "body": {
-        "action": "sessionRefresh",
-        "userId": "u-nobody"
-      }
-    },
-    {
       "name": "login missing",
       "body": {
         "action": "login",
@@ -197,13 +156,6 @@
         "userId": "u-paritytester",
         "module": "ordering",
         "access": true
-      }
-    },
-    {
-      "name": "sessionRefresh after writes",
-      "body": {
-        "action": "sessionRefresh",
-        "userId": "u-paritytester"
       }
     },
     {
