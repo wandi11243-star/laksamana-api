@@ -221,6 +221,41 @@ class StockEntriesController
         return self::withVersion($row, 200);
     }
 
+    /**
+     * Delete one history row from Ordering's "Riwayat kiriman" (Central Kitchen / Gudang Bar): a delivery
+     * to the warehouse, or a Gudang Bar pick-up. The stock is recomputed from the ledger, so the balance
+     * moves back at once. Same guards as the edit (role per warehouse, version required).
+     */
+    public function ckDeliverDelete(Request $r, string $id): JsonResponse
+    {
+        if (($v = self::version($r)) === null) {
+            return self::versionRequired();
+        }
+        $row = StockSupport::db()->selectOne(StockSupport::q('SELECT * FROM {ck_stock} WHERE {id} = ?'), [$id]);
+        if ($row && ($tolak = $this->tolakPeran(StockCk::gudang($row->gudang ?? 'ck')))) {
+            return $tolak;
+        }
+        try {
+            StockSupport::db()->transaction(function () use ($id, $v) {
+                $cur = $this->records->find('ck', $id, null, true);
+                if (! $cur) {
+                    throw new StockConflict('not_found');
+                }
+                if (! hash_equals($cur['version'], $v)) {
+                    throw new StockConflict('stale', $cur['record']);
+                }
+                $res = $this->ck->deleteDelivery($id);
+                if ($res['status'] !== 'success') {
+                    throw new StockConflict('invalid', $res['message']);
+                }
+            });
+        } catch (StockConflict $e) {
+            return self::conflict($e);
+        }
+
+        return ApiResponse::ok(['deleted' => 1]);
+    }
+
     /** A pure Ordering crew member whose role may only view this warehouse ("Check-in Saja") — 403, else null. */
     private function tolakPeran(string $gudang): ?JsonResponse
     {
