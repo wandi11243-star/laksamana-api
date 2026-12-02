@@ -866,7 +866,12 @@ class AccountService
         return ['hrTerlihat' => $a['hr'], 'hpTerlihat' => $a['hp']];
     }
 
-    private function restrictRoster(array $rows, string $viewerId): array
+    /**
+     * Blank the personal columns of roster-shaped rows ({id, noHp, email, talentaId, HR columns, ...})
+     * the way rosterAccess() says $viewerId may not see them. Public for the v1 routes that
+     * serve a roster outside this module (GET /jadwal/roster).
+     */
+    public function restrictRoster(array $rows, string $viewerId): array
     {
         $a = $this->rosterAccess($viewerId);
         if ($a['hr']) {

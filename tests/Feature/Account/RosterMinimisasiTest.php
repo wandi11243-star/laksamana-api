@@ -165,6 +165,28 @@ it('the v1 module members route is restricted the same way', function () {
     expectHidden(minRow($res->json('data'), 'u-min-target'));
 });
 
+it('GET /jadwal/roster, open to every holder of jadwal, is restricted too and keeps the divisi', function () {
+    minTarget();
+    [$viewer] = minUser('u-min-viewer', 'Min Viewer', ['jadwal']);
+
+    $res = $this->withToken(loginAs($viewer))->getJson('/api/v1/jadwal/roster')->assertOk();
+    $row = minRow($res->json('data'), 'u-min-target');
+
+    expectHidden($row);
+    expect($row['email'] ?? '')->toBe('')
+        ->and($row)->toHaveKey('divisi')
+        ->and($row['name'])->toBe('Min Target');
+});
+
+it('GET /jadwal/roster gives an admin of jadwal (HRD) the full rows', function () {
+    minTarget();
+    [$viewer] = minUser('u-min-viewer', 'Min Viewer', [], ['jadwal']);
+
+    $res = $this->withToken(loginAs($viewer))->getJson('/api/v1/jadwal/roster')->assertOk();
+
+    expectFull(minRow($res->json('data'), 'u-min-target'));
+});
+
 it('internal callers keep the unrestricted roster', function () {
     minTarget();
 

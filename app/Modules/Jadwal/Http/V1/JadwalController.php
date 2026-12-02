@@ -3,6 +3,7 @@
 namespace App\Modules\Jadwal\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Account\Services\AccountService;
 use App\Modules\Dw\Services\DwService;
 use App\Modules\Jadwal\Services\HeadDirectory;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -23,6 +24,7 @@ class JadwalController
         private readonly OfficeAccess $access,
         private readonly HeadDirectory $heads,
         private readonly DwService $dw,
+        private readonly AccountService $account,
     ) {}
 
     /** whoami-shaped identity for the service rules. */
@@ -188,10 +190,17 @@ class JadwalController
         });
     }
 
-    /** Office roster with each User's Divisi attached. */
-    public function roster(): JsonResponse
+    /**
+     * Office roster with each User's Divisi attached. Open to every holder of `jadwal`, so
+     * phone, e-mail, Talenta ID and the HR columns follow the same per-viewer rule as
+     * GET /account/roster (AccountService::rosterAccess). The internal callers of
+     * rosterWithDivisi() (HRIS) keep the full rows.
+     */
+    public function roster(Request $r): JsonResponse
     {
-        return $this->run(fn () => $this->jadwal->rosterWithDivisi());
+        $viewer = (string) $r->user()->getKey();
+
+        return $this->run(fn () => $this->account->restrictRoster($this->jadwal->rosterWithDivisi(), $viewer));
     }
 
     public function saveSettings(Request $r): JsonResponse
