@@ -841,7 +841,7 @@ class AccountService
      * people who manage the crew:
      *   hr: superadmin, admin of `jadwal` (covers Tim HRD), admin of `hr`, member of `hr`
      *       -> noHp + email + talentaId + HR columns
-     *   hp: the above + members of `marketing` (their PIC dropdown uses the phone)
+     *   hp: the above + members of `marketing` (their PIC dropdown uses the phone) and `bd` (WhatsApp recap button)
      *       -> noHp only
      * The viewer's OWN row is always complete. Everything else is blanked with '' (the
      * keys stay, so pages reading `u.noHp || ''` keep their shape).
@@ -855,7 +855,7 @@ class AccountService
             || $this->access->isModuleAdmin($viewerId, 'hr')
             || in_array('hr', $mods, true);
 
-        return ['hr' => $hr, 'hp' => $hr || in_array('marketing', $mods, true)];
+        return ['hr' => $hr, 'hp' => $hr || in_array('marketing', $mods, true) || in_array('bd', $mods, true)];
     }
 
     /** hrTerlihat/hpTerlihat: lets a page tell "really empty" from "hidden from you". */

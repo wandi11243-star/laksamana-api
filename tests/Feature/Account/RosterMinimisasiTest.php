@@ -4,7 +4,7 @@
 | LM-SEC-005 stage 2 (owner decision 2026-12-02): the rosters answer a signed-in
 | user, but phone, e-mail, Talenta Employee ID and the six HR columns are only
 | for the people who manage the crew (admin of jadwal / hr, member of hr). Members
-| of marketing also see the phone (their PIC dropdown). Everyone sees their OWN
+| of marketing or bd also see the phone (their PIC dropdown). Everyone sees their OWN
 | row complete. Name, division, active and the module list are not restricted.
 */
 
@@ -73,6 +73,7 @@ $viewers = [
     'member of another module' => [['event'], [], false, false],
     'admin of another module' => [[], ['event'], false, false],
     'member of marketing' => [['marketing'], [], false, true],
+    'member of bd' => [['bd'], [], false, true],
     'member of hr' => [['hr'], [], true, true],
     'admin of hr' => [[], ['hr'], true, true],
     'admin of jadwal (HRD)' => [[], ['jadwal'], true, true],
