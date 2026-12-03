@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Finance\Services\Brankas;
+use App\Modules\Kompas\Services\InvestorSetelan;
 use Illuminate\Support\Facades\Storage;
 
 /* Investor Compass settings + management fee. u-dwipa holds investor (not admin); u-wandi is superadmin. */
@@ -29,4 +31,50 @@ it('shows a plain investor only their own levels and keeps the fee list from the
 
 it('refuses the management fee to an investor outside the composition', function () {
     test()->withToken(loginAs(officeUser('u-dwipa')))->getJson('/api/v1/kompas/investor/management-fee')->assertStatus(403);
+});
+
+it('hides a management fee deposit from plain investors only (owner, 3 Dec 2026)', function () {
+    $brankas = app(Brankas::class);
+    $blob = $brankas->read()['data'];
+    $blob['investor'] = [
+        ['id' => 'management-fee', 'name' => 'Management Fee', 'returns' => [['date' => '2026-02-12', 'amount' => 100000000], ['date' => '2026-05-16', 'amount' => 50000000]]],
+        ['name' => 'Dwipa', 'akunId' => 'u-dwipa', 'capital' => '100.000.000', 'returns' => []],
+    ];
+    $brankas->save($blob, 'fee test');
+
+    $admin = loginAs(officeUser('u-wandi'));
+    $div = test()->withToken($admin)->getJson('/api/v1/kompas/investor/summary')->assertOk()->json('data.dividen');
+    expect($div['managementFee'])->toEqual(150000000)
+        ->and($div['managementFeeAtur'])->toBeTrue()
+        ->and($div['managementFeeRiwayat'])->toHaveCount(2);
+    $mei = collect($div['managementFeeRiwayat'])->firstWhere('tgl', '2026-05-16');
+    expect($mei['tampil'])->toBeTrue();
+
+    test()->withToken($admin)->putJson("/api/v1/kompas/investor/management-fee/{$mei['id']}/tampil", ['tampil' => false])
+        ->assertOk()->assertJsonPath('data.tampil', false);
+
+    // the admin still sees both and the full total, the hidden one marked
+    $div = test()->withToken($admin)->getJson('/api/v1/kompas/investor/summary')->json('data.dividen');
+    expect($div['managementFee'])->toEqual(150000000)
+        ->and(collect($div['managementFeeRiwayat'])->firstWhere('id', $mei['id'])['tampil'])->toBeFalse();
+});
+
+it('leaves a hidden deposit out of a plain investor\'s list and total, and refuses them the switch', function () {
+    $brankas = app(Brankas::class);
+    $blob = $brankas->read()['data'];
+    $blob['investor'] = [
+        ['id' => 'management-fee', 'name' => 'Management Fee', 'returns' => [['date' => '2026-02-12', 'amount' => 100000000], ['date' => '2026-05-16', 'amount' => 50000000]]],
+        ['name' => 'Dwipa', 'akunId' => 'u-dwipa', 'capital' => '100.000.000', 'returns' => []],
+    ];
+    $brankas->save($blob, 'fee test');
+    $kunci = InvestorSetelan::kunciFee('management-fee', '2026-05-16', 50000000.0, 1);
+    app(InvestorSetelan::class)->aturTampilFee($kunci, false);
+
+    $inv = loginAs(officeUser('u-dwipa'));
+    test()->withToken($inv)->putJson("/api/v1/kompas/investor/management-fee/{$kunci}/tampil", ['tampil' => true])->assertStatus(403);
+    $div = test()->withToken($inv)->getJson('/api/v1/kompas/investor/summary')->assertOk()->json('data.dividen');
+    expect($div['managementFee'])->toEqual(100000000)
+        ->and($div['managementFeeAtur'])->toBeFalse()
+        ->and($div['managementFeeRiwayat'])->toBe([['tgl' => '2026-02-12', 'nominal' => 100000000]])
+        ->and($div['managementFeeBagian'])->toEqual(100000000);
 });
