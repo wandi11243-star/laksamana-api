@@ -40,10 +40,14 @@ class InvestorAnalyticsController
         // (server-side filter)
         $id = (string) $r->user()->getKey();
         $admin = $this->isAdmin($r, 'investor');
-        $semua = $admin || InvestorSetelan::lihatSemua($set->izin($id, $admin));
+        $izin = $set->izin($id, $admin);
+        $semua = $admin || InvestorSetelan::lihatSemua($izin);
+        // admin and management see every management fee deposit and the full total;
+        // a plain investor only the deposits not hidden (owner, 3 Dec 2026)
+        $feeSemua = $admin || InvestorSetelan::lihatSemuaFee($izin);
         $viewer = ['id' => $id, 'name' => (string) ($this->access->userById($id)['name'] ?? '')];
 
-        return ApiResponse::ok($this->svc->summary($viewer, $semua), ['canUpload' => $admin]);
+        return ApiResponse::ok($this->svc->summary($viewer, $semua, $feeSemua), ['canUpload' => $admin]);
     }
 
     public function agenda(Request $r): JsonResponse
@@ -265,6 +269,34 @@ class InvestorAnalyticsController
         }
 
         return ApiResponse::ok(['saved' => true], ['version' => InvestorSetelan::versi($out['data'])]);
+    }
+
+    /**
+     * PUT investor/management-fee/{kunci}/tampil {tampil: bool} — shows or hides
+     * one management fee deposit from plain investors (owner, 3 Dec 2026). The
+     * admin and management roles (and the module admin) may set it; they always
+     * see every deposit themselves. One deposit per call, so two people toggling
+     * different rows never collide.
+     */
+    public function feeTampil(Request $r, InvestorSetelan $set, string $kunci): JsonResponse
+    {
+        if ($deny = $this->gate($r, 'investor')) {
+            return $deny;
+        }
+        $admin = $this->isAdmin($r, 'investor');
+        if (! $admin && ! InvestorSetelan::lihatSemuaFee($set->izin((string) $r->user()->getKey(), false))) {
+            return ApiResponse::error('forbidden', 'Only the admin and management roles may choose what investors see.', 403);
+        }
+        if (! preg_match('/^[0-9a-f]{16}$/', $kunci)) {
+            return ApiResponse::error('invalid_request', 'Unknown management fee deposit.', 422);
+        }
+        $tampil = $r->json('tampil');
+        if (! is_bool($tampil)) {
+            return ApiResponse::error('invalid_request', 'tampil must be true or false.', 422);
+        }
+        $s = $set->aturTampilFee($kunci, $tampil);
+
+        return ApiResponse::ok(['id' => $kunci, 'tampil' => $tampil], ['version' => InvestorSetelan::versi($s)]);
     }
 
     /** GET investor/management-fee — deposits per month; the viewer's share (admin: every recipient). */

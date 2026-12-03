@@ -15,6 +15,8 @@ use Throwable;
  *   matrix  {role: {page: 0|1|2}}  — only the DIFF from the defaults is stored
  *   roles   {userId: role}
  *   fee     {penerima: [{akunId, nama, persen}]}  — shares sum to 100
+ *   feeSembunyi [kunci]  — management fee deposits a plain investor does not see
+ *                          (owner, 3 Dec 2026); admin and management always see all
  *
  * Management fee figures come from Finance → Brankas: every return with
  * jenis `management_fee`, plus every return on the "management-fee" record.
@@ -105,7 +107,7 @@ class InvestorSetelan
         return in_array($p, self::PERAN, true) ? $p : 'investor';
     }
 
-    /** @return array{matrix: array, roles: array, fee: array{penerima: array}} */
+    /** @return array{matrix: array, roles: array, fee: array{penerima: array}, lihatSemua: array, feeSembunyi: list<string>} */
     public function baca(): array
     {
         $disk = Storage::disk('local');
@@ -117,7 +119,39 @@ class InvestorSetelan
             'roles' => array_map(fn ($p) => self::peranDari($p), is_array($d['roles'] ?? null) ? $d['roles'] : []),
             'fee' => ['penerima' => array_values(is_array($d['fee']['penerima'] ?? null) ? $d['fee']['penerima'] : [])],
             'lihatSemua' => array_map('boolval', array_intersect_key(is_array($d['lihatSemua'] ?? null) ? $d['lihatSemua'] : [], self::LIHAT_SEMUA_BAWAAN)),
+            'feeSembunyi' => array_values(array_filter(is_array($d['feeSembunyi'] ?? null) ? $d['feeSembunyi'] : [], fn ($k) => is_string($k) && preg_match('/^[0-9a-f]{16}$/', $k))),
         ];
+    }
+
+    /**
+     * A management fee deposit's key. Brankas returns carry no id, so the key is
+     * the record + date + amount + the n-th identical deposit on that record.
+     * Finance editing the date or amount of a hidden deposit makes it a new
+     * deposit (visible again): the admin hides it again.
+     */
+    public static function kunciFee(string $record, string $tgl, float $nominal, int $ke): string
+    {
+        return substr(hash('sha256', $record.'|'.$tgl.'|'.$nominal.'|'.$ke), 0, 16);
+    }
+
+    /** Roles that always see every management fee deposit and the full total (owner, 3 Dec 2026). */
+    public static function lihatSemuaFee(array $izin): bool
+    {
+        return in_array($izin['peran'] ?? '', ['admin', 'management'], true);
+    }
+
+    /** Shows (true) or hides (false) one deposit from plain investors. */
+    public function aturTampilFee(string $kunci, bool $tampil): array
+    {
+        $s = $this->baca();
+        $set = array_values(array_diff($s['feeSembunyi'], [$kunci]));
+        if (! $tampil) {
+            $set[] = $kunci;
+        }
+        $s['feeSembunyi'] = $set;
+        Storage::disk('local')->put(self::BERKAS, (string) json_encode($s, JSON_UNESCAPED_UNICODE));
+
+        return $s;
     }
 
     public static function versi(array $s): string
