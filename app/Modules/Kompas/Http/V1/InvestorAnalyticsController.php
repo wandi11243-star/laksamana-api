@@ -3,6 +3,7 @@
 namespace App\Modules\Kompas\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Finance\Services\Brankas;
 use App\Modules\Kompas\Services\EsbProfitLoss;
 use App\Modules\Kompas\Services\EsbSales;
 use App\Modules\Kompas\Services\InvestorAnalytics;
@@ -244,12 +245,20 @@ class InvestorAnalyticsController
         }
         if ($izin['admin']) {
             $out['fee'] = $s['fee'];
+            // the 2-slot split (owner, 4 Dec 2026) and the Brankas records it may read from
+            $out['slot'] = $s['slot'];
+            try {
+                $inv = app(Brankas::class)->read()['data']['investor'] ?? null;
+            } catch (\Throwable) {
+                $inv = null;
+            }
+            $out['slotPilihan'] = InvestorSetelan::pilihanRekaman($inv);
         }
 
         return ApiResponse::ok($out, ['version' => InvestorSetelan::versi($s)]);
     }
 
-    /** PUT investor/settings {matrix?, roles?, lihatSemua?, fee?} — investor admin only; If-Match = version. */
+    /** PUT investor/settings {matrix?, roles?, lihatSemua?, fee?, slot?} — investor admin only; If-Match = version. */
     public function putInvestorSettings(Request $r, InvestorSetelan $set): JsonResponse
     {
         // the investor module admin, or someone whose investor role is admin
@@ -299,7 +308,12 @@ class InvestorAnalyticsController
         return ApiResponse::ok(['id' => $kunci, 'tampil' => $tampil], ['version' => InvestorSetelan::versi($s)]);
     }
 
-    /** GET investor/management-fee — deposits per month; the viewer's share (admin: every recipient). */
+    /**
+     * GET investor/management-fee?sumber=fee|slot|gabung — deposits per month; the
+     * viewer's share; every recipient. `slot` = the dividends of the 2-slot record
+     * (PT. Laksamana Indonesia Nusantara) split by its own composition; `gabung` =
+     * both together (owner, 4 Dec 2026). Default `fee`.
+     */
     public function managementFee(Request $r, InvestorSetelan $set): JsonResponse
     {
         if ($deny = $this->gateInvestor($r, $set, 'fee')) {
@@ -307,17 +321,20 @@ class InvestorAnalyticsController
         }
 
         $uid = (string) $r->user()->getKey();
-        $out = $set->managementFee($uid, true); // owner, 30 Nov 2026: whoever opens the fee page sees every recipient
+        $sumber = (string) $r->query('sumber', 'fee');
+        $out = $set->managementFee($uid, true, $sumber); // owner, 30 Nov 2026: whoever opens the fee page sees every recipient
+        // the capital return below counts the management fee share only, whatever the tab
+        $feeSaya = $out['sumber'] === 'slot' ? ($set->managementFee($uid, true, 'fee')['saya'] ?? null) : $out['saya'];
 
         // Capital return (owner, 29 Nov 2026): for someone who is both an investor and a
         // fee recipient — their own dividends plus their own fee share, against their capital.
         $out['balikModal'] = null;
-        if ($out['saya'] !== null) {
+        if ($feeSaya !== null && $feeSaya['persenFee'] !== null) {
             $div = $this->svc->dividends(['id' => $uid, 'name' => (string) ($this->access->userById($uid)['name'] ?? '')], false);
             $modal = (float) ($div['modal'] ?? 0);
             if ($modal > 0) {
                 $dividen = (float) ($div['total'] ?? 0);
-                $fee = (float) ($out['saya']['nominal'] ?? 0);
+                $fee = (float) ($feeSaya['nominalFee'] ?? 0);
                 $out['balikModal'] = ['modal' => $modal, 'dividen' => $dividen, 'fee' => $fee,
                     'persen' => round(($dividen + $fee) / $modal * 100, 1)];
             }

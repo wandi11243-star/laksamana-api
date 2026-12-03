@@ -78,3 +78,31 @@ it('leaves a hidden deposit out of a plain investor\'s list and total, and refus
         ->and($div['managementFeeRiwayat'])->toBe([['tgl' => '2026-02-12', 'nominal' => 100000000]])
         ->and($div['managementFeeBagian'])->toEqual(100000000);
 });
+
+it('splits the 2-slot record by its own composition and combines it with the fee (owner, 4 Dec 2026)', function () {
+    $brankas = app(Brankas::class);
+    $blob = $brankas->read()['data'];
+    $blob['investor'] = [
+        ['id' => 'management-fee', 'name' => 'Management Fee', 'returns' => [['date' => '2026-02-12', 'amount' => 100000000]]],
+        ['id' => 'ivLIN', 'name' => 'PT. Laksamana Indonesia Nusantara', 'ownership' => 20, 'capital' => '1.400.000.000', 'returns' => [['date' => '2026-02-12', 'amount' => 80000000, 'jenis' => 'investor']]],
+    ];
+    $brankas->save($blob, 'slot test');
+    $admin = loginAs(officeUser('u-wandi'));
+    $v = test()->withToken($admin)->getJson('/api/v1/kompas/investor/settings')->assertOk()->json('meta.version');
+    test()->withToken($admin)->putJson('/api/v1/kompas/investor/settings', [
+        'fee' => ['penerima' => [['akunId' => 'u-wandi', 'nama' => 'Wandi', 'persen' => 100]]],
+        'slot' => ['recordId' => null, 'penerima' => [['akunId' => 'u-wandi', 'nama' => 'Wandi', 'persen' => 25], ['akunId' => 'u-dwipa', 'nama' => 'Dwipa', 'persen' => 75]]],
+    ], ['If-Match' => $v])->assertOk();
+
+    $slot = test()->withToken($admin)->getJson('/api/v1/kompas/investor/management-fee?sumber=slot')->assertOk()->json('data');
+    expect($slot['total'])->toEqual(80000000)
+        ->and($slot['slot']['recordId'])->toBe('ivLIN')
+        ->and($slot['saya']['nominal'])->toEqual(20000000);
+    $gabung = test()->withToken($admin)->getJson('/api/v1/kompas/investor/management-fee?sumber=gabung')->json('data');
+    expect($gabung['total'])->toEqual(180000000)
+        ->and($gabung['saya']['nominal'])->toEqual(120000000)
+        ->and($gabung['saya']['persen'])->toBeNull();
+    // a seat in the 2-slot split alone opens the fee page
+    test()->withToken(loginAs(officeUser('u-dwipa')))->getJson('/api/v1/kompas/investor/management-fee?sumber=slot')
+        ->assertOk()->assertJsonPath('data.saya.nominal', 60000000);
+});
