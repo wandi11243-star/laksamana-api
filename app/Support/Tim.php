@@ -29,6 +29,7 @@ final class Tim
         'bd' => ['BD', ['bd', 'bizdev', 'business']],
         'finance' => ['Finance', ['finance', 'keuangan', 'accounting', 'akunting']],
         'manajemen' => ['Manajemen', ['ceo', 'owner', 'manager', 'manajer', 'gm', 'direktur', 'management', 'manajemen', 'nahkoda']],
+        'investor' => ['Investor', ['investor']],
     ];
 
     /** @return array<int,string> team keys found in the Tim column, in TIM order */
