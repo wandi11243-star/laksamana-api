@@ -502,7 +502,7 @@ class CampaignAnalytics
         try {
             $table = KontenSchema::collections()['content']['table'] ?? 'content';
             $rows = $this->db()->select("SELECT data FROM `{$table}`");
-        } catch (\Throwable) {
+        } catch (Throwable) {
             return $out;
         }
         foreach ($rows as $row) {
@@ -1058,7 +1058,7 @@ class CampaignAnalytics
                 'DELETE' => $req->send('DELETE', $url),
                 default => $req->withBody(is_string($body) ? $body : '', $headers['Content-Type'] ?? 'application/json')->post($url),
             };
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             throw new RuntimeException('Gagal menghubungi '.((string) parse_url($url, PHP_URL_HOST)).': '.$e->getMessage());
         }
         $raw = (string) $res->body();
@@ -1719,7 +1719,7 @@ class CampaignAnalytics
     {
         try {
             $res = Http::asForm()->timeout(40)->post(self::ADS_GRAPH.'/'.$id, $params + ['access_token' => $tok]);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             throw new RuntimeException('Gagal menghubungi Meta Ads: '.$e->getMessage());
         }
         $data = json_decode((string) $res->body(), true);
@@ -1999,10 +1999,10 @@ class CampaignAnalytics
             $total = (int) $this->db()->selectOne("SELECT COUNT(*) c FROM cg_post WHERE platform='tiktok' AND hilang=0")->c;
 
             return ['jumlah' => $n, 'total' => $total, 'riwayatSelesai' => $selesai];
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             try {
                 $this->db()->update('UPDATE cg_akun SET sync_galat=? WHERE platform=?', [self::cut($e->getMessage(), 400), 'tiktok']);
-            } catch (\Throwable) {
+            } catch (Throwable) {
             }
             throw $e;
         }
@@ -2320,10 +2320,10 @@ class CampaignAnalytics
             $total = (int) $this->db()->selectOne("SELECT COUNT(*) c FROM cg_post WHERE platform='instagram' AND hilang=0")->c;
 
             return ['jumlah' => $n, 'total' => $total, 'riwayatSelesai' => $selesai];
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             try {
                 $this->db()->update('UPDATE cg_akun SET sync_galat=? WHERE platform=?', [self::cut($e->getMessage(), 400), 'instagram']);
-            } catch (\Throwable) {
+            } catch (Throwable) {
             }
             throw $e;
         }
@@ -2842,7 +2842,7 @@ class CampaignAnalytics
                         $this->db()->update('UPDATE cg_gtempat SET rating = ?, total = ?, sync_at = ?, galat = ? WHERE id = ?',
                             [$rating, $total, $now, '', $t->id]);
                         $this->googleDaily((string) $t->id, $rating, $total);
-                    } catch (\Throwable $e) {
+                    } catch (Throwable $e) {
                         if ($dariKursor) {
                             $this->saveSetting($kunciKursor, ''); // an expired cursor restarts the history instead of failing forever
                         }
@@ -2853,7 +2853,7 @@ class CampaignAnalytics
                 }
                 $this->db()->update("UPDATE cg_akun SET sync_at = ?, sync_galat = ? WHERE platform = 'google'",
                     [$now, self::cut(implode(' | ', $galat), 390)]);
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
                 $galat[] = $e->getMessage();
                 $this->db()->update("UPDATE cg_akun SET sync_at = ?, sync_galat = ? WHERE platform = 'google'",
                     [$now, self::cut($e->getMessage(), 390)]);
@@ -2868,7 +2868,7 @@ class CampaignAnalytics
                 }
                 try {
                     $jumlah += $this->googlePlacesPull($key, $pid, $now);
-                } catch (\Throwable $e) {
+                } catch (Throwable $e) {
                     $galat[] = $pid.': '.$e->getMessage();
                     $this->db()->update("INSERT INTO cg_gtempat (id, sumber, place_id, galat) VALUES (?, 'places', ?, ?)
                         ON DUPLICATE KEY UPDATE galat = VALUES(galat)",
@@ -3224,7 +3224,7 @@ class CampaignAnalytics
         if ($res['kode'] !== 200 && $res['kode'] !== 204 && $res['kode'] !== 404) {
             throw new RuntimeException(self::googleError($res, 'Google menolak menghapus balasan'));
         }
-        $this->db()->update("UPDATE cg_greview SET balasan = NULL, balasan_at = 0, balasan_oleh = ''".($this->adaKolomAi() ? ', balasan_ai = 0' : '')." WHERE id = ?", [$r->id]);
+        $this->db()->update("UPDATE cg_greview SET balasan = NULL, balasan_at = 0, balasan_oleh = ''".($this->adaKolomAi() ? ', balasan_ai = 0' : '').' WHERE id = ?', [$r->id]);
 
         return ['ok' => true];
     }
