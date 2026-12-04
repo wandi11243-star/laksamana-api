@@ -487,6 +487,12 @@ class AccountRepository
         }
     }
 
+    /** Drop every old session of one account, except `$keepToken`. */
+    public function deleteUserSessions(string $userId, string $keepToken = ''): void
+    {
+        $this->db()->delete('DELETE FROM `sessions` WHERE user_id = ? AND token <> ?', [trim($userId), trim($keepToken)]);
+    }
+
     // ----------------------------------------------------------- one-time import
 
     public function upsertImportUser(string $id, string $name, string $pin, bool $active, string $ket, string $tid): void

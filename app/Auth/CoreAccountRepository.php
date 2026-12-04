@@ -489,6 +489,14 @@ class CoreAccountRepository extends AccountRepository
         }
     }
 
+    public function deleteUserSessions(string $userId, string $keepToken = ''): void
+    {
+        $u = $this->userUlid($userId);
+        if ($u !== null) {
+            $this->db()->delete('DELETE FROM sesi_legacy WHERE user_id = ? AND token <> ?', [$u, trim($keepToken)]);
+        }
+    }
+
     // ----------------------------------------------------------- one-time import
 
     public function upsertImportUser(string $id, string $name, string $pin, bool $active, string $ket, string $tid): void
