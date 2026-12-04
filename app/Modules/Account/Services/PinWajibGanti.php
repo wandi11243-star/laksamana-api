@@ -12,15 +12,26 @@ use Illuminate\Support\Facades\Storage;
  * (CLAUDE.md §0), so the list of account ids lives in one JSON file
  * (storage/app/private/account/pin-wajib-ganti.json). Login and GET /me report
  * `harusGantiPin`; PUT /me/pin clears it. Existing accounts are not listed, so
- * nobody already working is interrupted.
+ * nobody already working is interrupted — except accounts still on the default
+ * PIN 1111 (owner, Des 2026): they must change it too, listed or not, and 1111
+ * is never accepted as a new PIN.
  */
 class PinWajibGanti
 {
     private const BERKAS = 'account/pin-wajib-ganti.json';
 
-    public function harus(string $id): bool
+    /** The PIN every new or reset account starts with (AccountRepository, AccountService). */
+    public const PIN_BAWAAN = '1111';
+
+    public static function pinBawaan(?string $pin): bool
     {
-        return isset($this->baca()[$id]);
+        return $pin !== null && trim($pin) === self::PIN_BAWAAN;
+    }
+
+    /** Listed, or still on the default PIN (pass the account's current PIN). */
+    public function harus(string $id, ?string $pin = null): bool
+    {
+        return self::pinBawaan($pin) || isset($this->baca()[$id]);
     }
 
     public function tandai(string $id): void
