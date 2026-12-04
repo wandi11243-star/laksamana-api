@@ -87,7 +87,7 @@ class ReservasiRecords
             $walkIn = ($row['source'] ?? '') === 'Walk-in' && ($row['status'] ?? '') === 'Datang';
             if ($slotChanged && empty($row['vip']) && ! $walkIn
                 && self::isPublicClosed($row['date'] ?? '', $row['time'] ?? '', $this->section(self::PUBLIC_CLOSURES))) {
-                throw new \RuntimeException('Reservasi umum ditutup pada jam yang dipilih. Pilih jam setelah penutupan.');
+                throw new RuntimeException('Reservasi umum ditutup pada jam yang dipilih. Pilih jam setelah penutupan.');
             }
             $now = (int) floor(microtime(true) * 1000);
             $row['updatedAt'] = max($now, ($cur['version'] ?? 0) + 1);

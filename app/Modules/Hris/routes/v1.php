@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Hris\Http\V1\HrisAksesHalamanController as AH;
 use App\Modules\Hris\Http\V1\HrisBalanceController as B;
 use App\Modules\Hris\Http\V1\HrisCalendarController as K;
 use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
@@ -61,6 +62,12 @@ Route::middleware('auth:sanctum')->prefix('hris/kelola/roster-impor')->group(fun
 });
 
 Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(function () {
+    // Kelola Akses per page: superadmin only.
+    Route::middleware('module:*,admin')->group(function () {
+        Route::get('akses-halaman', [AH::class, 'index']);
+        Route::put('akses-halaman', [AH::class, 'update']);
+    });
+
     // Crew surface.
     Route::get('me/today', [M::class, 'today']);
     // #427: a Pekerja Harian's own approved shifts, and HRD's view of one DW's HRIS login.

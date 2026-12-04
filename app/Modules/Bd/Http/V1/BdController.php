@@ -8,6 +8,7 @@ use App\Modules\Bd\Services\BdFiles;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Bd\Services\BdState;
 use App\Support\Api\ApiResponse;
+use App\Support\Gowa;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -216,8 +217,8 @@ class BdController
     public function waGrup(Request $r): JsonResponse
     {
         try {
-            $grup = \App\Support\Gowa::grup($r->boolean('segar'));
-        } catch (\RuntimeException $e) {
+            $grup = Gowa::grup($r->boolean('segar'));
+        } catch (RuntimeException $e) {
             return ApiResponse::error('wa_tidak_aktif', $e->getMessage(), 503);
         }
         $atur = (array) $this->records->document('waGrup')['value'];
