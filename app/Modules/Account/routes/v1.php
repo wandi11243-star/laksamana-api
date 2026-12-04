@@ -38,6 +38,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('users', [AccountAdminController::class, 'saveUser']);
         Route::post('users/bulk', [AccountAdminController::class, 'bulkUsers']);
         Route::patch('users/{id}', [AccountAdminController::class, 'saveUser']);
+        Route::get('users/{id}/pin', [AccountAdminController::class, 'showPin']);
         Route::put('users/{id}/active', [AccountAdminController::class, 'setActive']);
         Route::delete('users/{id}', [AccountAdminController::class, 'destroy']);
         Route::put('users/{id}/access', [AccountAdminController::class, 'setModuleAccess']);

@@ -7,7 +7,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 - **Envelope:**
   - success: `{data, meta?}`
   - failure: `{error: {code, message, details?}}`
-- **PINs:** v1 never returns a PIN, on any endpoint. PINs are only ever written.
+- **PINs:** v1 never returns a PIN, except `GET /account/users/{id}/pin` (Superadmin only, one account per request, every request logged as `account.pin_dilihat`). Lists never carry PINs.
 - **Same rules as the legacy `account-api-mysql` actions:** every refusal below is the legacy error code, so the old screens and the new contract cannot drift.
 
 ## Screen → endpoint map
@@ -47,6 +47,7 @@ The Office screens (`deploy/index.html`: Kelola User / Kelola Akses; `deploy/jad
 | GET | `/users` | Every real user: identity + HR columns + `modules`, `grants`, `denies`, `adminModules`, `ulid`. `meta.modules` = active Modul keys; `meta.rules` = `{bawaan, terbatas, adminBawaan}` for drawing the checkboxes. Never a PIN. |
 | POST | `/users` | Body as `saveUser` (`name` required; `pin` empty → `1111`; `active`; `keterangan`; `noHp`; `email` lowercase ≤190, unique when filled, empty clears; `talentaId`; `username`; the six HR columns). → `201 {id, email, noHp}`. Duplicate name/username → 422 `name_taken`/`username_taken`; duplicate email → 422 `email_taken`; duplicate Talenta ID → 422 `talenta_taken`; bad email → 422 `bad_email`. |
 | PATCH | `/users/{id}` | Same body. An empty/omitted `pin` keeps the old PIN (v1 never falls back to `1111` on edit). An omitted `email` keeps the old email ( unlike `noHp`, which clears when omitted — legacy `saveUser` behaviour). → `{id, email, noHp}` |
+| GET | `/users/{id}/pin` | The PIN of one account → `{id, pin}`. Superadmin only (like the whole group). Logged (`account.pin_dilihat`, who looked and at which account). Unknown id or a Pekerja Harian principal → 404. |
 | POST | `/users/bulk` | `{users: [{…saveUser…, _baris?}]}`, 1–500 rows (legacy `saveUsers`). Each row goes through the same `saveUser` rules. → `201 {sukses, gagal, baris:[{baris, nama, error, takenBy}]}`. Empty → 422 `empty`; over 500 → 422 `too_many`. |
 | PUT | `/users/{id}/active` | `{active: bool}`. → `{id, active}`. Self → 422 `cannot_deactivate_self`; another Superadmin → 422 `cannot_deactivate_admin`. |
 | DELETE | `/users/{id}` | Permanent delete of a **deactivated** account (+ its grants/admins). Active → 422 `must_deactivate_first`; self → 422 `cannot_delete_self`; Kepala Divisi on core → 409 `is_kepala_divisi`. → `{}` |
