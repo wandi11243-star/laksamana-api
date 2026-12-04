@@ -6,16 +6,19 @@ use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Account\Services\PinWajibGanti;
+use App\Modules\Hris\Models\HrisDwAkun;
 use App\Support\Api\ApiResponse;
 use App\Support\Modules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
  * /api/v1/account — user & access administration for new apps.
  * Same rules as legacy (AccountService *Core methods), but the caller is the
- * Sanctum user instead of callerName+callerPin. PINs are never returned.
+ * Sanctum user instead of callerName+callerPin. PINs are never returned,
+ * except by showPin(): one account, superadmin only, logged.
  */
 class AccountAdminController
 {
@@ -95,6 +98,22 @@ class AccountAdminController
         }
 
         return self::result($r, $id === null ? 201 : 200);
+    }
+
+    /**
+     * GET account/users/{id}/pin — the PIN of ONE account, superadmin only (route).
+     * Asked per account on purpose, so the user list never carries PINs; every
+     * look is logged with who looked.
+     */
+    public function showPin(Request $request, string $id): JsonResponse
+    {
+        $u = $this->access->userById($id);
+        if (! $u || ! array_key_exists('pin', $u) || HrisDwAkun::dwIdDari($id) !== null) {
+            return ApiResponse::error('not_found', 'User not found.', 404);
+        }
+        Log::info('account.pin_dilihat', ['oleh' => (string) $request->user()->getKey(), 'akun' => (string) $u['id']]);
+
+        return ApiResponse::ok(['id' => (string) $u['id'], 'pin' => trim((string) $u['pin'])]);
     }
 
     public function setActive(Request $request, string $id): JsonResponse
