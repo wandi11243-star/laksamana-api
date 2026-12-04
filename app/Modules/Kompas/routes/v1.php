@@ -49,6 +49,7 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     Route::get('investor/settings', [IA::class, 'investorSettings']);
     Route::put('investor/settings', [IA::class, 'putInvestorSettings']); // investor admin
     Route::get('investor/management-fee', [IA::class, 'managementFee']); // fee recipients + admin
+    Route::put('investor/management-fee/{kunci}/tampil', [IA::class, 'feeTampil']); // admin + management: shown to investors or not
     Route::get('investor/reports', [IA::class, 'reports']);
     Route::get('investor/reports/{bulan}/{jenis}', [IA::class, 'report'])->where('bulan', '\d{4}-\d{2}');
     Route::put('investor/reports/{bulan}/{jenis}', [IA::class, 'putReport']);

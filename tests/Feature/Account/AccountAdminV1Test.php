@@ -182,3 +182,18 @@ it('closes every new account endpoint to a plain user (#6)', function () {
     $this->withToken($token)->deleteJson('/api/v1/account/roster/u-admin')
         ->assertStatus(403)->assertJsonPath('error.code', 'forbidden');
 });
+
+it('shows one account PIN to a superadmin only', function () {
+    $pin = (string) app(AccountRepository::class)->userById('u-andry')['pin'];
+
+    $this->withToken(loginAs(officeUser('u-admin')))->getJson('/api/v1/account/users/u-andry/pin')
+        ->assertOk()->assertJsonPath('data.id', 'u-andry')->assertJsonPath('data.pin', trim($pin));
+    $this->withToken(loginAs(officeUser('u-admin')))->getJson('/api/v1/account/users/u-tidakada/pin')
+        ->assertNotFound();
+
+    // a module admin (Pengelola Roster) and a plain user never get it
+    $this->withToken(loginAs(officeUser('u-rizkiarfan')))->getJson('/api/v1/account/users/u-andry/pin')
+        ->assertForbidden();
+    $this->withToken(loginAs(officeUser('u-andry')))->getJson('/api/v1/account/users/u-andry/pin')
+        ->assertForbidden();
+});

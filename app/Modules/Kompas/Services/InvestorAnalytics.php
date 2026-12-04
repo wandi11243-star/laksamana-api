@@ -153,7 +153,7 @@ class InvestorAnalytics
      * viewer may see every investor (module admin). The defaults keep the old
      * whole-list behaviour for callers that hand no session.
      */
-    public function summary(?array $viewer = null, bool $all = true): array
+    public function summary(?array $viewer = null, bool $all = true, ?bool $feeSemua = null): array
     {
         $peta = $this->kompas->dailyMap();
         $b = self::monthly($peta);
@@ -211,7 +211,7 @@ class InvestorAnalytics
             'tahunan' => $tahunan,
             'harian' => $harian,
             'lapor' => $this->reports(),
-            'dividen' => $this->dividends($viewer, $all),
+            'dividen' => $this->dividends($viewer, $all, $feeSemua),
             'labaRugi' => self::profitLoss($peta),
             'terakhir' => $terakhir,
             'adaData' => count($peta) > 0,
@@ -228,8 +228,12 @@ class InvestorAnalytics
      * is the viewer's when its `akunId` equals the viewer's id, or, for a record
      * WITHOUT `akunId`, when its name equals the viewer's name (case and edge
      * spaces ignored). A record that has an `akunId` is never matched by name.
+     *
+     * $feeSemua: every management fee deposit and the full total (admin and
+     * management roles); otherwise only the deposits not hidden in Kelola fee.
+     * Defaults to $all.
      */
-    public function dividends(?array $viewer = null, bool $all = true): array
+    public function dividends(?array $viewer = null, bool $all = true, ?bool $feeSemua = null): array
     {
         try {
             $inv = app(Brankas::class)->read()['data']['investor'] ?? null;
@@ -248,13 +252,28 @@ class InvestorAnalytics
         $jumlahSemua = 0;
         // total management fee (owner, 28 Nov 2026: shown on Dividen): the "management-fee"
         // record plus every return of kind management_fee — the total only, never who got it
+        // Per deposit, admin / management choose whether plain investors see it (owner,
+        // 3 Dec 2026): a hidden deposit is left out of their list AND their total.
+        $sembunyi = array_flip(app(InvestorSetelan::class)->baca()['feeSembunyi']);
+        $feeSemua ??= $all;
         $fee = 0;
         $feeRiwayat = [];
+        $kembar = [];
         foreach ($inv as $i) {
             foreach (is_array($i) && is_array($i['returns'] ?? null) ? $i['returns'] : [] as $r) {
                 if (is_array($r) && (($i['id'] ?? null) === 'management-fee' || ($r['jenis'] ?? null) === 'management_fee') && KompasState::tgl($r['date'] ?? '')) {
-                    $fee += KompasState::num($r['amount'] ?? 0);
-                    $feeRiwayat[] = ['tgl' => KompasState::tgl($r['date'] ?? ''), 'nominal' => KompasState::num($r['amount'] ?? 0)];
+                    $t = KompasState::tgl($r['date'] ?? '');
+                    $n = KompasState::num($r['amount'] ?? 0);
+                    $rec = self::s($i['id'] ?? '');
+                    $dasar = $rec.'|'.$t.'|'.$n;
+                    $kembar[$dasar] = ($kembar[$dasar] ?? 0) + 1;
+                    $kunci = InvestorSetelan::kunciFee($rec, $t, (float) $n, $kembar[$dasar]);
+                    $tampil = ! isset($sembunyi[$kunci]);
+                    if (! $feeSemua && ! $tampil) {
+                        continue;
+                    }
+                    $fee += $n;
+                    $feeRiwayat[] = $feeSemua ? ['id' => $kunci, 'tgl' => $t, 'nominal' => $n, 'tampil' => $tampil] : ['tgl' => $t, 'nominal' => $n];
                 }
             }
         }
@@ -301,7 +320,7 @@ class InvestorAnalytics
         return ['riwayat' => $riwayat, 'total' => array_sum(array_column($riwayat, 'nominal')), 'modal' => $modal,
             'investor' => count($per), 'per' => $per,
             // the full count is none of a plain investor's business
-            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'managementFee' => $fee, 'managementFeeRiwayat' => $feeRiwayat, 'managementFeeBagian' => $feeBagian, 'gagal' => false];
+            'semua' => $all, 'jumlahSemua' => $all ? $jumlahSemua : null, 'managementFee' => $fee, 'managementFeeRiwayat' => $feeRiwayat, 'managementFeeAtur' => $feeSemua, 'managementFeeBagian' => $feeBagian, 'gagal' => false];
     }
 
     /**
