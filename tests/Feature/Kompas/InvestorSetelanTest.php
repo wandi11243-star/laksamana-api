@@ -106,3 +106,23 @@ it('splits the 2-slot record by its own composition and combines it with the fee
     test()->withToken(loginAs(officeUser('u-dwipa')))->getJson('/api/v1/kompas/investor/management-fee?sumber=slot')
         ->assertOk()->assertJsonPath('data.saya.nominal', 60000000);
 });
+
+it('opens event detail and the entertainment roster per role (owner, 4 Dec 2026)', function () {
+    $izin = app(InvestorSetelan::class);
+    // a plain investor: roster yes, detail no; management: detail with money
+    expect($izin->izin('u-dwipa', false)['tingkat'])->toMatchArray(['eventdetail' => 0, 'hiburan' => 1]);
+    Storage::disk('local')->put('investor/setelan.json', json_encode(['roles' => ['u-dwipa' => 'management']]));
+    expect($izin->izin('u-dwipa', false)['tingkat'])->toMatchArray(['eventdetail' => 2, 'hiburan' => 1])
+        ->and($izin->izin('u-wandi', true)['tingkat']['eventdetail'])->toBe(2);
+
+    Storage::disk('local')->put('investor/setelan.json', json_encode(['roles' => ['u-dwipa' => 'investor']]));
+    $t = loginAs(officeUser('u-dwipa'));
+    test()->withToken($t)->getJson('/api/v1/kompas/investor/agenda/mkt/nope')->assertStatus(403);
+    test()->withToken($t)->getJson('/api/v1/kompas/investor/entertainment?dari=2026-12-01&sampai=2026-12-31')
+        ->assertOk()->assertJsonStructure(['data' => ['hiburan', 'gagal']]);
+    test()->withToken($t)->getJson('/api/v1/kompas/investor/entertainment?dari=2026-12-01&sampai=2027-03-01')->assertStatus(422);
+
+    Storage::disk('local')->put('investor/setelan.json', json_encode(['roles' => ['u-dwipa' => 'management']]));
+    app('auth')->forgetGuards();
+    test()->withToken($t)->getJson('/api/v1/kompas/investor/agenda/mkt/nope')->assertStatus(404);
+});

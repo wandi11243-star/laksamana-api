@@ -46,6 +46,9 @@ Route::middleware('auth:sanctum')->prefix('kompas')->group(function () {
     Route::get('investor/summary', [IA::class, 'summary']);
     Route::get('investor/agenda', [IA::class, 'agenda']);
     Route::get('investor/calendar', [IA::class, 'calendar']); // events incl. past + reservations per day
+    Route::get('investor/agenda/{sumber}/{id}', [IA::class, 'eventDetail'])->whereIn('sumber', ['mkt', 'evt']); // page eventdetail
+    Route::get('investor/files/{key}', [IA::class, 'eventFile'])->where('key', '[A-Za-z0-9._-]+'); // attachments of that detail
+    Route::get('investor/entertainment', [IA::class, 'entertainment']); // page hiburan: MC / DJ / Band roster
     Route::get('investor/settings', [IA::class, 'investorSettings']);
     Route::put('investor/settings', [IA::class, 'putInvestorSettings']); // investor admin
     Route::get('investor/management-fee', [IA::class, 'managementFee']); // fee recipients + admin
