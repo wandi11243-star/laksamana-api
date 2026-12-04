@@ -134,7 +134,13 @@ the server):
 * * * * * cd /home/lakk5493/laksamana-api && php artisan schedule:run >> /dev/null 2>&1
 ```
 
-Every HRIS job is idempotent, so a missed day backfills on the next run.
+Every HRIS job is idempotent, so a missed day backfills on the next run
+(except the holiday PH, which only looks back 8 days).
+
+Rumahweb disables `proc_open`, so never add `Schedule::command(...)`: it starts a
+new process and fails on every run while `schedule:run` still prints DONE (all
+jobs did from 2026-11-09 to 2026-12-04). Register jobs with the `$jalankan`
+helper in `routes/console.php`, which runs them inside `schedule:run`.
 Whether the cPanel cron can run `php artisan schedule:run` is still an open
 technical check (docs/modules/hris.md).
 
