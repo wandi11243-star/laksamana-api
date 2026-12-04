@@ -410,6 +410,17 @@ class AccountService
                 'noHp' => self::s($fresh['no_hp'] ?? $hp)];
         }
 
+        // a new account keeps the username typed in "Tambah kru" (it was dropped before, Dec 2026)
+        $un = trim(self::s($body['username'] ?? ''));
+        if ($un !== '') {
+            if (! self::usernameValid($un)) {
+                return ['ok' => false, 'error' => 'bad_username'];
+            }
+            if ($du = $this->identityClash($un, '')) {
+                return ['ok' => false, 'error' => 'username_taken', 'takenBy' => self::s($du['name'])];
+            }
+        }
+
         $base = 'u-'.preg_replace('/[^a-z0-9]+/', '', mb_strtolower($name, 'UTF-8'));
         if ($base === 'u-') {
             $base = 'u-user';
@@ -423,6 +434,9 @@ class AccountService
         $this->access->forgetUser($id);
         $columns = ['id' => $id, 'name' => $name, 'pin' => $pin, 'active' => $active,
             'keterangan' => $ket, 'no_hp' => $hp, 'talenta_id' => $tid, 'email' => $email];
+        if ($un !== '') {
+            $columns['username'] = $un;
+        }
         foreach (OfficeAccess::HR_COLUMNS as $key => $col) {
             $columns[$col] = array_key_exists($key, $body) ? self::hrValue($key, $body[$key]) : '';
         }

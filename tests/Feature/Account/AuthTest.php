@@ -136,3 +136,13 @@ it('gives hris to every account as Akses Bawaan, yet an explicit deny still remo
     $access->forgetUser($u['id']);
     expect($access->hasModule($u['id'], 'hris'))->toBeFalse();
 });
+
+it('keeps the username typed when a superadmin creates a user (Tambah kru, Dec 2026)', function () {
+    $sa = loginAs(anyActiveUser(true));
+    $id = $this->withToken($sa)->postJson('/api/v1/account/users', ['name' => 'Kru Uji Username', 'username' => 'kru.uji'])
+        ->assertStatus(201)->json('data.id');
+    expect(app(OfficeAccess::class)->userById($id)['username'] ?? null)->toBe('kru.uji');
+
+    $this->withToken($sa)->postJson('/api/v1/account/users', ['name' => 'Kru Uji Lain', 'username' => 'kru.uji'])
+        ->assertStatus(422)->assertJsonPath('error.code', 'username_taken');
+});
