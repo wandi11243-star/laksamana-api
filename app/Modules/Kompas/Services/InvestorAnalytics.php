@@ -382,6 +382,9 @@ class InvestorAnalytics
                 if (! is_array($e) || ! ($t = KompasState::tgl($e['tanggal'] ?? '')) || ! $dalam($t)) {
                     continue;
                 }
+                if (! RadarRules::willHappen(['sumber' => 'mkt', 'status' => $e['status'] ?? ''])) {
+                    continue; // as Radar: only what will happen (no lead, prospect or lost)
+                }
                 $d = is_array($e['detail'] ?? null) ? $e['detail'] : [];
                 $ev[] = ['kode' => 'mkt', 'id' => (string) ($e['id'] ?? ''), 'tgl' => $t, 'jam' => self::teks($d['tamuDatang'] ?? '', 5), 'judul' => self::teks($e['nama'] ?? '') ?: '(tanpa nama)',
                     'tempat' => self::teks($d['area'] ?? '', 60), 'jenis' => self::teks($e['jenis'] ?? '', 40),
@@ -395,6 +398,9 @@ class InvestorAnalytics
             foreach (is_array($evt['events'] ?? null) ? $evt['events'] : [] as $e) {
                 $m = is_array($e) ? self::splitTime($e['start_datetime'] ?? ($e['tanggal'] ?? '')) : null;
                 if (! $m || ! $dalam($m['tgl'])) {
+                    continue;
+                }
+                if (! RadarRules::willHappen(['sumber' => 'evt', 'status' => $e['status'] ?? ''])) {
                     continue;
                 }
                 $ev[] = ['kode' => 'evt', 'id' => (string) ($e['id'] ?? ''), 'tgl' => $m['tgl'], 'jam' => $m['jam'], 'judul' => self::teks($e['title'] ?? '') ?: '(tanpa judul)',
@@ -436,6 +442,9 @@ class InvestorAnalytics
                 if (! is_array($e) || ! ($t = KompasState::tgl($e['tanggal'] ?? '')) || strcmp($t, $hariIni) < 0) {
                     continue;
                 }
+                if (! RadarRules::willHappen(['sumber' => 'mkt', 'status' => $e['status'] ?? ''])) {
+                    continue; // as Radar: only what will happen (no lead, prospect or lost)
+                }
                 $d = is_array($e['detail'] ?? null) ? $e['detail'] : [];
                 $ev[] = ['kode' => 'mkt', 'id' => (string) ($e['id'] ?? ''), 'tgl' => $t, 'jam' => self::teks($d['tamuDatang'] ?? '', 5), 'judul' => self::teks($e['nama'] ?? '') ?: '(tanpa nama)',
                     'tempat' => self::teks($d['area'] ?? '', 60), 'jenis' => self::teks($e['jenis'] ?? '', 40),
@@ -452,6 +461,9 @@ class InvestorAnalytics
                 }
                 $m = self::splitTime($e['start_datetime'] ?? ($e['tanggal'] ?? ''));
                 if (! $m || strcmp($m['tgl'], $hariIni) < 0) {
+                    continue;
+                }
+                if (! RadarRules::willHappen(['sumber' => 'evt', 'status' => $e['status'] ?? ''])) {
                     continue;
                 }
                 $ev[] = ['kode' => 'evt', 'id' => (string) ($e['id'] ?? ''), 'tgl' => $m['tgl'], 'jam' => $m['jam'], 'judul' => self::teks($e['title'] ?? '') ?: '(tanpa judul)',
