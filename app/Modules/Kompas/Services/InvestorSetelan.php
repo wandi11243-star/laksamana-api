@@ -35,7 +35,12 @@ class InvestorSetelan
     /** Roles of the first version, read as their nearest new role. */
     private const PERAN_LAMA = ['mitra' => 'investor', 'pengurus' => 'management'];
 
-    public const HALAMAN = ['labarugi', 'dividen', 'fee', 'event', 'promo', 'akses'];
+    /**
+     * Dec 2026: `eventdetail` opens one event's detail from Upcoming Event
+     * (1 = without money figures, 2 = full, like a Radar admin) and `hiburan`
+     * the MC / DJ / Band roster (Event › Talent Schedule).
+     */
+    public const HALAMAN = ['labarugi', 'dividen', 'fee', 'event', 'eventdetail', 'hiburan', 'promo', 'akses'];
 
     private const BERKAS = 'investor/setelan.json';
 
@@ -50,11 +55,12 @@ class InvestorSetelan
      *   admin      — everything, and manages Kelola Akses
      * Laba Rugi is read-only for all: it is refreshed from Analytics only.
      * Dividen: 1 = only the viewer's own investor record, 2 = every investor.
+     * Detail event: 1 = without money figures, 2 = full (owner, 4 Dec 2026).
      */
     public const BAWAAN = [
-        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'promo' => 1, 'akses' => 0],
-        'management' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 0],
-        'admin' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'promo' => 1, 'akses' => 2],
+        'investor' => ['labarugi' => 1, 'dividen' => 1, 'fee' => 0, 'event' => 1, 'eventdetail' => 0, 'hiburan' => 1, 'promo' => 1, 'akses' => 0],
+        'management' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'eventdetail' => 2, 'hiburan' => 1, 'promo' => 1, 'akses' => 0],
+        'admin' => ['labarugi' => 1, 'dividen' => 2, 'fee' => 1, 'event' => 1, 'eventdetail' => 2, 'hiburan' => 1, 'promo' => 1, 'akses' => 2],
     ];
 
     /**
@@ -86,6 +92,7 @@ class InvestorSetelan
             $t = array_map(fn ($v) => max($v, 1), $t); // the module admin opens everything
             $t['akses'] = 2;
             $t['dividen'] = 2;
+            $t['eventdetail'] = 2;
             $t['labarugi'] = 1;
         }
         if ($penerima) {

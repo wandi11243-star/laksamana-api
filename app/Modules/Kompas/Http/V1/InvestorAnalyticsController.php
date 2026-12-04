@@ -8,6 +8,8 @@ use App\Modules\Kompas\Services\EsbProfitLoss;
 use App\Modules\Kompas\Services\EsbSales;
 use App\Modules\Kompas\Services\InvestorAnalytics;
 use App\Modules\Kompas\Services\InvestorSetelan;
+use App\Modules\Marketing\Services\MarketingFiles;
+use App\Modules\Radar\Services\RadarBoard;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -71,6 +73,59 @@ class InvestorAnalyticsController
         }
 
         return ApiResponse::ok($this->svc->kalender($dari, $sampai));
+    }
+
+    /**
+     * GET investor/agenda/{sumber}/{id} — one event's detail, the Radar detail
+     * (owner, 4 Dec 2026). Page `eventdetail`: level 1 without money figures,
+     * level 2 full, like a Radar admin.
+     */
+    public function eventDetail(Request $r, InvestorSetelan $set, RadarBoard $board, string $sumber, string $id): JsonResponse
+    {
+        if ($deny = $this->gateInvestor($r, $set, 'eventdetail')) {
+            return $deny;
+        }
+        $uang = $this->eventUang($r, $set);
+        $row = $board->detail($sumber, $id, $uang);
+
+        return $row
+            ? ApiResponse::ok($row + ['bolehUang' => $uang])
+            : ApiResponse::error('not_found', 'Event not found, or no longer scheduled in its own module.', 404);
+    }
+
+    /** GET investor/files/{key} — an attachment of a Marketing event, within what the detail above may show. */
+    public function eventFile(Request $r, InvestorSetelan $set, RadarBoard $board, MarketingFiles $files, string $key): Response
+    {
+        if ($deny = $this->gateInvestor($r, $set, 'eventdetail')) {
+            return $deny;
+        }
+        if (! $board->attachmentAllowed($key, $this->eventUang($r, $set))) {
+            return ApiResponse::error('not_found', 'No such attachment.', 404);
+        }
+
+        return $files->stream($key);
+    }
+
+    /** GET investor/entertainment?dari=&sampai= — the MC / DJ / Band roster (page `hiburan`); at most 62 days. */
+    public function entertainment(Request $r, InvestorSetelan $set, RadarBoard $board): JsonResponse
+    {
+        if ($deny = $this->gateInvestor($r, $set, 'hiburan')) {
+            return $deny;
+        }
+        $dari = (string) $r->query('dari', '');
+        $sampai = (string) $r->query('sampai', '');
+        $ok = fn (string $t) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $t) === 1;
+        if (! $ok($dari) || ! $ok($sampai) || $dari > $sampai || (strtotime($sampai) - strtotime($dari)) > 62 * 86400) {
+            return ApiResponse::error('invalid_request', 'dari/sampai harus YYYY-MM-DD, paling jauh 62 hari.', 422);
+        }
+        $hib = $board->hiburan($dari, $sampai);
+
+        return ApiResponse::ok(['hiburan' => $hib ?? [], 'gagal' => $hib === null ? ['Event'] : []]);
+    }
+
+    private function eventUang(Request $r, InvestorSetelan $set): bool
+    {
+        return $set->izin((string) $r->user()->getKey(), $this->isAdmin($r, 'investor'))['tingkat']['eventdetail'] >= 2;
     }
 
     public function reports(Request $r): JsonResponse

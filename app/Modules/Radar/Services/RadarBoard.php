@@ -192,6 +192,19 @@ class RadarBoard
         return false;
     }
 
+    /**
+     * The daily MC / DJ / Band roster of [from, to] alone (Management Compass ›
+     * Entertainment). null = Event could not be read.
+     */
+    public function hiburan(string $from, string $to): ?array
+    {
+        try {
+            return $this->event->talentForRange($from, $to);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
     /** @return array{promos:list<array>,arsip:int,sumber:array} */
     public function promos(string $today): array
     {
