@@ -13,8 +13,9 @@ require_once __DIR__.'/helpers.php';
 /*
  * F17: Crew employee directory (`/api/v1/hris/direktori`).
  * All holders of the `hris` module may read active employees with an
- * explicit four-key allowlist `{id, nama, jabatan, divisi}`. Exited
- * employees and all PII/contact/phone fields are excluded.
+ * explicit five-key allowlist `{id, nama, jabatan, divisi, noHp}`. Exited
+ * employees and all other PII/contact fields (email, address, NIK,
+ * emergency contact) are excluded.
  */
 
 it('returns 401 when unauthenticated', function () {
@@ -30,7 +31,7 @@ it('rejects a user without hris module access with 403', function () {
         ->assertForbidden();
 });
 
-it('lets regular crew read active employees with exact four-key allowlist and hides exited employees and PII', function () {
+it('lets regular crew read active employees with exact five-key allowlist and hides exited employees and PII', function () {
     app(HrisImporKaryawanService::class)->impor('test');
     $svc = app(HrisKaryawanService::class);
     $divBar = HrisDivisi::query()->where('kode', 'bar')->firstOrFail();
@@ -83,24 +84,23 @@ it('lets regular crew read active employees with exact four-key allowlist and hi
 
     $raw = (string) $res->getContent();
     expect($raw)->not->toContain(
-        '081299998888',
         'aulia.rahasia@laksamana.test',
         'Jl. Rahasia No. 99 Bandung',
         '3201234567890001',
         'Budi Darurat',
         '081377776666',
-        '081299997777',
         'bima.rahasia@laksamana.test',
         'Jl. Tersembunyi No. 12',
         'Citra Sudah Keluar',
         'citra.keluar@laksamana.test',
+        '081299996666',
     );
 
     $data = $res->json('data');
     expect($data)->toBeArray()->not->toBeEmpty();
 
     foreach ($data as $baris) {
-        expect(array_keys($baris))->toBe(['id', 'nama', 'jabatan', 'divisi']);
+        expect(array_keys($baris))->toBe(['id', 'nama', 'jabatan', 'divisi', 'noHp']);
     }
 
     $namaList = array_column($data, 'nama');
@@ -115,6 +115,7 @@ it('lets regular crew read active employees with exact four-key allowlist and hi
         'nama' => 'Aulia Direktori Aktif',
         'jabatan' => 'Barista Senior Uji',
         'divisi' => $divBar->nama,
+        'noHp' => '081299998888',
     ]);
 
     $barisBima = collect($data)->firstWhere('nama', 'Bima Tanpa Jabatan');
@@ -122,5 +123,6 @@ it('lets regular crew read active employees with exact four-key allowlist and hi
         'nama' => 'Bima Tanpa Jabatan',
         'jabatan' => null,
         'divisi' => $divBar->nama,
+        'noHp' => '081299997777',
     ]);
 });

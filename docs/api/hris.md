@@ -155,7 +155,7 @@ dibatasi ke Admin Modul.
 | Method | Path | Lingkup | Notes |
 |---|---|---|---|
 | GET | `/hris/me/today` | all | Punch-screen bootstrap: shift today, MASUK/PULANG rows, nearest locations, server time, enrolment flag + face count (`wajahJumlah`), `perhatian[]`, and `bolehSetujuRekrutmen` |
-| GET | `/hris/direktori` | all | Read-only active employee directory for crew: `[{id, nama, jabatan, divisi}]` sorted by `nama`. Missing `jabatan` or `divisi` is `null` (never synthesized); exited/inactive employees and all PII/contact/phone fields are excluded |
+| GET | `/hris/direktori` | all | Read-only active employee directory for crew: `[{id, nama, jabatan, divisi, noHp}]` sorted by `nama`. Missing `jabatan`, `divisi` or `noHp` is `null` (never synthesized); `noHp` is the only contact field crew can see, so colleagues can reach each other; exited/inactive employees and all other PII/contact fields (email, address, NIK, emergency contact) are excluded |
 | POST | `/hris/punches` | self | Punch in/out. Repeated MASUK → `200 {duplikat:true}` (a DITOLAK MASUK is instead replaced in place and retried); repeated PULANG overwrites until HR decides it (then `409 sudah_diputus`). MASUK is `409 belum_pulang` while an earlier work date (within `koreksiMaksHari`) has a MASUK with no PULANG and no PULANG correction MENUNGGU/DISETUJUI; `details` = the `sisaKemarin` row. `201` otherwise. Optional `buktiWajah` (signed proof, replaces the client `descriptor`) |
 | GET | `/hris/punches?from&to&user` | scoped | History. Crew are forced to their own rows; heads to their divisions |
 | GET | `/hris/riwayat?bulan&user` | scoped | Monthly log for one user: daily rows + summary (Riwayat screen). `bulan` is `YYYY-MM`; `user` defaults to self |
