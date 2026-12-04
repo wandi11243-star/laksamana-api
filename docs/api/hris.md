@@ -1841,3 +1841,14 @@ sebagai id polos).
 ditinjau", layar `/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE`, bila ada lamaran `WEBSITE` tahap
 `BARU`. Item `lamaran_baru` yang lama (semua sumber, lowongan DRAF/BUKA) tetap. Ringkasan lewat WhatsApp
 tidak dikerjakan (belum ada pengirim WA).
+
+## Kelola Akses per halaman
+
+A superadmin can close single HRIS pages for one login. A closure only hides the page in the HRIS app; endpoint authorisation (module, Lingkup) is unchanged. Everything not listed stays open. Stored without a table in `storage/app/private/hris/akses-halaman.json`.
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/hris/akses-halaman` | superadmin | `{userId: [path]}`; `{}` when nothing is closed. A Pekerja Harian login is `dw:<dwId>`. |
+| PUT | `/hris/akses-halaman` | superadmin | `{userId, halaman, boleh}`; `halaman` is an app path such as `/kelola/payroll/run`. → `{userId, halamanDitutup}`. Unknown user → 404 `not_found`; not a path → 422. |
+
+`GET /hris/me/today` adds `halamanDitutup: [path]` for the caller.

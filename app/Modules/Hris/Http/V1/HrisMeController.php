@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Services\HrisAksesHalaman;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisDelegasiService;
 use App\Modules\Hris\Services\HrisDwKehadiranService;
@@ -36,6 +37,7 @@ final class HrisMeController extends HrisBaseController
         private readonly HrisSettingsService $settings,
         private readonly HrisDelegasiService $delegasi,
         private readonly HrisDwKehadiranService $dwAbsen,
+        private readonly HrisAksesHalaman $aksesHalaman,
     ) {
         parent::__construct($access);
     }
@@ -66,7 +68,9 @@ final class HrisMeController extends HrisBaseController
             + ['bolehFinance' => $this->lingkup->isFinance($me)]
             + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]
             + ['bolehSetujuRekrutmen' => $this->lingkup->isPenyetujuRekrutmen($me) || $this->access->isSuperadmin((string) ($me['id'] ?? ''))]
-            + ['bolehAturKomponen' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]);
+            + ['bolehAturKomponen' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
+            // Kelola Akses per page: paths the HRIS app hides for this login.
+            + ['halamanDitutup' => $this->aksesHalaman->ditutup((string) ($me['id'] ?? ''))]);
     }
 
     /** Read-only active employee directory for crew (name, position, division only). */
