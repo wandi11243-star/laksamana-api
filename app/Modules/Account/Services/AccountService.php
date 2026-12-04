@@ -181,7 +181,8 @@ class AccountService
             return ['ok' => false, 'error' => 'forbidden'];
         }
         $next = self::s($body['newPin'] ?? '');
-        if (! preg_match('/^\d{4,8}$/', $next)) {
+        // the default PIN is not a choice (owner, Des 2026): it would keep "ganti PIN" asking
+        if (! preg_match('/^\d{4,8}$/', $next) || PinWajibGanti::pinBawaan($next)) {
             return ['ok' => false, 'error' => 'bad_pin'];
         }
         $this->users->updatePinById(self::s($u['id']), $next);

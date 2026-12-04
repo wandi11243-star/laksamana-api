@@ -77,7 +77,7 @@ class AuthController
                 'noHp' => (string) ($row['no_hp'] ?? ''),
                 'ulid' => $this->users->userUlid($row['id']),
                 // the PIN was set by someone else: choose an own PIN before anything else
-                'harusGantiPin' => $this->pinWajib->harus((string) $row['id']),
+                'harusGantiPin' => $this->pinWajib->harus((string) $row['id'], (string) ($row['pin'] ?? '')),
             ],
         ]);
     }
@@ -109,7 +109,7 @@ class AuthController
             'noHp' => (string) ($row['no_hp'] ?? ''),
             'talentaId' => (string) ($row['talenta_id'] ?? ''),
             'ulid' => $this->users->userUlid((string) $row['id']),
-            'harusGantiPin' => $this->pinWajib->harus((string) $row['id']),
+            'harusGantiPin' => $this->pinWajib->harus((string) $row['id'], (string) ($row['pin'] ?? '')),
         ]);
     }
 
@@ -134,6 +134,9 @@ class AuthController
         }
         if (trim($data['newPin']) === trim((string) $row['pin'])) {
             return ApiResponse::error('same_pin', 'The new PIN must differ from the current one.', 422);
+        }
+        if (PinWajibGanti::pinBawaan($data['newPin'])) {
+            return ApiResponse::error('default_pin', 'The default PIN 1111 cannot be chosen.', 422);
         }
         $this->users->updatePinById($id, $data['newPin']);
         // Every other login of this account ends; this device stays signed in.
