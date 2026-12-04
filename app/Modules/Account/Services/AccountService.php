@@ -6,6 +6,7 @@ use App\Auth\AccountRepository;
 use App\Auth\CoreAccountRepository;
 use App\Auth\LegacySessions;
 use App\Auth\OfficeAccess;
+use App\Auth\UserSessions;
 use App\Support\Modules;
 
 /**
@@ -30,6 +31,7 @@ class AccountService
         private readonly OfficeAccess $access,
         private readonly LegacySessions $sessions,
         private readonly AccountRepository $users,
+        private readonly UserSessions $logins,
     ) {}
 
     private static function s(mixed $v): string
@@ -183,6 +185,8 @@ class AccountService
             return ['ok' => false, 'error' => 'bad_pin'];
         }
         $this->users->updatePinById(self::s($u['id']), $next);
+        // Every other login of this account ends; the session that asked stays.
+        $this->logins->revoke(self::s($u['id']), keepSesi: self::s($body['sesi'] ?? ''), automation: false);
 
         return ['ok' => true];
     }
@@ -390,8 +394,11 @@ class AccountService
                 }
                 $columns[$col] = self::hrValue($key, $body[$key]);
             }
+            $this->access->forgetUser($editId);
+            $before = $this->access->userById($editId);
             $n = $this->users->updateUser($editId, $columns);
             $this->access->forgetUser($editId);
+            $this->revokeAfterWrite($before, $pin, $active === 1);
             if ($n === 0 && ! $this->access->userById($editId)) {
                 return ['ok' => false, 'error' => 'not_found'];
             }
@@ -506,6 +513,8 @@ class AccountService
         if ($this->users instanceof CoreAccountRepository && ($div = $this->users->kepalaDivisiOf($id))) {
             return ['ok' => false, 'error' => 'is_kepala_divisi', 'divisi' => $div];
         }
+        // First: ids are built from the name, so a new account can reuse this one.
+        $this->logins->revoke($id);
         $this->users->deleteUserCascade($id);
         $this->access->forgetUser($id);
 
@@ -560,12 +569,33 @@ class AccountService
             ! (array_key_exists('active', $body) && $body['active'] === false));
     }
 
+    /**
+     * After an admin write of `pin` / `active`. Switching an account off or back on
+     * ends all its logins; a changed PIN ends them but leaves machine tokens.
+     *
+     * @param  array<string,mixed>|null  $before  the user row before the write (null: new account)
+     */
+    private function revokeAfterWrite(?array $before, string $pin, bool $active): void
+    {
+        if (! $before) {
+            return;
+        }
+        $id = self::s($before['id'] ?? '');
+        if (! $active || (int) $before['active'] !== 1) {
+            $this->logins->revoke($id);
+        } elseif (self::s($before['pin'] ?? '') !== self::s($pin)) {
+            $this->logins->revoke($id, automation: false);
+        }
+    }
+
     public function setActiveCore(string $callerId, string $id, bool $active): array
     {
         if ($id === '') {
             return ['ok' => false, 'error' => 'missing_fields'];
         }
-        if (! $this->access->userById($id)) {
+        $this->access->forgetUser($id);
+        $before = $this->access->userById($id);
+        if (! $before) {
             return ['ok' => false, 'error' => 'not_found'];
         }
         if (! $active && $callerId === $id) {
@@ -576,6 +606,9 @@ class AccountService
         }
         $this->users->setActive($id, $active);
         $this->access->forgetUser($id);
+        // Also on reactivation: the account may have been switched off by a writer
+        // that does not revoke (the old Office PHP).
+        $this->revokeAfterWrite($before, (string) $before['pin'], $active);
 
         return ['ok' => true, 'id' => $id, 'active' => $active];
     }
@@ -820,18 +853,83 @@ class AccountService
 
     public function listModuleRoster(array $body): array
     {
-        if (! $this->officeSession($body)) {
+        $caller = $this->officeSession($body);
+        if (! $caller) {
             return ['ok' => false, 'error' => 'invalid_token'];
         }
         $module = self::s($body['module'] ?? '');
         if ($module === '') {
             return ['ok' => false, 'error' => 'missing_module'];
         }
+        $viewer = self::s($caller['id']);
 
-        return ['ok' => true, 'members' => $this->moduleMembers($module, true)];
+        return ['ok' => true, 'members' => $this->moduleMembers($module, true, $viewer)]
+            + $this->rosterFlags($viewer);
     }
 
-    public function moduleMembers(string $module, bool $withAdminFlag): array
+    /**
+     * Who may see crew personal data in a roster (LM-SEC-005 stage 2, owner decision
+     * 2026-12-02). Every Office page reads the roster but nearly all need only name +
+     * division. Phone, Talenta Employee ID, e-mail and the six HR columns are for the
+     * people who manage the crew:
+     *   hr: superadmin, admin of `jadwal` (covers Tim HRD), admin of `hr`, member of `hr`
+     *       -> noHp + email + talentaId + HR columns
+     *   hp: the above + members of `marketing` (their PIC dropdown uses the phone) and `bd` (WhatsApp recap button)
+     *       -> noHp only
+     * The viewer's OWN row is always complete. Everything else is blanked with '' (the
+     * keys stay, so pages reading `u.noHp || ''` keep their shape).
+     *
+     * @return array{hr: bool, hp: bool}
+     */
+    public function rosterAccess(string $viewerId): array
+    {
+        $mods = $this->access->modules($viewerId);
+        $hr = $this->access->isModuleAdmin($viewerId, 'jadwal')
+            || $this->access->isModuleAdmin($viewerId, 'hr')
+            || in_array('hr', $mods, true);
+
+        return ['hr' => $hr, 'hp' => $hr || in_array('marketing', $mods, true) || in_array('bd', $mods, true)];
+    }
+
+    /** hrTerlihat/hpTerlihat: lets a page tell "really empty" from "hidden from you". */
+    private function rosterFlags(string $viewerId): array
+    {
+        $a = $this->rosterAccess($viewerId);
+
+        return ['hrTerlihat' => $a['hr'], 'hpTerlihat' => $a['hp']];
+    }
+
+    /**
+     * Blank the personal columns of roster-shaped rows ({id, noHp, email, talentaId, HR columns, ...})
+     * the way rosterAccess() says $viewerId may not see them. Public for the v1 routes that
+     * serve a roster outside this module (GET /jadwal/roster).
+     */
+    public function restrictRoster(array $rows, string $viewerId): array
+    {
+        $a = $this->rosterAccess($viewerId);
+        if ($a['hr']) {
+            return $rows;
+        }
+        $hrKeys = array_keys(OfficeAccess::HR_COLUMNS);
+        foreach ($rows as $i => $r) {
+            if (self::s($r['id'] ?? '') === $viewerId) {
+                continue;
+            }
+            if (! $a['hp']) {
+                $rows[$i]['noHp'] = '';
+            }
+            $rows[$i]['email'] = '';
+            $rows[$i]['talentaId'] = '';
+            foreach ($hrKeys as $k) {
+                $rows[$i][$k] = '';
+            }
+        }
+
+        return $rows;
+    }
+
+    /** $viewerId null = internal caller (unrestricted); a string = apply the rules above. */
+    public function moduleMembers(string $module, bool $withAdminFlag, ?string $viewerId = null): array
     {
         $out = [];
         foreach ($this->allUsers() as $u) {
@@ -854,16 +952,18 @@ class AccountService
             $out[] = $row;
         }
 
-        return $out;
+        return $viewerId === null ? $out : $this->restrictRoster($out, $viewerId);
     }
 
     public function listDivisiRoster(array $body): array
     {
-        if (! $this->officeSession($body)) {
+        $caller = $this->officeSession($body);
+        if (! $caller) {
             return ['ok' => false, 'error' => 'invalid_token'];
         }
+        $viewer = self::s($caller['id']);
 
-        return ['ok' => true, 'members' => $this->divisiRoster()];
+        return ['ok' => true, 'members' => $this->divisiRoster($viewer)] + $this->rosterFlags($viewer);
     }
 
     /**
@@ -876,8 +976,8 @@ class AccountService
         return $this->sessions->user(self::s($body['sesi'] ?? ''));
     }
 
-    /** All users + Tim + HR columns, never the PIN. */
-    public function divisiRoster(): array
+    /** All users + Tim + HR columns, never the PIN. $viewerId null = internal (unrestricted). */
+    public function divisiRoster(?string $viewerId = null): array
     {
         $out = [];
         foreach ($this->allUsers() as $u) {
@@ -892,7 +992,7 @@ class AccountService
             ]);
         }
 
-        return $out;
+        return $viewerId === null ? $out : $this->restrictRoster($out, $viewerId);
     }
 
     // ------------------------------------------------------------ one-time import (idempotent)
@@ -928,9 +1028,14 @@ class AccountService
             if ($id === '' || $nm === '') {
                 continue;
             }
-            $this->users->upsertImportUser($id, $nm,
-                self::s($u['pin'] ?? '') !== '' ? self::s($u['pin']) : '1111',
-                $bool($u['active'] ?? null), self::s($u['keterangan'] ?? ''), self::s($u['talentaId'] ?? ''));
+            $pin = self::s($u['pin'] ?? '') !== '' ? self::s($u['pin']) : '1111';
+            $active = $bool($u['active'] ?? null);
+            $this->access->forgetUser($id);
+            $before = $this->access->userById($id);
+            $this->users->upsertImportUser($id, $nm, $pin, $active,
+                self::s($u['keterangan'] ?? ''), self::s($u['talentaId'] ?? ''));
+            $this->access->forgetUser($id);
+            $this->revokeAfterWrite($before, $pin, $active);
             $n['users']++;
         }
         foreach (is_array($body['modules'] ?? null) ? $body['modules'] : [] as $m) {

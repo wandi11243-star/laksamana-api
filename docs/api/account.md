@@ -40,6 +40,8 @@ The Office screens (`deploy/index.html`: Kelola User / Kelola Akses; `deploy/jad
 | PUT | `/api/v1/me/contact` | `{email?, noHp?}` (either may be `null`/empty to clear). `email` must be a lowercase email ≤190 chars and unique when filled; `noHp` is trimmed ≤32 chars. → `{email, noHp}`. Bad shape → 422 `validation_failed`; bad email → 422 `bad_email`; taken → 422 `email_taken`; bad phone → 422 `bad_no_hp`. |
 | GET | `/api/v1/me/badges` | `{modul: {layar: n}}` — the red menu counts of the Beranda "Perlu tindakan" list in one call (api#311), so the home screen no longer opens 8–15 full states for numbers. Each rule twins the client's own `lencana()` (`modul-shell.ts`): `absensi.antrean` (queue length, HR only), `reservasi.dashboard` + `reservasi.lonceng` (today's Pending), `marketing.lonceng` (unread notifications), `konten.approval` (content waiting), `event.approval` + `event.lonceng` (plans awaiting decision + pending refunds), `jadwal.pengajuan` (requests this person can decide now), `dw.antrean` + `dw.permintaan` (desk queue + own-division requests). Only modules the caller may open appear; counts include zeros (the client shows `n > 0`). Read-only. |
 
+Logins end with the credential: `PUT /me/pin` signs out every other login of the account (this token stays); a PIN reset by someone else signs out all of them; switching an account off (and back on) or deleting it also drops its machine tokens. Clients see 401 `unauthenticated` (legacy: `invalid_token`) and must log in again. Details: `docs/modules/account.md`.
+
 ## Users (Superadmin)
 
 | Method | Path | Notes |

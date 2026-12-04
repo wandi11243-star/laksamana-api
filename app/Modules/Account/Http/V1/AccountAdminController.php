@@ -221,14 +221,16 @@ class AccountAdminController
 
     // any authenticated user -------------------------------------------------
 
-    public function divisiRoster(): JsonResponse
+    // Phone, e-mail, Talenta ID and HR columns are blanked for callers who do not manage
+    // the crew (AccountService::rosterAccess); the shape of the list does not change.
+    public function divisiRoster(Request $request): JsonResponse
     {
-        return ApiResponse::ok($this->account->divisiRoster());
+        return ApiResponse::ok($this->account->divisiRoster((string) $request->user()->getKey()));
     }
 
-    public function moduleRoster(string $module): JsonResponse
+    public function moduleRoster(Request $request, string $module): JsonResponse
     {
-        return ApiResponse::ok($this->account->moduleMembers($module, true));
+        return ApiResponse::ok($this->account->moduleMembers($module, true, (string) $request->user()->getKey()));
     }
 
     // roster managers (admin of `jadwal`, incl. Tim HRD) --------------------

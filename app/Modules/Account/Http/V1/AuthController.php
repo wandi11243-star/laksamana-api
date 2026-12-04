@@ -4,6 +4,7 @@ namespace App\Modules\Account\Http\V1;
 
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
+use App\Auth\UserSessions;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDwAkun;
@@ -28,6 +29,7 @@ class AuthController
         private readonly OfficeAccess $access,
         private readonly AccountService $account,
         private readonly AccountRepository $users,
+        private readonly UserSessions $logins,
         private readonly PinWajibGanti $pinWajib,
     ) {}
 
@@ -134,6 +136,8 @@ class AuthController
             return ApiResponse::error('same_pin', 'The new PIN must differ from the current one.', 422);
         }
         $this->users->updatePinById($id, $data['newPin']);
+        // Every other login of this account ends; this device stays signed in.
+        $this->logins->revoke($id, keepTokenId: $request->user()->currentAccessToken()?->id, automation: false);
         $this->pinWajib->hapus($id);
 
         return ApiResponse::ok(['changed' => true]);
