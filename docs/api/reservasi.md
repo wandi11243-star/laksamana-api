@@ -11,7 +11,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
 - **Envelope:**
   - success: `{data, meta?}`
   - failure: `{error: {code, message, details?}}`
-- **Fields:** reservations use the app's own fields (`name`, `phone`, `date`, `time`, `pax`, `status`, `picName`, `source`, `dpAmount`, `dps[]`, `dpProofData`, `docReqData`, …), exactly as stored in each row's `data` JSON.
+- **Fields:** reservations use the app's own fields (`name`, `phone`, `date`, `time`, `timeEnd` — optional seat-until time `HH:MM`, `""` when unset; past midnight when earlier than `time` —, `pax`, `status`, `picName`, `source`, `dpAmount`, `dps[]`, `dpProofData`, `docReqData`, …), exactly as stored in each row's `data` JSON.
 - **Roster:** the Office Roster is account data, not Reservasi data. Use `GET /api/v1/account/roster` (every User, with Divisi) and `GET /api/v1/account/modules/reservasi/members` (Users with the Reservasi Modul). Service Excellent crew is its own `master.seCrew`, roster-synced from those reads.
 
 Status: complete. The compat core and dual lock are #32; the per-screen completion is #33.

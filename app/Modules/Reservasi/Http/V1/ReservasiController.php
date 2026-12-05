@@ -523,7 +523,7 @@ class ReservasiController
      * row every reader parses.
      */
     private const ROW_KEYS = [
-        'id', 'name', 'phone', 'date', 'time', 'table', 'sharing', 'category',
+        'id', 'name', 'phone', 'date', 'time', 'timeEnd', 'table', 'sharing', 'category',
         'pax', 'actualPax', 'foodReq', 'drinkReq', 'docReqData', 'docReqName',
         'dps', 'dpStatus', 'dpMethod', 'dpAmount', 'dpProofData', 'dpProofName',
         'tfAmount', 'tfAt', 'tfBank', 'tfBy', 'tfDate', 'tfName', 'tfNote',
@@ -603,6 +603,10 @@ class ReservasiController
             }
             if (! is_string($value)) {
                 return self::rowTypeError($key, 'a string');
+            }
+            // Seat-until time set in the booking form (owner, Dec 2026): "" or HH:MM.
+            if ($key === 'timeEnd' && $value !== '' && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $value) !== 1) {
+                return self::rowTypeError($key, 'a time HH:MM');
             }
         }
         foreach (self::ROW_PHOTO_KEYS as $key) {
