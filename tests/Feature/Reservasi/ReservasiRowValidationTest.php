@@ -108,3 +108,17 @@ it('v1: rejects an oversized top-level proof photo but accepts a small one', fun
     expect($created->json('data.dps.0.proofData'))->toStartWith('@f:');
     expect(rvVer())->toBe($ver + 1);
 });
+
+it('v1: keeps the seat-until time (timeEnd) and rejects a malformed one', function () {
+    $token = loginAs(officeUser('u-andry'));
+    [$id, $v] = rvReservation(['time' => '19:00', 'timeEnd' => '21:30']);
+    expect($this->withToken($token)->getJson("/api/v1/reservasi/reservations/$id")->json('data.timeEnd'))->toBe('21:30');
+
+    $this->withToken($token)->patchJson("/api/v1/reservasi/reservations/$id?version=$v", [
+        'timeEnd' => '25:00',
+    ])->assertStatus(422)->assertJsonPath('error.code', 'validation_failed');
+
+    $this->withToken($token)->patchJson("/api/v1/reservasi/reservations/$id?version=$v", [
+        'timeEnd' => '',
+    ])->assertOk()->assertJsonPath('data.timeEnd', '');
+});
