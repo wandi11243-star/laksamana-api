@@ -97,6 +97,7 @@ When `api.laksamanamuda.id` goes live, point n8n at it and **empty**
 ```
 
 - `rows` skips `status: "Cancelled"`; `total.batal` counts them.
+- `timeEnd` (HH:MM seat-until), `checkinAt` and `leftAt` (epoch ms) appear only when set on the reservation.
 - `dpAmount` = sum of `dps[].amount`, falling back to the legacy
   `dpStatus: "Sudah"` + `dpAmount` single-DP shape. `dps[]` keeps only
   `amount` + `method` (no proof blobs).
