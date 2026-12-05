@@ -2120,7 +2120,8 @@
           "id",
           "nama",
           "jabatan",
-          "divisi"
+          "divisi",
+          "noHp"
         ],
         "properties": {
           "id": {
@@ -2144,6 +2145,13 @@
               "null"
             ],
             "description": "Active division name, or null when unmapped."
+          },
+          "noHp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Phone number as stored on the login, null when empty. The only contact field crew can see."
           }
         },
         "description": "One active employee row for the crew directory (`HrisKaryawanService::bentukDirektori()`, docs/api/hris.md)."
@@ -7543,7 +7551,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Read-only active employee directory for crew (id, nama, jabatan, divisi only)",
+        "summary": "Read-only active employee directory for crew (id, nama, jabatan, divisi, noHp only)",
         "operationId": "getApiV1HrisDirektori",
         "security": [
           {

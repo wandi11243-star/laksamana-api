@@ -177,7 +177,7 @@ it('pins the balance summary and mutation components to the service structures',
         ->and($schemas['HrisBalanceRow']['required'])->toBe(['user_id', 'nama', 'PH', 'CUTI']);
 });
 
-it('pins HrisDirektoriItem to HrisKaryawanService::bentukDirektori with strict four-key allowlist', function () {
+it('pins HrisDirektoriItem to HrisKaryawanService::bentukDirektori with strict five-key allowlist', function () {
     withoutDbResolver();
     try {
         $schema = openapiDocument()['components']['schemas']['HrisDirektoriItem'];
@@ -187,18 +187,18 @@ it('pins HrisDirektoriItem to HrisKaryawanService::bentukDirektori with strict f
         $row->setRelation('jabatan', new HrisJabatan(['nama' => 'Barista', 'aktif' => true]));
         $row->setRelation('divisi', new HrisDivisi(['nama' => 'Bar', 'aktif' => true]));
 
-        $shape = $svc->bentukDirektori($row, 'Dwipa');
+        $shape = $svc->bentukDirektori($row, 'Dwipa', '081200001111');
         $kosong = new HrisKaryawan(['id' => '01JDIRKOSONG', 'user_id' => 'u-kosong']);
         $kosong->setRelation('jabatan', null);
         $kosong->setRelation('divisi', null);
         $shapeKosong = $svc->bentukDirektori($kosong, 'Tanpa Posisi');
 
         expect($schema['additionalProperties'])->toBeFalse()
-            ->and($schema['required'])->toBe(['id', 'nama', 'jabatan', 'divisi'])
-            ->and(array_keys($schema['properties']))->toBe(['id', 'nama', 'jabatan', 'divisi'])
-            ->and(array_keys($shape))->toBe(['id', 'nama', 'jabatan', 'divisi'])
-            ->and($shape)->toBe(['id' => '01JDIRTEST', 'nama' => 'Dwipa', 'jabatan' => 'Barista', 'divisi' => 'Bar'])
-            ->and($shapeKosong)->toBe(['id' => '01JDIRKOSONG', 'nama' => 'Tanpa Posisi', 'jabatan' => null, 'divisi' => null]);
+            ->and($schema['required'])->toBe(['id', 'nama', 'jabatan', 'divisi', 'noHp'])
+            ->and(array_keys($schema['properties']))->toBe(['id', 'nama', 'jabatan', 'divisi', 'noHp'])
+            ->and(array_keys($shape))->toBe(['id', 'nama', 'jabatan', 'divisi', 'noHp'])
+            ->and($shape)->toBe(['id' => '01JDIRTEST', 'nama' => 'Dwipa', 'jabatan' => 'Barista', 'divisi' => 'Bar', 'noHp' => '081200001111'])
+            ->and($shapeKosong)->toBe(['id' => '01JDIRKOSONG', 'nama' => 'Tanpa Posisi', 'jabatan' => null, 'divisi' => null, 'noHp' => null]);
     } finally {
         forgetDbResolver();
     }

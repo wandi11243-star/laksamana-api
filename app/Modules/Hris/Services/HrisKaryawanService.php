@@ -119,7 +119,7 @@ final class HrisKaryawanService
             if ($nama === '') {
                 continue;
             }
-            $out[] = $this->bentukDirektori($k, $nama);
+            $out[] = $this->bentukDirektori($k, $nama, self::s($u['no_hp'] ?? ''));
         }
 
         usort($out, fn (array $a, array $b) => strcmp(mb_strtolower($a['nama']), mb_strtolower($b['nama']))
@@ -130,11 +130,13 @@ final class HrisKaryawanService
 
     /**
      * Explicit allowlist projection for one directory row. Never reuses
-     * shape() so no PII, contact, or internal columns can leak to crew.
+     * shape() so no PII or internal columns can leak to crew. The work phone
+     * number is the one contact field crew may see, so colleagues can reach
+     * each other (WhatsApp); email, address, NIK and emergency contacts stay out.
      *
-     * @return array{id:string,nama:string,jabatan:?string,divisi:?string}
+     * @return array{id:string,nama:string,jabatan:?string,divisi:?string,noHp:?string}
      */
-    public function bentukDirektori(HrisKaryawan $k, string $nama): array
+    public function bentukDirektori(HrisKaryawan $k, string $nama, string $noHp = ''): array
     {
         $jabatan = $k->jabatan && ($k->jabatan->aktif ?? true) ? self::s($k->jabatan->nama) : '';
         $divisi = $k->divisi && ($k->divisi->aktif ?? true) ? self::s($k->divisi->nama) : '';
@@ -144,6 +146,7 @@ final class HrisKaryawanService
             'nama' => self::s($nama),
             'jabatan' => $jabatan !== '' ? $jabatan : null,
             'divisi' => $divisi !== '' ? $divisi : null,
+            'noHp' => $noHp !== '' ? $noHp : null,
         ];
     }
 
