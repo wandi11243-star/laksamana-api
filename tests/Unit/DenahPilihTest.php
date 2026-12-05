@@ -2,6 +2,7 @@
 
 use App\Modules\Automation\Feeds\ReservasiHarian;
 use App\Modules\Automation\Maps\DenahLink;
+use App\Modules\Automation\Maps\DenahMap;
 use App\Modules\Automation\Support\ReadDb;
 use App\Modules\Reservasi\Services\ReservasiState;
 use App\Support\Modules;
@@ -172,4 +173,21 @@ it('lets a link send one choice only, then points back to WhatsApp', function ()
 
     // A new link (the bot's answer to "ganti meja") works again.
     denahPilihPost(denahPilihToken(401, 1), ['U3'])->assertOk();
+});
+
+it('keeps a table taken until its seat-until time, and frees it once the guest has left', function () {
+    test()->mock(ReservasiHarian::class, function ($m) {
+        $m->shouldReceive('daily')->andReturn(['rows' => [
+            ['time' => '16:00', 'timeEnd' => '21:00', 'tables' => '5'],
+            ['time' => '16:00', 'timeEnd' => '21:00', 'tables' => '6', 'leftAt' => 1796000000000],
+            ['time' => '16:00', 'tables' => '7'],
+            ['time' => '20:00', 'timeEnd' => '00:30', 'tables' => '8'],
+        ]]);
+    });
+    $booked = app(DenahMap::class)->bookedFor(DENAH_TEST_DATE, '20:00');
+
+    expect($booked)->toHaveKey('5')      // seated until 21:00, past the 180-min buffer
+        ->not->toHaveKey('6')            // marked as left
+        ->not->toHaveKey('7')            // no timeEnd: old 180-min rule (16:00 vs 20:00 = 240)
+        ->toHaveKey('8');                // starts 20:00, overnight timeEnd
 });

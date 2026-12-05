@@ -36,7 +36,7 @@ final class DenahMap
 
     public function __construct(private readonly ReservasiHarian $reservasi) {}
 
-    /** @return array<string, true> booked table ids at date+time (buffer < 180 min). */
+    /** @return array<string, true> booked table ids at date+time (buffer < 180 min, or seated until timeEnd; rows with leftAt are free). */
     public function bookedFor(string $date, string $time): array
     {
         $req = self::toMin($time);
@@ -46,8 +46,19 @@ final class DenahMap
         $day = $this->reservasi->daily($date);
         $out = [];
         foreach ($day['rows'] as $r) {
+            // Guest already marked as left: the table is free again.
+            if (! empty($r['leftAt'])) {
+                continue;
+            }
             $tm = self::toMin((string) ($r['time'] ?? ''));
-            if ($tm === null || abs($tm - $req) >= 180) {
+            if ($tm === null) {
+                continue;
+            }
+            // Seat-until time (timeEnd): the table stays taken until then, even past the 180-min buffer.
+            $te = self::toMin((string) ($r['timeEnd'] ?? ''));
+            $until = $te === null ? null : ($te <= $tm ? $te + 1440 : $te);
+            $seated = $until !== null && $req > $tm && $req < $until;
+            if (abs($tm - $req) >= 180 && ! $seated) {
                 continue;
             }
             foreach (explode(',', (string) ($r['tables'] ?? '')) as $t) {
