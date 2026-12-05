@@ -95,7 +95,7 @@ class ReservasiHarian
             $dp = self::dpTotal($d);
             $dpMasuk += $dp;
             $pax += (int) ($d['pax'] ?? 0);
-            $rows[] = [
+            $row = [
                 'id' => (string) ($d['id'] ?? ''),
                 'name' => (string) ($d['name'] ?? '-'),
                 'time' => substr((string) ($d['time'] ?? $d['jam'] ?? '--:--'), 0, 5),
@@ -106,6 +106,17 @@ class ReservasiHarian
                 'dpAmount' => $dp,
                 'dps' => self::dps($d),
             ];
+            // Seat-until time and check-in/out stamps (additive keys, only when set) so the
+            // 17:00 recap and the CS bot can tell who still occupies a table.
+            if (is_string($d['timeEnd'] ?? null) && $d['timeEnd'] !== '') {
+                $row['timeEnd'] = substr($d['timeEnd'], 0, 5);
+            }
+            foreach (['checkinAt', 'leftAt'] as $k) {
+                if (is_numeric($d[$k] ?? null) && (int) $d[$k] > 0) {
+                    $row[$k] = (int) $d[$k];
+                }
+            }
+            $rows[] = $row;
         }
 
         return [
