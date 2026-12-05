@@ -2,6 +2,7 @@
 
 use App\Modules\Automation\Feeds\ReservasiHarian;
 use App\Modules\Automation\Maps\DenahLink;
+use App\Modules\Automation\Maps\DenahMap;
 use App\Modules\Automation\Support\ReadDb;
 use App\Modules\Reservasi\Services\ReservasiState;
 use App\Support\Modules;
@@ -183,7 +184,7 @@ it('keeps a table taken until its seat-until time, and frees it once the guest h
             ['time' => '20:00', 'timeEnd' => '00:30', 'tables' => '8'],
         ]]);
     });
-    $booked = app(App\Modules\Automation\Maps\DenahMap::class)->bookedFor(DENAH_TEST_DATE, '20:00');
+    $booked = app(DenahMap::class)->bookedFor(DENAH_TEST_DATE, '20:00');
 
     expect($booked)->toHaveKey('5')      // seated until 21:00, past the 180-min buffer
         ->not->toHaveKey('6')            // marked as left
