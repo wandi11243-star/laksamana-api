@@ -155,7 +155,25 @@ it('locks accounts still on a weak PIN after 7 days, but never a superadmin', fu
         ->and($pin('u-pl-e'))->toBe('1234')
         ->and(Artisan::output())->toContain('1 dikunci, 1 superadmin');
 
-    test()->postJson('/api/v1/auth/login', ['login' => 'Pl u-pl-a', 'pin' => '1111'])->assertStatus(401);
+    // the old PIN says "dikunci, hubungi HRD"; any other PIN stays a plain wrong PIN
+    test()->postJson('/api/v1/auth/login', ['login' => 'Pl u-pl-a', 'pin' => '1111'])
+        ->assertStatus(403)->assertJsonPath('error.code', 'akun_dikunci');
+    test()->postJson('/api/v1/auth/login', ['login' => 'Pl u-pl-a', 'pin' => '9182'])
+        ->assertStatus(401)->assertJsonPath('error.code', 'invalid_credentials');
+    expect(plLegacy(['action' => 'login', 'name' => 'Pl u-pl-a', 'pin' => '1111'])['error'] ?? null)->toBe('akun_dikunci');
     test()->withToken($t)->getJson('/api/v1/me')->assertStatus(401);
     expect($mesin->accessToken->fresh())->not->toBeNull();
+});
+
+it('stops saying "dikunci" once HR gave the account a new PIN', function () {
+    config(['services.pin_lemah.mulai' => now('Asia/Jakarta')->subDays(10)->toDateString()]);
+    plUser('u-pl-f', '1111');
+    Artisan::call('account:kunci-pin-lemah');
+    test()->postJson('/api/v1/auth/login', ['login' => 'Pl u-pl-f', 'pin' => '1111'])->assertStatus(403);
+
+    app(AccountRepository::class)->updatePinById('u-pl-f', '7351');
+    app(OfficeAccess::class)->forgetUser('u-pl-f');
+    test()->postJson('/api/v1/auth/login', ['login' => 'Pl u-pl-f', 'pin' => '1111'])
+        ->assertStatus(401)->assertJsonPath('error.code', 'invalid_credentials');
+    test()->postJson('/api/v1/auth/login', ['login' => 'Pl u-pl-f', 'pin' => '7351'])->assertOk();
 });
