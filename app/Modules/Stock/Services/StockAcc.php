@@ -128,6 +128,7 @@ class StockAcc
             implode(',', $divisi), trim(StockSupport::str($b->tim ?? '')), $orders[0]['tglDatang'],
             json_encode($data, JSON_UNESCAPED_UNICODE),
         ]);
+        StockNotif::accMenunggu($u, $divisi, $id, $orders);
 
         return ['status' => 'success', 'menungguAcc' => true, 'accId' => $id, 'divisi' => $divisi,
             'created' => 0, 'merged' => 0, 'jumlah' => count($orders)];
