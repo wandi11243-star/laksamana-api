@@ -81,7 +81,7 @@ class KunciPinLemah
                 continue;
             }
             if (! $coba) {
-                $this->kunci($id);
+                $this->kunci($id, (string) $u['pin']);
             }
             $hasil['dikunci'][] = $akun;
         }
@@ -89,20 +89,51 @@ class KunciPinLemah
         return $hasil;
     }
 
-    private function kunci(string $id): void
+    private function kunci(string $id, string $pinLama): void
     {
         $this->users->updatePinById($id, 'kunci-'.Str::random(24));
         $this->access->forgetUser($id);
         $this->logins->revoke($id, automation: false);
         // a later reset by HR marks it again with a fresh date
         $this->pinWajib->hapus($id);
-        Cache::lock('pin-terkunci', 10)->block(5, function () use ($id) {
-            $disk = Storage::disk('local');
-            $d = $disk->exists(self::BERKAS) ? json_decode((string) $disk->get(self::BERKAS), true) : [];
-            $d = is_array($d) ? $d : [];
-            $d[$id] = now()->toIso8601String();
-            $disk->put(self::BERKAS, (string) json_encode($d));
+        // only a hash of the old PIN: enough to tell its owner "dikunci" at login, never readable
+        Cache::lock('pin-terkunci', 10)->block(5, function () use ($id, $pinLama) {
+            $d = self::daftar();
+            $d[$id] = ['at' => now()->toIso8601String(), 'pin' => password_hash(trim($pinLama), PASSWORD_DEFAULT)];
+            Storage::disk('local')->put(self::BERKAS, (string) json_encode($d));
         });
+    }
+
+    /** @return array<string, array{at:string, pin:string}> */
+    private static function daftar(): array
+    {
+        $disk = Storage::disk('local');
+        $d = $disk->exists(self::BERKAS) ? json_decode((string) $disk->get(self::BERKAS), true) : null;
+
+        return is_array($d) ? array_filter($d, 'is_array') : [];
+    }
+
+    /**
+     * A failed login that typed the OLD PIN of an account this job locked, which is
+     * still locked (HR has not given it a new PIN): the client may say "dikunci,
+     * hubungi HRD" instead of "PIN salah". Any other wrong PIN stays a plain wrong
+     * PIN, so a name alone never tells whether an account is locked.
+     */
+    public function terkunci(string $login, string $pin): bool
+    {
+        $d = self::daftar();
+        if ($d === [] || trim($login) === '' || trim($pin) === '') {
+            return false;
+        }
+        $row = $this->users->identityClash(trim($login), '');
+        $id = trim((string) ($row['id'] ?? ''));
+        if ($id === '' || ! isset($d[$id])) {
+            return false;
+        }
+        $u = $this->access->userById($id);
+
+        return $u && (int) ($u['active'] ?? 0) === 1 && str_starts_with((string) ($u['pin'] ?? ''), 'kunci-')
+            && password_verify(trim($pin), (string) $d[$id]['pin']);
     }
 
     /** @param array{dikunci: list<array{id:string,nama:string}>, superadmin: list<array{id:string,nama:string}>, menunggu: int} $h */

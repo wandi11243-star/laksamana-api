@@ -168,7 +168,7 @@ class AccountService
         }
         $u = $this->credentialsLimited($name, $pin);
         if (! $u) {
-            return ['ok' => false, 'error' => 'invalid'];
+            return ['ok' => false, 'error' => app(KunciPinLemah::class)->terkunci($name, $pin) ? 'akun_dikunci' : 'invalid'];
         }
         app(AlarmPinLemah::class)->login($u, 'Office lama', request()->ip());
         $id = self::s($u['id']) !== '' ? self::s($u['id']) : ('u-'.mb_strtolower($name, 'UTF-8'));

@@ -7,6 +7,7 @@ use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Account\Services\AlarmPinLemah;
+use App\Modules\Account\Services\KunciPinLemah;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Services\HrisDwAkunService;
@@ -59,6 +60,10 @@ class AuthController
                 return $this->tokenDw($dw, $data['device'] ?? 'api');
             }
             RateLimiter::hit($key, 15 * 60);
+            if (app(KunciPinLemah::class)->terkunci($data['login'], $data['pin'])) {
+                return ApiResponse::error('akun_dikunci',
+                    'Akun dikunci karena PIN tidak diganti dalam 7 hari. Hubungi HRD untuk PIN baru.', 403);
+            }
 
             return ApiResponse::error('invalid_credentials', 'Wrong name/username or PIN, or the account is inactive.', 401);
         }
