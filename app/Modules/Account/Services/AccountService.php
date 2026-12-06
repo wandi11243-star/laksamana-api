@@ -8,6 +8,7 @@ use App\Auth\LegacySessions;
 use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
 use App\Support\Modules;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Office accounts & module access — port of account-mysql/lib_account_mysql.php.
@@ -90,7 +91,7 @@ class AccountService
     /** callerName + callerPin must be a superadmin. */
     public function superadmin(array $body): ?array
     {
-        $caller = $this->access->userByCredentials(self::s($body['callerName'] ?? ''), self::s($body['callerPin'] ?? ''));
+        $caller = $this->credentialsLimited(self::s($body['callerName'] ?? ''), self::s($body['callerPin'] ?? ''));
         if (! $caller) {
             return null;
         }
@@ -100,7 +101,7 @@ class AccountService
 
     public function moduleAdminByPin(array $body, string $module): ?array
     {
-        $caller = $this->access->userByCredentials(self::s($body['callerName'] ?? ''), self::s($body['callerPin'] ?? ''));
+        $caller = $this->credentialsLimited(self::s($body['callerName'] ?? ''), self::s($body['callerPin'] ?? ''));
         if (! $caller) {
             return null;
         }
@@ -119,6 +120,40 @@ class AccountService
         return $this->access->isModuleAdmin($u['id'], 'jadwal') ? $u : null;
     }
 
+    /** Same limiter key and limit as v1 POST auth/login, so the legacy door is no way around it. */
+    private static function limitKey(string $login): string
+    {
+        return 'login:'.request()->ip().':'.mb_strtolower(trim($login), 'UTF-8');
+    }
+
+    public static function terlaluBanyak(string $login): bool
+    {
+        return RateLimiter::tooManyAttempts(self::limitKey($login), 10);
+    }
+
+    /**
+     * Name/username + PIN with the login limiter (LM-SEC-006): the legacy login and
+     * the callerName+callerPin gates used to accept unlimited guesses. 10 failures
+     * per 15 minutes per IP+name, then every try fails until the window ends.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function credentialsLimited(string $login, string $pin): ?array
+    {
+        if ($login === '' || self::terlaluBanyak($login)) {
+            return null;
+        }
+        $u = $this->access->userByCredentials($login, $pin);
+        if (! $u) {
+            RateLimiter::hit(self::limitKey($login), 15 * 60);
+
+            return null;
+        }
+        RateLimiter::clear(self::limitKey($login));
+
+        return $u;
+    }
+
     // ------------------------------------------------------------ auth
 
     public function login(string $name, string $pin): array
@@ -128,10 +163,14 @@ class AccountService
         if ($name === '' || $pin === '') {
             return ['ok' => false, 'error' => 'missing'];
         }
-        $u = $this->access->userByCredentials($name, $pin);
+        if (self::terlaluBanyak($name)) {
+            return ['ok' => false, 'error' => 'too_many_attempts'];
+        }
+        $u = $this->credentialsLimited($name, $pin);
         if (! $u) {
             return ['ok' => false, 'error' => 'invalid'];
         }
+        app(AlarmPinLemah::class)->login($u, 'Office lama', request()->ip());
         $id = self::s($u['id']) !== '' ? self::s($u['id']) : ('u-'.mb_strtolower($name, 'UTF-8'));
 
         return ['ok' => true, 'user' => [
@@ -181,13 +220,14 @@ class AccountService
             return ['ok' => false, 'error' => 'forbidden'];
         }
         $next = self::s($body['newPin'] ?? '');
-        // the default PIN is not a choice (owner, Des 2026): it would keep "ganti PIN" asking
-        if (! preg_match('/^\d{4,8}$/', $next) || PinWajibGanti::pinBawaan($next)) {
+        // no weak PIN is a choice (owner, Des 2026): 1111 would keep "ganti PIN" asking
+        if (! preg_match('/^\d{4,8}$/', $next) || PinWajibGanti::lemah($next)) {
             return ['ok' => false, 'error' => 'bad_pin'];
         }
         $this->users->updatePinById(self::s($u['id']), $next);
         // Every other login of this account ends; the session that asked stays.
         $this->logins->revoke(self::s($u['id']), keepSesi: self::s($body['sesi'] ?? ''), automation: false);
+        app(PinWajibGanti::class)->hapus(self::s($u['id']));
 
         return ['ok' => true];
     }

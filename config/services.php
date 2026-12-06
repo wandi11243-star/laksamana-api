@@ -45,6 +45,18 @@ return [
         'uji' => env('GOWA_UJI'),
     ],
 
+    // Weak Office PINs (LM-SEC-006, Des 2026). PIN_LEMAH_WA = the owner's
+    // WhatsApp: a login with a weak PIN and the nightly lock summary go there
+    // (empty = no message). PIN_LEMAH_MULAI = the day enforcement started
+    // (YYYY-MM-DD): from then a login that must change its PIN reaches only
+    // /me, PUT /me/pin and logout, and `account:kunci-pin-lemah` locks an account still on a weak
+    // PIN 7 days after that day or after it was asked to change, whichever is
+    // later. Empty = nothing is ever locked.
+    'pin_lemah' => [
+        'wa' => env('PIN_LEMAH_WA'),
+        'mulai' => env('PIN_LEMAH_MULAI'),
+    ],
+
     // POS ESB sales API (kompas esb/sales). The token opens every sale of the
     // company: server config only, never sent to a browser.
     'esb' => [

@@ -2,6 +2,7 @@
 
 use App\Auth\Middleware\BatasiAkunDw;
 use App\Auth\Middleware\RequireModule;
+use App\Auth\Middleware\WajibGantiPin;
 use App\Modules\Automation\Http\Middleware\RequireAutomationToken;
 use App\Modules\Hris\Http\Middleware\KarirCors;
 use App\Modules\Hris\Http\Middleware\KarirHeaders;
@@ -43,6 +44,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('api', ConditionalGet::class);
         // Pekerja Harian logins (#427) reach only their own HRIS screens.
         $middleware->appendToGroup('api', BatasiAkunDw::class);
+        // A login still on a weak or someone else's PIN reaches only /me, PUT /me/pin and logout (LM-SEC-006).
+        $middleware->appendToGroup('api', WajibGantiPin::class);
         // Old `<modul>-api-mysql/api.php` URLs: open CORS, no session, no CSRF.
         $middleware->group('legacy', [
             LegacyCors::class,

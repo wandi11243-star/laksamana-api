@@ -12,26 +12,67 @@ use Illuminate\Support\Facades\Storage;
  * (CLAUDE.md §0), so the list of account ids lives in one JSON file
  * (storage/app/private/account/pin-wajib-ganti.json). Login and GET /me report
  * `harusGantiPin`; PUT /me/pin clears it. Existing accounts are not listed, so
- * nobody already working is interrupted — except accounts still on the default
- * PIN 1111 (owner, Des 2026): they must change it too, listed or not, and 1111
- * is never accepted as a new PIN.
+ * nobody already working is interrupted — except accounts on a WEAK PIN
+ * (owner, Des 2026): the default 1111, one digit repeated, or a well-known
+ * sequence. They must change it too, listed or not, and no weak PIN is ever
+ * accepted as a new PIN.
+ *
+ * Since 2026-12 (LM-SEC-006) the server enforces it: WajibGantiPin lets such a
+ * login reach only /me, PUT /me/pin and logout, and `account:kunci-pin-lemah`
+ * locks an account still on a weak PIN 7 days after it was asked to change.
  */
 class PinWajibGanti
 {
     private const BERKAS = 'account/pin-wajib-ganti.json';
 
-    /** The PIN every new or reset account starts with (AccountRepository, AccountService). */
+    /** The PIN every new or reset account used to start with (AccountRepository, AccountService). */
     public const PIN_BAWAAN = '1111';
+
+    /** Days an account may keep a weak PIN before `account:kunci-pin-lemah` locks it. */
+    public const TENGGAT_HARI = 7;
+
+    /** Sequences people pick that are not one digit repeated (those are caught by the pattern). */
+    private const UMUM = ['1212', '121212', '1122', '112233', '2580', '1004', '2468', '1357', '1010', '2020',
+        '123123', '1313', '6969', '696969', '7777777', '0852', '1478', '3690'];
 
     public static function pinBawaan(?string $pin): bool
     {
         return $pin !== null && trim($pin) === self::PIN_BAWAAN;
     }
 
-    /** Listed, or still on the default PIN (pass the account's current PIN). */
+    /**
+     * Weak = easy to guess: empty, the default 1111, one digit repeated (0000, 999999),
+     * a straight run up or down (1234, 456789, 9876, 3210) or a well-known pattern.
+     */
+    public static function lemah(?string $pin): bool
+    {
+        $p = trim((string) $pin);
+        if ($p === '' || self::pinBawaan($p) || preg_match('/^(\d)\1+$/', $p) || in_array($p, self::UMUM, true)) {
+            return true;
+        }
+        if (! ctype_digit($p) || strlen($p) < 4) {
+            return false;
+        }
+        $naik = $turun = true;
+        for ($i = 1, $n = strlen($p); $i < $n; $i++) {
+            $d = (int) $p[$i] - (int) $p[$i - 1];
+            $naik = $naik && $d === 1;
+            $turun = $turun && $d === -1;
+        }
+
+        return $naik || $turun;
+    }
+
+    /** Listed, or on a weak PIN (pass the account's current PIN). */
     public function harus(string $id, ?string $pin = null): bool
     {
-        return self::pinBawaan($pin) || isset($this->baca()[$id]);
+        return ($pin !== null && self::lemah($pin)) || isset($this->baca()[$id]);
+    }
+
+    /** When the account was asked to change its PIN (ISO time), or null when it is not listed. */
+    public function sejak(string $id): ?string
+    {
+        return $this->baca()[trim($id)] ?? null;
     }
 
     public function tandai(string $id): void

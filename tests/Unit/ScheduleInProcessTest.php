@@ -27,6 +27,7 @@ it('runs every scheduled job in-process, with a command that can be built', func
     ksort($jobs);
 
     expect($jobs)->toBe([
+        'account:kunci-pin-lemah' => '30 1 * * *',
         'bd:agenda-reminder' => '*/5 * * * *',
         'bd:mulai-task-berulang' => '0 * * * *',
         'event:selesai-otomatis' => '*/5 * * * *',
