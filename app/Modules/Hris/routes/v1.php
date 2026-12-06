@@ -10,6 +10,7 @@ use App\Modules\Hris\Http\V1\HrisDesignRequestController as G;
 use App\Modules\Hris\Http\V1\HrisDisiplinController as D;
 use App\Modules\Hris\Http\V1\HrisDokumenController as DK;
 use App\Modules\Hris\Http\V1\HrisDwAkunController as DA;
+use App\Modules\Hris\Http\V1\HrisDwAbsenManualController as DAM;
 use App\Modules\Hris\Http\V1\HrisDwDadakanController as DD;
 use App\Modules\Hris\Http\V1\HrisDwKoreksiController as DWK;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
@@ -84,6 +85,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('me/dw-koreksi/{id}/batal', [DWK::class, 'batal'])->where('id', '[A-Za-z0-9]+');
     Route::get('dw/koreksi', [DWK::class, 'index']);
     Route::post('dw/koreksi/{id}/putus', [DWK::class, 'putus'])->where('id', '[A-Za-z0-9]+');
+    // HRD enters a Pekerja Harian's attendance by hand (photo + times + reason) and reads the per-person history.
+    Route::post('dw/absen-manual', [DAM::class, 'catat']);
+    Route::get('dw/{dwId}/absen-manual', [DAM::class, 'riwayat'])->where('dwId', '[A-Za-z0-9._-]+');
     Route::get('dw/{dwId}/akun', [DA::class, 'show'])->where('dwId', '[A-Za-z0-9._-]+');
     Route::post('dw/{dwId}/akun', [DA::class, 'siapkan'])->where('dwId', '[A-Za-z0-9._-]+');
     Route::get('direktori', [M::class, 'direktori']);

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Modules\Dw\Services\DwService;
+use App\Modules\Hris\Models\HrisDwAkun;
+use App\Modules\Hris\Models\HrisKetukan;
 
 /**
  * Weekly pay for Pekerja Harian (daily workers / DW module).
@@ -19,6 +21,7 @@ final class HrisUpahHarianService
         private readonly DwService $dw,
         private readonly HrisLingkup $lingkup,
         private readonly HrisAuditService $audit,
+        private readonly HrisDwKehadiranService $kehadiran,
     ) {}
 
     /**
@@ -295,6 +298,44 @@ final class HrisUpahHarianService
         return $out;
     }
 
+    /**
+     * @return array{id:string,jam:string,status:string,foto_url:?string}|null
+     */
+    private static function ringkasKetukan(?HrisKetukan $k): ?array
+    {
+        if ($k === null) {
+            return null;
+        }
+
+        return [
+            'id' => (string) $k->id,
+            'jam' => PunchRules::jamWib((int) $k->waktu),
+            'status' => (string) $k->status,
+            'foto_url' => $k->foto_path ? "/api/v1/hris/punches/{$k->id}/photo" : null,
+        ];
+    }
+
+    /** Minutes the clock-in came after the shift start (0 when on time or no punch). */
+    private static function telatMenit(?HrisKetukan $masuk, string $mulai): int
+    {
+        $awal = PunchRules::jamKeMenit($mulai);
+        if ($masuk === null || $awal < 0) {
+            return 0;
+        }
+
+        return max(0, PunchRules::menitWib((int) $masuk->waktu) - $awal);
+    }
+
+    /** Worked minutes between clock-in and clock-out; null while either is missing. */
+    private static function kerjaMenit(?HrisKetukan $masuk, ?HrisKetukan $pulang): ?int
+    {
+        if ($masuk === null || $pulang === null) {
+            return null;
+        }
+
+        return max(0, (int) round(((int) $pulang->waktu - (int) $masuk->waktu) / 60000));
+    }
+
     private function hitungMinggu(?array $me, string $senin, ?string $hanyaDw = null): array
     {
         $sampai = date('Y-m-d', strtotime($senin.' +6 days'));
@@ -324,6 +365,13 @@ final class HrisUpahHarianService
             : max(0, (int) $cfg['tambahanPanjang']);
 
         $bayarLunas = is_array($cfg['bayarLunas'] ?? null) ? $cfg['bayarLunas'] : [];
+
+        // In/out punches per assignment, so HR can audit the hours and photos behind each shift.
+        $prinsipal = array_values(array_unique(array_map(
+            static fn (array $a): string => HrisDwAkun::principalId((string) ($a['dwId'] ?? '')),
+            array_values($assignments),
+        )));
+        $petaKetukan = $assignments === [] ? ['ajuan' => []] : $this->kehadiran->petaKetukan($prinsipal, $senin, $sampai);
 
         $workerCache = [];
         $tarifKosong = [];
@@ -399,6 +447,14 @@ final class HrisUpahHarianService
                 'upah' => $upah,
                 'hadir' => $hadir,
                 'dibayar' => $dibayar,
+                'diminta_oleh' => (string) ($a['dibuatOleh'] ?? ''),
+                'telat_menit' => self::telatMenit($petaKetukan['ajuan'][(string) ($a['id'] ?? '')]['MASUK'] ?? null, $m),
+                'kerja_menit' => self::kerjaMenit(
+                    $petaKetukan['ajuan'][(string) ($a['id'] ?? '')]['MASUK'] ?? null,
+                    $petaKetukan['ajuan'][(string) ($a['id'] ?? '')]['PULANG'] ?? null,
+                ),
+                'masuk' => self::ringkasKetukan($petaKetukan['ajuan'][(string) ($a['id'] ?? '')]['MASUK'] ?? null),
+                'pulang' => self::ringkasKetukan($petaKetukan['ajuan'][(string) ($a['id'] ?? '')]['PULANG'] ?? null),
             ];
         }
 
