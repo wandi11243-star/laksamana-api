@@ -6,6 +6,7 @@ use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Account\Services\AlarmPinLemah;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Services\HrisDwAkunService;
@@ -62,6 +63,7 @@ class AuthController
             return ApiResponse::error('invalid_credentials', 'Wrong name/username or PIN, or the account is inactive.', 401);
         }
         RateLimiter::clear($key);
+        app(AlarmPinLemah::class)->login($row, 'Office (v1)', $request->ip());
 
         $user = $this->users->tokenOwner($row['id']);
         $days = (int) config('sanctum.token_days', 30);
@@ -138,7 +140,11 @@ class AuthController
         if (PinWajibGanti::pinBawaan($data['newPin'])) {
             return ApiResponse::error('default_pin', 'The default PIN 1111 cannot be chosen.', 422);
         }
+        if (PinWajibGanti::lemah($data['newPin'])) {
+            return ApiResponse::error('weak_pin', 'This PIN is too easy to guess (repeated digits or a sequence).', 422);
+        }
         $this->users->updatePinById($id, $data['newPin']);
+        $this->access->forgetUser($id);
         // Every other login of this account ends; this device stays signed in.
         $this->logins->revoke($id, keepTokenId: $request->user()->currentAccessToken()?->id, automation: false);
         $this->pinWajib->hapus($id);

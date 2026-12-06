@@ -28,9 +28,9 @@ it('asks an account on PIN 1111 to change it, at login and on /me', function () 
 });
 
 it('does not ask an account with its own PIN', function () {
-    pbUser('u-pb-2', '2468');
+    pbUser('u-pb-2', '8264');
 
-    test()->postJson('/api/v1/auth/login', ['login' => 'Pb u-pb-2', 'pin' => '2468'])
+    test()->postJson('/api/v1/auth/login', ['login' => 'Pb u-pb-2', 'pin' => '8264'])
         ->assertOk()->assertJsonPath('data.user.harusGantiPin', false);
 });
 
@@ -42,10 +42,10 @@ it('refuses 1111 as the new PIN and clears the request after a real change', fun
     test()->withToken($token)->putJson('/api/v1/me/pin', ['currentPin' => '1111', 'newPin' => '1111'])
         ->assertStatus(422);
 
-    pbUser('u-pb-4', '2468');
-    $t4 = test()->postJson('/api/v1/auth/login', ['login' => 'Pb u-pb-4', 'pin' => '2468'])->json('data.token');
+    pbUser('u-pb-4', '8264');
+    $t4 = test()->postJson('/api/v1/auth/login', ['login' => 'Pb u-pb-4', 'pin' => '8264'])->json('data.token');
     app('auth')->forgetGuards();
-    test()->withToken($t4)->putJson('/api/v1/me/pin', ['currentPin' => '2468', 'newPin' => '1111'])
+    test()->withToken($t4)->putJson('/api/v1/me/pin', ['currentPin' => '8264', 'newPin' => '1111'])
         ->assertStatus(422)->assertJsonPath('error.code', 'default_pin');
 
     app('auth')->forgetGuards();

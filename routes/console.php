@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Account\Services\AlarmPinLemah;
+use App\Modules\Account\Services\KunciPinLemah;
 use App\Modules\Bd\Services\BdAgendaReminder;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Event\Services\EventSelesaiOtomatis;
@@ -34,6 +36,17 @@ $jalankan('hris:harian')->dailyAt('01:10')->timezone('Asia/Jakarta');
 // Pekerja Harian attendance (#427 phase 2): automatic ALFA for a no-show and the
 // forgotten-clock-out flag. Idempotent, and a no-op until absenDw.mulai is set.
 $jalankan('hris:dw-kehadiran')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// Weak Office PINs (LM-SEC-006): lock an account still on 1111 & co. 7 days after it was asked
+// to change (services.pin_lemah), and WhatsApp the owner a summary. --coba lists without locking.
+Artisan::command('account:kunci-pin-lemah {--coba}', function (KunciPinLemah $kunci) {
+    $h = $kunci->jalankan((bool) $this->option('coba'));
+    $this->info(count($h['dikunci']).' dikunci, '.count($h['superadmin']).' superadmin, '.$h['menunggu'].' menunggu');
+    if (! $this->option('coba') && ($h['dikunci'] || $h['superadmin'])) {
+        AlarmPinLemah::kirim(KunciPinLemah::ringkasan($h));
+    }
+})->purpose('Lock accounts still on a weak PIN after the grace period');
+$jalankan('account:kunci-pin-lemah')->dailyAt('01:30')->timezone('Asia/Jakarta')->withoutOverlapping();
 
 Artisan::command('bd:mulai-task-berulang', function (BdRecords $records) {
     $records->startScheduledTasks();
