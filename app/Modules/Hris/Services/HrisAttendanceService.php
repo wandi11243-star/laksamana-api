@@ -582,13 +582,22 @@ final class HrisAttendanceService
 
     public function faceEnrolled(string $userId): bool
     {
-        return HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->exists();
+        return $this->wajahAktifQuery($userId)->exists();
+    }
+
+    /** AKTIF face of the face service's current model (any model when unset). */
+    private function wajahAktifQuery(string $userId): \Illuminate\Database\Eloquent\Builder
+    {
+        $q = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF');
+        $model = (string) config('hris.face_model', '');
+
+        return $model === '' ? $q : $q->where('model', $model);
     }
 
     /** Stored descriptor count for one user (W2): 0 when not enrolled. */
     public function faceCount(string $userId): int
     {
-        $row = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->first();
+        $row = $this->wajahAktifQuery($userId)->first();
         if (! $row || ! is_array($row->descriptor)) {
             return 0;
         }
@@ -616,7 +625,7 @@ final class HrisAttendanceService
         }
         $model = mb_substr(Teks::s($in['model'] ?? ''), 0, 64);
         if ($model === '') {
-            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
+            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. auraface-v1).', 422);
         }
         if ($this->faceEnrolled($uid)) {
             throw new HrisError('already_enrolled', 'Wajah sudah terdaftar dan langsung aktif. Minta HR mereset untuk daftar ulang.', 409);
@@ -687,6 +696,8 @@ final class HrisAttendanceService
         // Re-enrolment after a reset: prune the old DIRESET rows first (the
         // UNIQUE user_id+status allows one AKTIF and one DIRESET row).
         HrisWajah::query()->where('user_id', $uid)->where('status', 'DIRESET')->delete();
+        // A face of an older model (model switch) steps aside as DIRESET.
+        HrisWajah::query()->where('user_id', $uid)->where('status', 'AKTIF')->update(['status' => 'DIRESET']);
         $fotoPath = self::storePhoto($in['foto']);
         // A multi-descriptor enrolment stores the set; a legacy single
         // enrolment keeps the flat shape (readers accept both, no migration).
@@ -719,7 +730,7 @@ final class HrisAttendanceService
         }
         $model = mb_substr(Teks::s($in['model'] ?? ''), 0, 64);
         if ($model === '') {
-            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
+            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. auraface-v1).', 422);
         }
         // Signed proof (S3): a valid `buktiWajah` replaces the client
         // descriptor. While the flag is on, a top-up without a proof is
@@ -1266,7 +1277,7 @@ final class HrisAttendanceService
         }
         $model = mb_substr(Teks::s($in['model'] ?? ''), 0, 64);
         if ($model === '') {
-            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. sface-2021dec-int8).', 422);
+            throw new HrisError('validation_failed', 'Model wajah wajib diisi (mis. auraface-v1).', 422);
         }
         // Signed proof (S3): a valid `buktiWajah` replaces the client
         // descriptor. While the flag is on, a check without a proof is

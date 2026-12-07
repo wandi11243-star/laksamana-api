@@ -25,6 +25,16 @@ final class FaceMatcher
     public const AMBANG_BAWAAN = 0.637;
 
     /**
+     * Built-in threshold per model, used when the stored map has no entry
+     * for that model (a stored map replaces the defaults as a whole, so a
+     * new model would otherwise fall to the old `default`). AuraFace v1
+     * (ArcFace R100): same person ~0.15-0.45, different people ~0.8-1.0.
+     */
+    public const AMBANG_MODEL = [
+        'auraface-v1' => ['metric' => 'cosine', 'ambang' => 0.6],
+    ];
+
+    /**
      * Margin of the 1:N check: another enrolled face within this distance
      * of the owner's score makes the probe ambiguous (look-alike).
      */
@@ -145,7 +155,7 @@ final class FaceMatcher
     /** Threshold for one model from the wajahAmbang settings map. */
     public static function ambangUntuk(string $model, array $peta): array
     {
-        $d = $peta[$model] ?? $peta['default'] ?? [];
+        $d = $peta[$model] ?? self::AMBANG_MODEL[$model] ?? $peta['default'] ?? [];
         if (! is_array($d)) {
             $d = [];
         }
