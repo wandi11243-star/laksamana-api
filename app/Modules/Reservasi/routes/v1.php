@@ -46,5 +46,11 @@ Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent|cashier|f
     Route::get('files/{key}', [C::class, 'file'])->where('key', '.+');
 });
 
+// Event calendar: daily totals only (no guest data). Event is the one Modul that has
+// no other door into Reservasi; the Reservasi holders may read it too.
+Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent|event'])->prefix('reservasi')->group(function () {
+    Route::get('calendar-range', [C::class, 'calendarRange']);
+});
+
 // Narrow read for the manual Service Excellent Google check.
 Route::middleware(['auth:sanctum', 'module:service_excellent'])->get('service-excellent/google-claim-candidates', [GoogleClaimController::class, 'index']);

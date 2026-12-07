@@ -8,6 +8,7 @@ This is the contract for **laksamana-office-vue**, the old laksamana-office if i
   - `PATCH /reservations/{id}` may only write the DP fields (`dps`, `dpStatus`, `dpMethod`, `dpAmount`, `dpProofData`, `dpProofName`) and the transfer fields (`tf` + an upper-case letter: `tfDate`, `tfStatus`, `tfOcrText`, …), plus `status` for the one move Dana Masuk owns, `Pending` → `Confirmed`. A key sent back with its current value is not a write and passes. Anything else → **403 `forbidden`** with `details.fields` listing the refused keys, and nothing is written.
   - `GET /master/{section}` and `GET /master-sections?names=...` answer only `dpMethods` (the batch endpoint only succeeds when every name is `dpMethods`); any other section → **403 `module_not_granted`**.
   - Everything else (`POST`/`PUT`/`DELETE /reservations`, `GET /master`, `GET /audit`, master writes, `PUT /files/{key}`) stays **403 `module_not_granted`**.
+- **Event calendar door:** `GET /calendar-range?dari=&sampai=` is open to `event` as well as `reservasi` and `service_excellent`. It returns only per-day totals `[{tanggal, jumlah, pax}]` (cancelled / no-show left out; no guest name, phone, table or note), so an account with module `event` can draw the Reservasi band of Kalender Event without reading reservations. The full list stays on `GET /reservations`.
 - **Envelope:**
   - success: `{data, meta?}`
   - failure: `{error: {code, message, details?}}`

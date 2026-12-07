@@ -250,6 +250,74 @@ class MarketingQueries
         return ['items' => $out, 'dari' => $dari, 'sampai' => $sampai];
     }
 
+    /**
+     * The Event calendar's Marketing band. Read-only, no money, no brief/quotation.
+     * `$penuh` (the caller holds module marketing): every pipeline status, with the
+     * client name. Otherwise (an Event-only account) only Deal / Event Done acara,
+     * the same visible set as agendaRentang, without client: a lead or a quotation
+     * is Marketing's own business.
+     *
+     * @return array{items: list<array<string,mixed>>, dari:string, sampai:string, penuh:bool}
+     */
+    public function kalenderRentang(mixed $dari, mixed $sampai, bool $penuh): array
+    {
+        $dari = RowSync::tanggal($dari);
+        $sampai = RowSync::tanggal($sampai);
+        if ($dari === null || $sampai === null) {
+            throw new RuntimeException('rentang tanggal tidak sah (pakai YYYY-MM-DD)');
+        }
+        if ($dari > $sampai) {
+            [$dari, $sampai] = [$sampai, $dari];
+        }
+        $ev = $this->phys('events');
+        $id = $this->idCol();
+        // Multi-day acara included (same 60-day lookback as eventsOn), then overlapped.
+        $batas = date('Y-m-d', strtotime($sampai.' 00:00:00 -60 days'));
+        $rows = $this->db()->select(
+            "SELECT `$id` AS id, nama, tanggal, status, pax, client_id, data
+               FROM `$ev`
+              WHERE ".($penuh ? '' : "status IN ('Deal', 'Event Done') AND ").'tanggal <= ? AND tanggal >= ?
+              ORDER BY tanggal, nama', [$sampai, $batas]);
+        $pick = [];
+        foreach ($rows as $r) {
+            $d = json_decode((string) ($r->data ?? ''), true);
+            $d = is_array($d) ? $d : [];
+            $mulai = (string) $r->tanggal;
+            $selesai = isset($d['tanggalSelesai']) ? (string) $d['tanggalSelesai'] : '';
+            $akhir = ($selesai !== '' && $selesai > $mulai) ? $selesai : $mulai;
+            if ($mulai > $sampai || $akhir < $dari) {
+                continue;
+            }
+            $pick[] = [$r, $akhir, $d];
+        }
+        $clientIds = [];
+        if ($penuh) {
+            foreach ($pick as [$r]) {
+                if ((string) $r->client_id !== '') {
+                    $clientIds[(string) $r->client_id] = 1;
+                }
+            }
+        }
+        $co = $this->column('clients', 'perusahaan', array_keys($clientIds));
+        $nm = $this->column('clients', 'nama', array_keys($clientIds));
+        $out = [];
+        foreach ($pick as [$r, $akhir, $d]) {
+            $item = [
+                'id' => $r->id, 'nama' => (string) $r->nama, 'tanggal' => (string) $r->tanggal,
+                'tanggalSelesai' => $akhir, 'status' => (string) $r->status, 'pax' => (int) $r->pax,
+            ];
+            if ($penuh) {
+                $cid = (string) $r->client_id;
+                $item['clientId'] = $cid;
+                $item['client'] = ($cid !== '' && ($co[$cid] ?? '') !== '') ? $co[$cid]
+                    : (($cid !== '' && isset($nm[$cid])) ? $nm[$cid] : (string) ($d['client'] ?? ''));
+            }
+            $out[] = $item;
+        }
+
+        return ['items' => $out, 'dari' => $dari, 'sampai' => $sampai, 'penuh' => $penuh];
+    }
+
     private function column(string $table, string $col, array $ids): array
     {
         if (! $ids) {
