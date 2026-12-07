@@ -67,6 +67,10 @@ final class HrisDwAbsenManualService
         if ($jamPulang !== '' && PunchRules::jamKeMenit($jamPulang) < 0) {
             throw new HrisError('validation_failed', 'Jam pulang tidak valid.', 422);
         }
+        // Attendance is entered after the day, never before: a shift may be planned weeks ahead, its attendance may not.
+        if (self::tanggalBelumTerjadi($tgl)) {
+            throw new HrisError('tanggal_masa_depan', 'Absen manual hanya untuk hari ini atau hari yang sudah lewat.', 422);
+        }
         if (self::s($in['foto_masuk'] ?? '') === '' || ($jamPulang !== '' && self::s($in['foto_pulang'] ?? '') === '')) {
             throw new HrisError('foto_wajib', 'Foto absen wajib diunggah untuk setiap jam yang diisi.', 422);
         }
@@ -176,6 +180,12 @@ final class HrisDwAbsenManualService
                     'ketukan' => array_values((array) ($d['ketukan'] ?? [])),
                 ];
             })->all();
+    }
+
+    /** True when `$tgl` (YYYY-MM-DD) is after today in WIB. */
+    public static function tanggalBelumTerjadi(string $tgl, ?CarbonImmutable $sekarang = null): bool
+    {
+        return $tgl > ($sekarang ?? CarbonImmutable::now('Asia/Jakarta'))->setTimezone('Asia/Jakarta')->toDateString();
     }
 
     private function waktu(string $tgl, string $jam): int
