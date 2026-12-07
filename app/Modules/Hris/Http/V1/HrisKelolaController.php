@@ -201,6 +201,13 @@ final class HrisKelolaController extends HrisBaseController
             'tanggal_gabung' => ['nullable', 'date_format:Y-m-d'],
             'akhir_percobaan' => ['nullable', 'date_format:Y-m-d'],
             'akhir_kontrak' => ['nullable', 'date_format:Y-m-d'],
+            'tempat_lahir' => ['nullable', 'string', 'max:80'],
+            'agama' => ['nullable', 'string', 'max:16'],
+            'status_nikah' => ['nullable', 'string', 'max:16'],
+            'golongan_darah' => ['nullable', 'string', 'max:2'],
+            'alamat_ktp' => ['nullable', 'string', 'max:500'],
+            'bpjs_tk' => ['nullable', 'string', 'max:32'],
+            'bpjs_kes' => ['nullable', 'string', 'max:32'],
         ];
     }
 

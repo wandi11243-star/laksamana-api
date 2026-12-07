@@ -708,7 +708,7 @@ final class HrisKaryawanService
             $out['atasan_user_id'] = $a ?: null;
         }
 
-        return $out;
+        return $out + HrisProfilTambahan::untukTulis($in);
     }
 
     /** Superior must be an employed Karyawan, not the person, and not below them. */
@@ -786,7 +786,8 @@ final class HrisKaryawanService
             $out += ['nik' => $k->nik, 'jenis_kelamin' => $k->jenis_kelamin, 'tanggal_lahir' => $tgl($k->tanggal_lahir),
                 'alamat' => $k->alamat, 'kontak_darurat_nama' => $k->kontak_darurat_nama,
                 'kontak_darurat_hp' => $k->kontak_darurat_hp,
-                'no_hp' => (string) ($u['no_hp'] ?? ''), 'email' => (string) ($u['email'] ?? '')];
+                'no_hp' => (string) ($u['no_hp'] ?? ''), 'email' => (string) ($u['email'] ?? '')]
+                + HrisProfilTambahan::tampil($k);
         }
 
         return $out;
