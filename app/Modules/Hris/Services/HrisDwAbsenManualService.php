@@ -116,16 +116,16 @@ final class HrisDwAbsenManualService
                     $foto[$arah] = HrisAttendanceService::storePhoto($in[$kunciFoto] ?? null);
 
                     return [
-                    'user_id' => $prinsipal, 'user_ulid' => null, 'tanggal_kerja' => $tgl, 'arah' => $arah, 'blok' => $blok,
-                    'waktu' => $waktu, 'shift_kode' => mb_substr((string) $a['posisi'], 0, 32),
-                    'shift_mulai' => $mulai, 'shift_selesai' => $selesai, 'lintas_hari' => $lintas,
-                    'shift_sumber' => 'DW', 'dalam_shift' => true, 'status' => 'VALID',
-                    'info' => ['ajuan_id' => $id, 'manual' => true, 'telat_menit' => 0],
-                    'alasan_kru' => mb_substr($alasan, 0, 255),
-                    'diputus_oleh' => mb_substr($by, 0, 120), 'diputus_at' => PunchRules::ms(),
-                    'nota' => mb_substr('Dicatat manual oleh '.$by, 0, 255),
-                    'foto_path' => $foto[$arah],
-                    'lat' => 0, 'lng' => 0, 'akurasi_m' => 0,
+                        'user_id' => $prinsipal, 'user_ulid' => null, 'tanggal_kerja' => $tgl, 'arah' => $arah, 'blok' => $blok,
+                        'waktu' => $waktu, 'shift_kode' => mb_substr((string) $a['posisi'], 0, 32),
+                        'shift_mulai' => $mulai, 'shift_selesai' => $selesai, 'lintas_hari' => $lintas,
+                        'shift_sumber' => 'DW', 'dalam_shift' => true, 'status' => 'VALID',
+                        'info' => ['ajuan_id' => $id, 'manual' => true, 'telat_menit' => 0],
+                        'alasan_kru' => mb_substr($alasan, 0, 255),
+                        'diputus_oleh' => mb_substr($by, 0, 120), 'diputus_at' => PunchRules::ms(),
+                        'nota' => mb_substr('Dicatat manual oleh '.$by, 0, 255),
+                        'foto_path' => $foto[$arah],
+                        'lat' => 0, 'lng' => 0, 'akurasi_m' => 0,
                     ];
                 };
                 $out = [HrisKetukan::query()->create($nilai('MASUK', $waktuMasuk, 'foto_masuk'))->id];
