@@ -30,6 +30,12 @@ Route::middleware(['auth:sanctum', 'module:marketing|bd'])->prefix('marketing')-
     Route::get('agenda-range', [C::class, 'agendaRange']);
 });
 
+// Event calendar: its Marketing band for an account with module event but not
+// marketing (calendar fields only; Deal / Event Done only unless it holds marketing).
+Route::middleware(['auth:sanctum', 'module:marketing|event'])->prefix('marketing')->group(function () {
+    Route::get('calendar-range', [C::class, 'calendarRange']);
+});
+
 Route::middleware(['auth:sanctum', 'module:marketing'])->prefix('marketing')->group(function () {
     // bootstrap + read models
     Route::get('state', [C::class, 'state']);

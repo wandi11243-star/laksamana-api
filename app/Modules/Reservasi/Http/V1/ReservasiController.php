@@ -36,6 +36,35 @@ class ReservasiController
     ) {}
 
     /**
+     * Per-day totals for the Event calendar: `{tanggal, jumlah, pax}` per day, no
+     * guest name, phone, table or note. Cancelled / no-show rows are left out, the
+     * way the calendar always drew them. Open to module event, which has no other
+     * way into Reservasi.
+     */
+    public function calendarRange(Request $r): JsonResponse
+    {
+        $d = $r->validate(['dari' => ['required', 'date_format:Y-m-d'], 'sampai' => ['required', 'date_format:Y-m-d']]);
+        [$dari, $sampai] = $d['dari'] <= $d['sampai'] ? [$d['dari'], $d['sampai']] : [$d['sampai'], $d['dari']];
+        $hari = [];
+        foreach ($this->records->list($dari, $sampai) as $x) {
+            $st = strtolower(trim((string) ($x['status'] ?? '')));
+            if (in_array($st, ['cancelled', 'no-show', 'noshow', 'batal'], true)) {
+                continue;
+            }
+            $tgl = substr((string) ($x['date'] ?? $x['tanggal'] ?? ''), 0, 10);
+            if ($tgl === '') {
+                continue;
+            }
+            $hari[$tgl] ??= ['tanggal' => $tgl, 'jumlah' => 0, 'pax' => 0];
+            $hari[$tgl]['jumlah']++;
+            $hari[$tgl]['pax'] += (int) ($x['pax'] ?? 0);
+        }
+        ksort($hari);
+
+        return ApiResponse::ok(array_values($hari), ['dari' => $dari, 'sampai' => $sampai]);
+    }
+
+    /**
      * Reservations in range, in `created_at` order. `q` (name/phone/table)
      * and `status` (normalised; Cancelled rows drop out unless asked for)
      * narrow it; `vip=1` keeps only VIP rows and `idPrefix=` only ids

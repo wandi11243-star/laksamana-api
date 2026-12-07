@@ -143,6 +143,16 @@ it('answers agenda-range with calendar fields only (no money)', function () {
     $this->withToken($token)->getJson('/api/v1/marketing/agenda-range?dari=x&sampai=2026-09-30')->assertStatus(422);
 });
 
+it('answers calendar-range with calendar fields only (no money) and the client for a marketing holder', function () {
+    $token = loginAs(officeUser('u-aurel'));
+    $res = $this->withToken($token)->getJson('/api/v1/marketing/calendar-range?dari=2026-09-01&sampai=2026-09-30')->assertOk();
+    expect($res->json('data'))->toHaveKeys(['items', 'dari', 'sampai', 'penuh'])->and($res->json('data.penuh'))->toBeTrue();
+    foreach ($res->json('data.items') as $it) {
+        expect(array_keys($it))->toBe(['id', 'nama', 'tanggal', 'tanggalSelesai', 'status', 'pax', 'clientId', 'client']);
+    }
+    $this->withToken($token)->getJson('/api/v1/marketing/calendar-range?dari=x&sampai=2026-09-30')->assertStatus(422);
+});
+
 it('pages the activity log newest first with the full count', function () {
     $token = loginAs(officeUser('u-aurel'));
     $all = $this->withToken($token)->getJson('/api/v1/marketing/activities?limit=5000')->assertOk()->json('data');

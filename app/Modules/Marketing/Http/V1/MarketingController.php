@@ -110,6 +110,15 @@ class MarketingController
         return $this->safe(fn () => $this->queries->agendaRentang($d['dari'], $d['sampai']));
     }
 
+    /** The Event calendar's Marketing band: full for a Marketing holder, Deal / Event Done only for the rest. */
+    public function calendarRange(Request $r): JsonResponse
+    {
+        $d = $r->validate(['dari' => ['required', 'date_format:Y-m-d'], 'sampai' => ['required', 'date_format:Y-m-d']]);
+        $penuh = $this->access->hasModule((string) $r->user()->getKey(), 'marketing');
+
+        return $this->safe(fn () => $this->queries->kalenderRentang($d['dari'], $d['sampai'], $penuh));
+    }
+
     public function dp(Request $r): JsonResponse
     {
         $d = $r->validate(['from' => ['required', 'date_format:Y-m-d'], 'to' => ['required', 'date_format:Y-m-d']]);
