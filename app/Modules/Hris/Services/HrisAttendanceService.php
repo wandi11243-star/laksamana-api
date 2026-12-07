@@ -540,6 +540,46 @@ final class HrisAttendanceService
         return ['descriptor' => array_values($row->descriptor), 'model' => (string) $row->model];
     }
 
+    /**
+     * 1:N guard for a punch that matched its owner: when another enrolled
+     * face is closer, or nearly as close, the punch is treated as a face
+     * mismatch (queued for HR) and audited. About 60 people x 3 descriptors,
+     * so one query and a few hundred dot products per punch.
+     *
+     * @param  array{skor:float|null,ok:bool,terdaftar:bool,metric:string}  $w
+     * @param  array{metric:string,ambang:float}  $ambang
+     * @return array{skor:float|null,ok:bool,terdaftar:bool,metric:string}
+     */
+    private function cekOrangLain(string $uid, string $model, mixed $probe, array $w, array $ambang): array
+    {
+        $lain = [];
+        $pemilik = [];
+        $rows = HrisWajah::query()->where('status', 'AKTIF')->where('user_id', '!=', $uid)
+            ->get(['user_id', 'model', 'descriptor']);
+        foreach ($rows as $r) {
+            if ((string) $r->model !== $model || ! is_array($r->descriptor)) {
+                continue;
+            }
+            $lain[] = array_values($r->descriptor);
+            $pemilik[] = (string) $r->user_id;
+        }
+        $skorLain = FaceMatcher::pesaing((float) $w['skor'], $probe, $lain, $ambang);
+        if ($skorLain === null) {
+            return $w;
+        }
+        $mirip = '';
+        foreach ($lain as $i => $stored) {
+            if (FaceMatcher::match($stored, $probe, $ambang)['skor'] === $skorLain) {
+                $mirip = $pemilik[$i];
+                break;
+            }
+        }
+        $this->audit->record($uid, 'wajah_mirip_orang_lain', 'hris_wajah', $uid,
+            ['skor' => $w['skor'], 'skor_lain' => $skorLain, 'mirip_dengan' => $mirip, 'model' => $model]);
+
+        return array_merge($w, ['ok' => false]);
+    }
+
     public function faceEnrolled(string $userId): bool
     {
         return HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF')->exists();
@@ -1049,6 +1089,9 @@ final class HrisAttendanceService
             $ambang = FaceMatcher::ambangUntuk($stored['model'] ?? $probeModel,
                 is_array($set['wajahAmbang'] ?? null) ? $set['wajahAmbang'] : []);
             $w = FaceMatcher::match($stored['descriptor'] ?? null, $in['descriptor'] ?? null, $ambang);
+            if ($w['ok'] && $w['skor'] !== null) {
+                $w = $this->cekOrangLain($uid, $stored['model'] ?? $probeModel, $in['descriptor'], $w, $ambang);
+            }
         }
         // Whoever was never enrolled always queues WAJAH_KOSONG (A18): the
         // punch screen locks until Daftar Wajah, and the server never lets a
