@@ -275,7 +275,7 @@ class HppController
         }
         [$page, $perPage] = StockPage::read($r);
         $rec = array_column($rows, 'record');
-        $hitung = new StockHppCosting(array_column($this->records->ingredients(), 'record'), $rec, $this->catalog->products());
+        $hitung = new StockHppCosting(array_column($this->records->ingredients(), 'record'), $rec, (array) $this->catalog->products());
         $buffer = $this->records->settings()['record']['buffer'] ?? 0.05;
 
         $ringkas = ['dish' => 0, 'base' => 0, 'pras' => 0];
