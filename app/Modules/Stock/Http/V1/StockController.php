@@ -35,14 +35,91 @@ class StockController
 
     // ─────────────────────────── products & vendors ──
 
-    public function catalogIndex(string $kind): JsonResponse
+    public function catalogIndex(Request $r, string $kind): JsonResponse
     {
         $rows = $this->records->catalogList($kind);
+        if (! StockPage::wanted($r)) {
+            return ApiResponse::ok(array_column($rows, 'record'), [
+                'total' => count($rows),
+                'versions' => self::versionsOf($rows),
+            ]);
+        }
 
-        return ApiResponse::ok(array_column($rows, 'record'), [
-            'total' => count($rows),
-            'versions' => (object) array_combine(array_map(fn ($r) => $r['record']['nama'], $rows), array_column($rows, 'version')),
+        // Opt-in paging for Database & Vendor (owner, Dec 2026: "pemanggilan
+        // per page"): filter, count, sort the whole list, answer one page.
+        [$page, $perPage] = StockPage::read($r);
+        $v = $r->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'sumber' => ['nullable', 'in:vendor,ck,both,bar'],
+            'urut' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z_]+$/'],
+            'arah' => ['nullable', 'in:asc,desc'],
         ]);
+        $q = trim((string) ($v['q'] ?? ''));
+        $cari = $kind === 'vendors' ? ['nama', 'whatsapp', 'penerima'] : ['nama'];
+        if ($q !== '') {
+            $rows = array_values(array_filter($rows, fn ($x) => StockPage::matches($q, array_map(fn ($k) => $x['record'][$k] ?? '', $cari))));
+        }
+
+        $meta = [];
+        $bahan = [];
+        if ($kind === 'products') {
+            $sumberOf = fn (array $rec) => in_array($rec['sumber'] ?? '', ['ck', 'both', 'bar'], true) ? $rec['sumber'] : 'vendor';
+            $hitung = ['vendor' => 0, 'ck' => 0, 'both' => 0, 'bar' => 0];
+            foreach ($rows as $x) {
+                $hitung[$sumberOf($x['record'])]++;
+            }
+            // Counts per source after the search, before the source filter (the chips).
+            $meta['per_sumber'] = $hitung;
+            if (! empty($v['sumber'])) {
+                $rows = array_values(array_filter($rows, fn ($x) => $sumberOf($x['record']) === $v['sumber']));
+            }
+        } else {
+            // How many products name each vendor as main or backup (the "Bahan" column).
+            foreach ($this->records->catalogList('products') as $p) {
+                $nama = array_filter(array_unique(array_merge([(string) ($p['record']['utama'] ?? '')], array_map('strval', (array) ($p['record']['cadangan'] ?? [])))));
+                foreach ($nama as $n) {
+                    $bahan[$n] = ($bahan[$n] ?? 0) + 1;
+                }
+            }
+        }
+
+        if (! empty($v['urut'])) {
+            $kunci = $v['urut'];
+            $nilai = fn (array $rec) => $kunci === 'jumlahBahan' ? ($bahan[$rec['nama']] ?? 0) : ($rec[$kunci] ?? '');
+            $teks = fn ($x) => is_array($x) ? implode(', ', array_map('strval', $x)) : (is_bool($x) ? ($x ? '1' : '0') : (string) $x);
+            $urutan = array_keys($rows);
+            usort($urutan, function ($a, $b) use ($rows, $nilai, $teks) {
+                $va = $nilai($rows[$a]['record']);
+                $vb = $nilai($rows[$b]['record']);
+                $c = (is_int($va) || is_float($va)) && (is_int($vb) || is_float($vb))
+                    ? $va <=> $vb
+                    : strnatcasecmp($teks($va), $teks($vb));
+
+                return $c !== 0 ? $c : $a <=> $b;
+            });
+            if (($v['arah'] ?? 'asc') === 'desc') {
+                $urutan = array_reverse($urutan);
+            }
+            $rows = array_map(fn ($i) => $rows[$i], $urutan);
+        }
+
+        $out = StockPage::slice($rows, $page, $perPage);
+        if ($kind === 'vendors') {
+            $meta['jumlah_bahan'] = (object) array_combine(
+                array_map(fn ($x) => $x['record']['nama'], $out['rows']),
+                array_map(fn ($x) => $bahan[$x['record']['nama']] ?? 0, $out['rows']),
+            );
+        }
+
+        return ApiResponse::ok(array_column($out['rows'], 'record'), $out['meta'] + $meta + [
+            'versions' => self::versionsOf($out['rows']),
+        ]);
+    }
+
+    /** `{nama: version}` of catalog rows. */
+    private static function versionsOf(array $rows): object
+    {
+        return (object) array_combine(array_map(fn ($r) => $r['record']['nama'], $rows), array_column($rows, 'version'));
     }
 
     public function catalogShow(string $kind, string $nama): JsonResponse
