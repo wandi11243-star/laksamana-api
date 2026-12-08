@@ -6,6 +6,7 @@ use App\Auth\OfficeAccess;
 use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockConflict;
 use App\Modules\Stock\Services\StockHpp;
+use App\Modules\Stock\Services\StockHppCosting;
 use App\Modules\Stock\Services\StockHppRecords;
 use App\Modules\Stock\Services\StockRecords;
 use App\Modules\Stock\Services\StockSupport;
@@ -257,9 +258,111 @@ class HppController
 
     // ─────────────────────────── recipes ──
 
-    public function recipeIndex(): JsonResponse
+    /**
+     * Without page/per_page: every recipe (editor pickers, calculator). With
+     * them: Daftar Resep's one page, costed on the server (StockHppCosting) so
+     * the screen downloads only what it shows. Filters: `tab` (dish|base|pras),
+     * `jenis` (food|drink), `status` (aktif|nonaktif), `q` (name, section);
+     * sort `urut` (nama|jenis|seksi|yield_qty|bahan|modal|perunit|harga_baru|
+     * cogs|aktif) + `arah`. Meta adds `ringkas` (stat cards over every recipe),
+     * `jumlah` (chip counts) and `hitung` (per row id: modal, perunit, cogs, bahan).
+     */
+    public function recipeIndex(Request $r): JsonResponse
     {
-        return self::list($this->records->recipes(), 'id');
+        $rows = $this->records->recipes();
+        if (! StockPage::wanted($r)) {
+            return self::list($rows, 'id');
+        }
+        [$page, $perPage] = StockPage::read($r);
+        $rec = array_column($rows, 'record');
+        $hitung = new StockHppCosting(array_column($this->records->ingredients(), 'record'), $rec, $this->catalog->products());
+        $buffer = $this->records->settings()['record']['buffer'] ?? 0.05;
+
+        $ringkas = ['dish' => 0, 'base' => 0, 'pras' => 0];
+        foreach ($rec as $x) {
+            $t = (string) ($x['tipe'] ?? '');
+            if ($t === 'dish' || $t === 'base') {
+                $ringkas[$t]++;
+            }
+            if (StockHppCosting::kategori($x) === 'pras') {
+                $ringkas['pras']++;
+            }
+        }
+
+        $tab = (string) $r->query('tab', 'dish');
+        $q = trim((string) $r->query('q', ''));
+        $rows = array_values(array_filter($rows, fn ($x) => StockHppCosting::kategori($x['record']) === $tab
+            && ($q === '' || StockPage::matches($q, [$x['record']['nama'] ?? '', $x['record']['seksi'] ?? '']))));
+        $jenisOf = fn (array $x) => (string) ($x['record']['jenis'] ?? 'food');
+        $aktifOf = fn (array $x) => (int) ($x['record']['aktif'] ?? 1) !== 0;
+        $jenis = (string) $r->query('jenis', '');
+        $cocokJenis = array_values(array_filter($rows, fn ($x) => $jenis === '' || $jenis === 'semua' || $jenisOf($x) === $jenis));
+        $nAktif = count(array_filter($cocokJenis, $aktifOf));
+        $jumlah = [
+            'jenis' => ['semua' => count($rows), 'food' => count(array_filter($rows, fn ($x) => $jenisOf($x) === 'food')), 'drink' => count(array_filter($rows, fn ($x) => $jenisOf($x) === 'drink'))],
+            'status' => ['semua' => count($cocokJenis), 'aktif' => $nAktif, 'nonaktif' => count($cocokJenis) - $nAktif],
+        ];
+        $status = (string) $r->query('status', '');
+        $rows = array_values(array_filter($cocokJenis, fn ($x) => $status !== 'aktif' && $status !== 'nonaktif' || $aktifOf($x) === ($status === 'aktif')));
+
+        // Cost only what is needed: every filtered row when sorting by a cost, else the page.
+        $biaya = function (array $x) use ($hitung, $buffer): array {
+            $modal = $hitung->modalMenu($hitung->recipe($x['record']) ?? $x['record'], $buffer);
+
+            return [
+                'modal' => $modal,
+                'perunit' => $modal / StockHppCosting::porsi($x['record']),
+                'cogs' => StockHppCosting::cogs($modal, $x['record']),
+                'bahan' => StockHppCosting::nBahan($x['record']),
+            ];
+        };
+        $nama = fn (array $x) => mb_strtolower((string) ($x['record']['nama'] ?? ''));
+        usort($rows, fn ($a, $b) => strcmp($nama($a), $nama($b)));
+        $urut = (string) $r->query('urut', '');
+        $kunci = [
+            'nama' => $nama,
+            'jenis' => $jenisOf,
+            'seksi' => fn ($x) => mb_strtolower((string) ($x['record']['seksi'] ?? '')),
+            'yield_qty' => fn ($x) => (float) ($x['record']['yield_qty'] ?? 0),
+            'harga_baru' => fn ($x) => (float) ($x['record']['harga_baru'] ?? 0),
+            'aktif' => fn ($x) => $aktifOf($x) ? 1 : 0,
+            'bahan' => fn ($x) => StockHppCosting::nBahan($x['record']),
+        ];
+        $info = [];
+        if (in_array($urut, ['modal', 'perunit', 'cogs'], true)) {
+            foreach ($rows as $x) {
+                $info[(string) $x['record']['id']] = $biaya($x);
+            }
+            $kunci[$urut] = fn ($x) => $info[(string) $x['record']['id']][$urut];
+        }
+        if (isset($kunci[$urut])) {
+            $desc = strtolower((string) $r->query('arah', 'asc')) === 'desc';
+            $f = $kunci[$urut];
+            // Stable; an empty COGS (no price) always goes last.
+            usort($rows, function ($a, $b) use ($f, $desc) {
+                $x = $f($a);
+                $y = $f($b);
+                if ($x === null || $y === null) {
+                    return ($x === null) <=> ($y === null);
+                }
+                $c = is_string($x) ? strcmp($x, $y) : $x <=> $y;
+
+                return $desc ? -$c : $c;
+            });
+        }
+        $out = StockPage::slice($rows, $page, $perPage);
+        $hal = [];
+        foreach ($out['rows'] as $x) {
+            $id = (string) $x['record']['id'];
+            $hal[$id] = $info[$id] ?? $biaya($x);
+        }
+
+        return ApiResponse::ok(array_column($out['rows'], 'record'), $out['meta'] + [
+            'versions' => (object) array_combine(array_map(fn ($x) => (string) $x['record']['id'], $out['rows']), array_column($out['rows'], 'version')),
+            'ringkas' => $ringkas,
+            'jumlah' => $jumlah,
+            'hitung' => (object) $hal,
+        ]);
     }
 
     public function recipeShow(string $id): JsonResponse
