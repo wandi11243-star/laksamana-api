@@ -29,6 +29,10 @@ return [
     'face_kid' => env('HRIS_FACE_KID', ''),
     'face_secret_lama' => env('HRIS_FACE_SECRET_LAMA', ''),
     'face_kid_lama' => env('HRIS_FACE_KID_LAMA', ''),
+    // Recognizer model of the face service. A face enrolled with another
+    // model counts as not enrolled, so its owner re-enrols by themself.
+    // Empty = any model counts (tests).
+    'face_model' => env('HRIS_FACE_MODEL', 'auraface-v1'),
     'face_bukti_wajib' => filter_var(env('HRIS_FACE_BUKTI_WAJIB', false), FILTER_VALIDATE_BOOL),
 
     /*

@@ -24,6 +24,22 @@ final class FaceMatcher
     /** Built-in threshold when neither the model nor a default is stored. */
     public const AMBANG_BAWAAN = 0.637;
 
+    /**
+     * Built-in threshold per model, used when the stored map has no entry
+     * for that model (a stored map replaces the defaults as a whole, so a
+     * new model would otherwise fall to the old `default`). AuraFace v1
+     * (ArcFace R100): same person ~0.15-0.45, different people ~0.8-1.0.
+     */
+    public const AMBANG_MODEL = [
+        'auraface-v1' => ['metric' => 'cosine', 'ambang' => 0.6],
+    ];
+
+    /**
+     * Margin of the 1:N check: another enrolled face within this distance
+     * of the owner's score makes the probe ambiguous (look-alike).
+     */
+    public const SELISIH_MIRIP = 0.05;
+
     /** Euclidean distance between two float vectors. */
     public static function euclidean(array $a, array $b): float
     {
@@ -139,7 +155,7 @@ final class FaceMatcher
     /** Threshold for one model from the wajahAmbang settings map. */
     public static function ambangUntuk(string $model, array $peta): array
     {
-        $d = $peta[$model] ?? $peta['default'] ?? [];
+        $d = $peta[$model] ?? self::AMBANG_MODEL[$model] ?? $peta['default'] ?? [];
         if (! is_array($d)) {
             $d = [];
         }
@@ -150,5 +166,27 @@ final class FaceMatcher
         }
 
         return ['metric' => $metric, 'ambang' => $ambang];
+    }
+
+    /**
+     * 1:N check after a 1:1 match: the smallest distance of the probe to
+     * another person's set when that person is a contender, null otherwise.
+     * A contender is within the threshold and either closer than the owner
+     * or less than SELISIH_MIRIP behind.
+     *
+     * @param  array<int,array|null>  $lain  stored descriptors of other people
+     * @param  array{metric:string,ambang:float}  $ambang
+     */
+    public static function pesaing(float $skorSendiri, mixed $probe, array $lain, array $ambang): ?float
+    {
+        $terdekat = null;
+        foreach ($lain as $stored) {
+            $m = self::match($stored, $probe, $ambang);
+            if ($m['ok'] && $m['skor'] !== null && $m['skor'] < $skorSendiri + self::SELISIH_MIRIP) {
+                $terdekat = $terdekat === null ? $m['skor'] : min($terdekat, $m['skor']);
+            }
+        }
+
+        return $terdekat;
     }
 }

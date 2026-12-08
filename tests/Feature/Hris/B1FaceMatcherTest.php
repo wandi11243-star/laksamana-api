@@ -47,3 +47,23 @@ it('reads the per-model threshold with a safe default', function () {
         ->and(FaceMatcher::ambangUntuk('model-baru', $peta))->toBe(['metric' => 'cosine', 'ambang' => 0.637])
         ->and(FaceMatcher::ambangUntuk('model-baru', []))->toBe(['metric' => 'cosine', 'ambang' => 0.637]);
 });
+
+it('flags a look-alike that is closer or nearly as close as the owner', function () {
+    $ambang = ['metric' => 'cosine', 'ambang' => 0.637];
+    $probe = array_fill(0, 128, 0.5);
+    $jauh = array_fill(0, 128, -0.5);
+    // Same direction as the probe: distance 0, a contender.
+    $kembar = array_fill(0, 128, 0.5);
+
+    expect(FaceMatcher::pesaing(0.2, $probe, [$jauh, null], $ambang))->toBeNull()
+        ->and(FaceMatcher::pesaing(0.2, $probe, [$jauh, $kembar], $ambang))->toBe(0.0)
+        // Owner at 0.0 and other at 0.0: still within the margin.
+        ->and(FaceMatcher::pesaing(0.0, $probe, [$kembar], $ambang))->toBe(0.0);
+});
+
+it('uses the built-in AuraFace threshold even when a stored map lacks it', function () {
+    $tersimpan = ['default' => ['metric' => 'cosine', 'ambang' => 0.637]];
+    expect(FaceMatcher::ambangUntuk('auraface-v1', $tersimpan))->toBe(['metric' => 'cosine', 'ambang' => 0.6])
+        ->and(FaceMatcher::ambangUntuk('auraface-v1', ['auraface-v1' => ['metric' => 'cosine', 'ambang' => 0.55]]))
+        ->toBe(['metric' => 'cosine', 'ambang' => 0.55]);
+});

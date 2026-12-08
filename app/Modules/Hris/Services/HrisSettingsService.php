@@ -42,6 +42,8 @@ final class HrisSettingsService
         'wajahAmbang' => [
             'default' => ['metric' => 'cosine', 'ambang' => 0.637],
             'sface-2021dec-int8' => ['metric' => 'cosine', 'ambang' => 0.637],
+            // AuraFace v1 (face service since Dec 2026), see FaceMatcher::AMBANG_MODEL.
+            'auraface-v1' => ['metric' => 'cosine', 'ambang' => 0.6],
         ],
         // Extra HR staff by legacy User id (module admins of hris are always HR).
         'hr' => [],
