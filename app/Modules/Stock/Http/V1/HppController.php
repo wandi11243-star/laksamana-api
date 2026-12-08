@@ -94,14 +94,103 @@ class HppController
                     || ($pasangan !== '' && $pasangan !== '-' && isset($floor[$pasangan]));
             });
         }
+        // Bahan & Harga reads everything it shows from this one page (owner, Dec
+        // 2026: "pemanggilan API berdasarkan page yang dibuka"): the page no
+        // longer downloads every ingredient, recipe and product to count them.
+        $tanpaHarga = fn (array $x) => ! ((float) ($x['record']['harga_beli'] ?? 0) > 0);
+        $resep = $this->records->recipes();
+        $sisi = $this->sisiPenentu($resep);
+        $ringkas = [
+            'semua' => count($rows),
+            'tanpa_harga' => count(array_filter($rows, $tanpaHarga)),
+            'sisi_resep' => count(array_filter($rows, fn ($x) => $sisi($x['record']) === 'resep')),
+        ];
         if ($q !== '') {
             $rows = array_filter($rows, fn ($x) => StockPage::matches($q, [$x['record']['nama'] ?? '', $x['record']['vendor'] ?? '', $x['record']['kategori'] ?? '']));
+        }
+        // "Harga belum diisi (n)" counts the search result.
+        $ringkas['tanpa_harga_cocok'] = count(array_filter($rows, $tanpaHarga));
+        if ($r->boolean('tanpa_harga')) {
+            $rows = array_filter($rows, $tanpaHarga);
         }
         $out = StockPage::slice($rows, $page, $perPage);
 
         return ApiResponse::ok(array_column($out['rows'], 'record'), $out['meta'] + [
             'versions' => (object) array_combine(array_map(fn ($x) => (string) $x['record']['nama'], $out['rows']), array_column($out['rows'], 'version')),
+            'ringkas' => $ringkas,
+            'info' => $this->infoBahan($out['rows'], $resep, $sisi),
         ]);
+    }
+
+    /**
+     * The price side of an ingredient, as the frontend's sisiHarga(): stated
+     * (`beli` / `resep`), bought ready-made → `beli`, else a BASE recipe of the
+     * same name → `resep`, else '' (auto).
+     *
+     * @return callable(array): string
+     */
+    private function sisiPenentu(array $resep): callable
+    {
+        $tipe = [];
+        foreach ($resep as $x) {
+            $n = mb_strtolower(trim((string) ($x['record']['nama'] ?? '')));
+            if ($n !== '' && ! isset($tipe[$n])) {
+                $tipe[$n] = (string) ($x['record']['tipe'] ?? '');
+            }
+        }
+
+        return function (array $b) use ($tipe): string {
+            $s = strtolower(trim((string) ($b['sisi_harga'] ?? '')));
+            if ($s === 'beli' || $s === 'resep') {
+                return $s;
+            }
+            if (! empty($b['dibeli_jadi'])) {
+                return 'beli';
+            }
+
+            return ($tipe[mb_strtolower(trim((string) ($b['nama'] ?? '')))] ?? '') === 'base' ? 'resep' : '';
+        };
+    }
+
+    /**
+     * Per row of the page: recipes using it, its price side, and the category /
+     * main vendor of its Purchasing pair (by `produk`, else the same name).
+     */
+    private function infoBahan(array $rows, array $resep, callable $sisi): object
+    {
+        $pakai = [];
+        foreach ($resep as $x) {
+            $nama = [];
+            foreach ((array) ($x['record']['bahan'] ?? []) as $b) {
+                $n = mb_strtolower(trim((string) (is_array($b) ? ($b['nama'] ?? '') : '')));
+                if ($n !== '') {
+                    $nama[$n] = true;
+                }
+            }
+            foreach (array_keys($nama) as $n) {
+                $pakai[$n] = ($pakai[$n] ?? 0) + 1;
+            }
+        }
+        $produk = [];
+        foreach ((array) $this->catalog->products() as $nama => $p) {
+            $produk[mb_strtolower((string) $nama)] = $p;
+        }
+        $out = [];
+        foreach ($rows as $x) {
+            $b = $x['record'];
+            $nama = (string) $b['nama'];
+            $pas = mb_strtolower(trim((string) ($b['produk'] ?? '')));
+            $p = ($pas !== '' && $pas !== '-' ? ($produk[$pas] ?? null) : null) ?? ($produk[mb_strtolower($nama)] ?? null);
+            $out[$nama] = [
+                'dipakai' => $pakai[mb_strtolower(trim($nama))] ?? 0,
+                'sisi' => $sisi($b),
+                'kategori' => (string) (($p->kategori ?? '') ?: ($b['kategori'] ?? '')),
+                'vendor' => (string) (($p->utama ?? '') ?: ($b['vendor'] ?? '')),
+                'pasangan' => $p ? true : false,
+            ];
+        }
+
+        return (object) $out;
     }
 
     public function ingredientShow(string $nama): JsonResponse
