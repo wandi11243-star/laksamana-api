@@ -327,6 +327,20 @@ final class HrisKaryawanService
         $berlaku = PunchRules::tglValid($in['berlaku_dari'] ?? '') ?: self::hariIni();
         $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 255) ?: null;
         $divisiBerubah = array_key_exists('divisi_id', $isi) && $isi['divisi_id'] !== $k->divisi_id;
+        $jabatanBerubah = array_key_exists('jabatan_id', $isi) && $isi['jabatan_id'] !== $k->jabatan_id;
+        // Tim follows Divisi/Jabatan only when it already matched the old
+        // proposal (HR applied it). Any failure here leaves Tim untouched.
+        $timSebelum = null;
+        $timSekarang = '';
+        if ($divisiBerubah || $jabatanBerubah) {
+            try {
+                $timSebelum = app(HrisTimOtomatisService::class)->usulan($k);
+                $timSekarang = (string) ($this->users->userById($k->user_id)['keterangan'] ?? '');
+            } catch (\Throwable $e) {
+                report($e);
+                $timSebelum = null;
+            }
+        }
 
         DB::connection('core')->transaction(function () use ($k, $isi, $berlaku, $catatan, $by) {
             foreach (self::RIWAYAT as $col => $kolom) {
@@ -342,7 +356,18 @@ final class HrisKaryawanService
         });
         $this->audit->record($by, 'karyawan_diubah', 'hris_karyawan', $k->id, ['kolom' => array_keys($isi)]);
 
-        return $this->setelahTulis($k->fresh(['divisi', 'jabatan.level']), $by, $divisiBerubah);
+        $k = $k->fresh(['divisi', 'jabatan.level']);
+        $timBaru = null;
+        if ($timSebelum !== null) {
+            try {
+                $timBaru = app(HrisTimOtomatisService::class)->ikutiPerubahan($k, $timSebelum, $timSekarang);
+            } catch (\Throwable $e) {
+                report($e);
+                $timBaru = null;
+            }
+        }
+
+        return $this->setelahTulis($k, $by, $divisiBerubah, $timBaru);
     }
 
     /**
@@ -546,7 +571,7 @@ final class HrisKaryawanService
     }
 
     /** Legacy views after a write (E3, E5); failures become warnings. */
-    private function setelahTulis(HrisKaryawan $k, string $by, bool $tempatkan): array
+    private function setelahTulis(HrisKaryawan $k, string $by, bool $tempatkan, ?string $timBaru = null): array
     {
         $k->loadMissing(['divisi', 'jabatan.level']);
         $peringatan = [];
@@ -559,27 +584,38 @@ final class HrisKaryawanService
                 $peringatan[] = 'Penempatan Divisi di Jadwal belum diperbarui.';
             }
         }
+        $timLama = null;
         try {
-            $this->cerminkanKeUser($k);
+            $timLama = $this->cerminkanKeUser($k, $timBaru);
         } catch (\Throwable $e) {
             report($e);
             $peringatan[] = 'Data HR di akun Office belum diperbarui.';
+        }
+        if ($timBaru !== null && $timLama !== null) {
+            $this->audit->record($by, 'tim_diterapkan', 'hris_karyawan', $k->id, ['dari' => $timLama, 'ke' => $timBaru, 'ikut' => true]);
         }
         if ($peringatan !== []) {
             $this->audit->record($by, 'sinkron_gagal', 'hris_karyawan', $k->id, ['peringatan' => $peringatan]);
         }
         $this->userMap = null;
 
-        return $this->detail($k->user_id, true) + ['peringatan' => $peringatan];
+        return $this->detail($k->user_id, true) + ['peringatan' => $peringatan]
+            + ($timBaru !== null && $timLama !== null ? ['tim_berubah' => ['dari' => $timLama, 'ke' => $timBaru]] : []);
     }
 
-    /** E3: Jabatan, status kerja, join date and Divisi name on the Office User. */
-    private function cerminkanKeUser(HrisKaryawan $k): void
+    /**
+     * E3: Jabatan, status kerja, join date and Divisi name on the Office User,
+     * plus the Tim when it follows Divisi/Jabatan ($timBaru). Returns the old
+     * Tim when $timBaru was written, else null.
+     */
+    private function cerminkanKeUser(HrisKaryawan $k, ?string $timBaru = null): ?string
     {
         $u = $this->users->userById($k->user_id);
         if (! $u) {
-            return;
+            return null;
         }
+        $timLama = (string) ($u['keterangan'] ?? '');
+        $tulisTim = $timBaru !== null && $timBaru !== $timLama;
         $hr = $this->kolomHr(['jabatan_id' => $k->jabatan_id, 'status_kerja' => $k->status_kerja,
             'tanggal_gabung' => $k->tanggal_gabung?->format('Y-m-d'), 'divisi_id' => $k->divisi_id]);
         $sama = true;
@@ -589,15 +625,17 @@ final class HrisKaryawanService
                 $sama = false;
             }
         }
-        if ($sama) {
-            return;
+        if ($sama && ! $tulisTim) {
+            return null;
         }
         $r = $this->account->rosterSaveUserCore(['id' => $k->user_id, 'name' => (string) $u['name'],
-            'keterangan' => (string) ($u['keterangan'] ?? ''), 'noHp' => (string) ($u['no_hp'] ?? ''),
+            'keterangan' => $tulisTim ? $timBaru : $timLama, 'noHp' => (string) ($u['no_hp'] ?? ''),
             'talentaId' => (string) ($u['talenta_id'] ?? '')] + $hr);
         if (! ($r['ok'] ?? false)) {
             throw new \RuntimeException('rosterSaveUserCore: '.($r['error'] ?? '?'));
         }
+
+        return $tulisTim ? $timLama : null;
     }
 
     /** @return array<string,string> AccountService HR keys from Karyawan attributes */

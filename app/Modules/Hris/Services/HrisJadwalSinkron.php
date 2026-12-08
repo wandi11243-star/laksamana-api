@@ -39,6 +39,20 @@ final class HrisJadwalSinkron
         return JsonDoc::toArray($this->jadwal->setting());
     }
 
+    /** @return array<string,string> Penempatan Divisi map (uid => divisi), read-only */
+    public function divOverride(): array
+    {
+        $ov = $this->blob()['divOverride'] ?? [];
+        $out = [];
+        foreach (is_array($ov) ? $ov : [] as $uid => $div) {
+            if (is_scalar($div)) {
+                $out[(string) $uid] = (string) $div;
+            }
+        }
+
+        return $out;
+    }
+
     /**
      * Penempatan Divisi of one User: a shift Divisi kode, or Nonshift for a
      * kantor Divisi / no Divisi. Skips the write when it already holds.
