@@ -45,6 +45,7 @@ use App\Modules\Hris\Http\V1\HrisScoreController as S;
 use App\Modules\Hris\Http\V1\HrisSlipController as SL;
 use App\Modules\Hris\Http\V1\HrisTalentaImporController as TI;
 use App\Modules\Hris\Http\V1\HrisTimController as C;
+use App\Modules\Hris\Http\V1\HrisTimOtomatisController as TO;
 use App\Modules\Hris\Http\V1\HrisUpahHarianController as UH;
 use App\Modules\Hris\Http\V1\HrisWawancaraController as WW;
 use Illuminate\Support\Facades\Route;
@@ -365,6 +366,11 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('kelola/jabatan-level', [W::class, 'levelStore']);
     Route::patch('kelola/jabatan-level/{id}', [W::class, 'levelUpdate'])->where('id', $ulid);
     Route::delete('kelola/jabatan-level/{id}', [W::class, 'levelDestroy'])->where('id', $ulid);
+
+    // Tim from Divisi + Jabatan (HR): preview, labels per Jabatan, apply.
+    Route::get('kelola/tim-otomatis', [TO::class, 'index']);
+    Route::put('kelola/tim-otomatis/label', [TO::class, 'label']);
+    Route::post('kelola/tim-otomatis/terapkan', [TO::class, 'terapkan']);
 
     // Master shift (J1–J4), stored in the Jadwal setting.
     Route::get('kelola/shift', [W::class, 'shiftIndex']);

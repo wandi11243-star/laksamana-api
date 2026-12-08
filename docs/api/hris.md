@@ -1047,6 +1047,9 @@ Who may call:
 | GET | `/hris/kelola/jabatan` | — | `{level[], jabatan[]}` |
 | POST/PATCH/DELETE | `/hris/kelola/jabatan[/{id}]` | `nama`, `level_id`, `divisi_id?`, `urutan?`, `aktif?` | DELETE refused (`409 jabatan_dipakai`) while used |
 | POST/PATCH/DELETE | `/hris/kelola/jabatan-level[/{id}]` | `nama`, `urutan?`, `aktif?` | DELETE refused (`409 level_dipakai`) while a Jabatan uses it |
+| GET | `/hris/kelola/tim-otomatis` | — | HR. `{label:{jabatan_id:labels}, baris[]}`: per active Karyawan `tim_sekarang`, `tim_usulan` (shift Divisi name or `Office`, then the Jabatan labels; null without Divisi), `sama`, `dampak` (`akses_hilang/baru`, `tim_hilang/baru`, `stock_hilang/baru`, `jadwal`, `ada_yang_hilang`) |
+| PUT | `/hris/kelola/tim-otomatis/label` | `label` `{jabatan_id: string\|null}` | HR. Replaces the labels sent (empty removes); stored in `hris_pengaturan` key `timJabatan`, no schema change |
+| POST | `/hris/kelola/tim-otomatis/terapkan` | `user_ids[]`, `izinkan_hilang[]?` | HR. Writes the proposed Tim (Office `keterangan`) per User; a change that takes something away is skipped unless the User is in `izinkan_hilang`. `{hasil[]: {user_id,nama,status: diterapkan\|sama\|dilewati,pesan}}`. Afterwards a Divisi/Jabatan change in PATCH `/kelola/karyawan` moves the Tim along (`tim_berubah`) only when the Tim still equals the old proposal |
 
 **Karyawan fields:** `divisi_id`, `jabatan_id`, `atasan_user_id` (empty means the Divisi's Kepala Divisi; self, cycles and non-employees are refused), `status_kerja` (PROBATION/KONTRAK/TETAP/MAGANG), `nik` (16 digits, unique), `jenis_kelamin` (L/P), `tanggal_lahir`, `alamat`, `kontak_darurat_nama`, `kontak_darurat_hp`, `tanggal_gabung`, `akhir_percobaan`, `akhir_kontrak`.
 
