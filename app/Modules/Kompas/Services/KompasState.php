@@ -2,6 +2,7 @@
 
 namespace App\Modules\Kompas\Services;
 
+use App\Modules\Marketing\Services\MarketingState;
 use App\Support\JsonDoc;
 use App\Support\Modules;
 use App\Support\NamedLock;
@@ -739,6 +740,80 @@ class KompasState
     }
 
     /**
+     * Open-bill extras Marketing recorded on its events (Invoice & Payment /
+     * Performa → detail.openBillTambah), as "srcId|date" => rupiah (owner,
+     * Dec 2026: "open bill terkadang ga kehitung di Performa"). Each extra
+     * lands on the breakdown row of its own date when the event has one,
+     * otherwise on the event's first breakdown day. An event whose open bill
+     * Finance ticked on ANY of its rows is left out: Finance's figure wins,
+     * so nothing is counted twice. Each extra is a final amount (no tax or
+     * service on top), as Marketing bills it.
+     *
+     * @return array<string,int>
+     */
+    private function obMarketing(array $s): array
+    {
+        $hari = [];
+        $finance = [];
+        foreach (isset($s['daily']) && is_array($s['daily']) ? $s['daily'] : [] as $d) {
+            $tgl = is_array($d) ? self::tgl($d['date'] ?? '') : null;
+            if (! $tgl) {
+                continue;
+            }
+            foreach (isset($d['bd']['marketing']) && is_array($d['bd']['marketing']) ? $d['bd']['marketing'] : [] as $r) {
+                $src = is_array($r) && isset($r['srcId']) ? self::s($r['srcId']) : '';
+                if (! str_starts_with($src, 'mkt:')) {
+                    continue;
+                }
+                $hari[$src][$tgl] = true;
+                if (! empty($r['ob'])) {
+                    $finance[$src] = true;
+                }
+            }
+        }
+        $out = [];
+        foreach ($hari as $src => $tgls) {
+            if (isset($finance[$src])) {
+                continue;
+            }
+            try {
+                $ev = app(MarketingState::class)->rowById('events', substr($src, 4));
+            } catch (Throwable) {
+                $ev = null;
+            }
+            $list = is_array($ev) && isset($ev['detail']['openBillTambah']) && is_array($ev['detail']['openBillTambah']) ? $ev['detail']['openBillTambah'] : [];
+            if (! $list) {
+                continue;
+            }
+            $tgls = array_keys($tgls);
+            sort($tgls);
+            foreach ($list as $t) {
+                $nom = is_array($t) ? self::num($t['nominal'] ?? 0) : 0;
+                if ($nom === 0) {
+                    continue;
+                }
+                $at = self::tgl(substr(self::s($t['at'] ?? ''), 0, 10));
+                $tgl = $at !== null && in_array($at, $tgls, true) ? $at : $tgls[0];
+                $out[$src.'|'.$tgl] = ($out[$src.'|'.$tgl] ?? 0) + $nom;
+            }
+        }
+
+        return $out;
+    }
+
+    /** A breakdown row with Marketing's open bill folded in (see obMarketing); untouched when there is none. */
+    private static function denganObMarketing(array $r, string $tgl, array $obm): array
+    {
+        $src = isset($r['srcId']) ? self::s($r['srcId']) : '';
+        $nom = $obm[$src.'|'.$tgl] ?? 0;
+        if ($nom === 0 || ! empty($r['ob'])) {
+            return $r;
+        }
+
+        return ['ob' => true, 'obAmount' => $nom, 'obTax' => 0, 'obService' => 0, 'obMarketing' => $nom] + $r;
+    }
+
+    /**
      * omset_pic — Section B (bd.marketing) per PIC in a date range, as Finance
      * recognises it: diakui = amount + tax + service + open bill (only when ticked).
      */
@@ -757,6 +832,7 @@ class KompasState
         $agg = [];
         $hariAda = 0;
         $hariIsi = 0;
+        $obm = $this->obMarketing($s);
         foreach (isset($s['daily']) && is_array($s['daily']) ? $s['daily'] : [] as $d) {
             if (! is_array($d)) {
                 continue;
@@ -774,6 +850,7 @@ class KompasState
                 if (! is_array($r)) {
                     continue;
                 }
+                $r = self::denganObMarketing($r, $tgl, $obm);
                 $pid = isset($r['picId']) ? self::s($r['picId']) : '';
                 $om = self::num($r['amount'] ?? 0);
                 $tax = self::num($r['tax'] ?? 0);
@@ -827,6 +904,7 @@ class KompasState
         }
 
         $petaHari = $this->dailyMap();
+        $obm = $divi === 'marketing' ? $this->obMarketing($s) : [];
         $days = [];
         foreach (isset($s['daily']) && is_array($s['daily']) ? $s['daily'] : [] as $d) {
             if (! is_array($d)) {
@@ -841,6 +919,7 @@ class KompasState
                 if (! is_array($r)) {
                     continue;
                 }
+                $r = self::denganObMarketing($r, $tgl, $obm);
                 $rows[] = [
                     'picId' => $r['picId'] ?? null,
                     'eventName' => isset($r['eventName']) ? self::s($r['eventName']) : '',
@@ -851,6 +930,7 @@ class KompasState
                     'obAmount' => $r['obAmount'] ?? 0,
                     'obTax' => $r['obTax'] ?? 0,
                     'obService' => $r['obService'] ?? 0,
+                    'obMarketing' => $r['obMarketing'] ?? 0,   // part of obAmount that came from Marketing's open bill
                     'tiket' => $r['tiket'] ?? null,
                     'srcPic' => isset($r['srcPic']) ? self::s($r['srcPic']) : '',
                     'srcId' => isset($r['srcId']) ? self::s($r['srcId']) : '',     // mkt:/vip:/evt:<id>, the event's own key
