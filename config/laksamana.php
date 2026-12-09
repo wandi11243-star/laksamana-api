@@ -74,6 +74,10 @@ $modules = [
     // reservasi and bd on the server. Registered so the maintenance
     // middleware resolves; the v1 gate stays `module:radar`.
     'radar' => ['env' => 'RADAR', 'database' => 'lakk5493_db_ems', 'connection' => 'core'],
+    // pembayaran owns no database: Mandiri SNAP QRIS (config/snap.php) for the
+    // n8n bots. Registered so the maintenance middleware resolves; the gate is
+    // the automation token (v1) and the SNAP signature (callback).
+    'pembayaran' => ['env' => 'PEMBAYARAN', 'database' => 'lakk5493_db_reservasi', 'connection' => 'core'],
 ];
 
 // Legacy routes dispatch by action, not HTTP method. During an offline cutover
