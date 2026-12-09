@@ -586,7 +586,7 @@ final class HrisAttendanceService
     }
 
     /** AKTIF face of the face service's current model (any model when unset). */
-    private function wajahAktifQuery(string $userId): \Illuminate\Database\Eloquent\Builder
+    private function wajahAktifQuery(string $userId): Builder
     {
         $q = HrisWajah::query()->where('user_id', $userId)->where('status', 'AKTIF');
         $model = (string) config('hris.face_model', '');
