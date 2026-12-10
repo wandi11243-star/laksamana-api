@@ -34,6 +34,10 @@ return [
     // Empty = any model counts (tests).
     'face_model' => env('HRIS_FACE_MODEL', 'auraface-v1'),
     'face_bukti_wajib' => filter_var(env('HRIS_FACE_BUKTI_WAJIB', false), FILTER_VALIDATE_BOOL),
+    // A punch must carry a readable face (owner, Dec 2026): without one it is
+    // refused (422 wajah_tidak_terbaca) instead of queued for HR. Off only in
+    // the test suite, whose older scenarios punch without a face.
+    'wajah_wajib_absen' => filter_var(env('HRIS_WAJAH_WAJIB_ABSEN', true), FILTER_VALIDATE_BOOL),
 
     /*
     | E10 (ADR-0012): HRIS as Akses Bawaan only for Users with a Karyawan
