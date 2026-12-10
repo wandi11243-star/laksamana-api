@@ -210,3 +210,20 @@ it('lets a repeated PULANG overwrite and belong to the MASUK date', function () 
 it('knows no holiday until HR enters one', function () {
     expect(app(HrisCalendar::class)->isHoliday('2026-12-25'))->toBeFalse();
 });
+
+it('refuses a punch without a readable face once the rule is on', function () {
+    config(['hris.wajah_wajib_absen' => true]);
+    hrisSettings(['tanpaShiftBoleh' => true]);
+    hrisEnrolOnce('u-dwipa');
+    $t = hrisToken('u-dwipa');
+    $h = ['Authorization' => 'Bearer '.$t];
+
+    test()->postJson('/api/v1/hris/punches', ['arah' => 'MASUK', 'alasan' => 'kamera rusak', 'foto' => hrisFoto()], $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'wajah_tidak_terbaca');
+    test()->postJson('/api/v1/hris/punches', ['arah' => 'MASUK', 'descriptor' => [0.1, 0.2], 'alasan' => 'x'], $h)
+        ->assertStatus(422)->assertJsonPath('error.code', 'wajah_tidak_terbaca');
+    expect(HrisKetukan::query()->where('user_id', 'u-dwipa')->count())->toBe(0);
+
+    test()->postJson('/api/v1/hris/punches', ['arah' => 'MASUK'] + hrisWajahPunch('u-dwipa'), $h)
+        ->assertCreated()->assertJsonPath('data.punch.status', 'VALID');
+});

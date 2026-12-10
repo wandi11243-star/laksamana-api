@@ -922,6 +922,21 @@ final class HrisAttendanceService
     // The SUBJECT always comes from the token and the TIME from the server —
     // never from the request body or the phone clock.
 
+    /** Whether a punch carries a face descriptor (the face read from its photo). */
+    public static function adaWajah(mixed $descriptor): bool
+    {
+        if (! is_array($descriptor) || count($descriptor) < 32) {
+            return false;
+        }
+        foreach ($descriptor as $v) {
+            if (! is_numeric($v)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @param  array{id:string,name:string}  $me */
     public function recordPunch(array $me, array $in, ?int $nowMs = null): array
     {
@@ -1092,6 +1107,12 @@ final class HrisAttendanceService
                 is_string($in['foto'] ?? null) ? $in['foto'] : null);
         } elseif (BuktiWajah::wajib()) {
             $in['descriptor'] = null;
+        }
+        // No readable face, no punch (owner, Dec 2026): refused before any
+        // photo is stored, so it never reaches the HR queue.
+        if (config('hris.wajah_wajib_absen', true) && ! self::adaWajah($in['descriptor'] ?? null)) {
+            throw new HrisError('wajah_tidak_terbaca',
+                'Wajah tidak terbaca di foto. Hadap kamera di tempat terang lalu foto ulang.', 422);
         }
         if ($stored && $probeModel !== '' && $stored['model'] !== '' && $stored['model'] !== $probeModel) {
             // A descriptor of another model proves nothing either way.
