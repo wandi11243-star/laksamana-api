@@ -549,9 +549,10 @@ class StockCk
     }
 
     /**
-     * Delete a history row from Ordering: an outlet delivery (no ref) or a Gudang Bar pick-up. A pick-up
-     * mirrors an order, so that order goes with it (otherwise the next sync would write the row back).
-     * Other order-sync rows only go with the check-in.
+     * Delete a history row from Ordering: an outlet delivery (no ref) or a warehouse pick-up (the
+     * 'keluar' row a Central Kitchen / Gudang Bar request writes). A pick-up mirrors an order, so that
+     * order goes with it (otherwise the next sync would write the row back). Owner request, Dec 2026:
+     * CK pick-ups are fixed here too, not only Gudang Bar ones.
      */
     public function deleteDelivery(string $id): array
     {
@@ -560,16 +561,16 @@ class StockCk
         if (! $row) {
             return ['status' => 'error', 'message' => 'baris tidak ditemukan'];
         }
-        $ambilBar = (string) $row->sebab === 'pengajuan' && (string) $row->arah === 'keluar'
-            && (string) ($row->ref ?? '') !== '' && self::gudangBaris($row) === 'bar';
-        if ((string) $row->sebab !== 'kiriman' && ! $ambilBar) {
-            return ['status' => 'error', 'message' => 'hanya kiriman outlet dan pengambilan Gudang Bar yang bisa dihapus di sini'];
+        $ambil = (string) $row->sebab === 'pengajuan' && (string) $row->arah === 'keluar'
+            && (string) ($row->ref ?? '') !== '';
+        if ((string) $row->sebab !== 'kiriman' && ! $ambil) {
+            return ['status' => 'error', 'message' => 'hanya kiriman outlet dan pengambilan gudang yang bisa dihapus di sini'];
         }
-        if (! $ambilBar && (string) ($row->ref ?? '') !== '') {
+        if (! $ambil && (string) ($row->ref ?? '') !== '') {
             return ['status' => 'error', 'message' => 'mutasi dari pengajuan hanya hilang bila check-in dibatalkan'];
         }
         $db->delete(StockSupport::q('DELETE FROM {ck_stock} WHERE {id} = ?'), [trim($id)]);
-        if ($ambilBar) {
+        if ($ambil) {
             $db->delete('DELETE FROM `'.StockSupport::table('orders').'` WHERE `nomor_order` = ?', [(string) $row->ref]);
         }
 
@@ -608,14 +609,14 @@ class StockCk
         if (! $row) {
             return ['status' => 'error', 'message' => 'kiriman tidak ditemukan'];
         }
-        // Gudang Bar pick-ups (no Check-in: the stock dropped at once) are editable too;
+        // Warehouse pick-ups (Gudang Bar, and since Dec 2026 Central Kitchen too) are editable;
         // their row mirrors an order, so the order is kept in step below.
-        $ambilBar = (string) $row->sebab === 'pengajuan' && (string) $row->arah === 'keluar'
-            && (string) ($row->ref ?? '') !== '' && self::gudangBaris($row) === 'bar';
-        if ((string) $row->sebab !== 'kiriman' && ! $ambilBar) {
-            return ['status' => 'error', 'message' => 'hanya kiriman outlet dan pengambilan Gudang Bar yang bisa diubah di sini'];
+        $ambil = (string) $row->sebab === 'pengajuan' && (string) $row->arah === 'keluar'
+            && (string) ($row->ref ?? '') !== '';
+        if ((string) $row->sebab !== 'kiriman' && ! $ambil) {
+            return ['status' => 'error', 'message' => 'hanya kiriman outlet dan pengambilan gudang yang bisa diubah di sini'];
         }
-        if (! $ambilBar && (string) ($row->ref ?? '') !== '') {
+        if (! $ambil && (string) ($row->ref ?? '') !== '') {
             return ['status' => 'error', 'message' => 'mutasi dari pengajuan hanya berubah lewat check-in'];
         }
         $itemBaru = trim(StockSupport::str($b->item ?? $row->item));
@@ -672,10 +673,10 @@ class StockCk
                 $qty, $qtyInput, $unitInput,
                 StockSupport::fit('ck_stock', 'tim', trim(StockSupport::str($b->tim ?? $row->tim))),
                 // A pick-up keeps the person who took the goods; the edit trail names the editor.
-                StockSupport::fit('ck_stock', 'pic', $ambilBar ? (string) $row->pic : $actor),
+                StockSupport::fit('ck_stock', 'pic', $ambil ? (string) $row->pic : $actor),
                 StockSupport::enc($rec), $id,
             ]);
-        if ($ambilBar) {
+        if ($ambil) {
             $tglBaru = trim(StockSupport::str($b->tanggal ?? $row->tanggal)) ?: (string) $row->tanggal;
             $db->update('UPDATE `'.StockSupport::table('orders').'` SET `qty` = ?, `unit` = ?, `tgl_datang` = ? WHERE `nomor_order` = ?',
                 [$qtyInput, $unitInput, $tglBaru, (string) $row->ref]);
