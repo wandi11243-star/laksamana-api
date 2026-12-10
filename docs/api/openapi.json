@@ -19837,6 +19837,37 @@
         }
       }
     },
+    "/api/v1/hris/pengingat-absen/jalankan": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Run one round of clock-in/clock-out reminders. Called every minute by the laksamana-push service with the shared X-Push-Key header (no login); each reminder is sent once, so repeated calls are harmless",
+        "operationId": "postApiV1HrisPengingatAbsenJalankan",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid X-Push-Key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hris/kelola/tim-otomatis/terapkan": {
       "post": {
         "tags": [

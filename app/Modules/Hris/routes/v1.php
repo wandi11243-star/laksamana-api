@@ -33,6 +33,7 @@ use App\Modules\Hris\Http\V1\HrisOnboardingController as J;
 use App\Modules\Hris\Http\V1\HrisPayrollRunController as PR;
 use App\Modules\Hris\Http\V1\HrisPayrollStrukturController as PS;
 use App\Modules\Hris\Http\V1\HrisPenawaranController as PN;
+use App\Modules\Hris\Http\V1\HrisPengingatAbsenController as PA;
 use App\Modules\Hris\Http\V1\HrisPengumumanController as U;
 use App\Modules\Hris\Http\V1\HrisPermintaanController as N;
 use App\Modules\Hris\Http\V1\HrisPolicyController as Z;
@@ -432,6 +433,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
  * HrisServiceProvider. The invitation token in the path is a secret, so those
  * routes also send no-referrer and have a tighter limit.
  */
+// Called by the laksamana-push service every minute (shared key, no login).
+Route::post('hris/pengingat-absen/jalankan', [PA::class, 'jalankan'])->middleware('throttle:60,1');
+
 Route::middleware('karir.header')->prefix('karir')->group(function () {
     Route::middleware('throttle:karir-baca')->group(function () {
         Route::get('lowongan', [KR::class, 'daftar']);
