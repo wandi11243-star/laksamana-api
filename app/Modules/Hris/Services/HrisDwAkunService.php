@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Models\HrisWajah;
@@ -226,6 +227,8 @@ final class HrisDwAkunService
             throw new HrisError('akun_sudah_ada', 'Akun DW ini sudah ada atau nomornya dipakai akun lain. Muat ulang.', 409);
         }
         $this->audit->record($by, 'dw_akun_dibuat', 'hris_dw_akun', $dwId, ['login' => $login]);
+        // HR hands this PIN over: the DW chooses an own PIN at first login.
+        app(PinWajibGanti::class)->tandai(HrisDwAkun::principalId($dwId));
 
         return ['baru' => true, 'principal_id' => HrisDwAkun::principalId($dwId), 'login' => $login, 'pin' => $pin, 'aktif' => $aktif];
     }
@@ -237,6 +240,7 @@ final class HrisDwAkunService
         $a->save();
         $a->tokens()->delete();
         $this->audit->record($by, 'dw_akun_reset_pin', 'hris_dw_akun', (string) $a->dw_id, []);
+        app(PinWajibGanti::class)->tandai(HrisDwAkun::principalId((string) $a->dw_id));
 
         return ['baru' => false, 'principal_id' => HrisDwAkun::principalId((string) $a->dw_id), 'login' => (string) $a->login,
             'pin' => $pin, 'aktif' => (bool) $a->aktif];

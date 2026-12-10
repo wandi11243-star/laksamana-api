@@ -15,6 +15,7 @@ use App\Support\Api\ApiResponse;
 use App\Support\Tim;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -101,6 +102,8 @@ class AuthController
             'user' => $this->access->profile($row) + [
                 'tim' => [], 'email' => '', 'noHp' => (string) ($row['no_hp'] ?? ''),
                 'ulid' => null, 'jenis' => 'DW', 'dw_id' => HrisDwAkun::dwIdDari($dw->getKey()),
+                // PIN handed over by HR (new login or reset): choose an own PIN first.
+                'harusGantiPin' => $this->pinWajib->harus($dw->getKey()),
             ],
         ]);
     }
@@ -116,7 +119,10 @@ class AuthController
             'noHp' => (string) ($row['no_hp'] ?? ''),
             'talentaId' => (string) ($row['talenta_id'] ?? ''),
             'ulid' => $this->users->userUlid((string) $row['id']),
-            'harusGantiPin' => $this->pinWajib->harus((string) $row['id'], (string) ($row['pin'] ?? '')),
+            // A DW login keeps only a PIN hash (the row's pin is ''): only the list counts.
+            'harusGantiPin' => $request->user() instanceof HrisDwAkun
+                ? $this->pinWajib->harus((string) $request->user()->getKey())
+                : $this->pinWajib->harus((string) $row['id'], (string) ($row['pin'] ?? '')),
         ]);
     }
 
@@ -133,6 +139,9 @@ class AuthController
             'currentPin' => ['required', 'string'],
             'newPin' => ['required', 'string', 'regex:/^\d{4,8}$/'],
         ]);
+        if ($request->user() instanceof HrisDwAkun) {
+            return $this->gantiPinDw($request->user(), $data['currentPin'], $data['newPin']);
+        }
         $id = (string) $request->user()->getKey();
         $row = $this->access->userById($id);
         // Unlike legacy changePin (name only), v1 requires the current PIN.
@@ -153,6 +162,31 @@ class AuthController
         // Every other login of this account ends; this device stays signed in.
         $this->logins->revoke($id, keepTokenId: $request->user()->currentAccessToken()?->id, automation: false);
         $this->pinWajib->hapus($id);
+
+        return ApiResponse::ok(['changed' => true]);
+    }
+
+    /** A DW login stores only a PIN hash (hris_dw_akun), so it is checked and set there. */
+    private function gantiPinDw(HrisDwAkun $dw, string $lama, string $baru): JsonResponse
+    {
+        $baru = trim($baru);
+        if (! Hash::check(trim($lama), (string) $dw->pin_hash)) {
+            return ApiResponse::error('invalid_credentials', 'Current PIN is wrong.', 422);
+        }
+        if (Hash::check($baru, (string) $dw->pin_hash)) {
+            return ApiResponse::error('same_pin', 'The new PIN must differ from the current one.', 422);
+        }
+        if (PinWajibGanti::pinBawaan($baru)) {
+            return ApiResponse::error('default_pin', 'The default PIN 1111 cannot be chosen.', 422);
+        }
+        if (PinWajibGanti::lemah($baru)) {
+            return ApiResponse::error('weak_pin', 'This PIN is too easy to guess (repeated digits or a sequence).', 422);
+        }
+        $dw->pin_hash = Hash::make($baru);
+        $dw->save();
+        // Every other login of this DW ends; this device stays signed in.
+        $dw->tokens()->where('id', '!=', $dw->currentAccessToken()?->id ?? 0)->delete();
+        $this->pinWajib->hapus($dw->getKey());
 
         return ApiResponse::ok(['changed' => true]);
     }
