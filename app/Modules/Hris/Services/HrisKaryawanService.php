@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Services;
 
 use App\Auth\AccountRepository;
 use App\Modules\Account\Services\AccountService;
+use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisKaryawan;
@@ -287,6 +288,8 @@ final class HrisKaryawanService
             throw new HrisError((string) ($res['error'] ?? 'rejected'), self::pesanAkun($res), 422);
         }
         $uid = (string) $res['id'];
+        // HR chose this PIN, so the employee picks an own one at first login.
+        app(PinWajibGanti::class)->tandai($uid);
         try {
             $k = HrisKaryawan::query()->create(['user_id' => $uid] + $isi);
         } catch (\Throwable $e) {
