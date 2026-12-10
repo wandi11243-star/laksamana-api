@@ -79,7 +79,7 @@ it('edits a delivery with an audit trail, and never lets the item change', funct
     test()->flushHeaders();
     test()->withToken($token)->withHeader('If-Match', $m->json('meta.version'))
         ->patchJson('/api/v1/stock/ck/deliveries/'.$m->json('data.id'), ['qtyInput' => 2])
-        ->assertStatus(422)->assertJsonPath('error.message', 'hanya kiriman outlet yang bisa diubah di sini');
+        ->assertStatus(422)->assertJsonPath('error.message', 'hanya kiriman outlet dan pengambilan gudang yang bisa diubah di sini');
 
     // a stale version still conflicts
     test()->flushHeaders();
