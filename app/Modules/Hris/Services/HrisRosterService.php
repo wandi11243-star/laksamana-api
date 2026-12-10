@@ -261,9 +261,48 @@ final class HrisRosterService
         }
         $this->event->catatSimpan($simpanId, $by, $byId, $bolehDivisi === null, $divisi,
             min($tanggal), max($tanggal), count($rows), count($hapusRows), $berubah, $catatan);
+        if ($berubah > 0) {
+            $this->pushJadwalBerubah($kunci, $r['before'] ?? [], $defs);
+        }
 
         return ['isi' => (int) ($r['isi'] ?? count($rows)), 'hapus' => (int) ($r['hapus'] ?? count($hapusRows)),
             'berubah' => $berubah, 'peringatan' => $this->peringatan($orang, $defs)];
+    }
+
+    /**
+     * Tell each crew member whose shift from today on really changed (push,
+     * HRIS app). One notification per person per save, naming up to three dates.
+     *
+     * @param  array<string,array<string,mixed>>  $kunci
+     * @param  array<string,mixed>  $before
+     * @param  array<string,array<string,mixed>>  $defs
+     */
+    private function pushJadwalBerubah(array $kunci, array $before, array $defs): void
+    {
+        $hariIni = PunchRules::tglWib(PunchRules::ms());
+        $orang = [];
+        foreach ($kunci as $key => $cell) {
+            [$uid, $date] = explode('|', (string) $key, 2) + ['', ''];
+            if ($uid === '' || $date < $hariIni) {
+                continue;
+            }
+            $new = ! empty($cell['hapus']) ? null : ['kode' => (string) ($cell['t'] ?? ''),
+                'm' => self::s($cell['m'] ?? ''), 's' => self::s($cell['s'] ?? ''), 'n' => self::s($cell['n'] ?? '')];
+            if ($this->selSama($before[$key] ?? null, $new)) {
+                continue;
+            }
+            $orang[$uid][$date] = $new === null ? 'dihapus' : (string) ($defs[$new['kode']]['nama'] ?? $new['kode']);
+        }
+        foreach ($orang as $uid => $hari) {
+            ksort($hari);
+            $bagian = [];
+            foreach (array_slice($hari, 0, 3, true) as $tgl => $nama) {
+                $bagian[] = HrisPush::tgl($tgl).' '.$nama;
+            }
+            $sisa = count($hari) - count($bagian);
+            HrisPush::kirim([(string) $uid], 'Jadwal kamu diperbarui',
+                implode(', ', $bagian).($sisa > 0 ? " dan {$sisa} hari lain" : ''), '/jadwal', 'hris-jadwal');
+        }
     }
 
     /** @return array<string,array<string,mixed>> key `u|d` => row (+hapus flag) */

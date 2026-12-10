@@ -6,8 +6,10 @@ use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Support\JsonDoc;
 use App\Support\Legacy\Sesi;
 use App\Support\Modules;
+use App\Support\PushKirim;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use stdClass;
@@ -1063,6 +1065,10 @@ class DwService
             }
         }
 
+        if ($status === 'DISETUJUI') {
+            $this->pushShiftBaru([$id]);
+        }
+
         return ['saved' => true, 'id' => $id, 'status' => $status];
     }
 
@@ -1094,7 +1100,54 @@ class DwService
             }
         });
 
+        if ($status === 'DISETUJUI') {
+            $this->pushShiftBaru(array_map(fn ($id) => self::s($id), $ids));
+        }
+
         return ['saved' => true, 'jumlah' => $n, 'status' => $status];
+    }
+
+    /**
+     * Push "Shift baru" to each worker of these approved assignments, on the
+     * HRIS app where a Pekerja Harian logs in as `dw:<dwId>`. One push per
+     * worker, naming up to three shifts; past shifts are left out.
+     *
+     * @param  array<int,string>  $ids
+     */
+    private function pushShiftBaru(array $ids): void
+    {
+        $ids = array_values(array_unique(array_filter($ids, fn ($x) => $x !== '')));
+        if (! $ids) {
+            return;
+        }
+        try {
+            $kid = self::kId();
+            $tanda = implode(',', array_fill(0, count($ids), '?'));
+            $rows = $this->db()->select(
+                "SELECT `dw_id`, `tgl`, `jam_mulai`, `jam_selesai`, `posisi` FROM `dw_ajuan`
+                  WHERE `$kid` IN ($tanda) AND `status`='DISETUJUI' ORDER BY `tgl`, `jam_mulai`", $ids);
+        } catch (\Throwable $e) {
+            Log::warning('push shift DW gagal dibaca: '.$e->getMessage());
+
+            return;
+        }
+        $hariIni = gmdate('Y-m-d', time() + 7 * 3600);
+        $bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        $orang = [];
+        foreach ($rows as $r) {
+            $tgl = (string) $r->tgl;
+            if ($tgl < $hariIni || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) {
+                continue;
+            }
+            $orang[(string) $r->dw_id][] = (int) substr($tgl, 8, 2).' '.$bulan[(int) substr($tgl, 5, 2) - 1]
+                .' '.$r->jam_mulai.'–'.$r->jam_selesai.(trim((string) $r->posisi) !== '' ? ' ('.trim((string) $r->posisi).')' : '');
+        }
+        foreach ($orang as $dwId => $shift) {
+            $sisa = count($shift) - 3;
+            PushKirim::kirim(['dw:'.$dwId], count($shift) > 1 ? 'Shift baru untukmu' : 'Shift baru',
+                implode(', ', array_slice($shift, 0, 3)).($sisa > 0 ? " dan {$sisa} shift lain" : ''),
+                '/jadwal-saya', 'hris-shift-dw', 'hris');
+        }
     }
 
     public function deleteAjuan(mixed $id): array
@@ -1464,6 +1517,8 @@ class DwService
                 [$now, $by, $pm['id']]
             );
         }
+
+        $this->pushShiftBaru(array_map(fn ($x) => (string) $x['id'], $masuk));
 
         return ['saved' => true, 'masuk' => count($masuk), 'ditugaskan' => $masuk,
             'tertahan' => $tertahan, 'terpenuhi' => $this->permintaanTerpenuhi($pm['id']),
