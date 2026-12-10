@@ -9,6 +9,7 @@ use App\Modules\Hris\Services\CvScreener;
 use App\Modules\Hris\Services\DbCalendar;
 use App\Modules\Hris\Services\DefaultCutiEntitlement;
 use App\Modules\Hris\Services\HrisCalendar;
+use App\Modules\Hris\Services\HrisPush;
 use App\Modules\Hris\Services\KarirKlien;
 use App\Modules\Hris\Services\MetaMuseSparkScreener;
 use App\Support\Api\ApiResponse;
@@ -40,6 +41,9 @@ class HrisServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Push to the crew when their request is decided (owner request, Dec 2026).
+        HrisPush::pasang();
+
         // Public career website (recruitment Phase 4). Keyed by the hashed caller address, see KarirKlien.
         $tolak = fn (string $pesan) => fn (Request $r, array $headers) => ApiResponse::error('terlalu_sering', $pesan, 429)
             ->withHeaders($headers);

@@ -5,6 +5,7 @@ use App\Modules\Account\Services\KunciPinLemah;
 use App\Modules\Bd\Services\BdAgendaReminder;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Event\Services\EventSelesaiOtomatis;
+use App\Modules\Hris\Services\HrisPengingatAbsen;
 use App\Modules\Konten\Services\CampaignAnalytics;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -62,6 +63,13 @@ Artisan::command('bd:agenda-reminder', function (BdAgendaReminder $reminder) {
     $this->info($reminder->jalankan().' notifikasi');
 })->purpose('Send Task Management reminder notifications');
 $jalankan('bd:agenda-reminder')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// HRIS push reminders: clock in from 15 minutes before a shift, clock out after it ends,
+// staff and Pekerja Harian. Every 5 minutes (the production cron); each reminder once.
+Artisan::command('hris:pengingat-absen', function (HrisPengingatAbsen $pengingat) {
+    $this->info($pengingat->jalankan().' pengingat');
+})->purpose('Push clock-in and clock-out reminders to the HRIS app');
+$jalankan('hris:pengingat-absen')->everyFiveMinutes()->timezone('Asia/Jakarta')->withoutOverlapping();
 
 // Event module: an Upcoming event whose date has passed becomes Event Done (owner request, Dec 2026).
 Artisan::command('event:selesai-otomatis', function (EventSelesaiOtomatis $s) {
