@@ -25,6 +25,38 @@ final class HrisUpahHarianService
     ) {}
 
     /**
+     * Shifts before this date were already shown with their amount, so they
+     * count as approved; from here on HR approves each shift (upahSetuju).
+     */
+    public const UPAH_SETUJU_MULAI = '2026-12-07';
+
+    /**
+     * Whether a DW may see the amount of one shift: HR approved it, the week
+     * is already marked transferred, or it predates per-shift approval.
+     *
+     * @param  array{at:int,oleh:string}|null  $setuju
+     */
+    public static function upahTerlihat(string $tgl, bool $lunas, ?array $setuju): bool
+    {
+        return $lunas || $setuju !== null || ($tgl !== '' && $tgl < self::UPAH_SETUJU_MULAI);
+    }
+
+    /**
+     * Approval entry of one shift from dw_setting.upahSetuju, or null.
+     *
+     * @return array{at:int,oleh:string}|null
+     */
+    public static function setujuDari(array $upahSetuju, string $ajuanId): ?array
+    {
+        $v = $upahSetuju[$ajuanId] ?? null;
+        if (! is_array($v)) {
+            return null;
+        }
+
+        return ['at' => (int) ($v['at'] ?? 0), 'oleh' => (string) ($v['oleh'] ?? '')];
+    }
+
+    /**
      * Shift length in hours, rounded to one decimal place (half up).
      * If end time <= start time, 1440 minutes (24h) are added for overnight shifts.
      */
@@ -168,6 +200,60 @@ final class HrisUpahHarianService
     }
 
     /**
+     * Approve (or withdraw approval of) the wage of shifts in one week, so the
+     * DW can see their amounts. HRD only, like the transfer tick.
+     *
+     * @return array{nyala:bool, setuju:array<string,array{at:int,oleh:string}|null>}
+     */
+    public function setujui(array $me, string $senin, array $in): array
+    {
+        $this->assertSenin($senin);
+        $this->assertBolehTandai($me);
+
+        $ids = array_values(array_unique(array_map('strval', (array) ($in['ajuan_ids'] ?? []))));
+        $nyala = (bool) ($in['nyala'] ?? false);
+        if ($ids === []) {
+            throw new HrisError('validation_failed', 'Pilih minimal satu shift.', 422);
+        }
+
+        $tglById = [];
+        foreach ($this->hitungMinggu($me, $senin)['tujuan'] as $dest) {
+            foreach ($dest['orang'] as $o) {
+                foreach ($o['rincian'] as $r) {
+                    $tglById[$r['id']] = $r['tgl'];
+                }
+            }
+        }
+        $pilih = [];
+        foreach ($ids as $id) {
+            if (! isset($tglById[$id])) {
+                throw new HrisError('validation_failed', 'Shift tidak ada di minggu ini.', 422);
+            }
+            $pilih[$id] = $tglById[$id];
+        }
+
+        $by = (string) ($me['name'] ?? '');
+        $this->dw->setujuiUpah($pilih, $nyala, $by);
+
+        $this->audit->record(
+            $by ?: (string) ($me['id'] ?? ''),
+            $nyala ? 'upah_harian_disetujui' : 'upah_harian_batal_setuju',
+            'dw_upah',
+            $senin,
+            ['senin' => $senin, 'ajuan_ids' => array_keys($pilih), 'nyala' => $nyala]
+        );
+
+        $cfg = $this->setting();
+        $upahSetuju = is_array($cfg['upahSetuju'] ?? null) ? $cfg['upahSetuju'] : [];
+        $setuju = [];
+        foreach (array_keys($pilih) as $id) {
+            $setuju[$id] = self::setujuDari($upahSetuju, $id);
+        }
+
+        return ['nyala' => $nyala, 'setuju' => $setuju];
+    }
+
+    /**
      * Generate weekly payment CSV download.
      */
     public function csv(array $me, string $senin): string
@@ -263,15 +349,31 @@ final class HrisUpahHarianService
                 }
             }
         }
+        // Amounts stay hidden until HR approves the shift: the DW sees the
+        // hours and the attendance, never a figure HR has not signed off.
         $rincian = array_map(fn (array $r) => ['ajuan_id' => $r['id'], 'tgl' => $r['tgl'], 'divisi' => $r['divisi'],
-            'posisi' => $r['posisi'], 'mulai' => $r['m'], 'selesai' => $r['s'], 'jam' => $r['jam'], 'tarif' => $r['tarif'],
-            'tambahan' => $r['tambahan'], 'jumlah' => $r['upah'], 'hadir' => $r['hadir'], 'dibayar' => $r['dibayar']],
+            'posisi' => $r['posisi'], 'mulai' => $r['m'], 'selesai' => $r['s'], 'jam' => $r['jam'],
+            'tarif' => $r['upah_terlihat'] ? $r['tarif'] : null,
+            'tambahan' => $r['upah_terlihat'] ? $r['tambahan'] : null,
+            'jumlah' => $r['upah_terlihat'] ? $r['upah'] : null,
+            'hadir' => $r['hadir'], 'dibayar' => $r['dibayar'], 'disetujui' => $r['upah_terlihat']],
             $orang['rincian'] ?? []);
-        $total = (int) ($orang['total'] ?? 0);
+        $total = 0;
+        $menunggu = 0;
+        foreach ($orang['rincian'] ?? [] as $r) {
+            if (! $r['dibayar']) {
+                continue;
+            }
+            if ($r['upah_terlihat']) {
+                $total += (int) $r['upah'];
+            } else {
+                $menunggu++;
+            }
+        }
         $lunas = $total > 0 ? ($this->statusLunas($dwId, [$senin])[$senin] ?? null) : null;
 
         return ['minggu' => ['dari' => $senin, 'sampai' => $data['sampai']], 'total' => $total,
-            'shift_dibayar' => (int) ($orang['shift'] ?? 0), 'rincian' => $rincian,
+            'shift_dibayar' => (int) ($orang['shift'] ?? 0), 'menunggu_setuju' => $menunggu, 'rincian' => $rincian,
             'status_bayar' => $lunas !== null ? 'LUNAS' : 'BELUM',
             // Only the date: who in HR ticked it is not the DW's business.
             'catatan_bayar' => $lunas !== null && $lunas['at'] > 0
@@ -365,6 +467,7 @@ final class HrisUpahHarianService
             : max(0, (int) $cfg['tambahanPanjang']);
 
         $bayarLunas = is_array($cfg['bayarLunas'] ?? null) ? $cfg['bayarLunas'] : [];
+        $upahSetuju = is_array($cfg['upahSetuju'] ?? null) ? $cfg['upahSetuju'] : [];
 
         // In/out punches per assignment, so HR can audit the hours and photos behind each shift.
         $prinsipal = array_values(array_unique(array_map(
@@ -434,8 +537,12 @@ final class HrisUpahHarianService
                 $workersData[$dwId]['total'] += $upah;
             }
 
+            $ajuanId = (string) ($a['id'] ?? '');
+            $setuju = self::setujuDari($upahSetuju, $ajuanId);
+            $lunasShift = $this->lunasDari($bayarLunas, $senin, self::kunciBayar($p, $dwId)) !== null;
+
             $workersData[$dwId]['rincian'][] = [
-                'id' => (string) ($a['id'] ?? ''),
+                'id' => $ajuanId,
                 'tgl' => (string) ($a['tgl'] ?? ''),
                 'm' => $m,
                 's' => $s,
@@ -447,6 +554,8 @@ final class HrisUpahHarianService
                 'upah' => $upah,
                 'hadir' => $hadir,
                 'dibayar' => $dibayar,
+                'upah_setuju' => $setuju,
+                'upah_terlihat' => self::upahTerlihat((string) ($a['tgl'] ?? ''), $lunasShift, $setuju),
                 'diminta_oleh' => (string) ($a['dibuatOleh'] ?? ''),
                 'telat_menit' => self::telatMenit($petaKetukan['ajuan'][(string) ($a['id'] ?? '')]['MASUK'] ?? null, $m),
                 'kerja_menit' => self::kerjaMenit(
