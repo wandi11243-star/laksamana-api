@@ -1773,6 +1773,51 @@ class DwService
         return ['saved' => true, 'kunci' => $k, 'nyala' => $nyala ? 1 : 0];
     }
 
+    /**
+     * Per-shift wage approval (dw_setting.upahSetuju, keyed by ajuan id):
+     * until HR approves a shift, the DW sees its hours but not its amount.
+     * Stored like bayarLunas (own path, kept by whole-blob saves). Entries
+     * older than ~13 months are pruned on each write so the blob stays small.
+     *
+     * @param  array<string,string>  $tglById  ajuan id => shift date (Y-m-d)
+     */
+    public function setujuiUpah(array $tglById, mixed $nyala, string $by): void
+    {
+        $nyala = ! empty($nyala);
+        $by = self::pot($by, 120);
+        $batas = gmdate('Y-m-d', intdiv(self::ms(), 1000) - 400 * 86400);
+
+        $this->db()->transaction(function () use ($tglById, $nyala, $by, $batas) {
+            $kid = self::kId();
+            $row = $this->db()->selectOne("SELECT `data` FROM `dw_setting` WHERE `$kid` = '1' FOR UPDATE");
+            $data = JsonDoc::decode($row ? $row->data : null);
+            if (! $data instanceof stdClass) {
+                $data = new stdClass;
+            }
+            if (! isset($data->upahSetuju) || ! $data->upahSetuju instanceof stdClass) {
+                $data->upahSetuju = new stdClass;
+            }
+            foreach ($tglById as $id => $tgl) {
+                $id = self::pot($id, 32);
+                if ($id === '') {
+                    continue;
+                }
+                if ($nyala) {
+                    $data->upahSetuju->$id = (object) ['at' => self::ms(), 'oleh' => $by, 'tgl' => self::tglValid($tgl)];
+                } else {
+                    unset($data->upahSetuju->$id);
+                }
+            }
+            foreach (get_object_vars($data->upahSetuju) as $id => $v) {
+                $tgl = is_object($v) ? (string) ($v->tgl ?? '') : '';
+                if ($tgl !== '' && $tgl < $batas) {
+                    unset($data->upahSetuju->$id);
+                }
+            }
+            $this->writeSetting($data, $by, self::ms());
+        });
+    }
+
     // ---------------------------------------------------------------- setting
 
     /**
@@ -1790,6 +1835,13 @@ class DwService
     {
         if (! is_array($data) && ! is_object($data)) {
             throw new RuntimeException('Payload setting kosong/invalid');
+        }
+        // Wage approvals have their own path (setujuiUpah): a panel saving an
+        // older copy of the blob must not drop them.
+        $tersimpan = json_decode(json_encode($this->setting()), true);
+        if (is_array($tersimpan) && isset($tersimpan['upahSetuju']) && is_array($tersimpan['upahSetuju'])) {
+            $data = (array) $data;
+            $data['upahSetuju'] = (object) $tersimpan['upahSetuju'];
         }
         if (! $bolehUbahHr) {
             $lama = json_decode(json_encode($this->setting()), true);
@@ -1863,6 +1915,7 @@ class DwService
                 $baru->akses = $lama->akses ?? new stdClass;
             }
             $baru->bayarLunas = $lama->bayarLunas ?? new stdClass;
+            $baru->upahSetuju = $lama->upahSetuju ?? new stdClass;
 
             $ts = max(self::ms(), $cur + 1);
             $this->writeSetting($baru, $by, $ts);

@@ -37,6 +37,18 @@ final class HrisUpahHarianController extends HrisBaseController
         return $this->run(fn () => $this->service->tandai($me, $senin, $d));
     }
 
+    public function setujui(Request $r, string $senin): JsonResponse
+    {
+        $d = $r->validate([
+            'ajuan_ids' => ['required', 'array', 'min:1', 'max:200'],
+            'ajuan_ids.*' => ['required', 'string', 'max:32'],
+            'nyala' => ['required', 'boolean'],
+        ]);
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->service->setujui($me, $senin, $d));
+    }
+
     public function export(Request $r, string $senin): JsonResponse|Response
     {
         $me = $this->me($r);

@@ -246,6 +246,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // Upah harian (DW weekly pay).
     Route::get('upah-harian/{senin}', [UH::class, 'baca'])->where('senin', '\d{4}-\d{2}-\d{2}');
     Route::post('upah-harian/{senin}/tandai', [UH::class, 'tandai'])->where('senin', '\d{4}-\d{2}-\d{2}');
+    Route::post('upah-harian/{senin}/setujui', [UH::class, 'setujui'])->where('senin', '\d{4}-\d{2}-\d{2}');
     Route::get('upah-harian/{senin}/export', [UH::class, 'export'])->where('senin', '\d{4}-\d{2}-\d{2}');
 
     // Recruitment (B5: R1–R5).
