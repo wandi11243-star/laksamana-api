@@ -122,7 +122,7 @@ final class HrisDwKehadiranService
      *
      * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array,ajuan_id:string,divisi:string,posisi:string,urutan:int,jumlah:int}|null|false
      */
-    public function jadwal(string $dwId, string $ymd, ?int $menit = null, ?string $ajuanId = null): array|null|false
+    public function jadwal(string $dwId, string $ymd, ?int $menit = null, ?string $ajuanId = null, array $lewati = []): array|null|false
     {
         $ymd = PunchRules::tglValid($ymd);
         if ($dwId === '' || $ymd === '') {
@@ -156,6 +156,11 @@ final class HrisDwKehadiranService
             $lewat = (int) ($set['pulangLewatMenit'] ?? 180);
             $terdekat = null;
             foreach ($daftar as $i => $a) {
+                // An assignment whose MASUK/PULANG pair is already done never
+                // takes the next punch, even while its window still overlaps.
+                if (in_array($i + 1, $lewati, true)) {
+                    continue;
+                }
                 $m = PunchRules::jamKeMenit($a['m']);
                 $s = PunchRules::jamKeMenit($a['s']);
                 $akhir = $s <= $m ? $s + 1440 : $s;
@@ -175,8 +180,15 @@ final class HrisDwKehadiranService
             }
         }
         if ($pilih === null) {
-            $pilih = $daftar[0];
-            $urutan = 1;
+            // Everything done: stay on the last assignment of the day.
+            $urutan = count($daftar);
+            foreach ($daftar as $i => $a) {
+                if (! in_array($i + 1, $lewati, true)) {
+                    $urutan = $i + 1;
+                    break;
+                }
+            }
+            $pilih = $daftar[$urutan - 1];
         }
         $m = (string) $pilih['m'];
         $s = (string) $pilih['s'];
