@@ -164,7 +164,7 @@ final class HrisAttendanceService
      *
      * @return array{kode:string,mulai:string,selesai:string,lintas_hari:bool,sumber:string,libur:int,blok:array}|null|false
      */
-    public function shiftFor(string $userId, string $ymd, ?int $menit = null, ?string $ajuanId = null): array|null|false
+    public function shiftFor(string $userId, string $ymd, ?int $menit = null, ?string $ajuanId = null, array $lewati = []): array|null|false
     {
         $userId = Teks::s($userId);
         $ymd = PunchRules::tglValid($ymd);
@@ -173,7 +173,7 @@ final class HrisAttendanceService
         }
         $dwId = HrisDwAkun::dwIdDari($userId);
         if ($dwId !== null) {
-            return $this->dwAbsen->jadwal($dwId, $ymd, $menit, $ajuanId);
+            return $this->dwAbsen->jadwal($dwId, $ymd, $menit, $ajuanId, $lewati);
         }
         try {
             $d = $this->jadwal->shiftRange($userId, $ymd, $ymd);
@@ -288,7 +288,7 @@ final class HrisAttendanceService
         if ($menit < 720) {
             $kemarin = date('Y-m-d', strtotime($hariIni.' -1 day'));
             // A DW with two assignments yesterday: ask as "tonight" so the overnight one is chosen.
-            $s = $this->shiftFor($uid, $kemarin, HrisDwAkun::dwIdDari($uid) !== null ? $menit + 1440 : null);
+            $s = $this->shiftFor($uid, $kemarin, HrisDwAkun::dwIdDari($uid) !== null ? $menit + 1440 : null, null, $this->urutanDwSelesai($uid, $kemarin));
             if (is_array($s) && empty($s['libur'])) {
                 $blok = $s['blok'] ?? [];
                 $akhir = $blok !== [] ? $blok[count($blok) - 1] : $s;
@@ -303,7 +303,27 @@ final class HrisAttendanceService
             }
         }
 
-        return [$hariIni, $this->shiftFor($uid, $hariIni, $menit)];
+        return [$hariIni, $this->shiftFor($uid, $hariIni, $menit, null, $this->urutanDwSelesai($uid, $hariIni))];
+    }
+
+    /**
+     * Orders (1-based) of a DW's assignments on $tgl that already have both a
+     * MASUK and a PULANG, so the next punch goes to the next assignment of the
+     * day. Empty for staff and for a DW with nothing finished.
+     *
+     * @return list<int>
+     */
+    private function urutanDwSelesai(string $uid, string $tgl): array
+    {
+        if (HrisDwAkun::dwIdDari($uid) === null) {
+            return [];
+        }
+        $rows = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $tgl)
+            ->where('status', '!=', 'DITOLAK')->get(['arah', 'blok']);
+        $masuk = $rows->where('arah', 'MASUK')->pluck('blok')->map(fn ($b) => (int) $b)->all();
+        $pulang = $rows->where('arah', 'PULANG')->pluck('blok')->map(fn ($b) => (int) $b)->all();
+
+        return array_values(array_intersect($masuk, $pulang));
     }
 
     /**
