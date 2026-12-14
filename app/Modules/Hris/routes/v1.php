@@ -13,6 +13,7 @@ use App\Modules\Hris\Http\V1\HrisDwAbsenManualController as DAM;
 use App\Modules\Hris\Http\V1\HrisDwAkunController as DA;
 use App\Modules\Hris\Http\V1\HrisDwDadakanController as DD;
 use App\Modules\Hris\Http\V1\HrisDwKoreksiController as DWK;
+use App\Modules\Hris\Http\V1\HrisKoreksiFotoController as KF;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKarirController as KR;
@@ -82,6 +83,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // #427 phase 4: a DW's own riwayat, weekly pay and corrections; HRD decides the corrections.
     Route::get('me/dw-riwayat', [DWK::class, 'riwayat']);
     Route::get('me/dw-upah', [DWK::class, 'upah']);
+    Route::get('koreksi-absen/{id}/foto', [KF::class, 'foto'])->where('id', '[A-Za-z0-9]+');
     Route::get('me/dw-koreksi', [DWK::class, 'saya']);
     Route::post('me/dw-koreksi', [DWK::class, 'ajukan']);
     Route::post('me/dw-koreksi/{id}/batal', [DWK::class, 'batal'])->where('id', '[A-Za-z0-9]+');

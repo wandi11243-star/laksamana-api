@@ -87,13 +87,40 @@ final class HrisDwAkunService
         $login = mb_strtolower(self::s($login), 'UTF-8');
         $hp = DwService::hpNormal($login);
         $kandidat = array_values(array_unique(array_filter([$login, $hp])));
-        $akun = HrisDwAkun::query()->whereIn('login', $kandidat)->first();
+        $akun = HrisDwAkun::query()->whereIn('login', $kandidat)->first() ?? $this->akunDariNama($login);
         $cocok = Hash::check(self::s($pin), $akun?->pin_hash ?? self::hashPalsu());
         if (! $akun || ! $cocok || ! $akun->aktif || ! $this->dwMasihAktif((string) $akun->dw_id)) {
             return null;
         }
 
         return $akun;
+    }
+
+    /** The username of a DW: the name in lowercase, letters and digits only. */
+    public static function namaPengguna(string $nama): string
+    {
+        return (string) preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower($nama, 'UTF-8'));
+    }
+
+    /**
+     * The account whose DW name is the typed username. Two DW with the same
+     * name match nothing: they sign in with their phone number.
+     */
+    private function akunDariNama(string $login): ?HrisDwAkun
+    {
+        $cari = self::namaPengguna($login);
+        if ($cari === '') {
+            return null;
+        }
+        $cocok = [];
+        foreach (HrisDwAkun::query()->where('aktif', true)->get() as $akun) {
+            $p = $this->dw->pekerjaById((string) $akun->dw_id) ?: [];
+            if (self::namaPengguna(self::s($p['nama'] ?? '')) === $cari) {
+                $cocok[] = $akun;
+            }
+        }
+
+        return count($cocok) === 1 ? $cocok[0] : null;
     }
 
     private static function hashPalsu(): string

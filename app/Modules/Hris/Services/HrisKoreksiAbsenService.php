@@ -85,6 +85,7 @@ final class HrisKoreksiAbsenService
             throw new HrisError('validation_failed', 'idempotency_key wajib (maks 64 karakter).', 422);
         }
         $this->assertTanggalBisaDiajukan($tgl);
+        $foto = $in['foto'] ?? null;
         $shift = $this->attendance->shiftFor($uid, $tgl);
         $jumlahBlok = max(1, count(is_array($shift) ? ($shift['blok'] ?? []) : []));
         if ($blok > $jumlahBlok) {
@@ -102,7 +103,7 @@ final class HrisKoreksiAbsenService
 
         $dibuat = true;
         $row = HrisKoreksiAbsen::query()->getConnection()->transaction(function () use (
-            $uid, $nama, $tgl, $arah, $blok, $jam, $alasan, $kunci, &$dibuat) {
+            $uid, $nama, $tgl, $arah, $blok, $jam, $alasan, $kunci, $foto, &$dibuat) {
             $sama = HrisKoreksiAbsen::query()->where('user_id', $uid)
                 ->where('idempotency_key', $kunci)->lockForUpdate()->first();
             if ($sama) {
@@ -126,13 +127,18 @@ final class HrisKoreksiAbsenService
                     ['id' => $aktif->id]);
             }
 
-            return HrisKoreksiAbsen::query()->create([
+            // Read here so a retry of an already saved request needs no photo.
+            $bytes = KoreksiFoto::baca($foto);
+            $baru = HrisKoreksiAbsen::query()->create([
                 'user_id' => $uid, 'user_ulid' => $this->users->userUlid($uid),
                 'tanggal_kerja' => $tgl, 'arah' => $arah, 'blok' => $blok, 'jam' => $jam,
                 'alasan' => $alasan, 'status' => HrisKoreksiAbsen::MENUNGGU,
                 'diajukan_oleh' => mb_substr($nama, 0, 120), 'diajukan_at' => PunchRules::ms(),
                 'idempotency_key' => $kunci,
             ]);
+            KoreksiFoto::simpan((string) $baru->id, $bytes);
+
+            return $baru;
         });
         $this->audit->record($nama, 'koreksi_absen_diajukan', 'hris_koreksi_absen', $row->id,
             ['status' => HrisKoreksiAbsen::MENUNGGU, 'tanggal' => $tgl, 'arah' => $arah, 'jam' => $jam]);
@@ -537,7 +543,7 @@ final class HrisKoreksiAbsenService
             'divisi' => $k?->divisi ? ['kode' => $k->divisi->kode, 'nama' => $k->divisi->nama] : null,
             'tanggal_kerja' => $r->tanggal_kerja->format('Y-m-d'), 'arah' => (string) $r->arah, 'blok' => (int) $r->blok,
             'jam' => (string) $r->jam,
-            'status' => $r->status, 'alasan' => $r->alasan,
+            'status' => $r->status, 'alasan' => $r->alasan, 'ada_foto' => KoreksiFoto::ada((string) $r->id),
             'diajukan_oleh' => $r->diajukan_oleh, 'diajukan_at' => (int) $r->diajukan_at,
             'diputus_oleh' => $r->diputus_oleh,
             'diputus_at' => $r->diputus_at === null ? null : (int) $r->diputus_at,

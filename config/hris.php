@@ -46,4 +46,7 @@ return [
     | `hris:impor-karyawan` report.
     */
     'hanya_karyawan' => filter_var(env('HRIS_HANYA_KARYAWAN', false), FILTER_VALIDATE_BOOL),
+
+    // A new attendance correction must carry a photo as evidence.
+    'koreksi_wajib_foto' => (bool) env('HRIS_KOREKSI_WAJIB_FOTO', true),
 ];

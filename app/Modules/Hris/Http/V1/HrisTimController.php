@@ -174,6 +174,7 @@ final class HrisTimController extends HrisBaseController
             'jam' => ['required', 'string', 'max:5'],
             'alasan' => ['required', 'string', 'max:500'],
             'idempotency_key' => ['required', 'string', 'max:64'],
+            'foto' => ['nullable', 'string', 'max:7000000'],
         ]);
         $me = $this->me($r);
 
