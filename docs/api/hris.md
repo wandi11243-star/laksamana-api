@@ -1480,6 +1480,7 @@ their shifts and enrol their face. Punching comes in phase 2.
 | POST | `/hris/dw/dadakan/tolak` | HRD | Reject a dadakan, see "DW dadakan" |
 | GET | `/hris/me/dw-riwayat` | DW login | Own month, see "DW riwayat, upah, koreksi" |
 | GET | `/hris/me/dw-upah` | DW login | Own weekly pay, see below |
+| GET | `/hris/koreksi-absen/{id}/foto` | owner, HR, deciding head | Evidence photo. New corrections send `foto` (base64 JPEG), required unless `HRIS_KOREKSI_WAJIB_FOTO=false` |
 | GET/POST | `/hris/me/dw-koreksi` | DW login | List / file own koreksi, see below |
 | POST | `/hris/me/dw-koreksi/{id}/batal` | DW login | Cancel while MENUNGGU |
 | GET | `/hris/dw/koreksi` | HRD | DW koreksi queue |

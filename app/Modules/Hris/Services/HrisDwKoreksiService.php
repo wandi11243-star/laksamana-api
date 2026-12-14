@@ -122,6 +122,7 @@ final class HrisDwKoreksiService
         if ($alasan === '') {
             throw new HrisError('validation_failed', 'Alasan koreksi wajib diisi.', 422);
         }
+        $bytes = KoreksiFoto::baca($in['foto'] ?? null);
         $ajuanId = self::s($in['ajuan_id'] ?? '');
         $raw = $ajuanId === '' ? null : $this->dw->ajuanById($ajuanId);
         // Somebody else's shift answers the same 404 as a missing one.
@@ -148,7 +149,7 @@ final class HrisDwKoreksiService
         $blok = (int) (($this->kehadiran->jadwal($dwId, $tgl, null, $ajuanId) ?: [])['urutan'] ?? 1);
 
         $row = HrisKoreksiAbsen::query()->getConnection()->transaction(function () use (
-            $principalId, $nama, $ajuanId, $tgl, $jenis, $jam, $alasan, $blok) {
+            $principalId, $nama, $ajuanId, $tgl, $jenis, $jam, $alasan, $blok, $bytes) {
             $aktif = HrisKoreksiAbsen::query()->where('user_id', $principalId)
                 ->where('idempotency_key', 'like', self::KUNCI.$ajuanId.':%')
                 ->where('status', HrisKoreksiAbsen::MENUNGGU)->lockForUpdate()->first();
@@ -157,13 +158,16 @@ final class HrisDwKoreksiService
                     ['id' => $aktif->id]);
             }
 
-            return HrisKoreksiAbsen::query()->create([
+            $baru = HrisKoreksiAbsen::query()->create([
                 'user_id' => $principalId, 'user_ulid' => null, 'tanggal_kerja' => $tgl,
                 'arah' => $jenis === 'HADIR' ? 'MASUK' : 'PULANG', 'blok' => max(1, $blok), 'jam' => $jam,
                 'alasan' => $alasan, 'status' => HrisKoreksiAbsen::MENUNGGU,
                 'diajukan_oleh' => mb_substr($nama, 0, 120), 'diajukan_at' => PunchRules::ms(),
                 'idempotency_key' => self::KUNCI.$ajuanId.':'.base_convert((string) PunchRules::ms(), 10, 36),
             ]);
+            KoreksiFoto::simpan((string) $baru->id, $bytes);
+
+            return $baru;
         });
         $this->audit->record($nama, 'dw_koreksi_diajukan', 'hris_koreksi_absen', $row->id,
             ['ajuan_id' => $ajuanId, 'jenis' => $jenis, 'tanggal' => $tgl, 'jam' => $jam]);
@@ -208,7 +212,7 @@ final class HrisDwKoreksiService
     /** @return array<string,mixed> */
     private function bentukSaya(HrisKoreksiAbsen $r): array
     {
-        return ['id' => (string) $r->id, 'ajuan_id' => self::ajuanDari($r), 'tgl' => self::tglDari($r->tanggal_kerja),
+        return ['id' => (string) $r->id, 'ada_foto' => KoreksiFoto::ada((string) $r->id), 'ajuan_id' => self::ajuanDari($r), 'tgl' => self::tglDari($r->tanggal_kerja),
             'jenis' => self::jenisDari($r),
             'jam_masuk' => $r->arah === 'MASUK' ? (string) $r->jam : null,
             'jam_pulang' => $r->arah === 'PULANG' ? (string) $r->jam : null,
@@ -465,7 +469,7 @@ final class HrisDwKoreksiService
      */
     private function bentukHrd(HrisKoreksiAbsen $r, string $dwId, array $p, ?array $a): array
     {
-        return ['id' => (string) $r->id, 'dw_id' => $dwId, 'nama' => self::s($p['nama'] ?? '') ?: $dwId,
+        return ['id' => (string) $r->id, 'ada_foto' => KoreksiFoto::ada((string) $r->id), 'dw_id' => $dwId, 'nama' => self::s($p['nama'] ?? '') ?: $dwId,
             'hp' => self::s($p['no_hp'] ?? ''),
             'ajuan_id' => self::ajuanDari($r), 'tgl' => self::tglDari($r->tanggal_kerja),
             'ajuan' => $a === null ? null : ['mulai' => (string) $a['m'], 'selesai' => (string) $a['s'],

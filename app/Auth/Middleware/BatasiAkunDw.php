@@ -24,6 +24,7 @@ final class BatasiAkunDw
 {
     private const BOLEH = ['api/v1/hris/me/today', 'api/v1/hris/me/dw-jadwal', 'api/v1/hris/me/dw-riwayat', 'api/v1/hris/me/dw-upah',
         'api/v1/hris/me/dw-koreksi', 'api/v1/hris/me/dw-koreksi/{id}/batal', 'api/v1/hris/faces/me',
+        'api/v1/hris/koreksi-absen/{id}/foto',
         'api/v1/hris/faces/me/cek', 'api/v1/hris/faces/me/tambah', 'api/v1/auth/logout'];
 
     public function handle(Request $request, Closure $next): Response

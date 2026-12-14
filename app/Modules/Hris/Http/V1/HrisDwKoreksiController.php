@@ -63,6 +63,7 @@ final class HrisDwKoreksiController extends HrisBaseController
             'jam_masuk' => ['nullable', 'date_format:H:i', 'required_if:jenis,HADIR'],
             'jam_pulang' => ['nullable', 'date_format:H:i', 'required_if:jenis,PULANG'],
             'alasan' => ['required', 'string', 'max:500'],
+            'foto' => ['nullable', 'string', 'max:7000000'],
         ]);
 
         return $this->run(fn () => $this->koreksi->ajukan(self::s($me['id'] ?? ''), self::s($me['name'] ?? ''), $d), 201);

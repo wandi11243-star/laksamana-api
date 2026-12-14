@@ -30047,6 +30047,49 @@
         }
       }
     },
+    "/api/v1/hris/koreksi-absen/{id}/foto": {
+      "get": {
+        "operationId": "getApiV1HrisKoreksiAbsenIdFoto",
+        "summary": "Evidence photo of an attendance correction (owner, HR or deciding head).",
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "sanctum": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "No photo"
+          }
+        }
+      }
+    },
     "/api/v1/hris/me/dw-koreksi": {
       "get": {
         "tags": [
