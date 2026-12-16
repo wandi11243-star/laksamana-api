@@ -222,7 +222,8 @@ final class HrisKaryawanService
             $nodes[$k->user_id] = ['user_id' => $k->user_id, 'nama' => $this->nama($k->user_id),
                 'jabatan' => $k->jabatan?->nama, 'level_urutan' => (int) ($k->jabatan?->level?->urutan ?? 0),
                 'divisi_id' => $k->divisi_id, 'divisi' => $k->divisi?->nama,
-                'atasan_user_id' => $atasan, 'atasan_otomatis' => $otomatis];
+                'atasan_user_id' => $atasan, 'atasan_otomatis' => $otomatis,
+                'kepala' => in_array($k->user_id, $kepala[$k->divisi_id] ?? [], true)];
         }
         // A superior outside the chart (left, or not a Karyawan) makes the node a root.
         foreach ($nodes as $id => $n) {
