@@ -44,8 +44,8 @@ Every reservation with a date in range, **all statuses** (the page hides Cancell
 ### `/agenda/{sumber}/{id}`
 
 The agenda item plus:
-- `mkt`: `mkt: {mktPIC (name), pembayaran (count, or null without bolehUang), detail}` and `klien: {nama, perusahaan, pic, hp} | null`. `detail` is the event's `detail` object **filtered**: money keys (a closed list plus a word pattern — `harga`, `nominal`, `deposit`, `dp…`, `bayar`, `biaya`, `diskon`, `budget`, `sewa`, `invoice`, …) and the `nominal` of name/nominal rows are dropped without `bolehUang`; bill lines (`{desc, harga|jumlah}`) are always dropped. Formatting (labels, menu tables, attachments) is the screen's job.
-- `vip`: `vip: {mktPIC, hp, perusahaan, catatan}`, `klien`.
+- `mkt`: `mkt: {mktPIC (name), pembayaran (count, or null without bolehUang), detail}` and `klien: {nama, perusahaan, pic, hp} | null`. `detail` is the event's `detail` object **filtered**: money keys (a closed list plus a word pattern — `harga`, `nominal`, `deposit`, `dp…`, `bayar`, `biaya`, `diskon`, `budget`, `sewa`, `invoice`, …) and the `nominal` of list rows are dropped without `bolehUang`; bill lines (`{desc, harga|jumlah}`) are always dropped. Formatting (labels, menu tables, attachments) is the screen's job.
+- `vip`: `vip: {mktPIC, hp, perusahaan, catatan, dp}`, `klien`. `dp: {ada, total, rincian: [{nominal, metode}]}` is summed from the DP proof rows: `ada` for everyone, `total` (null) and `rincian` (empty) only with `bolehUang`.
 - `evt`: `event: {venue, category, capacity, pic, co_pic, theme, is_ticketed, description}`, `talents: [{nama, jam, tipe}]`.
 
 ### `/promos`

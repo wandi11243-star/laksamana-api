@@ -118,3 +118,12 @@ it('computes promo status from dates and lists running then upcoming by start', 
         ->and($p['promos'][1])->not->toHaveKey('budget')
         ->and(R::promoStatus(['selesai' => '2026-10-10'], $today))->toBe('running');
 });
+
+it('shows that a VIP DP came in to everyone, its amounts only with money access', function () {
+    $v = ['bukti' => [['nominal' => '500000', 'metode' => 'Cash'], ['nominal' => ''], ['nominal' => 250000, 'metode' => 'QRIS BRI']]];
+
+    expect(R::vipDp($v, true))->toBe(['ada' => true, 'total' => 750000,
+        'rincian' => [['nominal' => 500000, 'metode' => 'Cash'], ['nominal' => 250000, 'metode' => 'QRIS BRI']]])
+        ->and(R::vipDp($v, false))->toBe(['ada' => true, 'total' => null, 'rincian' => []])
+        ->and(R::vipDp([], true)['ada'])->toBeFalse();
+});

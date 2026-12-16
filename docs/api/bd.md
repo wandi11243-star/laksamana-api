@@ -83,6 +83,21 @@ Files live in `<BD_DATA_DIR>/lampiran/`; without `BD_DATA_DIR` that is `storage/
 
 **Old Panel safety:** before 17 Nov 2026 the old Panel rebuilt every sub-task as `{id, t, done, d?, p?}` when it saved (it now keeps `note`/`files`). For an old tab still running that version: when its `saveAll` reaches this API and sends a sub-task without `note`/`files`, the stored values are kept.
 
+## Tiket sistem (Dec 2026)
+
+Complaints and change requests about the system itself. Table `bd_tiket` in **core** (apply the migration before the screen is used), whichever storage BD is on.
+
+**Visibility:** a reporter gets only their own tickets; a `bd` module admin gets all. Someone else's ticket answers `404`, and so do its attachments.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/tiket` | Newest first. `meta: {total, admin}`. Row: `{id, judul, deskripsi, status, files, pelaporId, pelaporNama, bolehUbah, version, createdAt, updatedAt}` |
+| POST | `/tiket` | `{judul, deskripsi?, files?}` → `201`. Status starts at `Baru`; the reporter is the session user. |
+| PATCH | `/tiket/{id}` | `{judul?, deskripsi?, files?, status?}`. Needs a version. The reporter while the status is `Baru`, or an admin; `status` (`Baru`, `Diproses`, `Selesai`, `Ditolak`) is admin-only → else `403 forbidden`. |
+| DELETE | `/tiket/{id}` | Same rule as editing. Needs a version. |
+
+Attachments: at most 10, uploaded with `POST /files` + `tiket: true`, which returns a `bdt_…` key stored in `lampiran-tiket/`. They are removed with the ticket.
+
 ## Settings documents
 
 Keys: `focus` (object), `approverSets` (list), `promos` (list), `tagWarna` (object, `{tagLowercase: '#rrggbb'}` task tag colors, missing row reads as `{}`), `aksesHalaman` (object, `{officeUserId: [screen keys hidden from that crew member]}` — Kelola Akses; every bd holder reads it, only bd module admins may PUT it, others get 403 `forbidden`; missing reads as `{}`). A missing row reads as the legacy default.

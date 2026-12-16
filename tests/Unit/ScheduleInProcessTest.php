@@ -35,6 +35,7 @@ it('runs every scheduled job in-process, with a command that can be built', func
         'hris:harian' => '10 1 * * *',
         'hris:pengingat-absen' => '*/5 * * * *',
         'konten:google-sync' => '0 */3 * * *',
+        'marketing:jaga-berkas' => '0 2 * * *',
     ]);
 
     foreach (array_keys($jobs) as $name) {
