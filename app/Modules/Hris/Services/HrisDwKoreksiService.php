@@ -39,6 +39,7 @@ final class HrisDwKoreksiService
         private readonly HrisLingkup $lingkup,
         private readonly HrisSettingsService $settings,
         private readonly HrisAuditService $audit,
+        private readonly HrisIzinAbsen $izin,
     ) {}
 
     private static function s(mixed $v): string
@@ -226,7 +227,7 @@ final class HrisDwKoreksiService
     /** HRD gate: the DW module's HRD rule, or HRIS HR. Heads never decide DW corrections. */
     public function assertBoleh(array $me, string $apa): void
     {
-        if ($this->lingkup->isHr($me) || $this->dw->isHrd($me)) {
+        if ($this->lingkup->isHr($me) || $this->dw->isHrd($me) || $this->izin->punya($me['id'] ?? '')) {
             return;
         }
         throw new HrisError('forbidden', $apa.' hanya bisa dilakukan HRD.', 403);

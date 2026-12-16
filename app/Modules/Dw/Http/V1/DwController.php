@@ -9,6 +9,7 @@ use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Modules\Hris\Services\HrisDwKehadiranService;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisIzinAbsen;
 use App\Support\Api\ApiResponse;
 use App\Support\JsonDoc;
 use Illuminate\Http\JsonResponse;
@@ -91,6 +92,7 @@ class DwController
         }
         $data = $this->dw->readAll($from, $to, $this->dw->bolehLihat($me));
         $data['peran'] = $this->dw->peran($me);
+        $data['peran']['ubahAbsen'] = $data['peran']['hrd'] === 1 || app(HrisIzinAbsen::class)->punya($me['id'] ?? '') ? 1 : 0;
         $data['pekerja'] = $this->denganAkun($data['pekerja'], $me);
         // v1 only: hadir_sumber + absen per assignment (HRIS DW punching), one punch query.
         $data['ajuan'] = $this->absen->perkaya($data['ajuan']);
@@ -498,7 +500,9 @@ class DwController
         $me = $this->me($r);
 
         return $this->run(function () use ($me, $a, $id, $d) {
-            $this->dw->assertMinta($me, (string) $a['divisi']);
+            if (! app(HrisIzinAbsen::class)->punya($me['id'] ?? '')) {
+                $this->dw->assertMinta($me, (string) $a['divisi']);
+            }
 
             return $this->dw->saveHadir($id, $d['hadir'] ?? '', $d['nota'] ?? '', $me['name']);
         });
