@@ -14,6 +14,11 @@ use Symfony\Component\HttpFoundation\Response;
  *   <DATA_DIR>/receipts/rc_<hex>.<ext>      live files
  *   <DATA_DIR>/receipts_tmp/up_<id>.part    chunked uploads in progress
  *   <DATA_DIR>/receipts_sampah/             orphans moved here after 7 days, purged after 60
+ *   <DATA_DIR>/receipts_arsip/ar_<hex>.<ext> archive documents (VIP attachments, MoU on an offer)
+ *
+ * The archive folder is never garbage collected. The old office still runs its
+ * own GC on receipts/, which only knows files referenced from events, so a
+ * document attached to a VIP reservation would be trashed after a week.
  * Orphans are MOVED, never unlinked directly — a GC that did not recognise a
  * new attachment field once deleted event images silently.
  */
@@ -24,6 +29,14 @@ class MarketingFiles
     public const GC_SAFE_SECONDS = 7 * 24 * 3600;
 
     public const GC_TRASH_SECONDS = 60 * 24 * 3600;
+
+    /** Archive documents on a VIP reservation or an offer letter (MoU etc., Dec 2026). */
+    private const OFFICE_TYPES = [
+        'doc' => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls' => 'application/vnd.ms-excel',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ];
 
     private ?string $dir = null;
 
@@ -61,6 +74,21 @@ class MarketingFiles
         return $this->dir().'/receipts_sampah';
     }
 
+    public function archiveDir(): string
+    {
+        return $this->dir().'/receipts_arsip';
+    }
+
+    /** A new file name: archive documents (`arsip` in the upload) get their own prefix and folder. */
+    private function newKey(array $p): string
+    {
+        if (! empty($p['arsip']) && ! is_dir($this->archiveDir())) {
+            @mkdir($this->archiveDir(), 0775, true);
+        }
+
+        return (empty($p['arsip']) ? 'rc_' : 'ar_').bin2hex(random_bytes(8)).'.'.self::ext($p['mimeType'] ?? '', $p['fileName'] ?? '');
+    }
+
     private function ensure(): void
     {
         if (! is_dir($this->filesDir())) {
@@ -78,24 +106,25 @@ class MarketingFiles
 
     public static function ext(mixed $mime, mixed $name): string
     {
-        $map = ['image/jpeg' => 'jpg', 'image/jpg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif', 'application/pdf' => 'pdf'];
+        $map = ['image/jpeg' => 'jpg', 'image/jpg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif', 'application/pdf' => 'pdf']
+            + array_flip(self::OFFICE_TYPES);
         $mime = strtolower((string) $mime);
         if (isset($map[$mime])) {
             return $map[$mime];
         }
         $e = strtolower(pathinfo((string) $name, PATHINFO_EXTENSION));
 
-        return in_array($e, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf'], true) ? ($e === 'jpeg' ? 'jpg' : $e) : 'bin';
+        return in_array($e, ['jpg', 'jpeg', 'png', 'webp', 'gif', 'pdf', ...array_keys(self::OFFICE_TYPES)], true) ? ($e === 'jpeg' ? 'jpg' : $e) : 'bin';
     }
 
     public static function contentType(string $ext): string
     {
-        return ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'pdf' => 'application/pdf'][$ext] ?? 'application/octet-stream';
+        return ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'pdf' => 'application/pdf'][$ext] ?? self::OFFICE_TYPES[$ext] ?? 'application/octet-stream';
     }
 
     public function path(string $key): string
     {
-        return $this->filesDir().'/'.preg_replace('/[^A-Za-z0-9._-]/', '_', $key);
+        return (str_starts_with($key, 'ar_') ? $this->archiveDir() : $this->filesDir()).'/'.preg_replace('/[^A-Za-z0-9._-]/', '_', $key);
     }
 
     private static function decode(string $b64): string
@@ -115,12 +144,11 @@ class MarketingFiles
             throw new RuntimeException('file kosong');
         }
         $this->ensure();
-        $ext = self::ext($p['mimeType'] ?? '', $p['fileName'] ?? '');
         $bin = self::decode((string) $p['dataBase64']);
         if (strlen($bin) > self::MAX_BYTES) {
             throw new RuntimeException('file melebihi 40MB');
         }
-        $key = 'rc_'.bin2hex(random_bytes(8)).'.'.$ext;
+        $key = $this->newKey($p);
         if (file_put_contents($this->path($key), $bin) === false) {
             throw new RuntimeException('gagal menulis file (cek izin folder)');
         }
@@ -171,7 +199,7 @@ class MarketingFiles
         if (! $last) {
             return ['ok' => true, 'seq' => $seq, 'bytes' => (int) @filesize($path)];
         }
-        $key = 'rc_'.bin2hex(random_bytes(8)).'.'.self::ext($p['mimeType'] ?? '', $p['fileName'] ?? '');
+        $key = $this->newKey($p);
         if (! @rename($path, $this->path($key))) {
             @unlink($path);
             throw new RuntimeException('gagal menyimpan berkas gabungan');
@@ -222,37 +250,78 @@ class MarketingFiles
     }
 
     /**
+     * Every stored key written anywhere in a row's JSON, whatever field or URL
+     * form holds it. The new office saves `receiptUrl` as `/marketing/files/rc_…`
+     * instead of `?action=receipt&key=rc_…`, and `dpBuktiUrl` is a bare string:
+     * both were taken for orphans and event DP proofs were trashed (Dec 2026).
+     */
+    private static function collectRow(string $json, array &$live): void
+    {
+        if (preg_match_all('/(?:rc|ar)_[0-9a-f]{16}\.[a-z0-9]{2,5}/', $json, $m)) {
+            $live += array_fill_keys($m[0], true);
+        }
+        $v = json_decode($json, true);
+        if (is_array($v)) {
+            self::collectKeys($v, $live);
+        }
+    }
+
+    /**
      * Keys still referenced anywhere inside events or the settings table (read
      * from the DB, never from a payload). Settings hold the Galeri Venue
      * (`settings.venueGallery`), the katalog document and the collections that
-     * live there; the legacy key_terpakai() scanned events only, so those files
-     * were trashed after 7 days and purged after 60 (api#395).
+     * live there, VIP reservations included (a table of their own on core); the
+     * legacy key_terpakai() scanned events only, so those files were trashed
+     * after 7 days and purged after 60 (api#395).
      */
     public function keysInUse(): array
     {
         $live = [];
+        $db = Modules::db('marketing');
         $s = MarketingSchema::table('settings');
-        foreach (Modules::db('marketing')->select("SELECT v FROM `$s`") as $row) {
-            $v = json_decode((string) $row->v, true);
-            if (is_array($v)) {
-                self::collectKeys($v, $live);
-            }
+        foreach ($db->select("SELECT v FROM `$s`") as $row) {
+            self::collectRow((string) $row->v, $live);
         }
-        $t = MarketingSchema::table('events');
-        foreach (Modules::db('marketing')->select("SELECT data FROM `$t`") as $row) {
-            $e = json_decode((string) $row->data, true);
-            if (! is_array($e)) {
-                continue;
-            }
-            self::collectKeys($e, $live);
-            foreach (is_array($e['payments'] ?? null) ? $e['payments'] : [] as $pay) {
-                if (! empty($pay['receiptUrl']) && preg_match('/[?&]key=([^&"\']+)/', (string) $pay['receiptUrl'], $m)) {
-                    $live[urldecode($m[1])] = true;
-                }
+        foreach (MarketingSchema::onCore() ? ['events', 'vip'] : ['events'] as $key) {
+            $t = MarketingSchema::table($key);
+            foreach ($db->select("SELECT data FROM `$t`") as $row) {
+                self::collectRow((string) $row->data, $live);
             }
         }
 
         return $live;
+    }
+
+    /**
+     * Shield files in use from the clean-up of the OLD office, which still runs
+     * on this folder and only knows part of the references. It skips anything
+     * younger than 7 days, so a daily touch keeps a used file out of its reach;
+     * one that already went to the trash is moved back. Returns the counts.
+     *
+     * @return array{dijaga: int, dipulihkan: int}
+     */
+    public function keepAlive(): array
+    {
+        $n = ['dijaga' => 0, 'dipulihkan' => 0];
+        foreach (array_keys($this->keysInUse()) as $key) {
+            $key = (string) $key;
+            if (! preg_match('/^rc_[0-9a-f]{16}\.[a-z0-9]{2,5}$/', $key)) {
+                continue;
+            }
+            $p = $this->path($key);
+            $trash = $this->trashDir().'/'.$key;
+            if (! is_file($p)) {
+                if (! is_file($trash) || ! @rename($trash, $p)) {
+                    continue;
+                }
+                $n['dipulihkan']++;
+            }
+            if (@touch($p)) {
+                $n['dijaga']++;
+            }
+        }
+
+        return $n;
     }
 
     /** Move orphans older than 7 days to the trash; purge trash older than 60 days. */

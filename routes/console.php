@@ -7,6 +7,7 @@ use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Event\Services\EventSelesaiOtomatis;
 use App\Modules\Hris\Services\HrisPengingatAbsen;
 use App\Modules\Konten\Services\CampaignAnalytics;
+use App\Modules\Marketing\Services\MarketingFiles;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -91,3 +92,11 @@ Artisan::command('konten:google-sync', function (CampaignAnalytics $analytics) {
 
 // At :00, which the 5-minute production cron matches.
 $jalankan('konten:google-sync')->everyThreeHours()->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// Marketing files in use (VIP and event DP proofs, Galeri Venue): the old office's clean-up
+// trashes the ones it does not know after 7 days. Daily, and idempotent.
+Artisan::command('marketing:jaga-berkas', function (MarketingFiles $files) {
+    $h = $files->keepAlive();
+    $this->info("{$h['dijaga']} berkas dijaga, {$h['dipulihkan']} dipulihkan dari sampah");
+})->purpose('Keep Marketing files in use away from the old clean-up');
+$jalankan('marketing:jaga-berkas')->dailyAt('02:00')->timezone('Asia/Jakarta')->withoutOverlapping();

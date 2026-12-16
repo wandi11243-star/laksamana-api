@@ -89,11 +89,11 @@ actions, which had no module gate. These four routes are **open to `marketing|ko
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/files` | Multipart `file`, or JSON `{dataBase64, mimeType, fileName}`. ≤40 MB, images or PDF. Returns 201 `{key, name, url}`. |
-| POST | `/files/chunks` | `{uploadId, seq, last, dataBase64, mimeType, fileName}`. Send ~2 MB per chunk; the last chunk returns `{key, name}`. |
+| POST | `/files` | Multipart `file`, or JSON `{dataBase64, mimeType, fileName}`. ≤40 MB: images, PDF, Word, Excel. `arsip: true` stores an archive document (VIP `lampiran[]`, `penawaran.lampiran[]`) as `ar_…` in `receipts_arsip/`, which no clean-up touches. Returns 201 `{key, name, url}`. |
+| POST | `/files/chunks` | `{uploadId, seq, last, dataBase64, mimeType, fileName, arsip?}`. Send ~2 MB per chunk; the last chunk returns `{key, name}`. |
 | GET | `/files/{key}` | Streams the file. |
 
-Store the returned `key` inside the record (e.g. `{key, name}` in `detail.attachFiles`). Files that no record references are moved to the trash after 7 days.
+Store the returned `key` inside the record (e.g. `{key, name}` in `detail.attachFiles`). Files that no record references are moved to the trash after 7 days. `marketing:jaga-berkas` (daily 02:00 WIB) touches every file still in use and moves it back from the trash, because the old office's own clean-up does not know VIP proofs or `/marketing/files/…` URLs.
 
 ## Design-request photos in writes (#341)
 
