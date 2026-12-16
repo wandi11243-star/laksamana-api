@@ -135,6 +135,26 @@ final class RadarRules
     }
 
     /**
+     * DP of a VIP reservation, summed from its proof rows (`bukti`) like the
+     * Pembayaran column of Marketing › Reservasi VIP. Everyone sees whether a DP
+     * came in; the amounts only leave the server for those allowed to see money.
+     *
+     * @return array{ada:bool,total:int|null,rincian:list<array{nominal:int,metode:string}>}
+     */
+    public static function vipDp(array $v, bool $money): array
+    {
+        $rows = [];
+        foreach (is_array($v['bukti'] ?? null) ? $v['bukti'] : [] as $b) {
+            if (is_array($b) && (int) ($b['nominal'] ?? 0) > 0) {
+                $rows[] = ['nominal' => (int) $b['nominal'], 'metode' => (string) ($b['metode'] ?? '')];
+            }
+        }
+
+        return ['ada' => $rows !== [], 'total' => $money ? array_sum(array_column($rows, 'nominal')) : null,
+            'rincian' => $money ? $rows : []];
+    }
+
+    /**
      * satukan(): one agenda list from the three shapes, already filtered to
      * willHappen() and to [from, to], sorted by date then time with no-time
      * items LAST in their day (an empty string would sort as the earliest).
@@ -231,7 +251,7 @@ final class RadarRules
                 if (array_key_exists('desc', $v[0]) && (array_key_exists('harga', $v[0]) || array_key_exists('jumlah', $v[0]))) {
                     continue;
                 }
-                if (! $money && array_key_exists('nama', $v[0])) {
+                if (! $money) {
                     $v = array_map(fn ($row) => is_array($row) ? array_diff_key($row, ['nominal' => 1]) : $row, $v);
                 }
             }

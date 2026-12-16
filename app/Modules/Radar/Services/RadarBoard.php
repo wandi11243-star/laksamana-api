@@ -159,6 +159,7 @@ class RadarBoard
             return $a + ['vip' => [
                 'mktPIC' => $picNama, 'hp' => (string) ($row['hp'] ?? ''), 'perusahaan' => (string) ($row['perusahaan'] ?? ''),
                 'catatan' => (string) ($row['catatan'] ?? ''),
+                'dp' => RadarRules::vipDp($row, $money),
             ], 'klien' => $klien];
         }
 
