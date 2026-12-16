@@ -31,6 +31,7 @@ final class HrisDwAbsenManualService
         private readonly HrisLingkup $lingkup,
         private readonly HrisPeriodeKunci $periode,
         private readonly HrisAuditService $audit,
+        private readonly HrisIzinAbsen $izin,
     ) {}
 
     private static function s(mixed $v): string
@@ -41,7 +42,7 @@ final class HrisDwAbsenManualService
     /** HRD gate: DW module HRD, or HRIS HR. */
     public function assertBoleh(array $me, string $apa): void
     {
-        if ($this->lingkup->isHr($me) || $this->dw->isHrd($me)) {
+        if ($this->lingkup->isHr($me) || $this->dw->isHrd($me) || $this->izin->punya($me['id'] ?? '')) {
             return;
         }
         throw new HrisError('forbidden', $apa.' hanya bisa dilakukan HRD.', 403);

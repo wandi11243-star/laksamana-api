@@ -13,8 +13,8 @@ use App\Modules\Hris\Http\V1\HrisDwAbsenManualController as DAM;
 use App\Modules\Hris\Http\V1\HrisDwAkunController as DA;
 use App\Modules\Hris\Http\V1\HrisDwDadakanController as DD;
 use App\Modules\Hris\Http\V1\HrisDwKoreksiController as DWK;
-use App\Modules\Hris\Http\V1\HrisKoreksiFotoController as KF;
 use App\Modules\Hris\Http\V1\HrisFaceController as F;
+use App\Modules\Hris\Http\V1\HrisIzinAbsenController as IA;
 use App\Modules\Hris\Http\V1\HrisIzinJenisController as IJ;
 use App\Modules\Hris\Http\V1\HrisKarirController as KR;
 use App\Modules\Hris\Http\V1\HrisKarirUndanganController as KU;
@@ -23,6 +23,7 @@ use App\Modules\Hris\Http\V1\HrisKeputusanController as KP;
 use App\Modules\Hris\Http\V1\HrisKlaimController as KM;
 use App\Modules\Hris\Http\V1\HrisKontrakController as KT;
 use App\Modules\Hris\Http\V1\HrisKonversiController as KV;
+use App\Modules\Hris\Http\V1\HrisKoreksiFotoController as KF;
 use App\Modules\Hris\Http\V1\HrisKpiController as P;
 use App\Modules\Hris\Http\V1\HrisLamaranController as LM;
 use App\Modules\Hris\Http\V1\HrisLemburController as L;
@@ -70,6 +71,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::middleware('module:*,admin')->group(function () {
         Route::get('akses-halaman', [AH::class, 'index']);
         Route::put('akses-halaman', [AH::class, 'update']);
+        Route::get('akses-absen', [IA::class, 'index']);
+        Route::put('akses-absen', [IA::class, 'update']);
     });
 
     // Crew surface.

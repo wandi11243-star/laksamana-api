@@ -7499,6 +7499,68 @@
         ]
       }
     },
+    "/api/v1/hris/akses-absen": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Kelola Akses: user ids allowed to change attendance on top of HR/HRD (superadmin). {userIds[]}",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Not a superadmin"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Grant or withdraw the attendance-change right (superadmin). Body {userId, boleh} -> {userIds[]}",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "userId",
+                  "boleh"
+                ],
+                "properties": {
+                  "userId": {
+                    "type": "string"
+                  },
+                  "boleh": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Not a superadmin"
+          }
+        }
+      }
+    },
     "/api/v1/hris/akses-halaman": {
       "get": {
         "tags": [
@@ -7579,7 +7641,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Punch-screen bootstrap: shift, today punches, locations, server time, perhatian[], mewakili[{divisi, divisi_nama, kepala_nama, sampai}] (F12, empty when the user is nobody's wakil today; lingkup stays `sendiri`). For a DW login also absen_dw{aktif, alasan, mulai} and ajuan_hari_ini[{id, tgl, mulai, selesai, divisi, posisi, status, catatan, hadir, hadir_nota, hadir_sumber, absen}]; shift then has sumber DW. halamanDitutup[] = pages Kelola Akses closed for this login",
+        "summary": "Punch-screen bootstrap: shift, today punches, locations, server time, perhatian[], mewakili[{divisi, divisi_nama, kepala_nama, sampai}] (F12, empty when the user is nobody's wakil today; lingkup stays `sendiri`). For a DW login also absen_dw{aktif, alasan, mulai} and ajuan_hari_ini[{id, tgl, mulai, selesai, divisi, posisi, status, catatan, hadir, hadir_nota, hadir_sumber, absen}]; shift then has sumber DW. halamanDitutup[] = pages Kelola Akses closed for this login; bolehUbahAbsen = Kelola Akses grant to change attendance",
         "operationId": "getApiV1HrisMeToday",
         "security": [
           {

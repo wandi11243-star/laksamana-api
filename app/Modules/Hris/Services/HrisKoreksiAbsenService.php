@@ -35,6 +35,7 @@ final class HrisKoreksiAbsenService
         private readonly HrisSettingsService $settings,
         private readonly HrisPeriodeKunci $periode,
         private readonly HrisAttendanceService $attendance,
+        private readonly HrisIzinAbsen $izin,
     ) {}
 
     use HrisRequestGuard;
@@ -476,6 +477,10 @@ final class HrisKoreksiAbsenService
      */
     private function assertBolehPutus(string $uid, HrisKoreksiAbsen $row): void
     {
+        // A Kelola Akses grant decides anyone's correction except their own.
+        if ($uid !== (string) $row->user_id && $this->izin->punya($uid)) {
+            return;
+        }
         $this->assertBolehPutusInti($uid, (string) $row->user_id, $this->butuhHr($row),
             'Putusan koreksi absen hanya oleh kepala divisi atau HR.',
             'Putusan koreksi absen hanya oleh kepala divisi kru tersebut atau HR pengganti.');
@@ -492,7 +497,7 @@ final class HrisKoreksiAbsenService
     private function assertApprover(array $me): string
     {
         $uid = Teks::s($me['id'] ?? '');
-        if ($uid === '' || ! $this->access->isModuleAdmin($uid, 'hris')) {
+        if ($uid === '' || ! ($this->access->isModuleAdmin($uid, 'hris') || $this->izin->punya($uid))) {
             throw new HrisError('forbidden', 'Koreksi absen Kelola hanya untuk Admin Modul HRIS.', 403);
         }
 

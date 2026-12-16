@@ -11,6 +11,7 @@ use App\Modules\Hris\Services\HrisAksesHalaman;
 use App\Modules\Hris\Services\HrisAttendanceService;
 use App\Modules\Hris\Services\HrisDelegasiService;
 use App\Modules\Hris\Services\HrisDwKehadiranService;
+use App\Modules\Hris\Services\HrisIzinAbsen;
 use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisPengumumanService;
@@ -65,6 +66,7 @@ final class HrisMeController extends HrisBaseController
                 'kepala_nama' => $d['kepala_nama'], 'sampai' => $d['sampai']],
                 $this->delegasi->aktifUntukWakil((string) ($me['id'] ?? '')))]
             + ['bolehKelola' => $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')]
+            + ['bolehUbahAbsen' => app(HrisIzinAbsen::class)->punya($me['id'] ?? '')]
             + ['bolehFinance' => $this->lingkup->isFinance($me)]
             + ['bolehPengumuman' => $this->pengumuman->bolehKelola($me)]
             + ['bolehSetujuRekrutmen' => $this->lingkup->isPenyetujuRekrutmen($me) || $this->access->isSuperadmin((string) ($me['id'] ?? ''))]
