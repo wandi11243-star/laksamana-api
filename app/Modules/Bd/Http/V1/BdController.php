@@ -7,6 +7,7 @@ use App\Modules\Bd\Services\BdConflict;
 use App\Modules\Bd\Services\BdFiles;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Bd\Services\BdState;
+use App\Modules\Bd\Services\BdTiketService;
 use App\Support\Api\ApiResponse;
 use App\Support\Gowa;
 use Illuminate\Http\JsonResponse;
@@ -169,9 +170,10 @@ class BdController
             'dataBase64' => ['required', 'string'],
             'fileName' => ['nullable', 'string', 'max:255'],
             'mimeType' => ['nullable', 'string', 'max:150'],
+            'tiket' => ['sometimes', 'boolean'],
         ]);
         try {
-            $out = $files->save($f['dataBase64'], (string) ($f['fileName'] ?? ''), (string) ($f['mimeType'] ?? ''));
+            $out = $files->save($f['dataBase64'], (string) ($f['fileName'] ?? ''), (string) ($f['mimeType'] ?? ''), (bool) ($f['tiket'] ?? false));
         } catch (RuntimeException $e) {
             return ApiResponse::error('validation_failed', $e->getMessage(), 422);
         }
@@ -179,9 +181,12 @@ class BdController
         return ApiResponse::ok($out, [], 201);
     }
 
-    /** The stored file, inline. `?name=` sets the download name. 404 when unknown. */
-    public function file(Request $r, BdFiles $files, string $key): Response
+    /** The stored file, inline. `?name=` sets the download name. 404 when unknown, or on a ticket the caller may not see. */
+    public function file(Request $r, BdFiles $files, BdTiketService $tiket, string $key): Response
     {
+        if (BdFiles::isTicketKey($key) && ! $tiket->fileAllowed((string) $r->user()->getKey(), $key)) {
+            return self::notFound();
+        }
         $name = $r->query('name');
 
         return $files->stream($key, is_string($name) ? $name : null) ?? self::notFound();

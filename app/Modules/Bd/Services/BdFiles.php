@@ -20,6 +20,10 @@ use Symfony\Component\HttpFoundation\Response;
  * fixed list of types, upload and save are two steps, so an orphan (a file no
  * task row points at) is only removed after a one-hour grace period. Live keys
  * are read from the database, never from a payload.
+ *
+ * Ticket attachments (`bdt_…`, Tiket Sistem) live in lampiran-tiket/ instead: the
+ * old Panel may share lampiran/ and its own clean-up only knows task rows.
+ * BdTiketService removes them together with the ticket.
  */
 class BdFiles
 {
@@ -100,19 +104,24 @@ class BdFiles
 
     public static function validKey(string $key): bool
     {
-        return (bool) preg_match('/^bdf_[a-f0-9]{16}\.[a-z0-9]{2,5}$/', $key);
+        return (bool) preg_match('/^bd[ft]_[a-f0-9]{16}\.[a-z0-9]{2,5}$/', $key);
+    }
+
+    public static function isTicketKey(string $key): bool
+    {
+        return str_starts_with($key, 'bdt_') && self::validKey($key);
     }
 
     public function path(string $key): string
     {
-        return $this->filesDir().'/'.$key;
+        return (str_starts_with($key, 'bdt_') ? $this->dir().'/lampiran-tiket' : $this->filesDir()).'/'.$key;
     }
 
     /**
      * Whole-file upload: {dataBase64, fileName, mimeType} → {key, name, mime, size}.
      * Errors are Indonesian messages for the crew (RuntimeException).
      */
-    public function save(string $dataBase64, string $fileName, string $mimeType): array
+    public function save(string $dataBase64, string $fileName, string $mimeType, bool $ticket = false): array
     {
         $fileName = trim(str_replace(["\r", "\n", '/', '\\'], ' ', $fileName));
         if ($dataBase64 === '') {
@@ -130,7 +139,10 @@ class BdFiles
             throw new RuntimeException('Berkas melebihi 8 MB.');
         }
         $this->ensure();
-        $key = 'bdf_'.bin2hex(random_bytes(8)).'.'.$ext;
+        $key = ($ticket ? 'bdt_' : 'bdf_').bin2hex(random_bytes(8)).'.'.$ext;
+        if ($ticket && ! is_dir(dirname($this->path($key)))) {
+            @mkdir(dirname($this->path($key)), 0775, true);
+        }
         if (file_put_contents($this->path($key), $bin) === false) {
             throw new RuntimeException('Gagal menulis berkas di server (cek izin folder).');
         }

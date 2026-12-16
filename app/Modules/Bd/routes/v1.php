@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Bd\Http\V1\BdController as C;
+use App\Modules\Bd\Http\V1\BdTiketController as T;
 use Illuminate\Support\Facades\Route;
 
 // G-24 (#279): Marketing reads its sent purchase needs and files its own.
@@ -34,7 +35,13 @@ Route::middleware(['auth:sanctum', 'module:bd'])->prefix('bd')->group(function (
 
     // sub-task attachments (bytes on disk, the task keeps {key, name, mime, size})
     Route::post('files', [C::class, 'uploadFile']);
-    Route::get('files/{key}', [C::class, 'file'])->where('key', 'bdf_[a-f0-9]{16}\.[a-z0-9]{2,5}');
+    Route::get('files/{key}', [C::class, 'file'])->where('key', 'bd[ft]_[a-f0-9]{16}\.[a-z0-9]{2,5}');
+
+    // Tiket Sistem: a reporter sees their own, a BD admin sees all (BdTiketService)
+    Route::get('tiket', [T::class, 'index']);
+    Route::post('tiket', [T::class, 'store']);
+    Route::patch('tiket/{id}', [T::class, 'update']);
+    Route::delete('tiket/{id}', [T::class, 'destroy']);
 
     $res = 'people|projects|tasks|routines|coord-requests|purchase-orders|purchase-requests|agenda';
     Route::get('{resource}', [C::class, 'index'])->where('resource', $res);
