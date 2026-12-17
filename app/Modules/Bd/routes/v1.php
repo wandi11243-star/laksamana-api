@@ -37,7 +37,7 @@ Route::middleware(['auth:sanctum', 'module:bd'])->prefix('bd')->group(function (
     Route::post('files', [C::class, 'uploadFile']);
     Route::get('files/{key}', [C::class, 'file'])->where('key', 'bd[ft]_[a-f0-9]{16}\.[a-z0-9]{2,5}');
 
-    // Tiket Sistem: a reporter sees their own, a BD admin sees all (BdTiketService)
+    // Tiket Sistem: everyone sees all; who may change one is in BdTiketService
     Route::get('tiket', [T::class, 'index']);
     Route::post('tiket', [T::class, 'store']);
     Route::patch('tiket/{id}', [T::class, 'update']);

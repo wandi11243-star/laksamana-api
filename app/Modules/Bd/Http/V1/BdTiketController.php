@@ -20,7 +20,7 @@ class BdTiketController
     public function index(Request $r): JsonResponse
     {
         $uid = self::uid($r);
-        $rows = $this->tiket->list($uid)->map(fn (BdTiket $t) => $this->row($uid, $t))->all();
+        $rows = $this->tiket->list()->map(fn (BdTiket $t) => $this->row($uid, $t))->all();
 
         return ApiResponse::ok($rows, ['total' => count($rows), 'admin' => $this->tiket->isAdmin($uid)]);
     }
@@ -33,7 +33,7 @@ class BdTiketController
         return ApiResponse::created($this->row($uid, $t->refresh()));
     }
 
-    /** Title, description, attachments: the reporter while it is still Baru, or an admin. `status`: admins only. */
+    /** Title, description, labels, attachments: the reporter while it is still Baru, or an admin. `status`: admins only. */
     public function update(Request $r, string $id): JsonResponse
     {
         $uid = self::uid($r);
@@ -76,7 +76,7 @@ class BdTiketController
             return ApiResponse::error('version_required', 'Send the version you edited as If-Match (or ?version=).', 428);
         }
         try {
-            return $this->tiket->write($uid, $id, (int) $v, $fn)
+            return $this->tiket->write($id, (int) $v, $fn)
                 ?? ApiResponse::error('not_found', 'Tiket tidak ditemukan.', 404);
         } catch (BdConflict $e) {
             return ApiResponse::error('version_conflict', 'Tiket ini baru saja diubah orang lain. Muat ulang lalu ulangi.', 409,
@@ -89,6 +89,8 @@ class BdTiketController
         return [
             'judul' => [$baru ? 'required' : 'sometimes', 'string', 'max:160'],
             'deskripsi' => ['sometimes', 'nullable', 'string', 'max:10000'],
+            'label' => ['sometimes', 'array', 'list'],
+            'label.*' => ['string', 'distinct', Rule::in(BdTiket::LABEL)],
             'files' => ['sometimes', 'array', 'max:10'],
             'files.*' => ['array:key,name,mime,size'],
             'files.*.key' => ['required', 'string', 'regex:/^bdt_[a-f0-9]{16}\.[a-z0-9]{2,5}$/'],
@@ -105,6 +107,7 @@ class BdTiketController
             'judul' => $t->judul,
             'deskripsi' => (string) $t->deskripsi,
             'status' => $t->status,
+            'label' => $t->label ?? [],
             'files' => $t->files ?? [],
             'pelaporId' => $t->pelapor_id,
             'pelaporNama' => $t->pelapor_nama,
@@ -122,6 +125,6 @@ class BdTiketController
 
     private static function locked(): JsonResponse
     {
-        return ApiResponse::error('forbidden', 'Tiket yang sudah diproses hanya bisa diubah admin Task Management.', 403);
+        return ApiResponse::error('forbidden', 'Tiket hanya bisa diubah pelapornya selama masih Baru, atau oleh admin Task Management.', 403);
     }
 }

@@ -87,14 +87,16 @@ Files live in `<BD_DATA_DIR>/lampiran/`; without `BD_DATA_DIR` that is `storage/
 
 Complaints and change requests about the system itself. Table `bd_tiket` in **core** (apply the migration before the screen is used), whichever storage BD is on.
 
-**Visibility:** a reporter gets only their own tickets; a `bd` module admin gets all. Someone else's ticket answers `404`, and so do its attachments.
+**Visibility:** every `bd` holder sees all tickets and their attachments (owner request, 17 Dec 2026). Changing one stays limited, see PATCH; the row's `bolehUbah` says whether the caller may.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/tiket` | Newest first. `meta: {total, admin}`. Row: `{id, judul, deskripsi, status, files, pelaporId, pelaporNama, bolehUbah, version, createdAt, updatedAt}` |
-| POST | `/tiket` | `{judul, deskripsi?, files?}` → `201`. Status starts at `Baru`; the reporter is the session user. |
-| PATCH | `/tiket/{id}` | `{judul?, deskripsi?, files?, status?}`. Needs a version. The reporter while the status is `Baru`, or an admin; `status` (`Baru`, `Diproses`, `Selesai`, `Ditolak`) is admin-only → else `403 forbidden`. |
+| GET | `/tiket` | Newest first. `meta: {total, admin}`. Row: `{id, judul, deskripsi, status, label, files, pelaporId, pelaporNama, bolehUbah, version, createdAt, updatedAt}` |
+| POST | `/tiket` | `{judul, deskripsi?, label?, files?}` → `201`. Status starts at `Baru`; the reporter is the session user. |
+| PATCH | `/tiket/{id}` | `{judul?, deskripsi?, label?, files?, status?}`. Needs a version. The reporter while the status is `Baru`, or an admin; `status` (`Baru`, `Diproses`, `Selesai`, `Ditolak`) is admin-only → else `403 forbidden`. |
 | DELETE | `/tiket/{id}` | Same rule as editing. Needs a version. |
+
+`label`: any of `Bug`, `Revisi`, `Fitur Baru`, `Tampilan`, `Data`, `Mendesak`, each once; `[]` when none. Column added by `2026_12_17_100000`: run that migration before deploying the code.
 
 Attachments: at most 10, uploaded with `POST /files` + `tiket: true`, which returns a `bdt_…` key stored in `lampiran-tiket/`. They are removed with the ticket.
 
