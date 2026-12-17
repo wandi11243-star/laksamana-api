@@ -172,12 +172,15 @@ class DwService
         return substr($d, 0, 20);
     }
 
-    /** Only three payment kinds; anything else falls back to BANK. */
+    /**
+     * Payment kinds; anything else falls back to BANK. LAINNYA is any other
+     * wallet, named in bayar_bank.
+     */
     public static function bayarJenisSah(mixed $v): string
     {
         $v = strtoupper((string) preg_replace('/[^A-Za-z]/', '', (string) $v));
 
-        return in_array($v, ['BANK', 'GOPAY', 'DANA'], true) ? $v : 'BANK';
+        return in_array($v, ['BANK', 'GOPAY', 'DANA', 'OVO', 'SHOPEEPAY', 'LAINNYA'], true) ? $v : 'BANK';
     }
 
     private static function idBaru(string $awalan): string
@@ -663,8 +666,8 @@ class DwService
             self::pot($row['area'] ?? '', 80),
             self::pot($row['bank'] ?? '', 120),
             $jenis,
-            // The bank name only counts for bank transfers.
-            $jenis === 'BANK' ? self::pot($row['bayarBank'] ?? '', 60) : '',
+            // Bank name for transfers, wallet name for LAINNYA.
+            $jenis === 'BANK' || $jenis === 'LAINNYA' ? self::pot($row['bayarBank'] ?? '', 60) : '',
             self::pot($row['bayarNomor'] ?? '', 60),
             self::pot($row['bayarNama'] ?? '', 120),
             self::pot(implode(',', self::csvDaftar($row['divisi'] ?? '')), 120),
