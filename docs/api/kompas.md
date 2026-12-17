@@ -66,7 +66,7 @@ A PUT needs `If-Match: "<part version>"` → `428` / `409` with `details.current
 ## Rekap Penjualan rules (server-side, as legacy)
 
 - It writes only the panel's own marks: `setor`, `mdr`, `aktual`, `mdrManual`, `esb`. It **never** writes `pay`; POS and Actual belong to the Daily Report.
-- The bank and group key lists are **closed**. An MDR, `aktual` or `mdrManual` value for an unknown bank is dropped. An unknown `esb` group is reported in `takDikenal`.
+- The bank and group key lists are **closed**, plus the methods added in Pengaturan Cashier (section `cashier_payment_methods`: `[{k, n, nonaktif?}]`), each a group of its own with an MDR. An MDR, `aktual` or `mdrManual` value for an unknown bank is dropped. An unknown `esb` group is reported in `takDikenal`.
 - For `aktual` and `mdrManual`, `""` or `null` **deletes** the value; it is not zero. `mdrManual` is clamped at ≥ 0.
 - **Deposits:** the amount is computed by the server from each covered day's cash actual. A per-day `jumlah` is **capped at the day's remaining cash** (cash − what was already deposited; older deposits without `jumlah` count as full). A deposit worth 0 is refused. The per-day `setor` flag is recomputed from all deposits, with a 1-rupiah tolerance.
 

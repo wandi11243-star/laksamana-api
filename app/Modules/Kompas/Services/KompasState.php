@@ -52,6 +52,25 @@ class KompasState
     public const BANK = ['qr_order', 'edc_bri', 'qris_bri', 'edc_mandiri', 'qris_mandiri', 'edc_bca', 'qris_bca',
         'gofood', 'grabfood', 'tiktokgo', 'xendit', 'bri', 'mandiri', 'bca'];
 
+    /** Daily Report keys that are no group of their own (qris_esb = qr_order, transfer_uob = transfer). */
+    private const PAY_LAIN = ['qris_esb', 'transfer_uob', 'compliment', 'member_dep', 'voucher',
+        'error_bar', 'error_customer', 'error_floor', 'error_kasir', 'error_kitchen'];
+
+    /**
+     * Payment methods added in Pengaturan Cashier (`cashier_payment_methods`).
+     * Each is a group of its own with an MDR, next to the closed lists above.
+     *
+     * @return list<string>
+     */
+    private static function addedMethods(array $s): array
+    {
+        $rows = is_array($s['cashier_payment_methods'] ?? null) ? $s['cashier_payment_methods'] : [];
+        $keys = array_filter(array_map(fn ($m) => is_array($m) ? self::s($m['k'] ?? '') : '', $rows),
+            fn (string $k) => preg_match('/^[a-z0-9_]{1,40}$/', $k) === 1);
+
+        return array_values(array_unique(array_diff($keys, self::GRUP, self::PAY_LAIN)));
+    }
+
     public function db(): ConnectionInterface
     {
         return Modules::db('kompas');
@@ -488,6 +507,9 @@ class KompasState
             $s['reports'] = [];
         }
 
+        $added = self::addedMethods($s);
+        $bank = [...self::BANK, ...$added];
+        $grup = [...self::GRUP, ...$added];
         $ubah = 0;
         $takDikenal = [];
         foreach ($baris as $tgl => $isi) {
@@ -512,7 +534,7 @@ class KompasState
                 if (! isset($r['mdr']) || ! is_array($r['mdr'])) {
                     $r['mdr'] = [];
                 }
-                foreach (self::BANK as $b) {
+                foreach ($bank as $b) {
                     if (! array_key_exists($b, $isi['mdr'])) {
                         continue;
                     }
@@ -532,7 +554,7 @@ class KompasState
                 if (! isset($r[$key]) || ! is_array($r[$key])) {
                     $r[$key] = [];
                 }
-                foreach (self::BANK as $b) {
+                foreach ($bank as $b) {
                     if (! array_key_exists($b, $isi[$key])) {
                         continue;
                     }
@@ -560,7 +582,7 @@ class KompasState
                     $r['esb'] = [];
                 }
                 foreach ($isi['esb'] as $g => $v) {
-                    if (! in_array($g, self::GRUP, true)) {
+                    if (! in_array((string) $g, $grup, true)) {
                         $takDikenal[$g] = 1;
 
                         continue;
