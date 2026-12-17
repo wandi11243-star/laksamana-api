@@ -11,9 +11,9 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Tickets about the system. A reporter sees only their own tickets; a Task
- * Management admin sees and handles all of them. The rule lives here, so no
- * endpoint (attachments included) can show somebody else's report.
+ * Tickets about the system. Everyone with Task Management sees all of them
+ * (owner request, 17 Dec 2026); only the reporter, while it is still Baru, or
+ * a Task Management admin may change one.
  */
 class BdTiketService
 {
@@ -25,19 +25,10 @@ class BdTiketService
     }
 
     /** @return Collection<int, BdTiket> newest first */
-    public function list(string $userId): Collection
+    public function list(): Collection
     {
         return BdTiket::query()
-            ->when(! $this->isAdmin($userId), fn ($q) => $q->where('pelapor_id', $userId))
             ->orderByDesc('created_at')->orderByDesc('id')->get();
-    }
-
-    /** null = unknown, or not this caller's to see. */
-    public function find(string $userId, string $id, bool $lock = false): ?BdTiket
-    {
-        $t = BdTiket::query()->when($lock, fn ($q) => $q->lockForUpdate())->find($id);
-
-        return $t && ($t->pelapor_id === $userId || $this->isAdmin($userId)) ? $t : null;
     }
 
     /** The reporter may still correct or withdraw a ticket nobody has picked up. */
@@ -46,7 +37,7 @@ class BdTiketService
         return $this->isAdmin($userId) || ($t->pelapor_id === $userId && $t->status === 'Baru');
     }
 
-    /** @param array{judul:string,deskripsi?:?string,files?:array} $f */
+    /** @param array{judul:string,deskripsi?:?string,label?:array,files?:array} $f */
     public function create(string $userId, array $f): BdTiket
     {
         return BdTiket::query()->create([
@@ -56,17 +47,17 @@ class BdTiketService
             'status' => 'Baru',
             'pelapor_id' => $userId,
             'pelapor_nama' => mb_substr((string) ($this->access->userById($userId)['name'] ?? $userId), 0, 120),
-        ]);
+        ] + (isset($f['label']) ? ['label' => $f['label']] : []));
     }
 
     /**
-     * Run a write on the locked row. $write gets the ticket; null = not found
-     * for this caller; throws BdConflict('stale') when $version is not current.
+     * Run a write on the locked row. $write gets the ticket and decides whether
+     * the caller may; null = not found; throws BdConflict('stale') when $version is not current.
      */
-    public function write(string $userId, string $id, int $version, \Closure $write): mixed
+    public function write(string $id, int $version, \Closure $write): mixed
     {
-        return DB::connection('core')->transaction(function () use ($userId, $id, $version, $write) {
-            $t = $this->find($userId, $id, true);
+        return DB::connection('core')->transaction(function () use ($id, $version, $write) {
+            $t = BdTiket::query()->lockForUpdate()->find($id);
             if (! $t) {
                 return null;
             }
@@ -76,14 +67,6 @@ class BdTiketService
 
             return $write($t);
         });
-    }
-
-    /** May the caller open this ticket attachment? A key on no ticket yet is a fresh upload being previewed. */
-    public function fileAllowed(string $userId, string $key): bool
-    {
-        $owners = $this->withFile($key)->pluck('pelapor_id');
-
-        return $owners->isEmpty() || $owners->contains($userId) || $this->isAdmin($userId);
     }
 
     /** Remove from disk the attachments of $old that are not in $kept and on no other ticket. */

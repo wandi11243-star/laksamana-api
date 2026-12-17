@@ -3,8 +3,8 @@
 use App\Auth\AccountRepository;
 
 /*
- * Tiket Sistem: a reporter only ever sees their own tickets (rows and
- * attachments); a Task Management admin sees all and moves the status.
+ * Tiket Sistem: everyone with Task Management sees all tickets and their
+ * attachments; only the reporter (while Baru) or an admin changes one.
  */
 
 // Tickets live on core only; identity on core too, so no legacy dump is needed.
@@ -39,7 +39,7 @@ function tkPihak(): array
     return $ids;
 }
 
-it('keeps a ticket and its attachment to the reporter and the admins', function () {
+it('shows a ticket to everyone but lets only the reporter and the admins change it', function () {
     config(['laksamana.modules.bd.data_dir' => sys_get_temp_dir().'/bd-tiket-'.bin2hex(random_bytes(4))]);
     [$admin, $kru, $lain] = tkPihak();
 
@@ -54,10 +54,10 @@ it('keeps a ticket and its attachment to the reporter and the admins', function 
     $this->withToken($a)->get('/api/v1/bd/files/'.$file['key'])->assertOk();
 
     $b = tkToken($lain);
-    $this->withToken($b)->getJson('/api/v1/bd/tiket')->assertOk()->assertJsonPath('meta.admin', false)->assertJsonMissing(['id' => $t['id']]);
-    $this->withToken($b)->patchJson("/api/v1/bd/tiket/{$t['id']}", ['judul' => 'x'], ['If-Match' => '1'])->assertNotFound();
-    $this->withToken($b)->deleteJson("/api/v1/bd/tiket/{$t['id']}", [], ['If-Match' => '1'])->assertNotFound();
-    $this->withToken($b)->get('/api/v1/bd/files/'.$file['key'])->assertNotFound();
+    $this->withToken($b)->getJson('/api/v1/bd/tiket')->assertOk()->assertJsonPath('meta.admin', false)->assertJsonFragment(['id' => $t['id'], 'bolehUbah' => false]);
+    $this->withToken($b)->patchJson("/api/v1/bd/tiket/{$t['id']}", ['judul' => 'x'], ['If-Match' => '1'])->assertStatus(403);
+    $this->withToken($b)->deleteJson("/api/v1/bd/tiket/{$t['id']}", [], ['If-Match' => '1'])->assertStatus(403);
+    $this->withToken($b)->get('/api/v1/bd/files/'.$file['key'])->assertOk();
 
     $c = tkToken($admin);
     $this->withToken($c)->getJson('/api/v1/bd/tiket')->assertOk()->assertJsonPath('meta.admin', true)->assertJsonFragment(['id' => $t['id']]);
@@ -74,4 +74,17 @@ it('keeps a ticket and its attachment to the reporter and the admins', function 
 it('requires a title', function () {
     [, $kru] = tkPihak();
     $this->withToken(tkToken($kru))->postJson('/api/v1/bd/tiket', ['judul' => ''])->assertStatus(422);
+});
+
+it('stores labels from the fixed list', function () {
+    [$admin, $kru] = tkPihak();
+    $a = tkToken($kru);
+    $t = $this->withToken($a)->postJson('/api/v1/bd/tiket', ['judul' => 'Polos'])->assertCreated()->assertJsonPath('data.label', [])->json('data');
+    $this->withToken($a)->postJson('/api/v1/bd/tiket', ['judul' => 'Berlabel', 'label' => ['Bug', 'Mendesak']])
+        ->assertCreated()->assertJsonPath('data.label', ['Bug', 'Mendesak']);
+    $this->withToken($a)->postJson('/api/v1/bd/tiket', ['judul' => 'x', 'label' => ['Ngawur']])->assertStatus(422);
+
+    $c = tkToken($admin);
+    $this->withToken($c)->patchJson("/api/v1/bd/tiket/{$t['id']}", ['label' => ['Data']], ['If-Match' => '1'])->assertOk()->assertJsonPath('data.label', ['Data']);
+    $this->withToken($c)->patchJson("/api/v1/bd/tiket/{$t['id']}", ['label' => []], ['If-Match' => '2'])->assertOk()->assertJsonPath('data.label', []);
 });
