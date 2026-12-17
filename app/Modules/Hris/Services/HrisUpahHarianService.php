@@ -89,6 +89,11 @@ final class HrisUpahHarianService
         }
         $jenis = DwService::bayarJenisSah($p['bayar_jenis'] ?? '');
 
+        // Two different "other" wallets can share one phone number.
+        if ($jenis === 'LAINNYA') {
+            $jenis .= ':'.mb_strtolower(trim((string) ($p['bayar_bank'] ?? '')));
+        }
+
         return $jenis.'|'.mb_strtolower($nomor);
     }
 
@@ -590,7 +595,7 @@ final class HrisUpahHarianService
                 $nomor = trim((string) ($p['bayar_nomor'] ?? ''));
                 $bayarNama = trim((string) ($p['bayar_nama'] ?? ''));
                 $atasNama = $bayarNama !== '' ? $bayarNama : $wd['nama'];
-                $bank = ($jenis === 'BANK') ? trim((string) ($p['bayar_bank'] ?? '')) : '';
+                $bank = ($jenis === 'BANK' || $jenis === 'LAINNYA') ? trim((string) ($p['bayar_bank'] ?? '')) : '';
 
                 $destMap[$kunci] = [
                     'kunci' => $kunci,

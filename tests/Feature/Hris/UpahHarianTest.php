@@ -360,3 +360,12 @@ it('normalizes empty string tambahanPanjang to 0', function () {
     expect($data['tambahan_panjang'])->toBe(0)
         ->and($data['tujuan'][0]['orang'][0]['rincian'][0]['tambahan'])->toBe(0);
 });
+
+it('groups other wallets by their name as well as the number', function () {
+    $a = ['bayar_jenis' => 'LAINNYA', 'bayar_bank' => 'LinkAja', 'bayar_nomor' => '0812'];
+    $b = ['bayar_jenis' => 'LAINNYA', 'bayar_bank' => 'Flip', 'bayar_nomor' => '0812'];
+
+    expect(HrisUpahHarianService::kunciBayar($a, 'dw1'))->toBe('LAINNYA:linkaja|0812')
+        ->and(HrisUpahHarianService::kunciBayar($b, 'dw2'))->toBe('LAINNYA:flip|0812')
+        ->and(HrisUpahHarianService::kunciBayar(['bayar_jenis' => 'ShopeePay', 'bayar_nomor' => '0812'], 'dw3'))->toBe('SHOPEEPAY|0812');
+});
