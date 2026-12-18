@@ -365,6 +365,61 @@ class HppController
         ]);
     }
 
+    /**
+     * Resep for the kitchen & bar crew: active recipes with quantities only.
+     * Built from a whitelist, so a price column added to the table later can
+     * never leak here (harga_*, modal_manual, costs are all left out).
+     * Which kind follows the Office Tim column (owner, Dec 2026): Bar reads
+     * drinks, Kitchen reads food, both read both; HPP holders and admins of
+     * Resep read everything. Anyone else gets an empty list.
+     */
+    public function crewRecipes(Request $r): JsonResponse
+    {
+        $jenis = $this->crewKinds((string) $r->user()->getKey());
+        $baris = ['nama', 'qty', 'satuan', 'ref', 'catatan'];
+        $out = [];
+        foreach ($this->records->recipes() as $x) {
+            $r = $x['record'];
+            if ((int) ($r['aktif'] ?? 1) === 0 || ! in_array((string) ($r['jenis'] ?? 'food'), $jenis, true)) {
+                continue;
+            }
+            $out[] = [
+                'id' => (string) ($r['id'] ?? ''),
+                'nama' => (string) ($r['nama'] ?? ''),
+                'jenis' => (string) ($r['jenis'] ?? 'food'),
+                'tipe' => (string) ($r['tipe'] ?? 'dish'),
+                'seksi' => (string) ($r['seksi'] ?? ''),
+                'yield_qty' => $r['yield_qty'] ?? null,
+                'yield_unit' => (string) ($r['yield_unit'] ?? ''),
+                'catatan' => (string) ($r['catatan'] ?? ''),
+                'bahan' => array_values(array_map(
+                    fn ($b) => array_intersect_key((array) $b, array_flip($baris)),
+                    array_filter((array) ($r['bahan'] ?? []), 'is_array'),
+                )),
+            ];
+        }
+
+        return ApiResponse::ok($out, ['total' => count($out), 'jenis' => $jenis]);
+    }
+
+    /** @return list<string> the recipe kinds (`food`, `drink`) this user may read on Resep. */
+    private function crewKinds(string $userId): array
+    {
+        if ($this->officeAccess->hasModule($userId, 'hpp') || $this->officeAccess->isModuleAdmin($userId, 'tree')) {
+            return ['food', 'drink'];
+        }
+        $tim = (string) ($this->officeAccess->userById($userId)['keterangan'] ?? '');
+        $out = [];
+        if (OfficeAccess::timCocok($tim, ['kitchen', 'dapur'])) {
+            $out[] = 'food';
+        }
+        if (OfficeAccess::timCocok($tim, ['bar', 'barista'])) {
+            $out[] = 'drink';
+        }
+
+        return $out;
+    }
+
     public function recipeShow(string $id): JsonResponse
     {
         return self::one($this->records->recipe($id));

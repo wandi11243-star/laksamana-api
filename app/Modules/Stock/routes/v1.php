@@ -116,10 +116,12 @@ Route::middleware(['auth:sanctum', 'module:usage'])->prefix('stock')->group(func
 // G-25 (#279, #284): Marketing's Menu Kalkulator reads the live HPP recipe
 // graph without holding a stock module — as it already does against the
 // ungated legacy hpp.php/items.php. Read-only; every HPP write stays hpp-only.
+// `tree` (Resep, the kitchen & bar crew) is NOT here: these reads carry prices,
+// and the crew may see quantities only — it reads /hpp/resep-kru (Dec 2026).
 // NOTE: each URI below exists exactly once in this file. A duplicate
 // identical URI+method collapses to the LAST registration (verified via
 // route:list -v), silently re-gating it — see #281.
-Route::middleware(['auth:sanctum', 'module:hpp|tree|marketing'])->prefix('stock/hpp')->group(function () {
+Route::middleware(['auth:sanctum', 'module:hpp|marketing'])->prefix('stock/hpp')->group(function () {
     Route::get('bundle', [H::class, 'bundle']);
     Route::get('ingredients', [H::class, 'ingredientIndex']);
     Route::get('ingredients/{nama}', [H::class, 'ingredientShow'])->where('nama', '.+');
@@ -150,8 +152,9 @@ Route::middleware(['auth:sanctum', 'module:hpp'])->prefix('stock/hpp')->group(fu
 // The one-time move from Excel can wipe HPP (`replace`): HPP admins only.
 Route::middleware(['auth:sanctum', 'module:hpp,admin'])->post('stock/hpp/import', [H::class, 'import']);
 
-// Pohon Resep reads through the G-25 group above (same handlers); nothing
-// tree-only remains here — the Panel keeps working via hpp|tree|marketing.
+// Resep (Modul `tree`): every active recipe with its quantities and NO price
+// field — the screen the kitchen & bar crew reads (owner, Dec 2026).
+Route::middleware(['auth:sanctum', 'module:tree|hpp'])->get('stock/hpp/resep-kru', [H::class, 'crewRecipes']);
 
 // #37: Purchasing crew, Ordering crew, Akses Halaman settings and the training archive.
 Route::middleware(['auth:sanctum', 'module:purchasing,admin'])->prefix('stock')->group(function () {
