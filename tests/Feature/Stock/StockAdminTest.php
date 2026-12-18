@@ -1,7 +1,9 @@
 <?php
 
+use App\Auth\OfficeAccess;
 use App\Modules\Stock\Services\StockSupport;
 use App\Support\Modules;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Testing\TestResponse;
 
@@ -181,11 +183,42 @@ it('v1: training uploads, lists and streams an xlsx for the Ordering admin', fun
     expect(file_get_contents(stockAdminDir().'/usage/'.$name))->toBe($bytes);
 });
 
-it('v1: Pohon Resep reads recipes and ingredients but cannot write them', function () {
+it('v1: Resep (tree) reads quantities only, never the priced HPP reads', function () {
     $token = loginAs(officeUser('u-dinamariana'));
-    $this->withToken($token)->getJson('/api/v1/stock/hpp/recipes')->assertOk();
-    $this->withToken($token)->getJson('/api/v1/stock/hpp/ingredients')->assertOk();
+    foreach (['recipes', 'ingredients', 'bundle', 'settings'] as $p) {
+        $this->withToken($token)->getJson('/api/v1/stock/hpp/'.$p)->assertStatus(403);
+    }
     $this->withToken($token)->postJson('/api/v1/stock/hpp/recipes', [])->assertStatus(403);
+
+    $rows = $this->withToken($token)->getJson('/api/v1/stock/hpp/resep-kru')->assertOk()->json('data');
+    foreach ($rows as $r) {
+        expect(array_keys($r))->toBe(['id', 'nama', 'jenis', 'tipe', 'seksi', 'yield_qty', 'yield_unit', 'catatan', 'bahan']);
+        foreach ($r['bahan'] as $b) {
+            expect(array_diff(array_keys($b), ['nama', 'qty', 'satuan', 'ref', 'catatan']))->toBe([]);
+        }
+    }
+    $this->withToken(loginAs(officeUser('u-adit')))->getJson('/api/v1/stock/hpp/resep-kru')->assertStatus(403);
+});
+
+it('v1: Resep shows drinks to Tim Bar, food to Tim Kitchen, nothing to other Tims', function () {
+    $tim = function (string $ket) {
+        DB::connection('legacy_account')->table('users')->where('id', 'u-dinamariana')->update(['keterangan' => $ket]);
+        app(OfficeAccess::class)->forgetUser('u-dinamariana');
+
+        return test()->withToken(loginAs(officeUser('u-dinamariana')))->getJson('/api/v1/stock/hpp/resep-kru')->assertOk();
+    };
+    $bar = $tim('Bar');
+    expect($bar->json('meta.jenis'))->toBe(['drink'])
+        ->and(array_unique(array_column($bar->json('data'), 'jenis')))->each->toBe('drink');
+    $dapur = $tim('Kitchen');
+    expect($dapur->json('meta.jenis'))->toBe(['food'])
+        ->and(array_unique(array_column($dapur->json('data'), 'jenis')))->each->toBe('food');
+    expect($tim('Kitchen, Bar')->json('meta.jenis'))->toBe(['food', 'drink']);
+    expect($tim('Barista Lepas')->json('meta.jenis'))->toBe(['drink']);
+    $lain = $tim('Kasir');
+    expect($lain->json('meta.jenis'))->toBe([])->and($lain->json('data'))->toBe([]);
+    // HPP holders read both kinds whatever their Tim.
+    expect(test()->withToken(loginAs(officeUser('u-wandi')))->getJson('/api/v1/stock/hpp/resep-kru')->json('meta.jenis'))->toBe(['food', 'drink']);
 });
 
 it('v1: a user without the Modul is refused', function () {

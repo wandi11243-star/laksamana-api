@@ -171,7 +171,7 @@ it('includes products in the HPP bundle only when requested', function () {
     expect($withoutProducts->json('data.products'))->toBeNull();
 });
 
-it('gates the HPP bundle to hpp, tree or marketing', function () {
+it('gates the HPP bundle to hpp or marketing', function () {
     $this->withToken(loginAs(officeUser('u-adit')))->getJson('/api/v1/stock/hpp/bundle')->assertStatus(403);
 });
 
