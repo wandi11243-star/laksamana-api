@@ -3,6 +3,7 @@
 namespace App\Modules\Dw\Services;
 
 use App\Modules\Hris\Services\HrisDwAkunService;
+use App\Modules\Kompas\Services\KompasState;
 use App\Support\JsonDoc;
 use App\Support\Legacy\Sesi;
 use App\Support\Modules;
@@ -728,8 +729,37 @@ class DwService
         if (! $baru) {
             $this->ikutiAkun($id, $status);
         }
+        if ($status === 'AKTIF' && self::posisiKasir($row['posisi'] ?? '')) {
+            $this->ikutiKasir($id, $nama, $by);
+        }
 
         return ['saved' => true, 'id' => $id, 'baru' => $baru];
+    }
+
+    /** Whether one of the worker's posisi is the cashier post. */
+    public static function posisiKasir(mixed $posisi): bool
+    {
+        foreach (self::csvDaftar($posisi) as $p) {
+            if (in_array(mb_strtolower($p), ['cashier', 'kasir'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * An active DW cashier gets a row in Finance's cashier breakdown. Best
+     * effort and after the DW write, like ikutiAkun: Kompas being busy or
+     * absent never fails a DW save.
+     */
+    private function ikutiKasir(string $id, string $nama, string $by): void
+    {
+        try {
+            app(KompasState::class)->pastikanKasirDw($id, $nama, $by);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**
