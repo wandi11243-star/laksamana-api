@@ -119,8 +119,55 @@ class StockHpp
                 $d[$k] = $v;
             }
         }
+        // only when stored, so the legacy `all` payload stays as it was until a menu is marked
+        if (array_key_exists(self::DIBELI, $d)) {
+            $d[self::DIBELI] = self::idDibeli($d[self::DIBELI]);
+        }
 
         return $d;
+    }
+
+    /**
+     * Settings key holding the ids of the Prasmanan recipes bought from a vendor
+     * instead of cooked (Bolu, Kue Sus, ...). Kept here, not as a recipe column,
+     * because `hpp_resep` is a legacy table (owner, Dec 2026).
+     */
+    public const DIBELI = 'prasmananDibeli';
+
+    /** @return list<string> unique, non-empty recipe ids */
+    private static function idDibeli(mixed $v): array
+    {
+        $out = [];
+        foreach (is_array($v) ? $v : [] as $id) {
+            $id = is_scalar($id) ? trim((string) $id) : '';
+            if ($id !== '' && ! in_array($id, $out, true)) {
+                $out[] = $id;
+            }
+        }
+
+        return $out;
+    }
+
+    /** Mark one Prasmanan recipe as bought (true) or cooked (false); returns the new id list. */
+    public function setDibeli(string $id, bool $dibeli): array
+    {
+        $r = self::db()->selectOne(StockSupport::q('SELECT {id} AS `id`, seksi FROM {hpp_resep} WHERE {id} = ?'), [$id]);
+        if (! $r) {
+            throw new RuntimeException('Resep tidak ditemukan.');
+        }
+        if (! preg_match('/^PRASMANAN\b/i', (string) $r->seksi)) {
+            throw new RuntimeException('Hanya resep Prasmanan yang bisa ditandai dibeli.');
+        }
+        $s = $this->settings();
+        $ids = array_values(array_filter($s[self::DIBELI] ?? [], fn ($x) => $x !== $id));
+        if ($dibeli) {
+            $ids[] = $id;
+        }
+        $s[self::DIBELI] = $ids;
+        self::db()->statement(StockSupport::q('INSERT INTO {hpp_setting} ({id},data) VALUES (1,?) ON DUPLICATE KEY UPDATE data=VALUES(data)'),
+            [json_encode($s, JSON_UNESCAPED_UNICODE)]);
+
+        return $ids;
     }
 
     public static function ingredientRow(stdClass $r): array
@@ -632,7 +679,8 @@ class StockHpp
     {
         $lama = $this->settings();
         foreach ((array) ($data ?? new stdClass) as $k => $v) {
-            if (array_key_exists($k, $lama)) {
+            // the bought-menu list is not a number: only setDibeli() changes it
+            if ($k !== self::DIBELI && array_key_exists($k, $lama)) {
                 $lama[$k] = self::num($v);
             }
         }

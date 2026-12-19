@@ -143,6 +143,7 @@ Route::middleware(['auth:sanctum', 'module:hpp'])->prefix('stock/hpp')->group(fu
     Route::post('recipes', [H::class, 'recipeStore']);
     Route::patch('recipes/{id}', [H::class, 'recipeUpdate']);
     Route::delete('recipes/{id}', [H::class, 'recipeDestroy']);
+    Route::put('recipes/{id}/dibeli', [H::class, 'recipeDibeli']);
     Route::post('recipes-import', [H::class, 'recipeImport']);
 
     Route::get('usage/{bulan}', [H::class, 'monthShow']);

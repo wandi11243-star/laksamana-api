@@ -435,6 +435,22 @@ class HppController
         return $this->withBody($r, fn (array $b, string $v) => $this->write(fn () => $this->records->saveRecipe($id, $b, $v, self::by($r))));
     }
 
+    /** PUT {dibeli: bool}: a Prasmanan menu bought from a vendor goes to Monitor Order from an event. */
+    public function recipeDibeli(Request $r, string $id): JsonResponse
+    {
+        $b = json_decode((string) $r->getContent());
+        if (! $b instanceof stdClass || ! isset($b->dibeli) || ! is_bool($b->dibeli)) {
+            return ApiResponse::error('validation_failed', 'Send {"dibeli": true|false}.', 422);
+        }
+        try {
+            $ids = $this->records->setDibeli($id, $b->dibeli);
+        } catch (StockConflict $e) {
+            return self::conflict($e);
+        }
+
+        return ApiResponse::ok(['id' => $id, 'dibeli' => in_array($id, $ids, true), 'prasmananDibeli' => $ids]);
+    }
+
     public function recipeDestroy(Request $r, string $id): JsonResponse
     {
         return $this->withVersion($r, fn (string $v) => $this->write(function () use ($id, $v) {
