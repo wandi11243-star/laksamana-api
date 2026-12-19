@@ -7,6 +7,7 @@ use App\Modules\Stock\Http\V1\StockAccController as ACC;
 use App\Modules\Stock\Http\V1\StockAdminController as A;
 use App\Modules\Stock\Http\V1\StockController as C;
 use App\Modules\Stock\Http\V1\StockEntriesController as E;
+use App\Modules\Stock\Http\V1\StockEventController as EV;
 use App\Modules\Stock\Http\V1\StockPeranController as P;
 use Illuminate\Support\Facades\Route;
 
@@ -74,6 +75,9 @@ Route::middleware(['auth:sanctum', 'module:purchasing'])->prefix('stock')->group
     Route::post('orders/archive', [C::class, 'archive'])->defaults('to', 'archive')->middleware(PP::class.':dashboard');
     Route::post('orders/unarchive', [C::class, 'archive'])->defaults('to', 'unarchive')->middleware(PP::class.':dashboard');
     Route::post('orders/import', [C::class, 'import']);
+    // Monitor Order › Event: bought Prasmanan menus of coming Deal events (Dec 2026).
+    Route::get('event-snacks', [EV::class, 'index'])->middleware(PP::class.':dashboard');
+    Route::post('event-snacks/{eventId}/order', [EV::class, 'order'])->middleware(PP::class.':dashboard');
 });
 
 // ─── #35: Central Kitchen, Usage Panel records, activity log ───

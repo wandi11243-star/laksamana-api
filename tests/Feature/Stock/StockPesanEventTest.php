@@ -26,31 +26,36 @@ it('marks only Prasmanan recipes as bought, for hpp holders', function () {
     $this->withToken($t)->getJson('/api/v1/stock/hpp/settings')->assertOk()->assertJsonPath('data.prasmananDibeli', [$pras]);
 });
 
-it('keeps one batch per event: updates untouched lines, never handled ones, refuses other names', function () {
+it('keeps one batch per event: re-orders untouched lines, never handled ones, refuses other names', function () {
     $s = app(StockPesanEvent::class);
     $bolu = pePrasmanan('Tes Bolu Vendor');
     $sus = pePrasmanan('Tes Kue Sus Vendor');
     app(StockHpp::class)->setDibeli($bolu, true);
     app(StockHpp::class)->setDibeli($sus, true);
 
-    expect(fn () => $s->kirim('ev-tes', 'Tes Event', '2026-12-30', [['item' => 'Gula', 'qty' => 1]], 'Tes'))
+    expect(fn () => $s->pesan('ev-tes', 'Tes Event', '2026-12-30', [['item' => 'Gula', 'qty' => 1]], 'Tes'))
         ->toThrow(RuntimeException::class);
 
-    $r = $s->kirim('ev-tes', 'Tes Event', '2026-12-30', [
-        ['item' => 'tes bolu vendor', 'qty' => 50, 'note' => 'Welcome'],
-        ['item' => 'Tes Bolu Vendor', 'qty' => 20, 'note' => 'Sore'],
+    $r = $s->pesan('ev-tes', 'Tes Event', '2026-12-30', [
+        ['item' => 'tes bolu vendor', 'qty' => 50, 'vendor' => 'Toko A', 'konfirm' => true],
         ['item' => 'Tes Kue Sus Vendor', 'qty' => 10],
     ], 'Tes');
+    $b = collect($r['baris'])->keyBy('item');
     expect($r['batchId'])->toBe('EVT-ev-tes')->and($r['dibuat'])->toBe(2)
-        ->and(collect($r['baris'])->firstWhere('item', 'Tes Bolu Vendor')['qty'])->toEqual(70.0)
-        ->and(collect($r['baris'])->firstWhere('item', 'Tes Bolu Vendor')['tim'])->toBe('Kitchen');
+        ->and($b['Tes Bolu Vendor']['vendor'])->toBe('Toko A')->and($b['Tes Bolu Vendor']['konfirmMkt'])->toBeTrue()
+        ->and($b['Tes Bolu Vendor']['tim'])->toBe('Kitchen')->and($b['Tes Kue Sus Vendor']['konfirmMkt'])->toBeFalse()
+        ->and($s->vendorTerakhir()['tes bolu vendor'])->toBe('Toko A');
 
-    // Purchasing handles the Kue Sus line; Marketing then changes both and drops the Bolu.
-    $sus1 = collect($r['baris'])->firstWhere('item', 'Tes Kue Sus Vendor');
-    Modules::db('stock')->update(StockSupport::q("UPDATE {orders} SET `kedatangan` = 'Datang' WHERE `nomor_order` = ?"), [$sus1['nomorOrder']]);
-    $r2 = $s->kirim('ev-tes', 'Tes Event', '2026-12-31', [['item' => 'Tes Kue Sus Vendor', 'qty' => 99]], 'Tes');
-    expect($r2['dihapus'])->toBe(1)->and($r2['terkunci'])->toBe(['Tes Kue Sus Vendor'])
-        ->and($r2['baris'])->toHaveCount(1)->and($r2['baris'][0]['qty'])->toEqual(10.0);
+    // Purchasing handles the Kue Sus line; ordering both again changes only the Bolu.
+    Modules::db('stock')->update(StockSupport::q("UPDATE {orders} SET `kedatangan` = 'Datang' WHERE `nomor_order` = ?"), [$b['Tes Kue Sus Vendor']['nomorOrder']]);
+    $r2 = $s->pesan('ev-tes', 'Tes Event', '2026-12-30', [
+        ['item' => 'Tes Bolu Vendor', 'qty' => 70, 'vendor' => 'Toko B'],
+        ['item' => 'Tes Kue Sus Vendor', 'qty' => 99],
+    ], 'Tes');
+    $b2 = collect($r2['baris'])->keyBy('item');
+    expect($r2['diubah'])->toBe(1)->and($r2['dibuat'])->toBe(0)->and($r2['terkunci'])->toBe(['Tes Kue Sus Vendor'])
+        ->and($b2['Tes Bolu Vendor']['qty'])->toEqual(70.0)->and($b2['Tes Bolu Vendor']['vendor'])->toBe('Toko B')
+        ->and($b2['Tes Kue Sus Vendor']['qty'])->toEqual(10.0);
 
     // never offered as a joinable batch, and cannot be joined
     expect(collect(app(StockOrders::class)->batches())->pluck('batchId'))->not->toContain('EVT-ev-tes')
