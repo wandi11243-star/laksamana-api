@@ -194,12 +194,12 @@ class StockHppRecords
     }
 
     /** Bought / cooked switch of one Prasmanan recipe, under the settings row lock. */
-    public function setDibeli(string $id, bool $dibeli): array
+    public function setDibeli(string $id, bool $dibeli, ?string $vendor = null): array
     {
-        return self::db()->transaction(function () use ($id, $dibeli) {
+        return self::db()->transaction(function () use ($id, $dibeli, $vendor) {
             $this->settings(true);
 
-            return self::invalid(fn () => $this->hpp->setDibeli($id, $dibeli));
+            return self::invalid(fn () => $this->hpp->setDibeli($id, $dibeli, $vendor));
         });
     }
 

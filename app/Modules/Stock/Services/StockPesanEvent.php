@@ -31,10 +31,12 @@ class StockPesanEvent
         return self::AWALAN.substr((string) preg_replace('/[^A-Za-z0-9_-]/', '', $eventId), 0, 40);
     }
 
-    /** @return list<array{id:string, nama:string, satuan:string, jenis:string}> active bought Prasmanan menus */
+    /** @return list<array{id:string, nama:string, satuan:string, jenis:string, vendor:string}> active bought Prasmanan menus; `vendor` = HPP's vendor for it */
     public function menuDibeli(): array
     {
-        $ids = $this->hpp->settings()[StockHpp::DIBELI] ?? [];
+        $s = $this->hpp->settings();
+        $ids = $s[StockHpp::DIBELI] ?? [];
+        $vendor = (array) ($s[StockHpp::VENDOR_DIBELI] ?? []);
         if (! $ids) {
             return [];
         }
@@ -45,7 +47,8 @@ class StockPesanEvent
                 continue;
             }
             $out[] = ['id' => (string) $r->id, 'nama' => trim((string) $r->nama),
-                'satuan' => trim((string) $r->yield_unit) ?: 'Porsi', 'jenis' => (string) $r->jenis === 'drink' ? 'drink' : 'food'];
+                'satuan' => trim((string) $r->yield_unit) ?: 'Porsi', 'jenis' => (string) $r->jenis === 'drink' ? 'drink' : 'food',
+                'vendor' => (string) ($vendor[(string) $r->id] ?? '')];
         }
 
         return $out;

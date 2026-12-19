@@ -26,6 +26,22 @@ it('marks only Prasmanan recipes as bought, for hpp holders', function () {
     $this->withToken($t)->getJson('/api/v1/stock/hpp/settings')->assertOk()->assertJsonPath('data.prasmananDibeli', [$pras]);
 });
 
+it('keeps a vendor per bought menu, drops it when the menu is cooked again', function () {
+    $pras = pePrasmanan('Tes Nona Manis Vendor');
+    $t = loginAs(officeUser('u-jb'));
+    $this->withToken($t)->putJson("/api/v1/stock/hpp/recipes/$pras/dibeli", ['dibeli' => true, 'vendor' => ' Toko Kue A '])
+        ->assertOk()->assertJsonPath('data.vendor', 'Toko Kue A');
+    expect(collect(app(StockPesanEvent::class)->menuDibeli())->keyBy('id')[$pras]['vendor'])->toBe('Toko Kue A');
+    // a switch without vendor keeps it; saving the number settings never touches it
+    app(StockHpp::class)->setDibeli($pras, true);
+    app(StockHpp::class)->saveSettings((object) ['buffer' => 0.1, StockHpp::VENDOR_DIBELI => []]);
+    expect(app(StockHpp::class)->settings()[StockHpp::VENDOR_DIBELI])->toBe([$pras => 'Toko Kue A']);
+    $this->withToken($t)->putJson("/api/v1/stock/hpp/recipes/$pras/dibeli", ['dibeli' => true, 'vendor' => 5])->assertStatus(422);
+    $this->withToken($t)->putJson("/api/v1/stock/hpp/recipes/$pras/dibeli", ['dibeli' => false])
+        ->assertOk()->assertJsonPath('data.vendor', '');
+    expect((array) app(StockHpp::class)->settings()[StockHpp::VENDOR_DIBELI])->toBe([]);
+});
+
 it('keeps one batch per event: re-orders untouched lines, never handled ones, refuses other names', function () {
     $s = app(StockPesanEvent::class);
     $bolu = pePrasmanan('Tes Bolu Vendor');
