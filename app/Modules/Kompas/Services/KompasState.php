@@ -369,6 +369,56 @@ class KompasState
         }, 10, self::BUSY);
     }
 
+    /**
+     * A DW cashier joins employees.kasir, so Finance gets a breakdown row for
+     * them without typing them in. An entry with this dwId, or one with the
+     * same name and no dwId yet (typed in by hand earlier), counts as theirs
+     * and is only linked. Entries are never removed: past breakdown rows point
+     * at their id. Nothing is written while no blob is stored.
+     *
+     * @return bool whether the blob changed
+     */
+    public function pastikanKasirDw(string $dwId, string $nama, string $by): bool
+    {
+        $dwId = trim($dwId);
+        $nama = trim($nama);
+        if ($dwId === '' || $nama === '') {
+            return false;
+        }
+
+        return NamedLock::run('kompas', 'kompas_save', function () use ($dwId, $nama, $by) {
+            if ($this->ts() === 0) {
+                return false;
+            }
+            $doc = $this->doc();
+            $emp = self::objectAt($doc, 'employees');
+            $list = isset($emp->kasir) && is_array($emp->kasir) ? $emp->kasir : [];
+            $kunci = mb_strtolower($nama);
+            $samaNama = null;
+            foreach ($list as $e) {
+                if (! $e instanceof stdClass) {
+                    continue;
+                }
+                $punya = isset($e->dwId) ? self::s($e->dwId) : '';
+                if ($punya === $dwId) {
+                    return false;
+                }
+                if ($punya === '' && $samaNama === null && mb_strtolower(trim(self::s($e->name ?? ''))) === $kunci) {
+                    $samaNama = $e;
+                }
+            }
+            if ($samaNama) {
+                $samaNama->dwId = $dwId;
+            } else {
+                $list[] = (object) ['id' => 'kdw'.strtolower($dwId), 'name' => $nama, 'target' => 0, 'dwId' => $dwId];
+            }
+            $emp->kasir = $list;
+            $this->write($doc, $by, self::nowMs());
+
+            return true;
+        }, 10, self::BUSY);
+    }
+
     // ───────────────────────────── v1 granular parts ──
 
     /**

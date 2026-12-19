@@ -26,7 +26,7 @@ Status: complete. The contract covers the **revenue core** (#28), the **void log
 | QRIS BRI, DP | `/bri` (DPs themselves: reservasi contract) |
 | Akses (Kelola Akses) | `GET/PUT /cashier/access` — screens closed per crew member (below) |
 
-**Finance › Omset** (`deploy/finance/omset`): Input Omset Harian and Breakdown Sumber Omset use `GET/PUT /days/{date}` (the breakdown lives in the day rows' `bd`); Report uses `/reports/{date}`; Compliment uses `/sections/compliments`; Piutang uses `/sections/piutang`; Akses uses `/sections/settings`. Employees and PICs use `/sections/employees`.
+**Finance › Omset** (`deploy/finance/omset`): Input Omset Harian and Breakdown Sumber Omset use `GET/PUT /days/{date}` (the breakdown lives in the day rows' `bd`); Report uses `/reports/{date}`; Compliment uses `/sections/compliments`; Piutang uses `/sections/piutang`; Akses uses `/sections/settings`. Employees and PICs use `/sections/employees`. Active DW cashiers are added to `employees.kasir` by the DW module (entries with `dwId`, see docs/api/dw.md).
 
 **Finance › Kas Kecil** (the pages kompas serves): Pengaturan Target uses `PUT /targets`; Rekap Penjualan (MDR, actual received, POS ticks, deposits) uses `PUT /rekap` + `GET /state`; Void uses `/voids`; BRI uses `/bri`.
 
