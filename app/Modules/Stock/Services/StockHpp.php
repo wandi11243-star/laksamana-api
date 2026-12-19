@@ -123,6 +123,10 @@ class StockHpp
         if (array_key_exists(self::DIBELI, $d)) {
             $d[self::DIBELI] = self::idDibeli($d[self::DIBELI]);
         }
+        if (array_key_exists(self::VENDOR_DIBELI, $d)) {
+            // {} not [] when empty, so the key keeps its object shape on the wire
+            $d[self::VENDOR_DIBELI] = self::vendorDibeli($d[self::VENDOR_DIBELI], $d[self::DIBELI] ?? []) ?: new stdClass;
+        }
 
         return $d;
     }
@@ -133,6 +137,9 @@ class StockHpp
      * because `hpp_resep` is a legacy table (owner, Dec 2026).
      */
     public const DIBELI = 'prasmananDibeli';
+
+    /** Settings key: recipe id => the vendor HPP buys that menu from (the default in Monitor Order › Event). */
+    public const VENDOR_DIBELI = 'prasmananVendor';
 
     /** @return list<string> unique, non-empty recipe ids */
     private static function idDibeli(mixed $v): array
@@ -148,8 +155,30 @@ class StockHpp
         return $out;
     }
 
-    /** Mark one Prasmanan recipe as bought (true) or cooked (false); returns the new id list. */
-    public function setDibeli(string $id, bool $dibeli): array
+    /**
+     * @param  list<string>  $ids  bought recipe ids; a vendor of any other id is dropped
+     * @return array<string,string> recipe id => vendor name, non-empty
+     */
+    private static function vendorDibeli(mixed $v, array $ids): array
+    {
+        $out = [];
+        foreach (is_array($v) || is_object($v) ? (array) $v : [] as $id => $nama) {
+            $nama = is_scalar($nama) ? trim((string) $nama) : '';
+            if ($nama !== '' && in_array((string) $id, $ids, true)) {
+                $out[(string) $id] = mb_substr($nama, 0, 120);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Mark one Prasmanan recipe as bought (true) or cooked (false); returns the new
+     * id list. `$vendor` null leaves its vendor as is, '' clears it; un-marking clears it too.
+     *
+     * @return array{ids: list<string>, vendor: array<string,string>}
+     */
+    public function setDibeli(string $id, bool $dibeli, ?string $vendor = null): array
     {
         $r = self::db()->selectOne(StockSupport::q('SELECT {id} AS `id`, seksi FROM {hpp_resep} WHERE {id} = ?'), [$id]);
         if (! $r) {
@@ -164,10 +193,20 @@ class StockHpp
             $ids[] = $id;
         }
         $s[self::DIBELI] = $ids;
+        $vendors = (array) ($s[self::VENDOR_DIBELI] ?? []);
+        if (! $dibeli) {
+            unset($vendors[$id]);
+        } elseif ($vendor !== null) {
+            $vendors[$id] = trim($vendor);
+        }
+        $vendors = self::vendorDibeli($vendors, $ids);
+        if ($vendors || array_key_exists(self::VENDOR_DIBELI, $s)) {
+            $s[self::VENDOR_DIBELI] = $vendors ?: new stdClass;
+        }
         self::db()->statement(StockSupport::q('INSERT INTO {hpp_setting} ({id},data) VALUES (1,?) ON DUPLICATE KEY UPDATE data=VALUES(data)'),
             [json_encode($s, JSON_UNESCAPED_UNICODE)]);
 
-        return $ids;
+        return ['ids' => $ids, 'vendor' => $vendors];
     }
 
     public static function ingredientRow(stdClass $r): array
@@ -679,8 +718,8 @@ class StockHpp
     {
         $lama = $this->settings();
         foreach ((array) ($data ?? new stdClass) as $k => $v) {
-            // the bought-menu list is not a number: only setDibeli() changes it
-            if ($k !== self::DIBELI && array_key_exists($k, $lama)) {
+            // the bought-menu list and its vendors are not numbers: only setDibeli() changes them
+            if ($k !== self::DIBELI && $k !== self::VENDOR_DIBELI && array_key_exists($k, $lama)) {
                 $lama[$k] = self::num($v);
             }
         }

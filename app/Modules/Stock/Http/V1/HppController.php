@@ -440,15 +440,20 @@ class HppController
     {
         $b = json_decode((string) $r->getContent());
         if (! $b instanceof stdClass || ! isset($b->dibeli) || ! is_bool($b->dibeli)) {
-            return ApiResponse::error('validation_failed', 'Send {"dibeli": true|false}.', 422);
+            return ApiResponse::error('validation_failed', 'Send {"dibeli": true|false, "vendor"?: string}.', 422);
+        }
+        $vendor = $b->vendor ?? null;
+        if ($vendor !== null && (! is_string($vendor) || mb_strlen(trim($vendor)) > 120)) {
+            return ApiResponse::error('validation_failed', 'vendor: teks, paling panjang 120 huruf.', 422);
         }
         try {
-            $ids = $this->records->setDibeli($id, $b->dibeli);
+            $hasil = $this->records->setDibeli($id, $b->dibeli, $vendor);
         } catch (StockConflict $e) {
             return self::conflict($e);
         }
 
-        return ApiResponse::ok(['id' => $id, 'dibeli' => in_array($id, $ids, true), 'prasmananDibeli' => $ids]);
+        return ApiResponse::ok(['id' => $id, 'dibeli' => in_array($id, $hasil['ids'], true), 'vendor' => $hasil['vendor'][$id] ?? '',
+            'prasmananDibeli' => $hasil['ids'], 'prasmananVendor' => (object) $hasil['vendor']]);
     }
 
     public function recipeDestroy(Request $r, string $id): JsonResponse
