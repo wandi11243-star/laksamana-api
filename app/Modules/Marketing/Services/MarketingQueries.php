@@ -138,6 +138,38 @@ class MarketingQueries
         ];
     }
 
+    /**
+     * Deal events starting in [dari, sampai] with their menu tables only, for
+     * Stock › Monitor Order › Event (bought Prasmanan menus, Dec 2026). No money,
+     * no client: purchasing needs what to buy, for when, and who to ask.
+     *
+     * @return list<array{id:string, nama:string, tanggal:string, pax:int, picName:string, menuFinal:mixed, barMenu:mixed}>
+     */
+    public function menuRentang(string $dari, string $sampai): array
+    {
+        $ev = $this->phys('events');
+        $us = $this->phys('users');
+        $sel = MarketingSchema::onCore()
+            ? "e.`legacy_id` AS id, e.nama, e.tanggal, e.pax, e.data, u.name AS pic_name
+               FROM `$ev` e LEFT JOIN `$us` u ON u.`legacy_id` = e.mkt_pic"
+            : "e.id, e.nama, e.tanggal, e.pax, e.data, u.name AS pic_name
+               FROM `$ev` e LEFT JOIN `$us` u ON u.id = e.mkt_pic";
+        $out = [];
+        foreach ($this->db()->select("SELECT $sel
+              WHERE e.status IN ('Deal', 'Confirmed') AND e.tanggal >= ? AND e.tanggal <= ?
+              ORDER BY e.tanggal, e.nama", [$dari, $sampai]) as $r) {
+            $d = json_decode((string) ($r->data ?? ''), true);
+            $det = is_array($d) && isset($d['detail']) && is_array($d['detail']) ? $d['detail'] : [];
+            $out[] = [
+                'id' => (string) $r->id, 'nama' => (string) $r->nama, 'tanggal' => (string) $r->tanggal,
+                'pax' => (int) $r->pax, 'picName' => (string) ($r->pic_name ?? ''),
+                'menuFinal' => $det['menuFinal'] ?? null, 'barMenu' => $det['barMenu'] ?? null,
+            ];
+        }
+
+        return $out;
+    }
+
     /** Assisted, not-cancelled Reservasi VIP of one day. Nominal as INT (rupiah; see legacy comment). */
     public function vipOn(string $tgl): array
     {

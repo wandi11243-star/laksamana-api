@@ -54,10 +54,9 @@ Route::middleware(['auth:sanctum', 'module:marketing'])->prefix('marketing')->gr
     Route::post('files/chunks', [C::class, 'uploadChunk']);
     Route::get('files/{key}', [C::class, 'file'])->where('key', '[A-Za-z0-9._-]+');
 
-    // Bought Prasmanan menus of one event -> Monitor Order (owner, Dec 2026). Marketing
-    // sends only names HPP marked bought; the batch is EVT-<id> (StockPesanEvent).
+    // Bought Prasmanan menus of one event, read-only (owner, Dec 2026): Marketing
+    // confirms rows in the Menu Final; Purchasing orders them (Stock event-snacks).
     Route::get('events/{id}/purchase', [C::class, 'eventPurchase']);
-    Route::put('events/{id}/purchase', [C::class, 'eventPurchaseSend']);
 
     // records: clients, events, followups, approvals, users, staff, task-templates,
     // task-categories, categories, notifications, vip, design-requests
