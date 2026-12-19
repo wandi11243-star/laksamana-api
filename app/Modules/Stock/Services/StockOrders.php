@@ -95,7 +95,8 @@ class StockOrders
                        SUM(CASE WHEN `kedatangan` = 'Datang' THEN 1 ELSE 0 END) AS jml_datang,
                        SUM(CASE WHEN `status` = 'Aktif' THEN 1 ELSE 0 END)      AS jml_aktif
                 FROM {orders}
-                WHERE `batch_id` <> ''");
+                WHERE `batch_id` <> '' AND `batch_id` NOT LIKE 'EVT-%'");
+        // EVT-* = a Marketing event's bought menus (StockPesanEvent): never joinable.
         $par = [];
         if ($tim !== '') {
             $sql .= ' AND `tim` = ?';
@@ -147,6 +148,11 @@ class StockOrders
             $adaBaris = [];
             $gabung = false;
             $b0 = null;
+            if ($batchId !== '' && str_starts_with($batchId, StockPesanEvent::AWALAN)) {
+                $db->rollBack();
+
+                return ['status' => 'error', 'message' => 'batch tujuan tidak ditemukan atau sudah tidak aktif'];
+            }
             if ($batchId !== '') {
                 $baris = StockSupport::rows($db->select(StockSupport::q('SELECT {*orders} FROM {orders} WHERE `batch_id` = ? ORDER BY `nomor_order` FOR UPDATE'), [$batchId]));
                 if (! $baris) {

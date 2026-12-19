@@ -10,6 +10,7 @@ use App\Modules\Marketing\Services\MarketingRecords;
 use App\Modules\Marketing\Services\MarketingSchema;
 use App\Modules\Marketing\Services\MarketingState;
 use App\Modules\Marketing\Services\RecordConflict;
+use App\Modules\Stock\Services\StockPesanEvent;
 use App\Support\Api\ApiResponse;
 use App\Support\Modules;
 use Illuminate\Http\JsonResponse;
@@ -183,6 +184,49 @@ class MarketingController
         $out = $this->records->list($resource, $f, $page, $per);
 
         return ApiResponse::ok($out['rows'], ['total' => $out['total'], 'page' => $page, 'perPage' => $per]);
+    }
+
+    /** GET: the event's bought Prasmanan menus already in Monitor Order, plus the bought-menu list from HPP. */
+    public function eventPurchase(string $id, StockPesanEvent $pesan): JsonResponse
+    {
+        if (! $this->records->find('events', $id)) {
+            return ApiResponse::error('not_found', 'Record not found.', 404);
+        }
+
+        return ApiResponse::ok(['batchId' => StockPesanEvent::batchId($id), 'menu' => $pesan->menuDibeli(), 'baris' => $pesan->baris($id)]);
+    }
+
+    /** PUT {tglDatang, items:[{item, qty, unit?, note?}]}: the event's one batch in Monitor Order follows this list. */
+    public function eventPurchaseSend(Request $r, string $id, StockPesanEvent $pesan): JsonResponse
+    {
+        $ev = $this->records->find('events', $id);
+        if (! $ev) {
+            return ApiResponse::error('not_found', 'Record not found.', 404);
+        }
+        $b = $r->json()->all();
+        $tgl = is_array($b) ? (string) ($b['tglDatang'] ?? '') : '';
+        $items = is_array($b) ? ($b['items'] ?? null) : null;
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl) || ! is_array($items) || ! array_is_list($items) || count($items) > 60) {
+            return ApiResponse::error('validation_failed', 'Send {"tglDatang": "YYYY-MM-DD", "items": [...]} (at most 60).', 422);
+        }
+        $bersih = [];
+        foreach ($items as $it) {
+            $nama = is_array($it) && is_string($it['item'] ?? null) ? trim($it['item']) : '';
+            $qty = is_array($it) && is_numeric($it['qty'] ?? null) ? (float) $it['qty'] : 0.0;
+            if ($nama === '' || $qty <= 0 || $qty > 100000) {
+                return ApiResponse::error('validation_failed', 'Tiap baris perlu nama menu dan jumlah lebih dari 0.', 422);
+            }
+            $bersih[] = ['item' => $nama, 'qty' => $qty,
+                'unit' => mb_substr(trim((string) (is_scalar($it['unit'] ?? null) ? $it['unit'] : '')), 0, 30),
+                'note' => mb_substr(trim((string) (is_scalar($it['note'] ?? null) ? $it['note'] : '')), 0, 300)];
+        }
+        try {
+            $res = $pesan->kirim($id, (string) ($ev['nama'] ?? $id), $tgl, $bersih, $this->actor($r));
+        } catch (RuntimeException $e) {
+            return ApiResponse::error('validation_failed', $e->getMessage(), 422);
+        }
+
+        return ApiResponse::ok($res);
     }
 
     public function show(string $resource, string $id): JsonResponse

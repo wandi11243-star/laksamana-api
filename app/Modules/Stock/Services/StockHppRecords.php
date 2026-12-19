@@ -193,6 +193,16 @@ class StockHppRecords
         return ['record' => $s, 'version' => StockRecords::hash($s)];
     }
 
+    /** Bought / cooked switch of one Prasmanan recipe, under the settings row lock. */
+    public function setDibeli(string $id, bool $dibeli): array
+    {
+        return self::db()->transaction(function () use ($id, $dibeli) {
+            $this->settings(true);
+
+            return self::invalid(fn () => $this->hpp->setDibeli($id, $dibeli));
+        });
+    }
+
     public function saveSettings(array $f, string $version): array
     {
         return $this->guarded(fn () => $this->settings(true), $version, function () use ($f) {
