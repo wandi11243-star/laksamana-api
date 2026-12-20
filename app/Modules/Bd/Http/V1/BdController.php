@@ -68,7 +68,7 @@ class BdController
             return ApiResponse::error('validation_failed', 'id must be a string of at most 64 characters.', 422);
         }
         try {
-            $row = $this->records->create($resource, $body);
+            $row = $this->records->create($resource, $body, $this->nama($r));
         } catch (BdConflict) {
             return ApiResponse::error('already_exists', 'A record with this id already exists.', 409);
         }
@@ -99,7 +99,7 @@ class BdController
             return self::versionRequired();
         }
         try {
-            $row = $this->records->update($resource, $id, $body, (int) $v, $merge);
+            $row = $this->records->update($resource, $id, $body, (int) $v, $merge, $this->nama($r));
         } catch (BdConflict $e) {
             return self::conflict($e->current['row']);
         }
@@ -149,11 +149,16 @@ class BdController
         if (! $this->records->find('purchase-orders', $id)) {
             return self::notFound();
         }
-        $name = (string) ($this->access->userById((string) $r->user()->getKey())['name'] ?? $r->user()->getKey());
-        $out = $this->state->setRealisasi($id, $body['realisasi'], $name);
+        $out = $this->state->setRealisasi($id, $body['realisasi'], $this->nama($r));
         $row = $this->records->find('purchase-orders', $id);
 
         return self::withVersion(['result' => array_diff_key($out, ['ts' => 1]), 'record' => $row['row']], $row['version']);
+    }
+
+    /** The session user's display name (task log, realisation stamp). */
+    private function nama(Request $r): string
+    {
+        return (string) ($this->access->userById((string) $r->user()->getKey())['name'] ?? $r->user()->getKey());
     }
 
     // ─────────────────────────── sub-task attachments ──

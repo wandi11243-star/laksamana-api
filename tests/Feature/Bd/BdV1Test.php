@@ -41,6 +41,26 @@ it('creates, patches and deletes a task with version checks', function () {
     expect(Modules::db('bd')->selectOne(bdSql('SELECT id FROM tasks WHERE id = ?'), [$id]))->toBeNull();
 });
 
+it('keeps a server-owned log of who created and edited a task', function () {
+    $token = loginAs(officeUser('u-novi'));
+    $res = $this->withToken($token)->postJson('/api/v1/bd/tasks', ['name' => 'Log task', 'log' => [['by' => 'palsu']]])->assertCreated();
+    $id = $res->json('data.id');
+    expect($res->json('data.log'))->toHaveCount(1)
+        ->and($res->json('data.log.0.aksi'))->toBe('buat')
+        ->and($res->json('data.log.0.by'))->not->toBe('palsu');
+
+    $v = $res->json('meta.version');
+    $r2 = $this->withToken($token)->patchJson("/api/v1/bd/tasks/$id?version=$v", ['status' => 'Doing', 'log' => []])->assertOk();
+    expect($r2->json('data.log'))->toHaveCount(2)
+        ->and($r2->json('data.log.1.aksi'))->toBe('ubah')
+        ->and($r2->json('data.log.1.f'))->toBe(['status']);
+
+    // the same person again right away merges into that entry
+    $v = $r2->json('meta.version');
+    $r3 = $this->withToken($token)->patchJson("/api/v1/bd/tasks/$id?version=$v", ['deadline' => '2026-12-30'])->assertOk();
+    expect($r3->json('data.log'))->toHaveCount(2)->and($r3->json('data.log.1.f'))->toBe(['status', 'deadline']);
+});
+
 it('starts a recurring task on schedule and creates a single successor after late completion', function () {
     $this->freezeTime();
     $today = now('Asia/Jakarta')->toDateString();
