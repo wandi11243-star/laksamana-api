@@ -32,6 +32,7 @@ it('runs every scheduled job in-process, with a command that can be built', func
         'bd:mulai-task-berulang' => '0 * * * *',
         'event:selesai-otomatis' => '*/5 * * * *',
         'hris:dw-kehadiran' => '*/5 * * * *',
+        'hris:enkripsi-data-pribadi' => '50 1 * * *',
         'hris:harian' => '10 1 * * *',
         'hris:pengingat-absen' => '*/5 * * * *',
         'konten:google-sync' => '0 */3 * * *',

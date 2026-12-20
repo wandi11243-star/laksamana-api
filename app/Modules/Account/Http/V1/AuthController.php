@@ -7,16 +7,17 @@ use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Account\Services\AlarmPinLemah;
+use App\Modules\Account\Services\BatasLogin;
 use App\Modules\Account\Services\KunciPinLemah;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Services\HrisDwAkunService;
+use App\Modules\Hris\Services\HrisLingkup;
 use App\Support\Api\ApiResponse;
 use App\Support\Tim;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * /api/v1/auth — Sanctum tokens issued against the existing Office accounts.
@@ -24,7 +25,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * Credentials are the same ones every Office module uses: username OR full
  * name + PIN, active accounts only (OfficeAccess::userByCredentials); when no
  * staff User matches, a Pekerja Harian login (phone + PIN, #427) is tried.
- * Unlike the legacy login, failed attempts are rate limited.
+ * Failed PINs lock the account (BatasLogin). HR, Finance and the owner get a
+ * 12-hour token; everyone else keeps the 30-day one so crew phones stay signed in.
  */
 class AuthController
 {
@@ -44,10 +46,10 @@ class AuthController
             'device' => ['nullable', 'string', 'max:120'],
         ]);
 
-        $key = 'login:'.$request->ip().':'.mb_strtolower(trim($data['login']));
-        if (RateLimiter::tooManyAttempts($key, 10)) {
+        $login = $data['login'];
+        if (BatasLogin::terkunci($login)) {
             return ApiResponse::error('too_many_attempts', 'Too many failed logins. Try again later.', 429,
-                ['retryAfter' => RateLimiter::availableIn($key)]);
+                ['retryAfter' => BatasLogin::sisaDetik($login)]);
         }
 
         $row = $this->access->userByCredentials($data['login'], $data['pin']);
@@ -56,11 +58,11 @@ class AuthController
             // same answer for every failure, so nobody can tell a DW phone from an unknown name.
             $dw = app(HrisDwAkunService::class)->masuk($data['login'], $data['pin']);
             if ($dw) {
-                RateLimiter::clear($key);
+                BatasLogin::berhasil($login);
 
                 return $this->tokenDw($dw, $data['device'] ?? 'api');
             }
-            RateLimiter::hit($key, 15 * 60);
+            BatasLogin::gagal($login);
             if (app(KunciPinLemah::class)->terkunci($data['login'], $data['pin'])) {
                 return ApiResponse::error('akun_dikunci',
                     'Akun dikunci karena PIN tidak diganti dalam 7 hari. Hubungi HRD untuk PIN baru.', 403);
@@ -68,12 +70,14 @@ class AuthController
 
             return ApiResponse::error('invalid_credentials', 'Wrong name/username or PIN, or the account is inactive.', 401);
         }
-        RateLimiter::clear($key);
+        BatasLogin::berhasil($login);
         app(AlarmPinLemah::class)->login($row, 'Office (v1)', $request->ip());
 
         $user = $this->users->tokenOwner($row['id']);
-        $days = (int) config('sanctum.token_days', 30);
-        $token = $user->createToken($data['device'] ?? 'api', ['*'], now()->addDays($days));
+        $berlaku = app(HrisLingkup::class)->pemegangDataPribadi($row)
+            ? now()->addHours((int) config('sanctum.token_hours_pengelola', 12))
+            : now()->addDays((int) config('sanctum.token_days', 30));
+        $token = $user->createToken($data['device'] ?? 'api', ['*'], $berlaku);
 
         return ApiResponse::ok([
             'token' => $token->plainTextToken,

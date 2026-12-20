@@ -17084,6 +17084,52 @@
         }
       }
     },
+    "/api/v1/hris/kelola/jejak-akses": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Who opened or downloaded employee personal data, newest first (owner and HR only). Query page, per_page (max 100), oleh. Rows {waktu, oleh, aksi, label, tentang, tentang_nama, jumlah, bulan, ip, perangkat} + meta {page, per_page, total}",
+        "operationId": "getApiV1HrisKelolaJejakAkses",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hris/kelola/karyawan": {
       "get": {
         "tags": [

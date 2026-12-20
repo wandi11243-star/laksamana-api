@@ -323,6 +323,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     $uid = '[A-Za-z0-9._-]+';
     $ulid = '[A-Za-z0-9]+';
     Route::get('kelola/karyawan', [W::class, 'index']);
+    Route::get('kelola/jejak-akses', [W::class, 'jejakAkses']);
     Route::get('kelola/dasbor/tim', [DT::class, 'index']);
     Route::get('kelola/rekap', [RA::class, 'index']);
     Route::post('kelola/periode/{bulan}/kunci', [RA::class, 'lock'])->where('bulan', '\\d{4}-(0[1-9]|1[0-2])');
