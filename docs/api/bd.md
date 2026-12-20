@@ -16,7 +16,7 @@ The Panel's menus (`NAV`/`SUB` in `deploy/bd/index.html`):
 | Screen | Endpoints |
 |---|---|
 | Dashboard | `GET /state` (aggregated client-side, as the old app does) |
-| Tasks (Eisenhower) | `/tasks` |
+| Tasks | `/tasks` |
 | Projects, project detail (milestones live in the project row) | `/projects`, `/tasks` (`task.project` = project id) |
 | Calendar | `/agenda`, plus the deadlines in `/tasks`, `/projects`, `/coord-requests`, `/purchase-orders` |
 | Koordinasi | `/coord-requests` |
@@ -46,6 +46,8 @@ Resources (API name → app collection): `people`, `projects`, `tasks`, `routine
 | POST | `/{resource}` | Body = the record. `id` is optional: when absent, one is generated in the app's `uid(prefix)` shape (`t…`, `p…`, `po…`, `pr…`, …). `createdAt`/`updatedAt` are stamped. `201`, or `409 already_exists`. |
 | PUT | `/{resource}/{id}` | Replace the record (`createdAt` is kept). Needs a version. |
 | PATCH | `/{resource}/{id}` | Shallow merge of the top-level fields. Needs a version. |
+
+**Task log.** A task carries `log: [{at, by, aksi, f?}]`, written by the server and never taken from the body. `aksi` is `buat` (POST), `ubah` (PUT/PATCH that changed something) or `ulang` (a recurring successor, `by: null`). `by` is the session user's name; `f` lists the changed top-level fields (stamps, `log`, `pindahKe`, `reviewAt` left out). The same person editing again within 2 minutes updates the last entry. At most 50 entries are kept.
 | DELETE | `/{resource}/{id}` | Needs a version. → `{deleted: true}` |
 
 The indexed columns are extracted exactly as legacy does. `div` goes to `divisi`, the first of `pics` goes to `pic`, and invalid dates become `NULL`.

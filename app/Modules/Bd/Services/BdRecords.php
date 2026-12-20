@@ -89,11 +89,11 @@ class BdRecords
     // ───────────────────────────── writes ──
 
     /** @return array{row:array,version:int} ; throws BdConflict('exists') */
-    public function create(string $resource, array $row): array
+    public function create(string $resource, array $row, ?string $by = null): array
     {
         $prefix = self::RESOURCES[$resource][1] ?? 'x';
 
-        return $this->locked(function () use ($resource, $row, $prefix) {
+        return $this->locked(function () use ($resource, $row, $prefix, $by) {
             $id = isset($row['id']) && $row['id'] !== '' ? (string) $row['id'] : $prefix.self::rand7();
             if ($this->find($resource, $id, true)) {
                 throw new BdConflict('exists');
@@ -112,6 +112,7 @@ class BdRecords
             $row['updatedAt'] = $now;
             if ($resource === 'tasks') {
                 $this->prepareRecurringTask($row);
+                $row['log'] = self::tambahLog([], $now, $by, 'buat');
             }
             $this->state->writeRow(self::def($resource), $row, $now, RowSync::ms($row['createdAt']), false);
             if ($resource === 'tasks' && ($row['status'] ?? null) === 'Done') {
@@ -127,9 +128,9 @@ class BdRecords
      *
      * @return array{row:array,version:int}|null null = not found ; throws BdConflict('stale')
      */
-    public function update(string $resource, string $id, array $fields, int $base, bool $merge): ?array
+    public function update(string $resource, string $id, array $fields, int $base, bool $merge, ?string $by = null): ?array
     {
-        return $this->locked(function () use ($resource, $id, $fields, $base, $merge) {
+        return $this->locked(function () use ($resource, $id, $fields, $base, $merge, $by) {
             $cur = $this->find($resource, $id, true);
             if (! $cur) {
                 return null;
@@ -144,6 +145,8 @@ class BdRecords
             $row['updatedAt'] = $stamp;
             if ($resource === 'tasks') {
                 $this->prepareRecurringTask($row, $cur['row']);
+                $lama = is_array($cur['row']['log'] ?? null) ? $cur['row']['log'] : [];
+                $row['log'] = self::tambahLog($lama, $stamp, $by, 'ubah', self::kolomBerubah($cur['row'], $row));
             }
             $this->state->writeRow(self::def($resource), $row, $stamp, RowSync::ms($row['createdAt']), false);
             if ($resource === 'tasks' && ($row['status'] ?? null) === 'Done' && ($cur['row']['status'] ?? null) !== 'Done') {
@@ -152,6 +155,59 @@ class BdRecords
 
             return $this->find($resource, $id);
         });
+    }
+
+    /** Fields never listed in a task log entry: stamps and the log itself. */
+    private const TANPA_LOG = ['id', 'createdAt', 'updatedAt', 'log', 'pindahKe', 'reviewAt'];
+
+    /** Most entries kept per task; the oldest go first. */
+    private const LOG_MAKS = 50;
+
+    /**
+     * The task log is server-owned (`log [{at, by, aksi, f?}]`): the body's copy
+     * is ignored. `aksi` is buat|ubah|ulang; `f` lists the changed top-level
+     * fields. The same person editing again within two minutes merges into the
+     * last entry, so a drag or a quick fix-up does not flood the list.
+     */
+    private static function tambahLog(array $log, int $at, ?string $by, string $aksi, array $f = []): array
+    {
+        $log = array_values(array_filter($log, 'is_array'));
+        if ($aksi === 'ubah' && ! $f) {
+            return $log;
+        }
+        $by = $by !== null && $by !== '' ? mb_substr($by, 0, 80) : null;
+        $akhir = end($log);
+        if ($aksi === 'ubah' && is_array($akhir) && ($akhir['aksi'] ?? '') === 'ubah'
+            && ($akhir['by'] ?? null) === $by && $at - (int) ($akhir['at'] ?? 0) <= 120000) {
+            $akhir['at'] = $at;
+            $akhir['f'] = array_values(array_unique([...(is_array($akhir['f'] ?? null) ? $akhir['f'] : []), ...$f]));
+            $log[count($log) - 1] = $akhir;
+
+            return $log;
+        }
+        $baru = ['at' => $at, 'by' => $by, 'aksi' => $aksi];
+        if ($f) {
+            $baru['f'] = $f;
+        }
+        $log[] = $baru;
+
+        return array_slice($log, -self::LOG_MAKS);
+    }
+
+    /** Top-level fields whose value differs between two versions of a task. */
+    private static function kolomBerubah(array $lama, array $baru): array
+    {
+        $out = [];
+        foreach (array_unique([...array_keys($lama), ...array_keys($baru)]) as $k) {
+            if (in_array($k, self::TANPA_LOG, true)) {
+                continue;
+            }
+            if (json_encode($lama[$k] ?? null) !== json_encode($baru[$k] ?? null)) {
+                $out[] = (string) $k;
+            }
+        }
+
+        return array_slice($out, 0, 20);
     }
 
     public function startScheduledTasks(): void
@@ -245,6 +301,7 @@ class BdRecords
             'dependsOn' => [],
             'createdAt' => $stamp,
             'updatedAt' => $stamp,
+            'log' => self::tambahLog([], $stamp, null, 'ulang'),
         ];
         if (self::validDate($task['start'] ?? null)) {
             $successor['start'] = $shift($task['start']);
