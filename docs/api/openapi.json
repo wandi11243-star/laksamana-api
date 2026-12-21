@@ -28172,6 +28172,88 @@
         }
       }
     },
+    "/api/v1/hris/rekrutmen/scan-cv": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Scan a CV",
+        "description": "HR or superadmin only. Reads one CV and stores nothing: the file is read on this server and sent nowhere else. Body: `cv` (base64), `cv_nama` (PDF, DOCX or TXT), optional `lowongan_id`. `data`: `teks_terbaca` (false for photos and scanned PDFs, with `catatan` saying why), `kontak` (nama, hp, email, domisili; each may be null and HR must confirm), `cocok` (null when no vacancy is given or it lists no criteria; otherwise `persen`, `ditemukan[]`, `belum[]`, from a keyword check of the vacancy criteria against the CV text). It is not a verdict on the person and never moves a stage.",
+        "operationId": "postHrisRekrutmenScanCv",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cv",
+                  "cv_nama"
+                ],
+                "properties": {
+                  "cv": {
+                    "type": "string"
+                  },
+                  "cv_nama": {
+                    "type": "string"
+                  },
+                  "lowongan_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hris/rekrutmen/jadwal": {
       "get": {
         "tags": [

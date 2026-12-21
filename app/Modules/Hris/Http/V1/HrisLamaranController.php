@@ -8,6 +8,7 @@ use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisKandidat;
 use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLowongan;
+use App\Modules\Hris\Services\HrisCvPemindai;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLamaranService;
 use App\Modules\Hris\Services\HrisLingkup;
@@ -108,6 +109,34 @@ final class HrisLamaranController extends HrisBaseController
 
             return $this->lamaran->detailLamaran($this->lamaran->buatLamaran($me, $low, $d));
         }, 201);
+    }
+
+    /** Reads a CV without saving it: contact guesses and fit against a vacancy's criteria. */
+    public function pindai(Request $r): JsonResponse
+    {
+        try {
+            $this->hr($r, 'Memindai CV');
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate([
+            'cv' => ['required', 'string', 'max:14500000'],
+            'cv_nama' => ['required', 'string', 'max:180'],
+            'lowongan_id' => ['nullable', 'string', 'max:32'],
+        ]);
+
+        return $this->run(function () use ($d) {
+            $kriteria = null;
+            if (($d['lowongan_id'] ?? '') !== '') {
+                $low = HrisLowongan::query()->find($d['lowongan_id']);
+                if (! $low) {
+                    throw new HrisError('not_found', 'Lowongan tidak ada.', 404);
+                }
+                $kriteria = $low->kriteria;
+            }
+
+            return HrisCvPemindai::pindai($d['cv'], $d['cv_nama'], $kriteria);
+        });
     }
 
     public function update(Request $r, string $id): JsonResponse
