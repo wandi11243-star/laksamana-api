@@ -28125,6 +28125,53 @@
         }
       }
     },
+    "/api/v1/hris/rekrutmen/buffer": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Recruitment buffer",
+        "description": "HR or superadmin only. Candidates worth calling again, grouped by the position of their latest application. A candidate is in the buffer when no application of theirs is running or accepted, the latest one ended as DITOLAK with alasan \"Kuota sudah penuh\" or as MUNDUR, and no attended interview ended in TIDAK. `data.kelompok[]`: posisi, jenis_kerja, jumlah, kandidat[] (id, nama, hp_samar, domisili, tag, alasan KUOTA or MUNDUR, kesimpulan LANJUT, PERTIMBANGKAN or null, lamaran_id, terakhir_aktif_at, hapus_setelah); LANJUT first, MUNDUR last. `data.total`, `data.retensi_bulan`. At most 300 candidates are read. Nothing is stored for the buffer.",
+        "operationId": "getHrisRekrutmenBuffer",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hris/rekrutmen/jadwal": {
       "get": {
         "tags": [
