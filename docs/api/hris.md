@@ -24,8 +24,8 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 |---|---|---|
 | GET | `/hris/permintaan` | Kepala Divisi (Divisi sendiri, tanpa biaya), HR (semua, dengan biaya), atau Penyetuju (yang menunggu persetujuannya, dengan biaya) |
 | GET | `/hris/permintaan/divisi` | `{id: kode, nama}` untuk Divisi aktif; Kepala Divisi hanya menerima Divisi yang dipimpinnya; HR dan Penyetuju Rekrutmen dapat membaca daftar |
-| POST | `/hris/permintaan` | Kepala Divisi atau HR membuat permintaan; menerima `jenis_kerja` (`KARYAWAN`/`PEKERJA_HARIAN`) |
-| PATCH | `/hris/permintaan/{id}` | HR mengubah permintaan belum final; pemohon mengubah permintaan berstatus `DIKEMBALIKAN`; wajib `berubah` |
+| POST | `/hris/permintaan` | Kepala Divisi atau HR membuat permintaan; menerima `jenis_kerja` (`KARYAWAN`/`PEKERJA_HARIAN`), `level` (`CREW`/`STAFF`/`LEAD`/`MANAGER`) dan `mendesak` |
+| PATCH | `/hris/permintaan/{id}` | HR mengubah permintaan belum final (permintaan `DISETUJUI` hanya `level` dan `mendesak`); pemohon mengubah permintaan berstatus `DIKEMBALIKAN`; wajib `berubah` |
 | POST | `/hris/permintaan/{id}/decision` | `{status, nota?, jumlah_final?, alasan_ubah?, biaya_per_orang?, berubah}`. HR memeriksa `MENUNGGU_HR`; jika daftar penyetuju kosong, persetujuan membuat draf. Jika terisi, status menjadi `MENUNGGU_SETUJU`. Penyetuju atau superadmin memutus tahap itu |
 | POST | `/hris/permintaan/{id}/kirim-ulang` | Pemohon atau HR mengirim ulang permintaan yang dikembalikan; wajib `berubah` |
 | POST | `/hris/permintaan/{id}/tunda` | HR atau superadmin menghentikan jam proses HR pada permintaan `DISETUJUI` yang belum terpenuhi; `{alasan, berubah}`, `alasan` wajib (maks 255). Sudah ditunda: `409`; terpenuhi: `422`; kolom belum ada di database: `503 belum_siap`. Audit `permintaan_ditunda` |
@@ -91,9 +91,11 @@ dan `rekrutmenTag` melalui `/hris/settings`.
 ### Batas hari dan lama proses
 
 Hari dihitung per tanggal kalender WIB. `rekrutmenBatasHari` (`BARU`, `DISARING`,
-`INTERVIEW`, `DITAWARI`; bawaan 1, 2, 4, 3, rentang 1 sampai 60) dan
-`rekrutmenTargetHari` (bawaan 21, rentang 1 sampai 365) hanya bisa diubah Admin
-Modul HRIS.
+`INTERVIEW`, `DITAWARI`; bawaan 1, 2, 4, 3, rentang 1 sampai 60) adalah batas hari
+kandidat di tiap tahap. `rekrutmenTargetLevel` (`CREW` 14, `STAFF` 21, `LEAD` 30,
+`MANAGER` 45; rentang 1 sampai 365) adalah target proses HR per level jabatan
+permintaan. `rekrutmenTargetHari` (bawaan 21) dipakai untuk permintaan yang belum
+punya level. Ketiganya hanya bisa diubah Admin Modul HRIS.
 
 `GET /hris/lamaran` dan `GET /hris/lamaran/{id}` menambah `hari_di_tahap`,
 `batas_hari`, dan `status_sla` (`ok`, `batas`, `lewat`). Lamaran di tahap akhir

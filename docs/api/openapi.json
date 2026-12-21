@@ -1117,6 +1117,38 @@
             "minimum": 1,
             "maximum": 365
           },
+          "rekrutmenTargetLevel": {
+            "type": "object",
+            "description": "HR time target in days per job level of a manpower request. Admin Modul HRIS only.",
+            "required": [
+              "CREW",
+              "STAFF",
+              "LEAD",
+              "MANAGER"
+            ],
+            "properties": {
+              "CREW": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "STAFF": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "LEAD": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "MANAGER": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              }
+            }
+          },
           "rekrutmenBatasHari": {
             "type": "object",
             "description": "Days a candidate may stay in each active stage before the row is flagged late.",
@@ -15002,6 +15034,24 @@
                   },
                   "kualifikasi": {
                     "type": "string"
+                  },
+                  "level": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "CREW",
+                      "STAFF",
+                      "LEAD",
+                      "MANAGER",
+                      null
+                    ],
+                    "description": "Job level; sets the HR time target (rekrutmenTargetLevel). Saved only after the level columns exist in the database."
+                  },
+                  "mendesak": {
+                    "type": "boolean",
+                    "description": "Urgent flag."
                   }
                 }
               }
@@ -15662,6 +15712,24 @@
                   },
                   "kualifikasi": {
                     "type": "string"
+                  },
+                  "level": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "CREW",
+                      "STAFF",
+                      "LEAD",
+                      "MANAGER",
+                      null
+                    ],
+                    "description": "Job level; sets the HR time target (rekrutmenTargetLevel). Saved only after the level columns exist in the database."
+                  },
+                  "mendesak": {
+                    "type": "boolean",
+                    "description": "Urgent flag."
                   },
                   "biaya_per_orang": {
                     "type": "integer"

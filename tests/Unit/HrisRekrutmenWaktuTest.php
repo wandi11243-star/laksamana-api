@@ -45,3 +45,17 @@ it('has no HR time before approval', function () use ($wib) {
     $l = W::lama($wib('2026-12-01'), null, null, null, $wib('2026-12-05'), 0, 21);
     expect($l['menunggu_persetujuan'])->toBe(4)->and($l['proses_hr'])->toBe(0)->and($l['lewat'])->toBeFalse();
 });
+
+it('reads the target per level and falls back to the defaults for bad values', function () {
+    expect(W::targetLevel(null))->toBe(W::TARGET_LEVEL_AWAL)
+        ->and(W::targetLevel(['CREW' => 10, 'STAFF' => 0, 'LEAD' => 'x', 'MANAGER' => 999]))
+        ->toBe(['CREW' => 10, 'STAFF' => 21, 'LEAD' => 30, 'MANAGER' => 45]);
+});
+
+it('uses the level target, or the general one when the request has no level', function () {
+    $peta = ['CREW' => 10, 'STAFF' => 20, 'LEAD' => 30, 'MANAGER' => 50];
+    expect(W::targetUntuk('MANAGER', $peta, 21))->toBe(50)
+        ->and(W::targetUntuk('CREW', null, 21))->toBe(14)
+        ->and(W::targetUntuk(null, $peta, 21))->toBe(21)
+        ->and(W::targetUntuk('DIREKTUR', $peta, 21))->toBe(21);
+});

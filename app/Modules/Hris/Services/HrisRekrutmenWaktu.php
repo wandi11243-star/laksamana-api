@@ -20,6 +20,11 @@ final class HrisRekrutmenWaktu
 
     public const TARGET_AWAL = 21;
 
+    /** Job levels of a manpower request; each has its own HR time target. */
+    public const LEVEL = ['CREW', 'STAFF', 'LEAD', 'MANAGER'];
+
+    public const TARGET_LEVEL_AWAL = ['CREW' => 14, 'STAFF' => 21, 'LEAD' => 30, 'MANAGER' => 45];
+
     private const HARI_MS = 86_400_000;
 
     private const WIB_MS = 7 * 3_600_000;
@@ -58,6 +63,34 @@ final class HrisRekrutmenWaktu
         }
 
         return $out;
+    }
+
+    /**
+     * HR time target per job level; bad or missing values fall back to the defaults.
+     *
+     * @return array<string,int>
+     */
+    public static function targetLevel(mixed $setting): array
+    {
+        $out = self::TARGET_LEVEL_AWAL;
+        if (is_array($setting)) {
+            foreach (self::LEVEL as $l) {
+                $v = $setting[$l] ?? null;
+                if (is_numeric($v) && (int) $v >= 1 && (int) $v <= 365) {
+                    $out[$l] = (int) $v;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** Target for one request: its level's target, or the general one when it has no level. */
+    public static function targetUntuk(?string $level, mixed $setting, int $umum): int
+    {
+        return $level !== null && in_array($level, self::LEVEL, true)
+            ? self::targetLevel($setting)[$level]
+            : $umum;
     }
 
     /**

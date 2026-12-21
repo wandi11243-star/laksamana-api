@@ -80,6 +80,7 @@ final class HrisRekrutmenService
         if ($tgl !== '' && PunchRules::tglValid($tgl) === '') {
             throw new HrisError('validation_failed', 'Tanggal dibutuhkan harus YYYY-MM-DD.', 422);
         }
+        $level = self::level($in['level'] ?? null);
         $row = HrisPermintaanTenaga::query()->create([
             'divisi' => mb_substr($divisi, 0, 64), 'posisi' => mb_substr($posisi, 0, 120),
             'jumlah' => max(1, min(100, (int) ($in['jumlah'] ?? 1))), 'jenis' => $jenis,
@@ -88,7 +89,7 @@ final class HrisRekrutmenService
             'kualifikasi' => mb_substr(self::s($in['kualifikasi'] ?? ''), 0, 2000) ?: null,
             'status' => 'MENUNGGU_HR', 'pemohon_id' => $uid,
             'jenis_kerja' => self::jenisKerja($in['jenis_kerja'] ?? 'KARYAWAN'),
-        ]);
+        ] + (self::kolomLevelAda() ? ['level' => $level, 'mendesak' => self::ya($in['mendesak'] ?? false)] : []));
         $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_dibuat', 'hris_permintaan_tenaga', $row->id, []);
 
         return $row;
@@ -138,6 +139,8 @@ final class HrisRekrutmenService
             'penyetuju_oleh' => $r->owner_oleh, 'penyetuju_at' => (int) $r->owner_at, 'penyetuju_nota' => $r->owner_nota,
             'jumlah_final' => $r->jumlah_final ? (int) $r->jumlah_final : null,
             'alasan_ubah' => $r->alasan_ubah,
+            'level' => self::level($attributes['level'] ?? null),
+            'mendesak' => (bool) ($attributes['mendesak'] ?? false),
             'pemenuhan' => $this->lamaran->pemenuhan($low),
             'berubah' => (int) $r->version,
         ] + $this->bentukWaktu($r, $attributes, $low);
@@ -176,11 +179,29 @@ final class HrisRekrutmenService
             }
         }
         $jedaTotal = $jeda + ($sejak > 0 ? HrisRekrutmenWaktu::hari($sejak, $now) : 0);
-        $out['lama'] = HrisRekrutmenWaktu::lama(
-            $r->created_at?->getTimestampMs() ?? $now, $setuju > 0 ? $setuju : null, $hrSelesai, $selesai, $now, $jedaTotal,
+        $target = HrisRekrutmenWaktu::targetUntuk(
+            self::level($attributes['level'] ?? null),
+            $this->settings->get('rekrutmenTargetLevel'),
             (int) $this->settings->get('rekrutmenTargetHari', HrisRekrutmenWaktu::TARGET_AWAL));
+        $out['lama'] = HrisRekrutmenWaktu::lama(
+            $r->created_at?->getTimestampMs() ?? $now, $setuju > 0 ? $setuju : null, $hrSelesai, $selesai, $now, $jedaTotal, $target);
 
         return $out;
+    }
+
+    /** Job level of a request; anything unknown reads as "no level". */
+    private static function level(mixed $v): ?string
+    {
+        $l = strtoupper(self::s($v));
+
+        return in_array($l, HrisRekrutmenWaktu::LEVEL, true) ? $l : null;
+    }
+
+    /** The level and urgent columns arrive with a manual SQL, like the pause columns. */
+    private static function kolomLevelAda(): bool
+    {
+        return Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'level')
+            && Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'mendesak');
     }
 
     private static function kolomTundaAda(): bool
@@ -259,13 +280,15 @@ final class HrisRekrutmenService
         HrisDivisiService::assertVersion($row->version, $in);
         $hr = $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id'] ?? ''));
         if ($hr) {
-            if (in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true)) {
+            if (in_array($row->status, ['DITOLAK', 'DIBATALKAN'], true)
+                || ($row->status === 'DISETUJUI' && array_diff(array_keys($in), ['berubah', 'level', 'mendesak']) !== [])) {
                 throw new HrisError('validation_failed', 'Permintaan ini sudah final.', 422);
             }
             if ($row->status === 'MENUNGGU_SETUJU' && (array_key_exists('jumlah', $in) || array_key_exists('biaya_per_orang', $in))) {
                 throw new HrisError('validation_failed', 'Kembalikan permintaan ke HR sebelum mengubah jumlah atau biaya.', 422);
             }
-            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang,
+                'level' => $row->level, 'mendesak' => $row->mendesak];
             $data = [];
             foreach (['posisi' => 120, 'alasan' => 500, 'kualifikasi' => 2000] as $key => $max) {
                 if (array_key_exists($key, $in)) {
@@ -287,12 +310,14 @@ final class HrisRekrutmenService
             if (array_key_exists('jenis_kerja', $in)) {
                 $data['jenis_kerja'] = self::jenisKerja($in['jenis_kerja']);
             }
+            $data += $this->levelMendesak($in);
             if ($data === []) {
                 return $row;
             }
             $row->fill($data)->save();
         } elseif ($row->pemohon_id === self::s($me['id'] ?? '') && $row->status === 'DIKEMBALIKAN') {
-            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang,
+                'level' => $row->level, 'mendesak' => $row->mendesak];
             $data = array_intersect_key($in, array_flip(['posisi', 'jumlah', 'jenis', 'alasan', 'dibutuhkan_tgl', 'kualifikasi']));
             if (isset($data['jenis']) && ! in_array(strtoupper(self::s($data['jenis'])), ['TAMBAHAN', 'PENGGANTI'], true)) {
                 throw new HrisError('validation_failed', 'Jenis harus Tambahan atau Pengganti.', 422);
@@ -303,12 +328,13 @@ final class HrisRekrutmenService
             if (array_key_exists('jenis_kerja', $in)) {
                 $data['jenis_kerja'] = self::jenisKerja($in['jenis_kerja']);
             }
+            $data += $this->levelMendesak($in);
             $row->fill($data)->save();
         } else {
             throw new HrisError('forbidden', 'Permintaan hanya bisa diubah HR atau pemohonnya setelah dikembalikan.', 403);
         }
         $perubahanAudit = [];
-        foreach (['jumlah_final', 'alasan_ubah', 'biaya_per_orang'] as $kunci) {
+        foreach (['jumlah_final', 'alasan_ubah', 'biaya_per_orang', 'level', 'mendesak'] as $kunci) {
             if (array_key_exists($kunci, $row->getChanges())) {
                 $perubahanAudit[$kunci] = ['lama' => $nilaiLama[$kunci] ?? null, 'baru' => $row->{$kunci}];
             }
@@ -316,6 +342,23 @@ final class HrisRekrutmenService
         $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_diubah', 'hris_permintaan_tenaga', $row->id, $perubahanAudit);
 
         return $row->fresh();
+    }
+
+    /** @return array<string,mixed> level/mendesak from an edit; empty when the columns are not there yet */
+    private function levelMendesak(array $in): array
+    {
+        if (! self::kolomLevelAda()) {
+            return [];
+        }
+        $out = [];
+        if (array_key_exists('level', $in)) {
+            $out['level'] = self::level($in['level']);
+        }
+        if (array_key_exists('mendesak', $in)) {
+            $out['mendesak'] = self::ya($in['mendesak']);
+        }
+
+        return $out;
     }
 
     public function kirimUlang(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
