@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Services\HrisJejakAkses;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -101,6 +102,7 @@ final class HrisPayrollRunController extends HrisBaseController
 
         try {
             $csv = $this->payroll->bankCsv($me, $bulan);
+            app(HrisJejakAkses::class)->catat($me, 'unduh_bank', '', ['bulan' => $bulan]);
 
             return response($csv, 200, [
                 'Content-Type' => 'text/csv; charset=utf-8',
@@ -117,6 +119,7 @@ final class HrisPayrollRunController extends HrisBaseController
 
         try {
             $xlsx = $this->payroll->exportXlsx($me, $bulan);
+            app(HrisJejakAkses::class)->catat($me, 'unduh_gaji', '', ['bulan' => $bulan]);
 
             return response($xlsx, 200, [
                 'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

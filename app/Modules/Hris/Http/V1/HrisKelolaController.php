@@ -10,11 +10,13 @@ use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisDokumenService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisJabatanService;
+use App\Modules\Hris\Services\HrisJejakAkses;
 use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisKontrakService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisShiftService;
 use App\Modules\Hris\Services\PunchRules;
+use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -43,6 +45,7 @@ final class HrisKelolaController extends HrisBaseController
         private readonly HrisShiftService $shift,
         private readonly HrisKontrakService $kontrak,
         private readonly HrisDokumenService $dokumen,
+        private readonly HrisJejakAkses $jejak,
     ) {
         parent::__construct($access);
     }
@@ -66,7 +69,11 @@ final class HrisKelolaController extends HrisBaseController
                 $this->lingkup->assertHr($me, 'Filter dokumen');
                 $f['hanya'] = $this->dokumen->idSaring($today);
             }
-            $rows = $this->karyawan->list($scope, $this->pengelola($me), $f);
+            $pii = $this->pengelola($me);
+            $rows = $this->karyawan->list($scope, $pii, $f);
+            if ($pii) {
+                $this->jejak->catat($me, 'daftar_karyawan', '', ['jumlah' => count($rows)]);
+            }
             $sisa = $this->kontrak->sisaHariPeta($rows, $today);
 
             return array_map(fn (array $row) => $row + ['kontrak_sisa_hari' => $sisa[$row['user_id']] ?? null], $rows);
@@ -83,8 +90,33 @@ final class HrisKelolaController extends HrisBaseController
                 throw new HrisError('forbidden', 'Tidak berhak melihat karyawan ini.', 403);
             }
 
-            return $this->karyawan->detail($userId, $this->pengelola($me));
+            $pii = $this->pengelola($me);
+            $out = $this->karyawan->detail($userId, $pii);
+            if ($pii && $userId !== self::s($me['id'] ?? '')) {
+                $this->jejak->catat($me, 'profil_karyawan', $userId);
+            }
+
+            return $out;
         });
+    }
+
+    /** Who opened or downloaded personal data (HrisJejakAkses). The owner and HR only. */
+    public function jejakAkses(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['page' => ['nullable', 'integer', 'min:1'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'oleh' => ['nullable', 'string', 'max:120']]);
+
+        try {
+            if (! $this->lingkup->isPemilik($me) && ! $this->lingkup->isHr($me)) {
+                throw new HrisError('forbidden', 'Catatan akses data pribadi hanya untuk pemilik dan HR.', 403);
+            }
+            $hasil = $this->jejak->daftar((int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 50), self::s($d['oleh'] ?? ''));
+
+            return ApiResponse::ok($hasil['data'], $hasil['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function calon(Request $r): JsonResponse

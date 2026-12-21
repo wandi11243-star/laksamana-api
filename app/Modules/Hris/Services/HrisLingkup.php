@@ -254,6 +254,12 @@ final class HrisLingkup
         return $this->access->isSuperadmin(self::id($me));
     }
 
+    /** HR, Finance or the owner: may open every employee's personal data, so their login is kept short. */
+    public function pemegangDataPribadi(array $me): bool
+    {
+        return $this->isHr($me) || $this->isFinance($me) || $this->isPemilik($me);
+    }
+
     /** @return array<int,string> the nominated Finance user ids */
     public function financeIds(): array
     {

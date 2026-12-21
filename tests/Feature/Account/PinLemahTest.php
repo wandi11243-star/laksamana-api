@@ -9,11 +9,11 @@
 
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
+use App\Modules\Account\Services\BatasLogin;
 use App\Modules\Account\Services\PinWajibGanti;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
@@ -97,8 +97,8 @@ it('refuses a weak PIN on the legacy changePin too', function () {
 
 it('limits PIN guessing on the legacy login and the callerName+callerPin gate', function () {
     $u = plUser('u-pl-5', '5791');
-    RateLimiter::clear('login:127.0.0.1:'.mb_strtolower($u['name']));
-    for ($i = 0; $i < 10; $i++) {
+    BatasLogin::berhasil($u['name']);
+    for ($i = 0; $i < BatasLogin::MAKS_GAGAL; $i++) {
         expect(plLegacy(['action' => 'login', 'name' => $u['name'], 'pin' => sprintf('%04d', $i)])['error'] ?? null)->toBe('invalid');
     }
     // the right PIN is refused too until the window ends
@@ -109,8 +109,8 @@ it('limits PIN guessing on the legacy login and the callerName+callerPin gate', 
     $a = plUser('u-pl-6', '8264');
     app(AccountRepository::class)->grantAdmin('u-pl-6', '*');
     app(OfficeAccess::class)->forgetUser('u-pl-6');
-    RateLimiter::clear('login:127.0.0.1:'.mb_strtolower($a['name']));
-    for ($i = 0; $i < 10; $i++) {
+    BatasLogin::berhasil($a['name']);
+    for ($i = 0; $i < BatasLogin::MAKS_GAGAL; $i++) {
         plLegacy(['action' => 'listUsers', 'callerName' => $a['name'], 'callerPin' => sprintf('%04d', $i)]);
     }
     expect(plLegacy(['action' => 'listUsers', 'callerName' => $a['name'], 'callerPin' => '8264'])['ok'] ?? null)->not->toBeTrue();

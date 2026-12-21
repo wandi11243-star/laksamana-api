@@ -8,7 +8,6 @@ use App\Auth\LegacySessions;
 use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
 use App\Support\Modules;
-use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Office accounts & module access — port of account-mysql/lib_account_mysql.php.
@@ -120,21 +119,16 @@ class AccountService
         return $this->access->isModuleAdmin($u['id'], 'jadwal') ? $u : null;
     }
 
-    /** Same limiter key and limit as v1 POST auth/login, so the legacy door is no way around it. */
-    private static function limitKey(string $login): string
-    {
-        return 'login:'.request()->ip().':'.mb_strtolower(trim($login), 'UTF-8');
-    }
-
+    /** Same lock as v1 POST auth/login (BatasLogin), so the legacy door is no way around it. */
     public static function terlaluBanyak(string $login): bool
     {
-        return RateLimiter::tooManyAttempts(self::limitKey($login), 10);
+        return BatasLogin::terkunci($login);
     }
 
     /**
      * Name/username + PIN with the login limiter (LM-SEC-006): the legacy login and
-     * the callerName+callerPin gates used to accept unlimited guesses. 10 failures
-     * per 15 minutes per IP+name, then every try fails until the window ends.
+     * the callerName+callerPin gates used to accept unlimited guesses. 5 failures
+     * per account lock it for 15 minutes, from any IP (BatasLogin).
      *
      * @return array<string,mixed>|null
      */
@@ -145,11 +139,11 @@ class AccountService
         }
         $u = $this->access->userByCredentials($login, $pin);
         if (! $u) {
-            RateLimiter::hit(self::limitKey($login), 15 * 60);
+            BatasLogin::gagal($login);
 
             return null;
         }
-        RateLimiter::clear(self::limitKey($login));
+        BatasLogin::berhasil($login);
 
         return $u;
     }

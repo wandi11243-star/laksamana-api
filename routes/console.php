@@ -5,6 +5,7 @@ use App\Modules\Account\Services\KunciPinLemah;
 use App\Modules\Bd\Services\BdAgendaReminder;
 use App\Modules\Bd\Services\BdRecords;
 use App\Modules\Event\Services\EventSelesaiOtomatis;
+use App\Modules\Hris\Services\HrisEnkripsiDataPribadi;
 use App\Modules\Hris\Services\HrisPengingatAbsen;
 use App\Modules\Konten\Services\CampaignAnalytics;
 use App\Modules\Marketing\Services\MarketingFiles;
@@ -49,6 +50,16 @@ Artisan::command('account:kunci-pin-lemah {--coba}', function (KunciPinLemah $ku
     }
 })->purpose('Lock accounts still on a weak PIN after the grace period');
 $jalankan('account:kunci-pin-lemah')->dailyAt('01:30')->timezone('Asia/Jakarta')->withoutOverlapping();
+
+// Employee personal data at rest (Dec 2026): encrypt NIK, addresses, bank account
+// and NPWP still stored as plain text. A no-op until the columns are widened
+// (docs/db/sql/enkripsi-data-pribadi-hris.sql), and for rows already encrypted.
+Artisan::command('hris:enkripsi-data-pribadi', function (HrisEnkripsiDataPribadi $enkripsi) {
+    foreach ($enkripsi->jalankan() as $kolom => $n) {
+        $this->line("$kolom: $n");
+    }
+})->purpose('Encrypt employee personal data still stored as plain text');
+$jalankan('hris:enkripsi-data-pribadi')->dailyAt('01:50')->timezone('Asia/Jakarta')->withoutOverlapping();
 
 Artisan::command('bd:mulai-task-berulang', function (BdRecords $records) {
     $records->startScheduledTasks();

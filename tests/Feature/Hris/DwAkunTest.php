@@ -2,6 +2,7 @@
 
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
+use App\Modules\Account\Services\BatasLogin;
 use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisDwAkun;
@@ -135,7 +136,7 @@ it('answers every failed DW login like a failed staff login', function () {
 
 it('rate limits DW logins with the staff limiter', function () {
     app(HrisDwAkunService::class)->siapkan(dwUji('081200000078', 'Limit Uji'), 'HR Uji');
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < BatasLogin::MAKS_GAGAL; $i++) {
         test()->postJson('/api/v1/auth/login', ['login' => '081200000078', 'pin' => '000000'])->assertStatus(401);
     }
     test()->postJson('/api/v1/auth/login', ['login' => '081200000078', 'pin' => '000000'])->assertStatus(429);

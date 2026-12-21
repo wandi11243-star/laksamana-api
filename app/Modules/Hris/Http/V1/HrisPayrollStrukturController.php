@@ -6,6 +6,7 @@ namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisJejakAkses;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
@@ -25,6 +26,7 @@ final class HrisPayrollStrukturController extends HrisBaseController
         private readonly HrisPayrollStrukturService $struktur,
         private readonly HrisLingkup $lingkup,
         private readonly HrisMealService $makan,
+        private readonly HrisJejakAkses $jejak,
     ) {
         parent::__construct($access);
     }
@@ -111,8 +113,10 @@ final class HrisPayrollStrukturController extends HrisBaseController
 
         return $this->run(function () use ($me, $d) {
             $this->lingkup->assertHr($me, 'Melihat struktur gaji');
+            $out = $this->struktur->struktur($d['user_id']);
+            $this->jejak->catat($me, 'struktur_gaji', $d['user_id']);
 
-            return $this->struktur->struktur($d['user_id']);
+            return $out;
         });
     }
 
@@ -148,8 +152,10 @@ final class HrisPayrollStrukturController extends HrisBaseController
 
         return $this->run(function () use ($me) {
             $this->lingkup->assertHr($me, 'Melihat struktur gaji');
+            $out = $this->struktur->strukturSemua();
+            $this->jejak->catat($me, 'struktur_gaji_semua', '', ['jumlah' => count($out)]);
 
-            return $this->struktur->strukturSemua();
+            return $out;
         });
     }
 

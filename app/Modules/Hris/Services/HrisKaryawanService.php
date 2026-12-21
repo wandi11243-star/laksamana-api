@@ -12,6 +12,7 @@ use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKaryawanRiwayat;
 use App\Modules\Hris\Models\HrisKontrak;
+use App\Support\DataRahasia;
 use App\Support\JsonDoc;
 use Illuminate\Support\Facades\DB;
 
@@ -693,7 +694,9 @@ final class HrisKaryawanService
             if ($nik !== '' && strlen($nik) !== 16) {
                 throw new HrisError('validation_failed', 'NIK harus 16 angka.', 422);
             }
-            if ($nik !== '' && HrisKaryawan::withTrashed()->where('nik', $nik)->when($uid, fn ($q) => $q->where('user_id', '<>', $uid))->exists()) {
+            if ($nik !== '' && HrisKaryawan::withTrashed()->where(fn ($q) => DataRahasia::adaKolom(new HrisKaryawan, 'nik_hash')
+                ? $q->where('nik_hash', DataRahasia::sidikNik($nik))->orWhere('nik', $nik)
+                : $q->where('nik', $nik))->when($uid, fn ($q) => $q->where('user_id', '<>', $uid))->exists()) {
                 throw new HrisError('validation_failed', 'NIK sudah dipakai karyawan lain.', 422);
             }
             $out['nik'] = $nik ?: null;
