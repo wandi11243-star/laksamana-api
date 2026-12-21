@@ -30,6 +30,7 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 | POST | `/hris/permintaan/{id}/kirim-ulang` | Pemohon atau HR mengirim ulang permintaan yang dikembalikan; wajib `berubah` |
 | POST | `/hris/permintaan/{id}/tunda` | HR atau superadmin menghentikan jam proses HR pada permintaan `DISETUJUI` yang belum terpenuhi; `{alasan, berubah}`, `alasan` wajib (maks 255). Sudah ditunda: `409`; terpenuhi: `422`; kolom belum ada di database: `503 belum_siap`. Audit `permintaan_ditunda` |
 | POST | `/hris/permintaan/{id}/lanjut` | HR atau superadmin melanjutkan; hari tunda ditambahkan ke `jeda_hari`; wajib `berubah`. Tidak sedang ditunda: `409`. Audit `permintaan_dilanjutkan` |
+| GET | `/hris/rekrutmen/dasbor` | HR atau superadmin; angka dasbor rekrutmen tanpa biaya: `kartu` (`orang_dibutuhkan`, `kandidat_proses`, `rata_proses_hr` dalam 6 bulan terakhir tanpa hari tunda, `perlu_ditindak`), `berjalan` (permintaan yang masih dicari, mendesak lebih dulu, dengan jumlah per tahap) dan `perlu_ditindak` (`PERMINTAAN_BARU`, `PROSES_LEWAT_TARGET`, `DRAF_BELUM_TERBIT`, `LAMARAN_LEWAT_BATAS`) |
 | DELETE | `/hris/permintaan/{id}` | Pemohon atau HR membatalkan sebelum status final; wajib `berubah` |
 | GET | `/hris/lowongan?tutup=1` | HR membaca semua lowongan termasuk draf dan yang ditutup. Tanpa parameter, hanya `BUKA` |
 | POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |

@@ -304,6 +304,37 @@ final class HrisLamaranService
         return [$out, ['ringkasan' => $ringkasan, 'halaman' => $halaman, 'per_halaman' => self::PER_HALAMAN, 'total' => $total]];
     }
 
+    /**
+     * Applications that stayed past their stage limit, the most overdue first.
+     * Feeds the recruitment dashboard; the full list stays in daftarLamaran.
+     *
+     * @return array{total:int,baris:array<int,array<string,mixed>>}
+     */
+    public function lamaranLewat(int $maks): array
+    {
+        $rows = HrisLamaran::query()
+            ->join('hris_lowongan', 'hris_lowongan.id', '=', 'hris_lamaran.lowongan_id')
+            ->join('hris_kandidat', 'hris_kandidat.id', '=', 'hris_lamaran.kandidat_id')
+            ->whereIn('hris_lamaran.tahap', self::AKTIF)
+            ->select('hris_lamaran.id', 'hris_lamaran.tahap', 'hris_lamaran.created_at', 'hris_kandidat.nama as kandidat_nama',
+                'hris_lowongan.posisi as low_posisi')
+            ->get();
+        $now = PunchRules::ms();
+        $batas = HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari'));
+        $masuk = $this->masukTahapMs($rows->all());
+        $lewat = [];
+        foreach ($rows as $r) {
+            $sla = self::sla((string) $r->tahap, $masuk[$r->id] ?? $now, $now, $batas);
+            if ($sla['status_sla'] === 'lewat') {
+                $lewat[] = ['id' => $r->id, 'nama' => $r->kandidat_nama, 'posisi' => $r->low_posisi, 'tahap' => $r->tahap,
+                    'hari_lewat' => $sla['hari_di_tahap'] - $sla['batas_hari']];
+            }
+        }
+        usort($lewat, fn (array $a, array $b) => $b['hari_lewat'] <=> $a['hari_lewat']);
+
+        return ['total' => count($lewat), 'baris' => array_slice($lewat, 0, $maks)];
+    }
+
     /** @param  array<int,mixed>  $kode  @return array<string,string> */
     private function namaDivisi(array $kode): array
     {

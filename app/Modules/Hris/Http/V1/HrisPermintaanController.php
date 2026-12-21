@@ -9,6 +9,7 @@ use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
+use App\Modules\Hris\Services\HrisRekrutmenDasborService;
 use App\Modules\Hris\Services\HrisRekrutmenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +25,7 @@ final class HrisPermintaanController extends HrisBaseController
         private readonly HrisRekrutmenService $rekrutmen,
         private readonly HrisLingkup $lingkup,
         private readonly HrisDivisiService $divisi,
+        private readonly HrisRekrutmenDasborService $dasbor,
     ) {
         parent::__construct($access);
     }
@@ -72,6 +74,17 @@ final class HrisPermintaanController extends HrisBaseController
             }
             throw new HrisError('forbidden', 'Permintaan tenaga untuk Kepala Divisi dan HR.', 403);
         });
+    }
+
+    /** Recruitment dashboard numbers; HR and superadmin only. */
+    public function dasbor(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        if (! $this->lingkup->isHr($me) && ! $this->access->isSuperadmin(self::s($me['id'] ?? ''))) {
+            throw new HrisError('forbidden', 'Dasbor rekrutmen hanya untuk HR atau superadmin.', 403);
+        }
+
+        return $this->run(fn () => $this->dasbor->dasbor());
     }
 
     public function divisi(Request $r): JsonResponse
