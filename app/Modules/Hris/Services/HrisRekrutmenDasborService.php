@@ -25,6 +25,7 @@ final class HrisRekrutmenDasborService
     public function __construct(
         private readonly HrisRekrutmenService $rekrutmen,
         private readonly HrisLamaranService $lamaran,
+        private readonly HrisRekrutmenBufferService $buffer,
     ) {}
 
     /** @return array<string,mixed> */
@@ -100,6 +101,7 @@ final class HrisRekrutmenDasborService
             'kartu' => [
                 'orang_dibutuhkan' => $orangDibutuhkan,
                 'kandidat_proses' => HrisLamaran::query()->whereIn('tahap', HrisLamaranService::AKTIF)->count(),
+                'buffer_siap' => $this->buffer->buffer(0)['total'],
                 'rata_proses_hr' => $rata['rata'], 'rata_contoh' => $rata['contoh'], 'rata_bulan' => self::BULAN_RATA,
                 'perlu_ditindak' => $perluTotal,
             ],
