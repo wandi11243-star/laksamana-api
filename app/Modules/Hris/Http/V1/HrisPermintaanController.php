@@ -99,7 +99,10 @@ final class HrisPermintaanController extends HrisBaseController
             throw new HrisError('forbidden', 'Buffer karyawan hanya untuk HR atau superadmin.', 403);
         }
 
-        return $this->run(fn () => $this->buffer->buffer((int) $this->settings->get('rekrutmenRetensiBulan', 12)));
+        return $this->run(fn () => $this->buffer->buffer(
+            (int) $this->settings->get('rekrutmenRetensiBulan', 12),
+            (array) $this->settings->get('rekrutmenTargetBuffer', []),
+        ));
     }
 
     public function divisi(Request $r): JsonResponse
