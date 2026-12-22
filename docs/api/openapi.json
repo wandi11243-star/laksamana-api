@@ -1149,6 +1149,15 @@
               }
             }
           },
+          "rekrutmenTargetBuffer": {
+            "type": "object",
+            "description": "Buffer stock target: how many ready candidates to keep per position name. A target of 0 removes the position. Admin Modul HRIS only.",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50
+            }
+          },
           "rekrutmenBatasHari": {
             "type": "object",
             "description": "Days a candidate may stay in each active stage before the row is flagged late.",
@@ -28136,7 +28145,7 @@
           }
         ],
         "summary": "Recruitment buffer",
-        "description": "HR or superadmin only. Candidates worth calling again, grouped by the position of their latest application. A candidate is in the buffer when no application of theirs is running or accepted, the latest one ended as DITOLAK with alasan \"Kuota sudah penuh\" or as MUNDUR, and no attended interview ended in TIDAK. `data.kelompok[]`: posisi, jenis_kerja, jumlah, kandidat[] (id, nama, hp_samar, domisili, tag, alasan KUOTA or MUNDUR, kesimpulan LANJUT, PERTIMBANGKAN or null, lamaran_id, terakhir_aktif_at, hapus_setelah); LANJUT first, MUNDUR last. `data.total`, `data.retensi_bulan`. At most 300 candidates are read. Nothing is stored for the buffer.",
+        "description": "HR or superadmin only. Candidates worth calling again, grouped by the position of their latest application. A candidate is in the buffer when no application of theirs is running or accepted, the latest one ended as DITOLAK with alasan \"Kuota sudah penuh\" or as MUNDUR, and no attended interview ended in TIDAK. `data.kelompok[]`: posisi, jenis_kerja, jumlah, kandidat[] (id, nama, hp_samar, domisili, tag, alasan KUOTA or MUNDUR, kesimpulan LANJUT, PERTIMBANGKAN or null, lamaran_id, terakhir_aktif_at, hapus_setelah); LANJUT first, MUNDUR last. `data.stok[]`: posisi, siap (ready candidates), target (from rekrutmenTargetBuffer, 0 when unset), dibutuhkan (an open vacancy exists); lowest fill ratio first. `data.di_bawah_target`: positions with a target and fewer ready candidates. `data.total`, `data.retensi_bulan`. At most 300 candidates are read. Nothing is stored for the buffer.",
         "operationId": "getHrisRekrutmenBuffer",
         "responses": {
           "200": {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Modules\Hris\Models\HrisKandidat;
+use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisWawancara;
 
 /**
@@ -26,8 +27,11 @@ final class HrisRekrutmenBufferService
     /** Interview verdict order; no interview sits between the two. */
     private const URUTAN = ['LANJUT' => 0, 'PERTIMBANGKAN' => 1, '' => 2];
 
-    /** @return array{kelompok:array<int,array<string,mixed>>,total:int,retensi_bulan:int} */
-    public function buffer(int $retensiBulan): array
+    /**
+     * @param  array<string,int>  $target  stock target per position name, from settings
+     * @return array{kelompok:array<int,array<string,mixed>>,stok:array<int,array<string,mixed>>,total:int,retensi_bulan:int,di_bawah_target:int}
+     */
+    public function buffer(int $retensiBulan, array $target = []): array
     {
         $rows = HrisKandidat::query()
             ->join('hris_lamaran as l', 'l.kandidat_id', '=', 'hris_kandidat.id')
@@ -79,7 +83,58 @@ final class HrisRekrutmenBufferService
         $daftar = array_values($kelompok);
         usort($daftar, fn (array $a, array $b) => $b['jumlah'] <=> $a['jumlah'] ?: strcmp($a['posisi'], $b['posisi']));
 
-        return ['kelompok' => $daftar, 'total' => $total, 'retensi_bulan' => $retensiBulan];
+        $dibutuhkan = $target === [] && $daftar === []
+            ? []
+            : HrisLowongan::query()->where('status', 'BUKA')->pluck('posisi')->map(fn ($p) => trim((string) $p))->all();
+        $stok = self::susunStok($daftar, $target, $dibutuhkan);
+
+        return [
+            'kelompok' => $daftar, 'stok' => $stok, 'total' => $total, 'retensi_bulan' => $retensiBulan,
+            'di_bawah_target' => count(array_filter($stok, fn (array $s) => $s['target'] > 0 && $s['siap'] < $s['target'])),
+        ];
+    }
+
+    /**
+     * Ready stock against target, per position. A position appears when it has
+     * ready candidates, a target, or an open vacancy. Positions furthest below
+     * their target come first.
+     *
+     * @param  array<int,array<string,mixed>>  $kelompok
+     * @param  array<string,int>  $target
+     * @param  array<int,string>  $dibutuhkan  positions with an open vacancy
+     * @return array<int,array{posisi:string,siap:int,target:int,dibutuhkan:bool}>
+     */
+    public static function susunStok(array $kelompok, array $target, array $dibutuhkan): array
+    {
+        $baris = [];
+        $catat = function (string $posisi) use (&$baris): string {
+            $kunci = mb_strtolower(trim($posisi));
+            $baris[$kunci] ??= ['posisi' => trim($posisi), 'siap' => 0, 'target' => 0, 'dibutuhkan' => false];
+
+            return $kunci;
+        };
+        foreach ($kelompok as $g) {
+            $baris[$catat((string) $g['posisi'])]['siap'] = (int) $g['jumlah'];
+        }
+        foreach ($target as $posisi => $n) {
+            if ((int) $n > 0) {
+                $baris[$catat((string) $posisi)]['target'] = (int) $n;
+            }
+        }
+        foreach ($dibutuhkan as $posisi) {
+            if (trim((string) $posisi) !== '') {
+                $baris[$catat((string) $posisi)]['dibutuhkan'] = true;
+            }
+        }
+        $daftar = array_values($baris);
+        // Below target first (lowest fill ratio), then those without a target, by name.
+        usort($daftar, function (array $a, array $b): int {
+            $rasio = fn (array $x) => $x['target'] > 0 ? $x['siap'] / $x['target'] : 2;
+
+            return $rasio($a) <=> $rasio($b) ?: strcmp(mb_strtolower($a['posisi']), mb_strtolower($b['posisi']));
+        });
+
+        return $daftar;
     }
 
     /**

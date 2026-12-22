@@ -124,6 +124,7 @@ final class HrisSettingsService
         'rekrutmenBatasHari' => ['BARU' => 1, 'DISARING' => 2, 'INTERVIEW' => 4, 'DITAWARI' => 3],
         'rekrutmenTargetHari' => 21,
         'rekrutmenTargetLevel' => ['CREW' => 14, 'STAFF' => 21, 'LEAD' => 30, 'MANAGER' => 45],
+        'rekrutmenTargetBuffer' => [],
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
         'rekrutmenTemplatePesan' => [
@@ -238,6 +239,7 @@ final class HrisSettingsService
             'rekrutmenTargetHari' => $int($v, 1, 365, $k),
             'rekrutmenBatasHari' => $this->cleanBatasHari($v),
             'rekrutmenTargetLevel' => $this->cleanTargetLevel($v),
+            'rekrutmenTargetBuffer' => $this->cleanTargetBuffer($v),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
             'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
             'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
@@ -269,6 +271,27 @@ final class HrisSettingsService
         $out = [];
         foreach ($tahap as $t) {
             $out[$t] = $this->cleanInt($v[$t], 1, 60, 'batas hari '.$t);
+        }
+
+        return $out;
+    }
+
+    /** Buffer stock target per position name; a target of 0 drops the position. */
+    private function cleanTargetBuffer(mixed $v): array
+    {
+        if (! is_array($v) || count($v) > 100) {
+            throw new HrisError('validation_failed', 'Target stok buffer tidak valid.', 422);
+        }
+        $out = [];
+        foreach ($v as $posisi => $n) {
+            $nama = trim((string) $posisi);
+            if ($nama === '' || mb_strlen($nama) > 120) {
+                throw new HrisError('validation_failed', 'Nama jabatan target stok tidak valid.', 422);
+            }
+            $angka = $this->cleanInt($n, 0, 50, 'target stok '.$nama);
+            if ($angka > 0) {
+                $out[$nama] = $angka;
+            }
         }
 
         return $out;
