@@ -17,7 +17,7 @@ final class HrisCvPemindai
 {
     /** Words that carry no meaning on their own inside a criterion. */
     private const KATA_UMUM = ['dan', 'atau', 'yang', 'di', 'ke', 'dari', 'untuk', 'dengan', 'serta', 'min', 'minimal',
-        'maksimal', 'maks', 'mampu', 'bisa', 'memiliki', 'punya', 'dalam', 'pada', 'sebagai', 'the', 'and', 'of'];
+        'maksimal', 'maks', 'mampu', 'bisa', 'memiliki', 'punya', 'dalam', 'pada', 'sebagai', 'the', 'and', 'of', 'tahun'];
 
     /** Lines that look like a heading, never like a person's name. */
     private const BUKAN_NAMA = ['curriculum', 'vitae', 'resume', 'riwayat', 'hidup', 'data', 'pribadi', 'lamaran', 'surat',
@@ -29,7 +29,7 @@ final class HrisCvPemindai
      *
      * @return array{teks_terbaca:bool,catatan:string,kontak:array<string,?string>,cocok:array<string,mixed>|null}
      */
-    public static function pindai(string $base64, string $nama, ?string $kriteria): array
+    public static function pindai(string $base64, string $nama, ?string $kriteria, ?string $posisi = null): array
     {
         $b64 = trim($base64);
         if (str_starts_with($b64, 'data:')) {
@@ -52,7 +52,7 @@ final class HrisCvPemindai
         }
 
         return ['teks_terbaca' => true, 'catatan' => '', 'kontak' => self::kontak($hasil['teks']),
-            'cocok' => self::cocok($hasil['teks'], $kriteria)];
+            'cocok' => self::cocok($hasil['teks'], $kriteria, $posisi)];
     }
 
     /**
@@ -65,11 +65,14 @@ final class HrisCvPemindai
     }
 
     /**
-     * Criteria of a vacancy found in a CV.
+     * Criteria of a vacancy found in a CV, split into the parts HR reads:
+     * the position title, the skills, and the years of experience asked for.
+     * A part the vacancy says nothing about is left out. The overall figure is
+     * the average of the parts that remain.
      *
-     * @return array{persen:int,ditemukan:array<int,string>,belum:array<int,string>}|null null when the vacancy lists no criteria
+     * @return array{persen:int,ditemukan:array<int,string>,belum:array<int,string>,rincian:array<int,array{bagian:string,persen:int}>}|null null when the vacancy lists no criteria
      */
-    public static function cocok(string $teks, ?string $kriteria): ?array
+    public static function cocok(string $teks, ?string $kriteria, ?string $posisi = null): ?array
     {
         $butir = self::butir((string) $kriteria);
         if ($butir === []) {
@@ -78,15 +81,105 @@ final class HrisCvPemindai
         $badan = ' '.self::normal($teks).' ';
         $ada = [];
         $belum = [];
+        $keahlian = [];
+        $pengalaman = [];
+        $punya = self::tahunPengalaman($teks) ?? 0;
         foreach ($butir as $b) {
-            if (self::ditemukan($badan, $b)) {
+            $minta = self::tahunDiminta($b);
+            if ($minta !== null) {
+                $pengalaman[] = min(1, $punya / $minta);
+                $kena = $punya >= $minta;
+            } else {
+                $kena = self::ditemukan($badan, $b);
+                $keahlian[] = $kena ? 1 : 0;
+            }
+            if ($kena) {
                 $ada[] = $b;
             } else {
                 $belum[] = $b;
             }
         }
 
-        return ['persen' => (int) round(count($ada) / count($butir) * 100), 'ditemukan' => $ada, 'belum' => $belum];
+        $judul = array_values(array_filter(explode(' ', self::normal((string) $posisi)), fn (string $k) => mb_strlen($k) >= 3));
+        $bagian = [
+            'POSISI' => array_map(fn (string $k) => str_contains($badan, ' '.$k.' ') ? 1 : 0, $judul),
+            'KEAHLIAN' => $keahlian,
+            'PENGALAMAN' => $pengalaman,
+        ];
+        $rincian = [];
+        foreach ($bagian as $nama => $nilai) {
+            if ($nilai !== []) {
+                $rincian[] = ['bagian' => $nama, 'persen' => (int) round(array_sum($nilai) / count($nilai) * 100)];
+            }
+        }
+
+        return ['persen' => (int) round(array_sum(array_column($rincian, 'persen')) / count($rincian)),
+            'ditemukan' => $ada, 'belum' => $belum, 'rincian' => $rincian];
+    }
+
+    /**
+     * Highest education and years of work the CV text mentions; null when it
+     * does not say.
+     *
+     * @return array{pendidikan:?string,pengalaman_tahun:?int}
+     */
+    public static function profil(string $teks): array
+    {
+        $pendidikan = null;
+        foreach (['S2' => '/\b(S-?2|magister)\b/iu', 'S1' => '/\b(S-?1|D-?(4|IV)|sarjana)\b/iu', 'D3' => '/\b(D-?(3|III)|diploma)\b/iu',
+            'SMA/SMK' => '/\b(SMA|SMK|SMU|MAN|STM|SLTA)\b/iu', 'SMP' => '/\b(SMP|MTs|SLTP)\b/iu'] as $jenjang => $pola) {
+            if (preg_match($pola, $teks) === 1) {
+                $pendidikan = $jenjang;
+                break;
+            }
+        }
+
+        return ['pendidikan' => $pendidikan, 'pengalaman_tahun' => self::tahunPengalaman($teks)];
+    }
+
+    /** Years of experience a criterion asks for; ages ("usia 18 tahun") are not experience. */
+    private static function tahunDiminta(string $butir): ?int
+    {
+        if (preg_match('/\b(usia|umur|berusia|berumur)\b/iu', $butir) === 1
+            || preg_match('/(\d{1,2})\s*(?:[-–]\s*\d{1,2}\s*)?\+?\s*(?:tahun|thn|th)\b/iu', $butir, $m) !== 1) {
+            return null;
+        }
+
+        return (int) $m[1] > 0 ? (int) $m[1] : null;
+    }
+
+    /**
+     * Years of work from the CV: a stated figure ("pengalaman kasir 3 tahun")
+     * wins, else the year ranges under the work heading, overlaps counted once.
+     */
+    private static function tahunPengalaman(string $teks): ?int
+    {
+        $disebut = null;
+        $rentang = [];
+        $diKerja = false;
+        $kini = (int) date('Y');
+        foreach (preg_split('/\R/u', $teks) ?: [] as $baris) {
+            $kerja = preg_match('/pengalaman|riwayat\s+(?:kerja|pekerjaan)|experience|bekerja/iu', $baris) === 1;
+            if (count(preg_split('/\s+/u', trim($baris)) ?: []) <= 4) {
+                if ($kerja) {
+                    $diKerja = true;
+                } elseif (preg_match('/pendidikan|education|keahlian|skill|organisasi|sertifikat|pelatihan|data\s+(?:diri|pribadi)/iu', $baris) === 1) {
+                    $diKerja = false;
+                }
+            }
+            if ($kerja && preg_match('/(\d{1,2})\s*\+?\s*(?:tahun|thn|years?)\b/iu', $baris, $m) === 1
+                && preg_match('/\b(usia|umur|berusia|berumur)\b/iu', $baris) !== 1) {
+                $disebut = max((int) $disebut, (int) $m[1]);
+            }
+            if ($diKerja && preg_match('/\b((?:19|20)\d{2})\b\s*(?:[-–—]|s\.?\/?d\.?|sampai|hingga)\s*(?:[\p{L}]+\s+)?((?:19|20)\d{2}|sekarang|saat ini|kini|present|now)/iu', $baris, $m) === 1) {
+                $akhir = ctype_digit($m[2]) ? (int) $m[2] : $kini;
+                for ($t = (int) $m[1]; $t < min($akhir, $kini); $t++) {
+                    $rentang[$t] = true;
+                }
+            }
+        }
+
+        return $disebut ?? ($rentang === [] ? null : count($rentang));
     }
 
     /**

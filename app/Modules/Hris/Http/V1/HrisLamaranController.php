@@ -127,15 +127,17 @@ final class HrisLamaranController extends HrisBaseController
 
         return $this->run(function () use ($d) {
             $kriteria = null;
+            $posisi = null;
             if (($d['lowongan_id'] ?? '') !== '') {
                 $low = HrisLowongan::query()->find($d['lowongan_id']);
                 if (! $low) {
                     throw new HrisError('not_found', 'Lowongan tidak ada.', 404);
                 }
                 $kriteria = $low->kriteria;
+                $posisi = $low->posisi;
             }
 
-            return HrisCvPemindai::pindai($d['cv'], $d['cv_nama'], $kriteria);
+            return HrisCvPemindai::pindai($d['cv'], $d['cv_nama'], $kriteria, $posisi);
         });
     }
 
