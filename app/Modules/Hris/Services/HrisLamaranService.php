@@ -284,6 +284,8 @@ final class HrisLamaranService
             }
         }
         $now = PunchRules::ms();
+        $batas = HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari'));
+        $masuk = $this->masukTahapMs($rows->all());
 
         $out = [];
         foreach ($rows as $r) {
@@ -295,7 +297,8 @@ final class HrisLamaranService
                 'ada_cv' => $r->cv_path !== null, 'dibuat' => $r->created_at?->getTimestampMs(),
                 'berubah' => (int) $r->version, 'jadwal_berikut' => $jadwalByLamaran[$r->id] ?? null,
                 'konversi' => $r->konversi, 'aksi' => self::aksi((string) $r->tahap, (string) $r->low_jenis_kerja,
-                    $r->konversi, $jadwalByLamaran[$r->id] ?? null, $now)];
+                    $r->konversi, $jadwalByLamaran[$r->id] ?? null, $now)]
+                + self::sla((string) $r->tahap, $masuk[$r->id] ?? $now, $now, $batas);
         }
 
         return [$out, ['ringkasan' => $ringkasan, 'halaman' => $halaman, 'per_halaman' => self::PER_HALAMAN, 'total' => $total]];
@@ -326,18 +329,66 @@ final class HrisLamaranService
             ->map(fn (HrisPenawaran $p) => HrisPenawaran::bentuk($p))->all();
         $jadwal = collect($wawancara)->first(fn (array $w) => $w['status'] === 'TERJADWAL');
 
-        return $this->bentukLamaran($l, $low) + [
-            'wawancara' => $wawancara,
-            'penawaran' => $penawaran,
-            'aksi' => self::aksi((string) $l->tahap, (string) ($low?->jenis_kerja ?? ''), $l->konversi, $jadwal, PunchRules::ms()),
-            'konversi' => ['status' => $l->konversi, 'user_id' => $l->user_id, 'onboarding_id' => $l->onboarding_id, 'dw_pekerja_id' => $l->dw_pekerja_id],
-            'kandidat' => $this->bentukKandidat($k, true),
-            'lamaran_lain' => $lain,
-            'riwayat' => $this->riwayatDari($l->id),
-            'persetujuan' => HrisKarirPersetujuan::query()->where('lamaran_id', $l->id)->orderBy('waktu')->orderBy('jenis')->get()
-                ->map(fn (HrisKarirPersetujuan $p) => ['jenis' => $p->jenis, 'versi' => (int) $p->versi,
-                    'setuju' => (bool) $p->setuju, 'waktu' => (int) $p->waktu])->all(),
-        ];
+        $now = PunchRules::ms();
+        $masuk = $this->masukTahapMs([$l]);
+
+        return $this->bentukLamaran($l, $low)
+            + self::sla((string) $l->tahap, $masuk[$l->id] ?? $now, $now, HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari')))
+            + [
+                'wawancara' => $wawancara,
+                'penawaran' => $penawaran,
+                'aksi' => self::aksi((string) $l->tahap, (string) ($low?->jenis_kerja ?? ''), $l->konversi, $jadwal, PunchRules::ms()),
+                'konversi' => ['status' => $l->konversi, 'user_id' => $l->user_id, 'onboarding_id' => $l->onboarding_id, 'dw_pekerja_id' => $l->dw_pekerja_id],
+                'kandidat' => $this->bentukKandidat($k, true),
+                'lamaran_lain' => $lain,
+                'riwayat' => $this->riwayatDari($l->id),
+                'persetujuan' => HrisKarirPersetujuan::query()->where('lamaran_id', $l->id)->orderBy('waktu')->orderBy('jenis')->get()
+                    ->map(fn (HrisKarirPersetujuan $p) => ['jenis' => $p->jenis, 'versi' => (int) $p->versi,
+                        'setuju' => (bool) $p->setuju, 'waktu' => (int) $p->waktu])->all(),
+            ];
+    }
+
+    /**
+     * When each application entered its current stage: the newest history row,
+     * or the day it was created if it has none (an application never moved).
+     *
+     * @param  iterable<HrisLamaran>  $lamaran
+     * @return array<string,int>
+     */
+    private function masukTahapMs(iterable $lamaran): array
+    {
+        $out = [];
+        $ids = [];
+        foreach ($lamaran as $l) {
+            $out[$l->id] = $l->created_at?->getTimestampMs() ?? PunchRules::ms();
+            $ids[] = $l->id;
+        }
+        if ($ids !== []) {
+            foreach (HrisLamaranRiwayat::query()->whereIn('lamaran_id', $ids)
+                ->selectRaw('lamaran_id, max(waktu) as w')->groupBy('lamaran_id')->get() as $r) {
+                $out[(string) $r->lamaran_id] = (int) $r->w;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Time spent in the current stage against its limit. Final stages have
+     * no limit, so their fields are null.
+     *
+     * @param  array<string,int>  $batas
+     * @return array{hari_di_tahap:?int,batas_hari:?int,status_sla:?string}
+     */
+    private static function sla(string $tahap, int $masukMs, int $nowMs, array $batas): array
+    {
+        if (! in_array($tahap, self::AKTIF, true)) {
+            return ['hari_di_tahap' => null, 'batas_hari' => null, 'status_sla' => null];
+        }
+        $hari = HrisRekrutmenWaktu::hari($masukMs, $nowMs);
+
+        return ['hari_di_tahap' => $hari, 'batas_hari' => $batas[$tahap],
+            'status_sla' => HrisRekrutmenWaktu::statusSla($hari, $batas[$tahap])];
     }
 
     private static function aksi(string $tahap, string $jenisKerja, ?string $konversi, ?array $jadwal, int $now): ?string
@@ -788,6 +839,41 @@ final class HrisLamaranService
         }
 
         return $out;
+    }
+
+    /**
+     * When the request's last needed candidate accepted, and when the last
+     * person started. Feeds the "lama proses" split of the request.
+     *
+     * @return array{hr_selesai:?int,mulai_selesai:?int}
+     */
+    public function waktuPemenuhan(HrisLowongan $low): array
+    {
+        $jumlah = max(1, (int) $low->jumlah);
+        $diterima = HrisLamaranRiwayat::query()
+            ->join('hris_lamaran', 'hris_lamaran.id', '=', 'hris_lamaran_riwayat.lamaran_id')
+            ->where('hris_lamaran.lowongan_id', $low->id)->where('hris_lamaran.tahap', 'DITERIMA')
+            ->where('hris_lamaran_riwayat.ke', 'DITERIMA')
+            ->selectRaw('hris_lamaran_riwayat.lamaran_id as lid, max(hris_lamaran_riwayat.waktu) as w')
+            ->groupBy('hris_lamaran_riwayat.lamaran_id')->orderBy('w')->get();
+        if ($diterima->count() < $jumlah) {
+            return ['hr_selesai' => null, 'mulai_selesai' => null];
+        }
+        $hrSelesai = (int) $diterima[$jumlah - 1]->w;
+
+        $mulai = HrisLamaran::query()->where('hris_lamaran.lowongan_id', $low->id)->where('hris_lamaran.tahap', 'DITERIMA')
+            ->where('hris_lamaran.konversi', 'SELESAI')
+            ->join('hris_penawaran', function ($join) {
+                $join->on('hris_penawaran.lamaran_id', '=', 'hris_lamaran.id')->where('hris_penawaran.jawaban', 'DITERIMA');
+            })->pluck('hris_penawaran.tanggal_mulai')->map(fn ($t) => (string) $t)->sort()->values();
+        $mulaiSelesai = null;
+        if ($mulai->count() >= $jumlah) {
+            $tgl = (string) $mulai[$jumlah - 1];
+            $ms = (int) (new \DateTimeImmutable($tgl.' 23:59:59', new \DateTimeZone('Asia/Jakarta')))->format('U') * 1000;
+            $mulaiSelesai = $ms <= PunchRules::ms() ? $ms : null;
+        }
+
+        return ['hr_selesai' => $hrSelesai, 'mulai_selesai' => $mulaiSelesai];
     }
 
     /**

@@ -120,6 +120,9 @@ final class HrisSettingsService
                 ['nama' => 'TJ Service Charge', 'teks' => '(Sesuai ketentuan perusahaan)']],
         ],
         'rekrutmenRetensiBulan' => 12,
+        // Days a candidate may sit in each active stage, and days HR may take per request.
+        'rekrutmenBatasHari' => ['BARU' => 1, 'DISARING' => 2, 'INTERVIEW' => 4, 'DITAWARI' => 3],
+        'rekrutmenTargetHari' => 21,
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
         'rekrutmenTemplatePesan' => [
@@ -231,6 +234,8 @@ final class HrisSettingsService
             'hr' => $this->cleanHr($v),
             'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
+            'rekrutmenTargetHari' => $int($v, 1, 365, $k),
+            'rekrutmenBatasHari' => $this->cleanBatasHari($v),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
             'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
             'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
@@ -251,6 +256,20 @@ final class HrisSettingsService
             'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
             'absenDw' => $this->cleanAbsenDw($v),
         };
+    }
+
+    private function cleanBatasHari(mixed $v): array
+    {
+        $tahap = HrisRekrutmenWaktu::TAHAP_BATAS;
+        if (! is_array($v) || array_diff($tahap, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Batas hari wajib diisi untuk semua tahap.', 422);
+        }
+        $out = [];
+        foreach ($tahap as $t) {
+            $out[$t] = $this->cleanInt($v[$t], 1, 60, 'batas hari '.$t);
+        }
+
+        return $out;
     }
 
     private function cleanTemplatePesan(mixed $v): array

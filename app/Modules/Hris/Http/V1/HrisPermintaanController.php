@@ -151,6 +151,24 @@ final class HrisPermintaanController extends HrisBaseController
         });
     }
 
+    public function tunda(Request $r, string $id): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1'], 'alasan' => ['required', 'string', 'max:255']]);
+
+        return $this->run(fn () => $this->rekrutmen->bentukPermintaan(
+            $this->rekrutmen->tundaPermintaan($me, $this->find($id), $d), true));
+    }
+
+    public function lanjut(Request $r, string $id): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1']]);
+
+        return $this->run(fn () => $this->rekrutmen->bentukPermintaan(
+            $this->rekrutmen->lanjutPermintaan($me, $this->find($id), $d), true));
+    }
+
     public function resend(Request $r, string $id): JsonResponse
     {
         $me = $this->me($r);

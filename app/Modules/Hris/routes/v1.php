@@ -262,6 +262,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::patch('permintaan/{id}', [N::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::post('permintaan/{id}/decision', [N::class, 'decide'])->where('id', '[A-Za-z0-9-]+');
     Route::post('permintaan/{id}/kirim-ulang', [N::class, 'resend'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('permintaan/{id}/tunda', [N::class, 'tunda'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('permintaan/{id}/lanjut', [N::class, 'lanjut'])->where('id', '[A-Za-z0-9-]+');
     Route::delete('permintaan/{id}', [N::class, 'destroy'])->where('id', '[A-Za-z0-9-]+');
 
     Route::get('lowongan', [A::class, 'lowongan']);

@@ -28,6 +28,8 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 | PATCH | `/hris/permintaan/{id}` | HR mengubah permintaan belum final; pemohon mengubah permintaan berstatus `DIKEMBALIKAN`; wajib `berubah` |
 | POST | `/hris/permintaan/{id}/decision` | `{status, nota?, jumlah_final?, alasan_ubah?, biaya_per_orang?, berubah}`. HR memeriksa `MENUNGGU_HR`; jika daftar penyetuju kosong, persetujuan membuat draf. Jika terisi, status menjadi `MENUNGGU_SETUJU`. Penyetuju atau superadmin memutus tahap itu |
 | POST | `/hris/permintaan/{id}/kirim-ulang` | Pemohon atau HR mengirim ulang permintaan yang dikembalikan; wajib `berubah` |
+| POST | `/hris/permintaan/{id}/tunda` | HR atau superadmin menghentikan jam proses HR pada permintaan `DISETUJUI` yang belum terpenuhi; `{alasan, berubah}`, `alasan` wajib (maks 255). Sudah ditunda: `409`; terpenuhi: `422`; kolom belum ada di database: `503 belum_siap`. Audit `permintaan_ditunda` |
+| POST | `/hris/permintaan/{id}/lanjut` | HR atau superadmin melanjutkan; hari tunda ditambahkan ke `jeda_hari`; wajib `berubah`. Tidak sedang ditunda: `409`. Audit `permintaan_dilanjutkan` |
 | DELETE | `/hris/permintaan/{id}` | Pemohon atau HR membatalkan sebelum status final; wajib `berubah` |
 | GET | `/hris/lowongan?tutup=1` | HR membaca semua lowongan termasuk draf dan yang ditutup. Tanpa parameter, hanya `BUKA` |
 | POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |
@@ -85,6 +87,26 @@ CV lamaran lama disalin otomatis ke lamaran baru kandidat yang sama. Setelan
 aktif tidak dihapus. `hris:harian` menghapus kandidat kedaluwarsa beserta berkas,
 lamaran, dan riwayat. Admin Modul HRIS mengatur retensi, `rekrutmenAlasanTolak`,
 dan `rekrutmenTag` melalui `/hris/settings`.
+
+### Batas hari dan lama proses
+
+Hari dihitung per tanggal kalender WIB. `rekrutmenBatasHari` (`BARU`, `DISARING`,
+`INTERVIEW`, `DITAWARI`; bawaan 1, 2, 4, 3, rentang 1 sampai 60) dan
+`rekrutmenTargetHari` (bawaan 21, rentang 1 sampai 365) hanya bisa diubah Admin
+Modul HRIS.
+
+`GET /hris/lamaran` dan `GET /hris/lamaran/{id}` menambah `hari_di_tahap`,
+`batas_hari`, dan `status_sla` (`ok`, `batas`, `lewat`). Lamaran di tahap akhir
+(`DITERIMA`, `MUNDUR`) mengembalikan ketiganya `null`. Hari di tahap dihitung dari
+riwayat tahap terbaru, atau tanggal dibuat bila riwayat kosong.
+
+Respons permintaan menambah `ditunda`, `ditunda_sejak`, `ditunda_alasan`,
+`jeda_hari`, dan `lama` (`null` untuk `DITOLAK` dan `DIBATALKAN`). `lama` berisi
+`menunggu_persetujuan`, `proses_hr`, `menunggu_mulai`, `total`, `target`, `lewat`,
+`sisa`, dan `selesai`. `proses_hr` berjalan dari persetujuan sampai penerimaan
+terakhir yang dibutuhkan, dikurangi hari tunda. Skema perlu
+`docs/db/sql/tunda-permintaan-tenaga-hris.sql`; sebelum dijalankan, permintaan
+terbaca sebagai tidak ditunda.
 
 Talenta replacement, greenfield module on `core` (no legacy backend, no
 parity). Why it is a v1 module and not v2: [ADR-0009](../adr/0009-hris-greenfield-module-reading-v1.md).

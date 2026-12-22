@@ -11,6 +11,7 @@ use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -124,6 +125,7 @@ final class HrisRekrutmenService
         $lowonganStatus = array_key_exists('lowongan_status', $attributes)
             ? $r->lowongan_status
             : HrisLowongan::query()->where('permintaan_id', $r->id)->value('status');
+        $low = HrisLowongan::query()->where('permintaan_id', $r->id)->first();
         $out = [
             'id' => $r->id, 'divisi' => $r->divisi, 'divisi_nama' => $divisiNama,
             'lowongan_status' => $lowonganStatus,
@@ -136,14 +138,110 @@ final class HrisRekrutmenService
             'penyetuju_oleh' => $r->owner_oleh, 'penyetuju_at' => (int) $r->owner_at, 'penyetuju_nota' => $r->owner_nota,
             'jumlah_final' => $r->jumlah_final ? (int) $r->jumlah_final : null,
             'alasan_ubah' => $r->alasan_ubah,
-            'pemenuhan' => $this->lamaran->pemenuhan(HrisLowongan::query()->where('permintaan_id', $r->id)->first()),
+            'pemenuhan' => $this->lamaran->pemenuhan($low),
             'berubah' => (int) $r->version,
-        ];
+        ] + $this->bentukWaktu($r, $attributes, $low);
         if ($bolehBiaya) {
             $out['biaya_per_orang'] = $r->biaya_per_orang === null ? null : (int) $r->biaya_per_orang;
         }
 
         return $out;
+    }
+
+    /**
+     * Pause state and the three waiting times of a request. The pause columns
+     * arrive with a manual SQL on the server (deploy runs no migrations), so
+     * a missing column reads as "not paused" instead of an error.
+     *
+     * @param  array<string,mixed>  $attributes
+     * @return array<string,mixed>
+     */
+    private function bentukWaktu(HrisPermintaanTenaga $r, array $attributes, ?HrisLowongan $low): array
+    {
+        $sejak = (int) ($attributes['ditunda_sejak'] ?? 0);
+        $jeda = (int) ($attributes['jeda_hari'] ?? 0);
+        $out = ['ditunda' => $sejak > 0, 'ditunda_sejak' => $sejak > 0 ? $sejak : null,
+            'ditunda_alasan' => (string) ($attributes['ditunda_alasan'] ?? ''), 'jeda_hari' => $jeda, 'lama' => null];
+        if (in_array($r->status, ['DITOLAK', 'DIBATALKAN'], true)) {
+            return $out;
+        }
+        $now = PunchRules::ms();
+        $setuju = null;
+        $hrSelesai = null;
+        $selesai = null;
+        if ($r->status === 'DISETUJUI') {
+            $setuju = (int) $r->owner_at > 0 ? (int) $r->owner_at : (int) $r->hr_at;
+            if ($low) {
+                ['hr_selesai' => $hrSelesai, 'mulai_selesai' => $selesai] = $this->lamaran->waktuPemenuhan($low);
+            }
+        }
+        $jedaTotal = $jeda + ($sejak > 0 ? HrisRekrutmenWaktu::hari($sejak, $now) : 0);
+        $out['lama'] = HrisRekrutmenWaktu::lama(
+            $r->created_at?->getTimestampMs() ?? $now, $setuju > 0 ? $setuju : null, $hrSelesai, $selesai, $now, $jedaTotal,
+            (int) $this->settings->get('rekrutmenTargetHari', HrisRekrutmenWaktu::TARGET_AWAL));
+
+        return $out;
+    }
+
+    private static function kolomTundaAda(): bool
+    {
+        return Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'ditunda_sejak')
+            && Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'jeda_hari');
+    }
+
+    /** Stops the HR clock of an approved request (budget freeze, waiting for the owner, and so on). */
+    public function tundaPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        $this->assertHrAtauSuperadmin($me, 'Menunda permintaan tenaga');
+        $alasan = mb_substr(self::s($in['alasan'] ?? ''), 0, 255);
+        if ($alasan === '') {
+            throw new HrisError('validation_failed', 'Tulis alasan menunda.', 422);
+        }
+        if (! self::kolomTundaAda()) {
+            throw new HrisError('belum_siap', 'Fitur tunda belum aktif di server: kolom database belum ditambahkan.', 503);
+        }
+
+        return DB::connection('core')->transaction(function () use ($me, $row, $in, $alasan) {
+            $row = HrisPermintaanTenaga::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            if ($row->status !== 'DISETUJUI') {
+                throw new HrisError('validation_failed', 'Hanya permintaan yang sudah disetujui yang bisa ditunda.', 422);
+            }
+            if ((int) $row->ditunda_sejak > 0) {
+                throw new HrisError('already_decided', 'Permintaan ini sudah ditunda. Muat ulang dulu.', 409);
+            }
+            $low = HrisLowongan::query()->where('permintaan_id', $row->id)->first();
+            if ($low && $this->lamaran->pemenuhan($low)['label'] === 'TERPENUHI') {
+                throw new HrisError('validation_failed', 'Permintaan ini sudah terpenuhi.', 422);
+            }
+            $row->fill(['ditunda_sejak' => PunchRules::ms(), 'ditunda_alasan' => $alasan])->save();
+            $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_ditunda', 'hris_permintaan_tenaga', $row->id, ['alasan' => $alasan]);
+
+            return $row->fresh();
+        });
+    }
+
+    /** Starts the HR clock again; the paused days stay out of the count. */
+    public function lanjutPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        $this->assertHrAtauSuperadmin($me, 'Melanjutkan permintaan tenaga');
+        if (! self::kolomTundaAda()) {
+            throw new HrisError('belum_siap', 'Fitur tunda belum aktif di server: kolom database belum ditambahkan.', 503);
+        }
+
+        return DB::connection('core')->transaction(function () use ($me, $row, $in) {
+            $row = HrisPermintaanTenaga::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            $sejak = (int) $row->ditunda_sejak;
+            if ($sejak <= 0) {
+                throw new HrisError('already_decided', 'Permintaan ini tidak sedang ditunda. Muat ulang dulu.', 409);
+            }
+            $hari = HrisRekrutmenWaktu::hari($sejak, PunchRules::ms());
+            $row->fill(['ditunda_sejak' => null, 'ditunda_alasan' => '', 'jeda_hari' => (int) $row->jeda_hari + $hari])->save();
+            $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_dilanjutkan', 'hris_permintaan_tenaga', $row->id, ['hari_ditunda' => $hari]);
+
+            return $row->fresh();
+        });
     }
 
     private static function jenisKerja(mixed $v): string

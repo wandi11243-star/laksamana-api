@@ -1112,6 +1112,43 @@
             "minimum": 1,
             "maximum": 60
           },
+          "rekrutmenTargetHari": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "rekrutmenBatasHari": {
+            "type": "object",
+            "description": "Days a candidate may stay in each active stage before the row is flagged late.",
+            "required": [
+              "BARU",
+              "DISARING",
+              "INTERVIEW",
+              "DITAWARI"
+            ],
+            "properties": {
+              "BARU": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "DISARING": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "INTERVIEW": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "DITAWARI": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              }
+            }
+          },
           "rekrutmenAlasanTolak": {
             "type": "array",
             "items": {
@@ -15070,6 +15107,199 @@
           },
           "403": {
             "description": "Forbidden (module not granted, wrong role, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berubah"
+                ],
+                "properties": {
+                  "berubah": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/permintaan/{id}/tunda": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Pause the HR clock of an approved manpower request",
+        "operationId": "postApiV1HrisPermintaanIdTunda",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, wrong role, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version conflict or wrong pause state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berubah",
+                  "alasan"
+                ],
+                "properties": {
+                  "berubah": {
+                    "type": "integer"
+                  },
+                  "alasan": {
+                    "type": "string",
+                    "maxLength": 255
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/permintaan/{id}/lanjut": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Resume a paused manpower request",
+        "operationId": "postApiV1HrisPermintaanIdLanjut",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, wrong role, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version conflict or wrong pause state",
             "content": {
               "application/json": {
                 "schema": {
