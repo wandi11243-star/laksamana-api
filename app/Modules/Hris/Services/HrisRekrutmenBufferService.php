@@ -15,7 +15,8 @@ use App\Modules\Hris\Models\HrisWawancara;
  * A candidate is in the buffer when they have no application running and none
  * accepted, their latest application ended because the vacancy was full
  * ("Kuota sudah penuh") or because they withdrew, and no interview of theirs
- * ended in "TIDAK". Anyone turned down for fit is not in the buffer.
+ * ended in "TIDAK". HR can also put someone here by hand ("Disimpan ke buffer");
+ * that choice stands whatever the interview said. Anyone turned down for fit is not in the buffer.
  *
  * The groups are by the position of that latest application. Within a group,
  * those an interviewer wanted to continue with come first.
@@ -39,13 +40,13 @@ final class HrisRekrutmenBufferService
             ->whereRaw('l.created_at = (select max(x.created_at) from hris_lamaran x where x.kandidat_id = hris_kandidat.id)')
             ->where(function ($q): void {
                 $q->where('l.tahap', 'MUNDUR')
-                    ->orWhere(fn ($k) => $k->where('l.tahap', 'DITOLAK')->where('l.alasan_tolak', HrisLamaranService::ALASAN_KUOTA));
+                    ->orWhere(fn ($k) => $k->where('l.tahap', 'DITOLAK')->whereIn('l.alasan_tolak', [HrisLamaranService::ALASAN_KUOTA, HrisLamaranService::ALASAN_BUFFER]));
             })
             ->whereNotExists(function ($q): void {
                 $q->selectRaw('1')->from('hris_lamaran as y')->whereColumn('y.kandidat_id', 'hris_kandidat.id')
                     ->whereIn('y.tahap', [...HrisLamaranService::AKTIF, 'DITERIMA']);
             })
-            ->select('hris_kandidat.*', 'l.id as lamaran_id', 'l.tahap as lamaran_tahap', 'w.posisi as low_posisi', 'w.jenis_kerja as low_jenis')
+            ->select('hris_kandidat.*', 'l.id as lamaran_id', 'l.tahap as lamaran_tahap', 'l.alasan_tolak as lamaran_alasan', 'w.posisi as low_posisi', 'w.jenis_kerja as low_jenis')
             ->orderByDesc('hris_kandidat.terakhir_aktif_at')
             ->limit(self::MAKS)
             ->get()
@@ -57,8 +58,12 @@ final class HrisRekrutmenBufferService
         $total = 0;
         foreach ($rows as $k) {
             $kesimpulan = $vonis[$k->id] ?? '';
+            $disimpan = $k->lamaran_tahap === 'DITOLAK' && $k->lamaran_alasan === HrisLamaranService::ALASAN_BUFFER;
             if ($kesimpulan === 'TIDAK') {
-                continue;
+                if (! $disimpan) {
+                    continue;
+                }
+                $kesimpulan = '';
             }
             $posisi = trim((string) $k->low_posisi);
             $kunci = mb_strtolower($posisi);
@@ -66,7 +71,7 @@ final class HrisRekrutmenBufferService
             $kelompok[$kunci]['kandidat'][] = [
                 'id' => $k->id, 'nama' => $k->nama, 'hp_samar' => $this->samar($k), 'domisili' => $k->domisili,
                 'tag' => array_values($k->tag ?? []),
-                'alasan' => $k->lamaran_tahap === 'MUNDUR' ? 'MUNDUR' : 'KUOTA',
+                'alasan' => $k->lamaran_tahap === 'MUNDUR' ? 'MUNDUR' : ($disimpan ? 'DISIMPAN' : 'KUOTA'),
                 'kesimpulan' => $kesimpulan === '' ? null : $kesimpulan,
                 'lamaran_id' => $k->lamaran_id, 'terakhir_aktif_at' => (int) $k->terakhir_aktif_at,
                 'hapus_setelah' => $k->hapus_setelah?->format('Y-m-d'),

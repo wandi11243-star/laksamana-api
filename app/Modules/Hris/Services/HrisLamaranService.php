@@ -37,6 +37,9 @@ final class HrisLamaranService
 
     public const ALASAN_KUOTA = 'Kuota sudah penuh';
 
+    /** HR keeps a good candidate for later: ends the application, stays in the buffer. */
+    public const ALASAN_BUFFER = 'Disimpan ke buffer';
+
     public const ALASAN_LAINNYA = 'Lainnya';
 
     private const PER_HALAMAN = 30;
@@ -294,7 +297,7 @@ final class HrisLamaranService
                 'divisi' => $r->low_divisi, 'divisi_nama' => $namaDivisi[$r->low_divisi] ?? null,
                 'jenis_kerja' => $r->low_jenis_kerja, 'tahap' => $r->tahap, 'sumber' => $r->sumber,
                 'asal' => $r->asal, 'nomor_sama' => (bool) $r->nomor_sama,
-                'ada_cv' => $r->cv_path !== null, 'cocok' => $this->persenCocok($r->teks_cv, $r->low_kriteria),
+                'ada_cv' => $r->cv_path !== null, 'cocok' => $this->persenCocok($r->teks_cv, $r->low_kriteria, $r->low_posisi),
                 'dibuat' => $r->created_at?->getTimestampMs(),
                 'berubah' => (int) $r->version, 'jadwal_berikut' => $jadwalByLamaran[$r->id] ?? null,
                 'konversi' => $r->konversi, 'aksi' => self::aksi((string) $r->tahap, (string) $r->low_jenis_kerja,
@@ -306,13 +309,13 @@ final class HrisLamaranService
     }
 
     /** Share of the vacancy criteria found in the CV text; null when either is missing. */
-    private function persenCocok(?string $teks, ?string $kriteria): ?int
+    private function persenCocok(?string $teks, ?string $kriteria, ?string $posisi): ?int
     {
         if ($teks === null || trim($teks) === '') {
             return null;
         }
 
-        return HrisCvPemindai::cocok($teks, $kriteria)['persen'] ?? null;
+        return HrisCvPemindai::cocok($teks, $kriteria, $posisi)['persen'] ?? null;
     }
 
     /**
@@ -378,7 +381,9 @@ final class HrisLamaranService
 
         return $this->bentukLamaran($l, $low)
             + ['divisi_nama' => $this->namaDivisi([$low?->divisi])[(string) $low?->divisi] ?? null,
-                'cocok' => trim($teks) === '' ? null : HrisCvPemindai::cocok($teks, $low?->kriteria)]
+                'cocok' => trim($teks) === '' ? null : HrisCvPemindai::cocok($teks, $low?->kriteria, $low?->posisi),
+                'profil_cv' => trim($teks) === '' ? null : HrisCvPemindai::profil($teks),
+                'permintaan_id' => $low?->permintaan_id]
             + self::sla((string) $l->tahap, $masuk[$l->id] ?? $now, $now, HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari')))
             + [
                 'wawancara' => $wawancara,
@@ -499,7 +504,7 @@ final class HrisLamaranService
         $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 500);
         if ($ke === 'DITOLAK') {
             $daftar = (array) $this->settings->get('rekrutmenAlasanTolak', []);
-            if ($alasan === '' || ! in_array($alasan, $daftar, true)) {
+            if ($alasan !== self::ALASAN_BUFFER && ($alasan === '' || ! in_array($alasan, $daftar, true))) {
                 throw new HrisError('validation_failed', 'Pilih alasan penolakan.', 422);
             }
             if ($alasan === self::ALASAN_LAINNYA && $catatan === '') {

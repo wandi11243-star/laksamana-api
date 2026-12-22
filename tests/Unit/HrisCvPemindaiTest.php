@@ -60,3 +60,22 @@ it('says so when a photo cannot be read', function () {
 it('refuses unknown file kinds', function () {
     HrisCvPemindai::pindai(base64_encode('abc'), 'cv.exe', null);
 })->throws(HrisError::class);
+
+it('splits the match into position, skills and experience', function () {
+    $c = HrisCvPemindai::cocok(CV_CONTOH, "Bisa Excel\nSIM C\nPengalaman minimal 4 tahun\nUsia maksimal 30 tahun", 'Kasir');
+
+    expect($c['rincian'])->toBe([
+        ['bagian' => 'POSISI', 'persen' => 100],
+        ['bagian' => 'KEAHLIAN', 'persen' => 33],
+        ['bagian' => 'PENGALAMAN', 'persen' => 75],
+    ])
+        ->and($c['persen'])->toBe(69)
+        ->and($c['belum'])->toBe(['sim c', 'pengalaman minimal 4 tahun', 'usia maksimal 30 tahun']);
+});
+
+it('reads education and years of work without counting school years or age', function () {
+    $cv = "Usia 24 tahun\nPendidikan\nSMK Negeri 1 2015 - 2018\nPengalaman Kerja\nBarista Kopi A 2019 - 2021\nKasir Toko B 2020 - 2022\n";
+
+    expect(HrisCvPemindai::profil($cv))->toBe(['pendidikan' => 'SMA/SMK', 'pengalaman_tahun' => 3])
+        ->and(HrisCvPemindai::profil('Ramah dan rajin'))->toBe(['pendidikan' => null, 'pengalaman_tahun' => null]);
+});
