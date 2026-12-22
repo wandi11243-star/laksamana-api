@@ -123,6 +123,7 @@ final class HrisSettingsService
         // Days a candidate may sit in each active stage, and days HR may take per request.
         'rekrutmenBatasHari' => ['BARU' => 1, 'DISARING' => 2, 'INTERVIEW' => 4, 'DITAWARI' => 3],
         'rekrutmenTargetHari' => 21,
+        'rekrutmenTargetLevel' => ['CREW' => 14, 'STAFF' => 21, 'LEAD' => 30, 'MANAGER' => 45],
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
         'rekrutmenTemplatePesan' => [
@@ -236,6 +237,7 @@ final class HrisSettingsService
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
             'rekrutmenTargetHari' => $int($v, 1, 365, $k),
             'rekrutmenBatasHari' => $this->cleanBatasHari($v),
+            'rekrutmenTargetLevel' => $this->cleanTargetLevel($v),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
             'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
             'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
@@ -267,6 +269,20 @@ final class HrisSettingsService
         $out = [];
         foreach ($tahap as $t) {
             $out[$t] = $this->cleanInt($v[$t], 1, 60, 'batas hari '.$t);
+        }
+
+        return $out;
+    }
+
+    private function cleanTargetLevel(mixed $v): array
+    {
+        $level = HrisRekrutmenWaktu::LEVEL;
+        if (! is_array($v) || array_diff($level, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Target hari wajib diisi untuk semua level.', 422);
+        }
+        $out = [];
+        foreach ($level as $l) {
+            $out[$l] = $this->cleanInt($v[$l], 1, 365, 'target hari '.$l);
         }
 
         return $out;

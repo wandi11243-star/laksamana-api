@@ -132,7 +132,7 @@ final class HrisOfficeController extends HrisBaseController
         }
         if (count(array_intersect($kunci, ['rekrutmenTemplatePesan', 'rekrutmenKriteriaNilai', 'rekrutmenLokasiWawancara', 'rekrutmenSuratPenawaran', 'karirPersetujuan', 'karirKontakHr', 'karirInstagram', 'karirPoolDw'])) > 0) {
             // All HR may maintain the interview workflow's own settings.
-        } elseif (count(array_intersect($kunci, ['rekrutmenPenyetuju', 'rekrutmenRetensiBulan', 'rekrutmenAlasanTolak', 'rekrutmenTag', 'rekrutmenBatasHari', 'rekrutmenTargetHari'])) > 0 && ! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {
+        } elseif (count(array_intersect($kunci, ['rekrutmenPenyetuju', 'rekrutmenRetensiBulan', 'rekrutmenAlasanTolak', 'rekrutmenTag', 'rekrutmenBatasHari', 'rekrutmenTargetHari', 'rekrutmenTargetLevel'])) > 0 && ! $this->access->isModuleAdmin((string) ($me['id'] ?? ''), 'hris')) {
             throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah setelan rekrutmen.', 403);
         }
 

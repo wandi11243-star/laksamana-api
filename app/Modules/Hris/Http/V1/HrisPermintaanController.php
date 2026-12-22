@@ -111,6 +111,8 @@ final class HrisPermintaanController extends HrisBaseController
             'alasan' => ['nullable', 'string', 'max:500'],
             'dibutuhkan_tgl' => ['nullable', 'date_format:Y-m-d'],
             'kualifikasi' => ['nullable', 'string', 'max:2000'],
+            'level' => ['nullable', 'in:CREW,STAFF,LEAD,MANAGER'],
+            'mendesak' => ['nullable', 'boolean'],
         ]);
 
         return $this->run(fn () => $this->rekrutmen->bentukPermintaan(
@@ -142,7 +144,7 @@ final class HrisPermintaanController extends HrisBaseController
     public function update(Request $r, string $id): JsonResponse
     {
         $me = $this->me($r);
-        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1'], 'posisi' => ['sometimes', 'string', 'max:120'], 'jumlah' => ['sometimes', 'integer', 'min:1', 'max:100'], 'jenis' => ['sometimes', 'in:TAMBAHAN,PENGGANTI'], 'jenis_kerja' => ['sometimes', 'in:KARYAWAN,PEKERJA_HARIAN'], 'alasan' => ['sometimes', 'string', 'max:500'], 'dibutuhkan_tgl' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'kualifikasi' => ['sometimes', 'nullable', 'string', 'max:2000'], 'biaya_per_orang' => ['sometimes', 'nullable', 'integer', 'min:0']]);
+        $d = $r->validate(['berubah' => ['required', 'integer', 'min:1'], 'posisi' => ['sometimes', 'string', 'max:120'], 'jumlah' => ['sometimes', 'integer', 'min:1', 'max:100'], 'jenis' => ['sometimes', 'in:TAMBAHAN,PENGGANTI'], 'jenis_kerja' => ['sometimes', 'in:KARYAWAN,PEKERJA_HARIAN'], 'alasan' => ['sometimes', 'string', 'max:500'], 'dibutuhkan_tgl' => ['sometimes', 'nullable', 'date_format:Y-m-d'], 'kualifikasi' => ['sometimes', 'nullable', 'string', 'max:2000'], 'biaya_per_orang' => ['sometimes', 'nullable', 'integer', 'min:0'], 'level' => ['sometimes', 'nullable', 'in:CREW,STAFF,LEAD,MANAGER'], 'mendesak' => ['sometimes', 'boolean']]);
 
         return $this->run(function () use ($me, $id, $d) {
             $row = $this->rekrutmen->ubahPermintaan($me, $this->find($id), $d);
