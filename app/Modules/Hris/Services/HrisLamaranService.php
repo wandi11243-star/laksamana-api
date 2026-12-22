@@ -262,7 +262,7 @@ final class HrisLamaranService
             ->join('hris_kandidat', 'hris_kandidat.id', '=', 'hris_lamaran.kandidat_id')
             ->select('hris_lamaran.*', 'hris_kandidat.nama as kandidat_nama',
                 'hris_lowongan.posisi as low_posisi', 'hris_lowongan.divisi as low_divisi',
-                'hris_lowongan.jenis_kerja as low_jenis_kerja');
+                'hris_lowongan.jenis_kerja as low_jenis_kerja', 'hris_lowongan.kriteria as low_kriteria');
         if ($tahap === 'SELESAI') {
             $q->whereIn('hris_lamaran.tahap', self::AKHIR);
         } elseif ($tahap !== '') {
@@ -294,7 +294,8 @@ final class HrisLamaranService
                 'divisi' => $r->low_divisi, 'divisi_nama' => $namaDivisi[$r->low_divisi] ?? null,
                 'jenis_kerja' => $r->low_jenis_kerja, 'tahap' => $r->tahap, 'sumber' => $r->sumber,
                 'asal' => $r->asal, 'nomor_sama' => (bool) $r->nomor_sama,
-                'ada_cv' => $r->cv_path !== null, 'dibuat' => $r->created_at?->getTimestampMs(),
+                'ada_cv' => $r->cv_path !== null, 'cocok' => $this->persenCocok($r->teks_cv, $r->low_kriteria),
+                'dibuat' => $r->created_at?->getTimestampMs(),
                 'berubah' => (int) $r->version, 'jadwal_berikut' => $jadwalByLamaran[$r->id] ?? null,
                 'konversi' => $r->konversi, 'aksi' => self::aksi((string) $r->tahap, (string) $r->low_jenis_kerja,
                     $r->konversi, $jadwalByLamaran[$r->id] ?? null, $now)]
@@ -302,6 +303,16 @@ final class HrisLamaranService
         }
 
         return [$out, ['ringkasan' => $ringkasan, 'halaman' => $halaman, 'per_halaman' => self::PER_HALAMAN, 'total' => $total]];
+    }
+
+    /** Share of the vacancy criteria found in the CV text; null when either is missing. */
+    private function persenCocok(?string $teks, ?string $kriteria): ?int
+    {
+        if ($teks === null || trim($teks) === '') {
+            return null;
+        }
+
+        return HrisCvPemindai::cocok($teks, $kriteria)['persen'] ?? null;
     }
 
     /**
