@@ -374,7 +374,11 @@ final class HrisLamaranService
         $now = PunchRules::ms();
         $masuk = $this->masukTahapMs([$l]);
 
+        $teks = (string) $l->teks_cv;
+
         return $this->bentukLamaran($l, $low)
+            + ['divisi_nama' => $this->namaDivisi([$low?->divisi])[(string) $low?->divisi] ?? null,
+                'cocok' => trim($teks) === '' ? null : HrisCvPemindai::cocok($teks, $low?->kriteria)]
             + self::sla((string) $l->tahap, $masuk[$l->id] ?? $now, $now, HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari')))
             + [
                 'wawancara' => $wawancara,

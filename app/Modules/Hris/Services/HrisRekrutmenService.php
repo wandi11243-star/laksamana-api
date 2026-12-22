@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisLamaran;
@@ -27,7 +28,26 @@ final class HrisRekrutmenService
         private readonly HrisSettingsService $settings,
         private readonly HrisDivisiService $divisi,
         private readonly HrisLamaranService $lamaran,
+        private readonly AccountRepository $users,
     ) {}
+
+    /** @var array<string,?string> */
+    private array $namaPemohon = [];
+
+    /** Requester name for the detail panel; null when the account is gone. */
+    private function namaPemohon(string $id): ?string
+    {
+        if (! array_key_exists($id, $this->namaPemohon)) {
+            try {
+                $u = $id === '' ? null : $this->users->userById($id);
+                $this->namaPemohon[$id] = $u ? (string) ($u['name'] ?? '') : null;
+            } catch (\Throwable) {
+                $this->namaPemohon[$id] = null;
+            }
+        }
+
+        return $this->namaPemohon[$id];
+    }
 
     private static function s(mixed $v): string
     {
@@ -134,7 +154,8 @@ final class HrisRekrutmenService
             'jumlah' => (int) $r->jumlah, 'jenis' => $r->jenis, 'jenis_kerja' => $r->jenis_kerja ?: 'KARYAWAN', 'alasan' => $r->alasan,
             'dibutuhkan_tgl' => $r->dibutuhkan_tgl?->format('Y-m-d'),
             'kualifikasi' => $r->kualifikasi, 'status' => $r->status,
-            'pemohon_id' => $r->pemohon_id,
+            'pemohon_id' => $r->pemohon_id, 'pemohon_nama' => $this->namaPemohon((string) $r->pemohon_id),
+            'dibuat' => $r->created_at?->getTimestampMs(),
             'hr_oleh' => $r->hr_oleh, 'hr_at' => (int) $r->hr_at, 'hr_nota' => $r->hr_nota,
             'penyetuju_oleh' => $r->owner_oleh, 'penyetuju_at' => (int) $r->owner_at, 'penyetuju_nota' => $r->owner_nota,
             'jumlah_final' => $r->jumlah_final ? (int) $r->jumlah_final : null,
