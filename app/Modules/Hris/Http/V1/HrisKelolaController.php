@@ -189,6 +189,24 @@ final class HrisKelolaController extends HrisBaseController
         });
     }
 
+    /**
+     * Delete a former employee and their Office login (Admin Modul HRIS only).
+     * History stays; see HrisKaryawanService::hapus.
+     */
+    public function hapus(Request $r, string $userId): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(function () use ($me, $userId) {
+            $this->assertPengelola($me, 'Menghapus karyawan');
+            if (! $this->access->isModuleAdmin(self::s($me['id'] ?? ''), 'hris')) {
+                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh menghapus karyawan.', 403);
+            }
+
+            return $this->karyawan->hapus($userId, self::s($me['id'] ?? ''), self::by($me));
+        });
+    }
+
     public function batalKeluar(Request $r, string $userId): JsonResponse
     {
         $me = $this->me($r);

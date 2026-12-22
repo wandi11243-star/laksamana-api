@@ -133,7 +133,7 @@ final class HrisCoordinationService
             return $id;
         }
 
-        return $u ? (string) ($u['name'] ?? $id) : $id;
+        return $u ? (string) ($u['name'] ?? $id) : ($this->users->archivedName($id) ?? $id);
     }
 
     // ---------------------------------------------------------------- writes

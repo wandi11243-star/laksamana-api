@@ -433,7 +433,7 @@ final class HrisLemburService
         try {
             $u = $this->users->userById($userId);
 
-            return $u ? (string) ($u['name'] ?? $userId) : $userId;
+            return $u ? (string) ($u['name'] ?? $userId) : ($this->users->archivedName($userId) ?? $userId);
         } catch (\Throwable) {
             return $userId;
         }
