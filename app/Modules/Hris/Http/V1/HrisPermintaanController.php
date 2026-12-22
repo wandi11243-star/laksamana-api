@@ -9,8 +9,10 @@ use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
+use App\Modules\Hris\Services\HrisRekrutmenBufferService;
 use App\Modules\Hris\Services\HrisRekrutmenDasborService;
 use App\Modules\Hris\Services\HrisRekrutmenService;
+use App\Modules\Hris\Services\HrisSettingsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -26,6 +28,8 @@ final class HrisPermintaanController extends HrisBaseController
         private readonly HrisLingkup $lingkup,
         private readonly HrisDivisiService $divisi,
         private readonly HrisRekrutmenDasborService $dasbor,
+        private readonly HrisRekrutmenBufferService $buffer,
+        private readonly HrisSettingsService $settings,
     ) {
         parent::__construct($access);
     }
@@ -85,6 +89,17 @@ final class HrisPermintaanController extends HrisBaseController
         }
 
         return $this->run(fn () => $this->dasbor->dasbor());
+    }
+
+    /** Candidates worth calling again, by position; HR and superadmin only. */
+    public function buffer(Request $r): JsonResponse
+    {
+        $me = $this->me($r);
+        if (! $this->lingkup->isHr($me) && ! $this->access->isSuperadmin(self::s($me['id'] ?? ''))) {
+            throw new HrisError('forbidden', 'Buffer karyawan hanya untuk HR atau superadmin.', 403);
+        }
+
+        return $this->run(fn () => $this->buffer->buffer((int) $this->settings->get('rekrutmenRetensiBulan', 12)));
     }
 
     public function divisi(Request $r): JsonResponse
