@@ -1550,6 +1550,8 @@ face match, `toleransiTelat`, queue reasons). It is on only when `absenDw.mulai`
 
 A DW who punches on a day with **no approved assignment** is a *dadakan*. The punch is allowed whenever
 `absenDw.mulai <= today`, whatever `absenDw.divisi` says (that list only limits scheduled punches and the ALFA job).
+`absen_dw.aktif` on `me/today` and `me/dw-jadwal` follows the same rule: without an assignment it is `true` once the switch is on.
+Until 06:00 WIB `me/today` keeps last night's work date while its dadakan MASUK has no PULANG, so the DW can still clock out.
 The reason (`alasan`) stays required and the punch is always `MENUNGGU` (`alasan_antrean` `TANPA_SHIFT`, plus `LUAR_AREA`/`WAJAH` as usual),
 even when `tanpaShiftBoleh` is on. The ketukan has `info.dadakan = true` and `info.ajuan_id = null`; its PULANG is dadakan too.
 Membership rule (one place, `HrisDwKehadiranService::adalahDadakan`): a `dw:` punch with `info.dadakan` or with no `info.ajuan_id`.

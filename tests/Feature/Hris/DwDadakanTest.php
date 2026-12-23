@@ -313,3 +313,46 @@ it('shows the DW their own dadakan and its status on me/dw-jadwal and me/today',
     expect(collect($h['dadakan'])->firstWhere('tgl', $d1)['status'])->toBe('DISAHKAN')
         ->and(collect($h['dadakan'])->pluck('tgl')->all())->not->toContain($d3);
 });
+
+it('keeps the punch open on screen for a DW with no assignment while the divisi pilot is on', function () {
+    hrisSettings(['absenDw' => ['mulai' => ddHari(-10), 'divisi' => ['bar']]]);
+    [$id, , $akun] = ddDw('081300000015');
+    $t = test()->postJson('/api/v1/auth/login', $akun)->assertOk()->json('data.token');
+
+    foreach (['me/today', 'me/dw-jadwal'] as $jalur) {
+        test()->withToken($t)->getJson('/api/v1/hris/'.$jalur)->assertOk()
+            ->assertJsonPath('data.absen_dw.aktif', true)->assertJsonPath('data.absen_dw.alasan', '');
+    }
+
+    // With an assignment of a divisi outside the pilot it stays closed.
+    ddAjuan($id, ddHari(0), '00:00', '23:59', true);
+    test()->withToken($t)->getJson('/api/v1/hris/me/today')->assertOk()
+        ->assertJsonPath('data.absen_dw.aktif', false)->assertJsonPath('data.absen_dw.alasan', 'divisi');
+});
+
+it('lets a DW clock out when HRD adds the assignment after the dadakan MASUK', function () {
+    [$id, $me] = ddDw('081300000016');
+    $d = ddHari(-3);
+    ddKetuk($me, 'MASUK', $d, '09:10');
+    $aj = ddAjuan($id, $d, '09:00', '16:00', true);
+
+    expect(ddKetuk($me, 'PULANG', $d, '16:05'))->toMatchArray(['status' => 'MENUNGGU', 'tanggal_kerja' => $d]);
+    $b = ddBaris(app(HrisDwDadakanService::class)->daftar(ddHrd()), $id);
+    expect($b['masuk']['jam'])->toBe('09:10')->and($b['pulang']['jam'])->toBe('16:05')
+        ->and(array_column($b['ajuan_hari_itu'], 'id'))->toBe([$aj]);
+});
+
+it('keeps last night\'s dadakan open on screen until 06:00, not after', function () {
+    [, $me] = ddDw('081300000017');
+    $d = ddHari(-3);
+    $besok = ddHari(-2);
+    ddKetuk($me, 'MASUK', $d, '19:00');
+    $layar = new ReflectionMethod(HrisAttendanceService::class, 'jadwalLayar');
+    $hadir = app(HrisAttendanceService::class);
+
+    expect($layar->invoke($hadir, $me['id'], ddMs($besok, '01:30'))[0])->toBe($d)
+        ->and($layar->invoke($hadir, $me['id'], ddMs($besok, '07:00'))[0])->toBe($besok);
+
+    ddKetuk($me, 'PULANG', $besok, '01:35');
+    expect($layar->invoke($hadir, $me['id'], ddMs($besok, '01:40'))[0])->toBe($besok);
+});
