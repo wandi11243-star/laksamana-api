@@ -215,3 +215,24 @@ There is **no orphan cleanup**, on purpose: a KTP scan that is still referenced 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/event/admin/reset` | **Module admin.** `{konfirmasi: "KOSONGKAN"}` (case-insensitive) — "KOSONGKAN SEMUA DATA" of the old Pengaturan. Empties every record collection (talents, events, schedules, recurring rules, talent payments, ticket classes, seats, orders, tickets, refunds, ideas, calendar extra) and the event details, under `ems_save` in one transaction; `entertainmentRules` back to seven blank days, `role` "Director". **Check-ins stay** (append-only); seat holds and `layoutTemplates` are not touched. (The old page sent an empty state through saveAll, which never empties a table — this endpoint does what the button says.) → `{reset: true, jumlah: {collection: rowsDeleted}}` |
+
+## Box office (tickets sold by the crew)
+
+Module `event`. A booking is an ordinary EMS order (`recorded_via: "office"`); nothing new is stored in separate tables. One seat has one owner: the same `tix` lock and `UNIQUE(seat_holds.seat_id)` as the public shop.
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
+| POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
+| POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |
+| POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |
+| POST | `/event/events/{id}/seat-map/template` | Lantai 1 and 2 from `resources/ticketing/denah.json` on an event without seats; creates the classes VIP, Reguler+, Reguler at price 0 |
+
+- `key`: made by the client once per button press; sending it again returns the same order and takes no second payment.
+- `method`: `qris_bri`, `qris_mandiri`, `cash`, `transfer_uob`, `edc_bri`, `edc_bca`, `compliment` (needs `approver` and `reason`; amount 0).
+- `price` differs from the class price → `reason` required. `general.price` is per ticket.
+- Unpaid: `payment_status: "Pending"`, `due_at` (24 h, at most 18:00 WIB the day before the event). Nothing releases it by itself; there is no `expires_at`.
+- Order extras: `channel`, `ticket_only`, `due_at`, `payments[]`, `log[]`, per item `list_price`, `price`, `price_reason`, `meja`, `floor`.
+- Roles (from the user's `keterangan`, module admin = manajemen): `kasir` may book, take payment and cancel; locks and the template are refused (403 `role_not_allowed`). The generic `/event/seats` and `/event/orders` writes are **not** role-gated.
+- Errors: `seat_taken` (409), `quota` (409), `already_paid` (409), `not_pending` (409), `not_on_sale` (409), `layout_exists` (409), `no_price`, `reason_required`, `unknown_seat`, `unknown_class` (422), `busy` (503).
+- A seat with status `Locked` is now `held` in the public seat map and refused at checkout (the legacy shop sold it).

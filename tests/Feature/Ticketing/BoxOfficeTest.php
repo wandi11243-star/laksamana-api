@@ -1,0 +1,219 @@
+<?php
+
+use App\Modules\Event\Services\EventRecords;
+use App\Modules\Ticketing\Services\BoxOffice;
+use App\Modules\Ticketing\Services\TicketShop;
+use App\Support\Modules;
+
+require_once __DIR__.'/../Event/helpers.php';
+
+/*
+ * The office ticket counter. Every row the tests need is made here (inside the
+ * per-test transaction), so they run on an empty copy of the schema too.
+ */
+
+function boxUser(string $id, string $tim = '', bool $event = true): array
+{
+    $db = Modules::db('account');
+    $db->insert('REPLACE INTO users (id,name,pin,active,keterangan) VALUES (?,?,?,1,?)', [$id, 'Uji '.$id, '4321', $tim]);
+    if ($event) {
+        $db->insert("REPLACE INTO grants (user_id,module,access) VALUES (?,'event',1)", [$id]);
+    }
+
+    return officeUser($id);
+}
+
+/** A ticketed event with a VIP seat class and a standing class. */
+function boxEvent(): array
+{
+    $records = app(EventRecords::class);
+    $by = ['id' => 'u-uji', 'name' => 'Uji'];
+    $make = fn (string $res, array $d) => $records->create($res, $d, $by)['record'];
+
+    $event = $make('events', ['title' => 'Uji Loket', 'status' => 'Upcoming', 'is_ticketed' => true, 'start_datetime' => '2031-07-10T12:00:00.000Z']);
+    $vip = $make('ticket-classes', ['event_id' => $event['id'], 'name' => 'VIP', 'price' => 250000, 'quota' => 3, 'sold' => 0, 'is_seated' => true]);
+    $reg = $make('ticket-classes', ['event_id' => $event['id'], 'name' => 'Reguler', 'price' => 75000, 'quota' => 5, 'sold' => 0, 'is_seated' => false]);
+    $seats = [];
+    foreach (['1', '2', '3'] as $no) {
+        $seats[] = $make('seats', ['event_id' => $event['id'], 'ticket_class_id' => $vip['id'], 'tier' => 'VIP', 'kind' => 'seat',
+            'table_no' => $no, 'seat_no' => $no, 'meja' => '31', 'floor' => '1', 'capacity' => 1, 'status' => 'Available'])['id'];
+    }
+
+    return ['id' => $event['id'], 'vip' => $vip['id'], 'reg' => $reg['id'], 'seats' => $seats];
+}
+
+function booking(array $seatIds, array $more = []): array
+{
+    return $more + ['key' => 'k-'.bin2hex(random_bytes(6)), 'channel' => 'pesan_dulu', 'name' => 'Budi', 'phone' => '0812',
+        'seats' => array_map(fn ($id) => ['id' => $id], $seatIds)];
+}
+
+function seatStatus(string $eventId, string $seatId): string
+{
+    return collect(app(TicketShop::class)->seatMap($eventId))->firstWhere('id', $seatId)['status'];
+}
+
+it('refuses a guest, a user without the module, and a cashier on planner jobs', function () {
+    $ev = boxEvent();
+    $this->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking($ev['seats']))->assertStatus(401);
+
+    boxUser('u-luar', '', false);
+    $this->withToken(loginAs(officeUser('u-luar')))->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking($ev['seats']))
+        ->assertStatus(403)->assertJsonPath('error.code', 'module_not_granted');
+});
+
+it('keeps the cashier away from locks and the layout', function () {
+    $ev = boxEvent();
+    boxUser('u-kasir', 'Kasir');
+    $token = loginAs(officeUser('u-kasir'));
+
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][0]], 'locked' => true, 'reason' => 'x'])
+        ->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-map/template")->assertStatus(403);
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertCreated();
+});
+
+it('holds an unpaid seat for one owner only, in the office and in the shop', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+
+    $first = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]]))->assertCreated()
+        ->assertJsonPath('data.payment_status', 'Pending')->assertJsonPath('data.total', 250000)
+        ->assertJsonMissingPath('data.access_token')->assertJsonMissingPath('data.expires_at');
+    expect($first->json('data.due_at'))->not->toBeNull()->and(seatStatus($ev['id'], $ev['seats'][0]))->toBe('held');
+
+    // the second seat is free, the first is not: nothing of this booking may remain
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][1], $ev['seats'][0]]))->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
+    expect(seatStatus($ev['id'], $ev['seats'][1]))->toBe('available');
+
+    $shop = app(TicketShop::class)->hold($ev['id'], [$ev['seats'][0]], 'pembeli-online');
+    expect($shop['held'])->toBe([]);
+});
+
+it('does not sell a seat an online buyer is holding', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    app(TicketShop::class)->hold($ev['id'], [$ev['seats'][2]], 'pembeli-online');
+
+    $this->withToken(loginAs(officeUser('u-loket')))->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][2]]))
+        ->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
+});
+
+it('answers a repeated booking with the same order', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $body = booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]);
+
+    $a = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", $body)->assertCreated();
+    $b = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", $body)->assertCreated();
+    expect($b->json('data.id'))->toBe($a->json('data.id'))->and($b->json('data.payments'))->toHaveCount(1);
+});
+
+it('issues tickets once on payment and refuses a second payment', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $id = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0], $ev['seats'][1]]))->json('data.id');
+    $pay = ['key' => 'bayar-1', 'method' => 'edc_bri'];
+
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/payments", $pay)->assertOk()
+        ->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.payments.0.amount', 500000)
+        ->assertJsonPath('data.payments.0.method', 'edc_bri');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/payments", $pay)->assertOk()->assertJsonCount(1, 'data.payments');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/payments", ['key' => 'bayar-2', 'method' => 'cash'])
+        ->assertStatus(409)->assertJsonPath('error.code', 'already_paid');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/cancel", ['reason' => 'x'])->assertStatus(409);
+
+    $tickets = Modules::db('event')->select(evSql('SELECT status FROM tickets WHERE order_item_id = ?'), [$id]);
+    $sold = Modules::db('event')->selectOne(evSql('SELECT sold FROM ticket_classes WHERE id = ?'), [$ev['vip']])->sold;
+    expect($tickets)->toHaveCount(2)->and((int) $sold)->toBe(2)->and(seatStatus($ev['id'], $ev['seats'][0]))->toBe('sold');
+});
+
+it('frees the seat when an unpaid booking is cancelled', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $id = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->json('data.id');
+
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/cancel", ['reason' => 'batal datang'])
+        ->assertOk()->assertJsonPath('data.payment_status', 'Failed');
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
+});
+
+it('asks a reason for a changed price and an approver for a compliment', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $cheap = fn (array $more) => booking([], ['channel' => 'on_the_spot', 'ticket_only' => true, 'payment' => ['method' => 'qris_bri'],
+        'seats' => [['id' => $ev['seats'][0]] + $more]]);
+
+    $this->withToken($token)->postJson($url, $cheap(['price' => 200000]))->assertStatus(422)->assertJsonPath('error.code', 'reason_required');
+    $this->withToken($token)->postJson($url, $cheap(['price' => 200000, 'reason' => 'promo pintu']))->assertCreated()
+        ->assertJsonPath('data.total', 200000)->assertJsonPath('data.items.0.list_price', 250000)->assertJsonPath('data.ticket_only', true);
+
+    $free = booking([$ev['seats'][1]], ['payment' => ['method' => 'compliment']]);
+    $this->withToken($token)->postJson($url, $free)->assertStatus(422)->assertJsonPath('error.code', 'reason_required');
+    $free['payment'] += ['approver' => 'Owner', 'reason' => 'tamu band'];
+    $this->withToken($token)->postJson($url, $free)->assertCreated()->assertJsonPath('data.total', 0)->assertJsonPath('data.items.0.list_price', 250000);
+});
+
+it('counts unpaid standing tickets against the quota', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $standing = fn (int $qty) => booking([], ['general' => [['class_id' => $ev['reg'], 'qty' => $qty]]]);
+
+    $this->withToken($token)->postJson($url, $standing(4))->assertCreated()->assertJsonPath('data.total', 300000);
+    $this->withToken($token)->postJson($url, $standing(2))->assertStatus(409)->assertJsonPath('error.code', 'quota');
+});
+
+it('takes a locked seat off sale everywhere, and gives it back', function () {
+    $ev = boxEvent();
+    boxUser('u-planner', 'Event');
+    $token = loginAs(officeUser('u-planner'));
+    $lock = fn (bool $on) => $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks",
+        ['seat_ids' => [$ev['seats'][0]], 'locked' => $on, 'reason' => 'sponsor']);
+
+    $lock(true)->assertOk();
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('held')
+        ->and(app(TicketShop::class)->hold($ev['id'], [$ev['seats'][0]], 'pembeli')['held'])->toBe([]);
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertStatus(409);
+    $lock(false)->assertOk();
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
+});
+
+it('lays the house plan on an empty event once', function () {
+    $by = ['id' => 'u-uji', 'name' => 'Uji'];
+    $event = app(EventRecords::class)->create('events', ['title' => 'Denah', 'status' => 'Upcoming', 'is_ticketed' => true], $by)['record'];
+    boxUser('u-planner', 'Event');
+    $token = loginAs(officeUser('u-planner'));
+    $url = "/api/v1/event/events/{$event['id']}/seat-map/template";
+
+    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 374);
+    $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('error.code', 'layout_exists');
+});
+
+it('sets the payment deadline at 24 hours, capped at 18:00 the day before', function () {
+    $wib = fn (string $s) => (new DateTimeImmutable($s, new DateTimeZone('Asia/Jakarta')))->getTimestamp();
+
+    expect(BoxOffice::dueAt('2031-07-10T12:00:00.000Z', $wib('2031-07-01 10:00')))->toBe($wib('2031-07-02 10:00'))
+        ->and(BoxOffice::dueAt('2031-07-10 19:00:00', $wib('2031-07-09 10:00')))->toBe($wib('2031-07-09 18:00'))
+        ->and(BoxOffice::dueAt('2031-07-10 19:00:00', $wib('2031-07-10 17:00')))->toBe($wib('2031-07-10 19:00'));
+});
+
+it('still issues tickets for an online order paid through the shop', function () {
+    $ev = boxEvent();
+    $shop = app(TicketShop::class);
+    $shop->saveOrder(['id' => 'ord_web', 'event_id' => $ev['id'], 'buyer_name' => 'Web', 'phone' => '1', 'email' => '', 'total' => 250000,
+        'payment_status' => 'Pending', 'payment_ref' => 'LMWEB', 'items' => [['seat_id' => $ev['seats'][0], 'label' => '1', 'tier' => 'VIP',
+            'class_id' => $ev['vip'], 'kind' => 'seat', 'capacity' => 1, 'price' => 250000]]]);
+
+    expect($shop->markPaid('ord_web'))->toBe(['order_id' => 'ord_web', 'tiket' => 1])
+        ->and(seatStatus($ev['id'], $ev['seats'][0]))->toBe('sold')
+        ->and($shop->markPaid('ord_web')['sudah'])->toBeTrue();
+});

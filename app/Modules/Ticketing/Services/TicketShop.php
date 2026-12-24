@@ -510,6 +510,9 @@ class TicketShop
                 $status = $sold[$id];
             } elseif (($s['status'] ?? '') === 'Sold') {
                 $status = 'sold';
+            } elseif (($s['status'] ?? '') === 'Locked') {
+                // held back by the organisers: not for sale (the legacy shop sold these)
+                $status = 'held';
             } elseif (isset($hold[$id])) {
                 $mine = ($holdToken !== '' && $hold[$id] === $holdToken && $holdOrder[$id] === '');
                 $status = $mine ? 'mine' : 'held';
@@ -729,6 +732,9 @@ class TicketShop
                 }
                 if ($s['status'] === 'sold' || $s['status'] === 'checked') {
                     throw new Exception('Kursi '.$s['label'].' keburu terjual. Silakan pilih ulang.');
+                }
+                if ($s['status'] === 'held') {
+                    throw new Exception('Kursi '.$s['label'].' tidak tersedia. Silakan pilih ulang.');
                 }
                 $pax = ($s['kind'] === 'table') ? max(1, (int) $s['capacity']) : 1;
                 $items[] = ['seat_id' => $sid, 'label' => $s['label'], 'tier' => $s['tier'],
@@ -1124,42 +1130,7 @@ class TicketShop
             }
             $o['payment_status'] = 'Paid';
             $o['paid_at'] = gmdate('c');
-
-            $tickets = [];
-            $no = $this->ems->emsCount('tickets');
-            // one ticket PER GUEST; the number runs over the whole order
-            $seq = 0;
-            foreach ($o['items'] as $it) {
-                $pax = max(1, (int) ($it['capacity'] ?? 1));
-                $kind = $it['kind'] ?? ($pax > 1 ? 'table' : 'seat');
-                for ($p = 1; $p <= $pax; $p++) {
-                    $tk = [
-                        'id' => self::uid('tk'), 'order_item_id' => $oid, 'ticket_class_id' => $it['class_id'],
-                        'seat_id' => $it['seat_id'],
-                        'ticket_number' => 'LM-'.(1000 + $no + $seq),
-                        // fully random: a guessable token means a forgeable QR
-                        'qr_token' => 'QR'.self::randomToken(20),
-                        'status' => 'Valid', 'pdf_url' => '', 'seat_label' => $it['label'], 'tier' => $it['tier'],
-                        'kind' => $kind, 'pax_no' => $p, 'pax_total' => $pax,
-                        'buyer_name' => $o['buyer_name'], 'issued_at' => gmdate('c'),
-                    ];
-                    $this->ems->emsInsertTicket($tk, self::nowMs());
-                    $tickets[] = $tk;
-                    $seq++;
-                }
-                // Sold ONCE per place: a table stays one `seats` row
-                if ($it['seat_id']) {
-                    $s = $this->ems->emsRow('seats', (string) $it['seat_id']);
-                    if ($s) {
-                        $s['status'] = 'Sold';
-                        $this->ems->emsSetSeatStatus((string) $it['seat_id'], 'Sold', $s, self::nowMs());
-                    }
-                }
-            }
-            $this->raiseSold($o['items']);
-            $this->applyUpgrade($o);
-            $this->saveOrder($o);
-            $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ?', [$oid]);
+            $tickets = $this->issueTickets($o);
 
             return [false, null, $o, $tickets];
         });
@@ -1173,6 +1144,54 @@ class TicketShop
         $this->saveOrder($order);
 
         return ['order_id' => $oid, 'tiket' => count($tickets)];
+    }
+
+    /**
+     * The order is paid: one ticket per guest, seats Sold, class counters up,
+     * holds released. Shared with the box office; the caller holds the `tix` lock.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function issueTickets(array $o): array
+    {
+        $oid = (string) $o['id'];
+        $tickets = [];
+        $no = $this->ems->emsCount('tickets');
+        // one ticket PER GUEST; the number runs over the whole order
+        $seq = 0;
+        foreach ($o['items'] as $it) {
+            $pax = max(1, (int) ($it['capacity'] ?? 1));
+            $kind = $it['kind'] ?? ($pax > 1 ? 'table' : 'seat');
+            for ($p = 1; $p <= $pax; $p++) {
+                $tk = [
+                    'id' => self::uid('tk'), 'order_item_id' => $oid, 'ticket_class_id' => $it['class_id'],
+                    'seat_id' => $it['seat_id'],
+                    'ticket_number' => 'LM-'.(1000 + $no + $seq),
+                    // fully random: a guessable token means a forgeable QR
+                    'qr_token' => 'QR'.self::randomToken(20),
+                    'status' => 'Valid', 'pdf_url' => '', 'seat_label' => $it['label'], 'tier' => $it['tier'],
+                    'kind' => $kind, 'pax_no' => $p, 'pax_total' => $pax,
+                    'buyer_name' => $o['buyer_name'], 'issued_at' => gmdate('c'),
+                ];
+                $this->ems->emsInsertTicket($tk, self::nowMs());
+                $tickets[] = $tk;
+                $seq++;
+            }
+            // Sold ONCE per place: a table stays one `seats` row
+            if ($it['seat_id']) {
+                $s = $this->ems->emsRow('seats', (string) $it['seat_id']);
+                if ($s) {
+                    $s['status'] = 'Sold';
+                    $this->ems->emsSetSeatStatus((string) $it['seat_id'], 'Sold', $s, self::nowMs());
+                }
+            }
+        }
+        $this->raiseSold($o['items']);
+        $this->applyUpgrade($o);
+        $this->saveOrder($o);
+        $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ?', [$oid]);
+
+        return $tickets;
     }
 
     /**
@@ -1211,6 +1230,9 @@ class TicketShop
                 $s = $this->ems->emsRow('seats', $sid);
                 if ($s && ($s['status'] ?? '') === 'Sold') {
                     return 'Kursi '.$label.' sudah terjual.';
+                }
+                if ($s && ($s['status'] ?? '') === 'Locked') {
+                    return 'Kursi '.$label.' tidak dijual lagi.';
                 }
 
                 continue;

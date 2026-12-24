@@ -1,0 +1,430 @@
+<?php
+
+namespace App\Modules\Ticketing\Services;
+
+use App\Auth\AccountRepository;
+use App\Auth\OfficeAccess;
+use App\Modules\Event\Services\EventRecords;
+use App\Modules\Event\Services\EventState;
+use App\Support\Modules;
+use App\Support\NamedLock;
+use Illuminate\Database\ConnectionInterface;
+
+/**
+ * Tickets sold by the office crew (booking ahead or on the spot).
+ *
+ * A booking is an ordinary EMS order, so the old office, the reports and the
+ * shop see it. What keeps one seat from having two owners is the same as for
+ * the shop: the `tix` lock plus UNIQUE(seat_holds.seat_id). An unpaid booking
+ * has no `expires_at`, so no sweep ever releases it; `due_at` only marks it late.
+ */
+class BoxOffice
+{
+    /** Cashier method keys (laksamana-office-vue app/utils/cashier.ts). */
+    public const METHODS = ['qris_bri', 'qris_mandiri', 'cash', 'transfer_uob', 'edc_bri', 'edc_bca', 'compliment'];
+
+    /** A crew hold lives until the booking is paid or cancelled. */
+    private const HOLD_MS = 315_360_000_000; // ten years
+
+    public function __construct(
+        private readonly EventState $ems,
+        private readonly EventRecords $records,
+        private readonly TicketShop $shop,
+        private readonly OfficeAccess $access,
+        private readonly AccountRepository $accounts,
+    ) {}
+
+    /** The Event Planner role of this user, worked out as the office does it. */
+    public function role(string $userId): string
+    {
+        if ($this->access->isModuleAdmin($userId, 'event')) {
+            return 'manajemen';
+        }
+        $tim = strtolower((string) ($this->accounts->userById($userId)['keterangan'] ?? ''));
+        if (preg_match('/manajemen|owner|howandi|direk/', $tim)) {
+            return 'manajemen';
+        }
+
+        return preg_match('/kasir|ticketing|tiket/', $tim) ? 'kasir' : 'event';
+    }
+
+    /** Locking seats and laying out a floor is not the cashier's job. */
+    private function requirePlanner(array $by): void
+    {
+        if ($this->role($by['id']) === 'kasir') {
+            throw new BoxOfficeError('Peran Kasir tidak boleh mengubah denah atau mengunci kursi.', 'role_not_allowed', 403);
+        }
+    }
+
+    // ───────────────────────────── bookings ──
+
+    /**
+     * @param  array<string,mixed>  $in  validated input, see the controller
+     * @param  array{id:string,name:string}  $by
+     * @return array<string,mixed> the order
+     */
+    public function book(string $eventId, array $in, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->atomic(function () use ($eventId, $in, $by) {
+            $event = $this->event($eventId);
+            foreach ($this->ems->emsRows('orders', ['event_id' => $eventId]) as $o) {
+                if (($o['booking_key'] ?? null) === $in['key']) {
+                    return $o; // the same button press arriving twice
+                }
+            }
+
+            $classes = [];
+            foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+                $classes[$c['id']] = $c;
+            }
+            $items = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes)];
+            if (! $items) {
+                throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
+            }
+            $compliment = ($in['payment']['method'] ?? '') === 'compliment';
+            foreach ($items as $it) {
+                if (! $compliment && $it['price'] <= 0) {
+                    throw new BoxOfficeError('Harga '.($it['label'] !== '' ? 'kursi '.$it['label'] : $it['tier']).' masih Rp0. Isi harga kelasnya, atau pakai Compliment.', 'no_price');
+                }
+                if ($it['price'] !== $it['list_price'] && ($it['price_reason'] ?? '') === '') {
+                    throw new BoxOfficeError('Harga diubah: alasan wajib diisi.', 'reason_required');
+                }
+            }
+
+            $now = time();
+            $id = TicketShop::uid('ord');
+            $total = array_sum(array_column($items, 'price'));
+            $order = [
+                'id' => $id, 'event_id' => $eventId, 'buyer_name' => $in['name'], 'phone' => $in['phone'] ?? '',
+                'email' => '', 'birthdate' => '', 'notes' => $in['notes'] ?? '',
+                'subtotal' => $total, 'fee' => 0, 'total' => $total,
+                'payment_status' => 'Pending', 'payment_ref' => 'LM'.strtoupper(bin2hex(random_bytes(4))),
+                'recorded_by' => $by['name'], 'recorded_by_id' => $by['id'], 'recorded_via' => 'office',
+                'channel' => $in['channel'], 'ticket_only' => (bool) ($in['ticket_only'] ?? false),
+                'due_at' => gmdate('c', self::dueAt((string) ($event['start_datetime'] ?? ''), $now)),
+                'items' => $items, 'payments' => [], 'booking_key' => $in['key'],
+                'access_token' => TicketShop::randomToken(18), 'created' => gmdate('c', $now),
+                'log' => [self::entry($by, 'booked')],
+            ];
+            $this->shop->saveOrder($order);
+            foreach ($items as $it) {
+                if ($it['seat_id'] !== '') {
+                    $this->bindSeat($eventId, $it['seat_id'], $id);
+                }
+            }
+
+            return isset($in['payment']) ? $this->settle($order, $in['payment'] + ['key' => $in['key']], $by) : $order;
+        });
+    }
+
+    /** Receive the full amount of a booking. No part payments. */
+    public function pay(string $orderId, array $payment, array $by): array
+    {
+        return $this->atomic(function () use ($orderId, $payment, $by) {
+            $order = $this->crewOrder($orderId);
+            if ($order['payment_status'] === 'Paid') {
+                if (in_array($payment['key'], array_column($order['payments'] ?? [], 'key'), true)) {
+                    return $order;
+                }
+                throw new BoxOfficeError('Pesanan ini sudah lunas.', 'already_paid', 409);
+            }
+            $this->requirePending($order);
+
+            return $this->settle($order, $payment, $by);
+        });
+    }
+
+    /** Release an unpaid booking. A paid one is a refund, which is not done here. */
+    public function cancel(string $orderId, string $reason, array $by): array
+    {
+        return $this->atomic(function () use ($orderId, $reason, $by) {
+            $order = $this->crewOrder($orderId);
+            $this->requirePending($order);
+            $order['payment_status'] = 'Failed';
+            $order['cancel_reason'] = $reason;
+            $order['cancelled_at'] = gmdate('c');
+            $order['log'][] = self::entry($by, 'cancelled', $reason);
+            $this->shop->saveOrder($order);
+            $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ?', [$orderId]);
+
+            return $order;
+        });
+    }
+
+    // ───────────────────────────── locks and layout ──
+
+    /** @param  list<string>  $seatIds */
+    public function lockSeats(string $eventId, array $seatIds, bool $locked, string $reason, array $by): array
+    {
+        $this->requirePlanner($by);
+        $this->shop->sweepHolds();
+
+        return $this->atomic(function () use ($eventId, $seatIds, $locked, $reason, $by) {
+            $this->event($eventId);
+            foreach ($seatIds as $sid) {
+                $seat = $this->seat($eventId, $sid);
+                if ($locked) {
+                    $this->requireFree($seat);
+                    $seat['status'] = 'Locked';
+                    $seat['lock_reason'] = $reason;
+                    $seat['locked_by'] = $by['name'];
+                } else {
+                    if (($seat['status'] ?? '') !== 'Locked') {
+                        continue;
+                    }
+                    $seat['status'] = 'Available';
+                    unset($seat['lock_reason'], $seat['locked_by']);
+                }
+                $seat['updatedAt'] = $this->ems->nowMs();
+                $this->ems->emsSetSeatStatus($sid, $seat['status'], $seat, $seat['updatedAt']);
+            }
+
+            return ['seats' => count($seatIds), 'locked' => $locked];
+        });
+    }
+
+    /** Lay the house plan (Lantai 1 and 2) on an event that has no seats yet. */
+    public function applyTemplate(string $eventId, array $by): array
+    {
+        $this->requirePlanner($by);
+        $floors = json_decode((string) file_get_contents(resource_path('ticketing/denah.json')), true);
+
+        return $this->records->write(function () use ($eventId, $floors, $by) {
+            $this->event($eventId);
+            if ($this->ems->emsCount('seats', ['event_id' => $eventId]) > 0) {
+                throw new BoxOfficeError('Event ini sudah punya denah.', 'layout_exists', 409);
+            }
+            $have = [];
+            foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+                $have[$c['name']] = $c['id'];
+            }
+            $seats = [];
+            foreach ($floors as $f) {
+                $seats[$f['kelas']] = count(array_filter($f['objek'], fn ($o) => $o['kind'] === 'seat'));
+            }
+            // prices stay 0 until the crew sets them; Reguler is standing, sold by quota
+            foreach ([['VIP', $seats['VIP'], true], ['Reguler+', $seats['Reguler+'], true], ['Reguler', 200, false]] as [$name, $quota, $seated]) {
+                $have[$name] ??= $this->records->createUnlocked('ticket-classes', [
+                    'event_id' => $eventId, 'name' => $name, 'price' => 0, 'quota' => $quota, 'sold' => 0,
+                    'is_seated' => $seated, 'benefit' => $name, 'description' => '',
+                ], $by)['record']['id'];
+            }
+
+            $n = 0;
+            foreach ($floors as $f) {
+                foreach ($f['objek'] as $o) {
+                    $label = $o['label'];
+                    $this->records->createUnlocked('seats', [
+                        'event_id' => $eventId, 'ticket_class_id' => $have[$f['kelas']], 'tier' => $f['kelas'],
+                        'floor' => $f['floor'], 'zone' => $o['area'] ?? '', 'kind' => $o['kind'], 'shape' => $o['shape'],
+                        'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'capacity' => $o['capacity'] ?? 0,
+                        // the old office and the shop label an object by table_no
+                        'table_no' => $label, 'seat_no' => $label, 'meja' => $o['meja'] ?? '', 'status' => 'Available',
+                    ], $by);
+                    $n += $o['kind'] === 'seat' ? 1 : 0;
+                }
+            }
+
+            return ['event_id' => $eventId, 'seats' => $n];
+        });
+    }
+
+    // ───────────────────────────── internals ──
+
+    /** H+24h, but no later than 18:00 WIB the day before; already past that = the event start. */
+    public static function dueAt(string $start, int $now): int
+    {
+        $due = $now + 86400;
+        $wib = new \DateTimeZone('Asia/Jakarta');
+        try {
+            // an ISO value carries its own offset; a bare one is WIB
+            $at = $start === '' ? null : new \DateTimeImmutable($start, $wib);
+        } catch (\Exception) {
+            $at = null;
+        }
+        if (! $at) {
+            return $due;
+        }
+        $begin = $at->getTimestamp();
+        $eve = $at->setTimezone($wib)->modify('-1 day')->setTime(18, 0)->getTimestamp();
+
+        return $eve > $now ? min($due, $eve) : max($now, min($due, $begin));
+    }
+
+    private function db(): ConnectionInterface
+    {
+        return Modules::db('ticketing');
+    }
+
+    /** The shop's lock, and one transaction so a refused seat leaves nothing behind. */
+    private function atomic(\Closure $fn): mixed
+    {
+        $busy = 'Server sedang sibuk, coba lagi sebentar.';
+        try {
+            return NamedLock::run('ticketing', 'tix', fn () => $this->db()->transaction($fn), 10, $busy);
+        } catch (\RuntimeException $e) {
+            throw $e->getMessage() === $busy ? new BoxOfficeError($busy, 'busy', 503) : $e;
+        }
+    }
+
+    private function event(string $id): array
+    {
+        $e = $this->ems->emsRow('events', $id);
+        if (! $e) {
+            throw new BoxOfficeError('Event tidak ditemukan.', 'not_found', 404);
+        }
+        if (empty($e['is_ticketed']) || in_array($e['status'] ?? '', ['Planning', 'Cancelled'], true)) {
+            throw new BoxOfficeError('Event ini belum dibuka untuk penjualan tiket.', 'not_on_sale', 409);
+        }
+
+        return $e;
+    }
+
+    private function seat(string $eventId, string $seatId): array
+    {
+        $s = $this->ems->emsRow('seats', $seatId);
+        if (! $s || ($s['event_id'] ?? '') !== $eventId || in_array($s['kind'] ?? 'seat', ['area', 'table'], true)) {
+            throw new BoxOfficeError('Kursi tidak ada di denah event ini.', 'unknown_seat');
+        }
+
+        return $s;
+    }
+
+    private function requireFree(array $seat): void
+    {
+        $label = $seat['table_no'] ?? $seat['seat_no'] ?? '';
+        if (($seat['status'] ?? '') === 'Locked') {
+            throw new BoxOfficeError("Kursi $label dikunci panitia.", 'seat_taken', 409);
+        }
+        $live = array_filter($this->ems->emsColumns('tickets', ['status'], ['seat_id' => $seat['id']]), fn ($t) => $t->status !== 'Cancelled');
+        if (($seat['status'] ?? '') === 'Sold' || $live) {
+            throw new BoxOfficeError("Kursi $label sudah terjual.", 'seat_taken', 409);
+        }
+        if ($this->db()->selectOne('SELECT 1 FROM `'.TicketSchema::table('seat_holds').'` WHERE seat_id = ?', [$seat['id']])) {
+            throw new BoxOfficeError("Kursi $label sedang dipesan orang lain.", 'seat_taken', 409);
+        }
+    }
+
+    /** @param  list<array{id:string,price?:int,reason?:string}>  $picked */
+    private function seatItems(string $eventId, array $picked, array $classes): array
+    {
+        $byName = array_column($classes, null, 'name');
+        $items = [];
+        foreach ($picked as $p) {
+            $seat = $this->seat($eventId, $p['id']);
+            $this->requireFree($seat);
+            $class = $classes[$seat['ticket_class_id'] ?? ''] ?? $byName[$seat['tier'] ?? ($seat['zone'] ?? '')] ?? null;
+            if (! $class) {
+                throw new BoxOfficeError('Kursi '.($seat['table_no'] ?? '').' belum punya kelas tiket.', 'no_class');
+            }
+            $list = (int) $class['price'];
+            $items[] = [
+                'seat_id' => $seat['id'], 'label' => (string) ($seat['table_no'] ?? $seat['seat_no'] ?? ''),
+                'meja' => $seat['meja'] ?? '', 'floor' => (string) ($seat['floor'] ?? '1'),
+                'tier' => $class['name'], 'class_id' => $class['id'], 'kind' => 'seat', 'capacity' => 1,
+                'list_price' => $list, 'price' => (int) ($p['price'] ?? $list), 'price_reason' => trim($p['reason'] ?? ''),
+            ];
+        }
+
+        return $items;
+    }
+
+    /** Standing tickets: quota minus sold minus unpaid bookings. */
+    private function standingItems(string $eventId, array $picked, array $classes): array
+    {
+        $items = [];
+        foreach ($picked as $p) {
+            $c = $classes[$p['class_id']] ?? null;
+            if (! $c || ! empty($c['is_seated'])) {
+                throw new BoxOfficeError('Kelas tiket ini tidak dijual tanpa kursi.', 'unknown_class');
+            }
+            $left = (int) $c['quota'] - (int) $c['sold'];
+            foreach ($this->ems->emsRows('orders', ['event_id' => $eventId, 'payment_status' => 'Pending']) as $o) {
+                if (! empty($o['expires_at']) && strtotime($o['expires_at']) < time()) {
+                    continue;
+                }
+                foreach ($o['items'] ?? [] as $it) {
+                    $left -= ($it['class_id'] ?? '') === $c['id'] ? max(1, (int) ($it['capacity'] ?? 1)) : 0;
+                }
+            }
+            $qty = (int) $p['qty'];
+            if ($qty > $left) {
+                throw new BoxOfficeError('Sisa tiket "'.$c['name'].'" tinggal '.max(0, $left).' lembar.', 'quota', 409);
+            }
+            $list = (int) $c['price'] * $qty;
+            $items[] = [
+                'seat_id' => '', 'label' => '', 'tier' => $c['name'], 'class_id' => $c['id'], 'kind' => 'general', 'capacity' => $qty,
+                'list_price' => $list, 'price' => isset($p['price']) ? (int) $p['price'] * $qty : $list, 'price_reason' => trim($p['reason'] ?? ''),
+            ];
+        }
+
+        return $items;
+    }
+
+    private function bindSeat(string $eventId, string $seatId, string $orderId): void
+    {
+        $table = TicketSchema::table('seat_holds');
+        $row = [TicketShop::uid('hold'), $eventId, $seatId, 'office', $orderId, TicketShop::nowMs() + self::HOLD_MS, TicketShop::nowMs()];
+        if (TicketSchema::onCore()) {
+            $this->db()->insert("INSERT INTO `$table` (id,legacy_id,event_id,seat_id,hold_token,order_id,expires_at,created_at,version) VALUES (?,?,?,?,?,?,?,?,1)",
+                [TicketSchema::newId(), ...$row]);
+
+            return;
+        }
+        $this->db()->insert("INSERT INTO `$table` (id,event_id,seat_id,hold_token,order_id,expires_at,created_at) VALUES (?,?,?,?,?,?,?)", $row);
+    }
+
+    private function crewOrder(string $id): array
+    {
+        $o = $this->ems->emsRow('orders', $id);
+        if (! $o || ($o['recorded_via'] ?? '') !== 'office' || ! isset($o['booking_key'])) {
+            throw new BoxOfficeError('Pesanan loket tidak ditemukan.', 'not_found', 404);
+        }
+
+        return $o;
+    }
+
+    private function requirePending(array $order): void
+    {
+        if ($order['payment_status'] !== 'Pending') {
+            throw new BoxOfficeError($order['payment_status'] === 'Paid' ? 'Pesanan ini sudah lunas.' : 'Pesanan ini sudah dibatalkan.', 'not_pending', 409);
+        }
+    }
+
+    /** Mark paid and issue the tickets. Runs inside the caller's lock. */
+    private function settle(array $order, array $payment, array $by): array
+    {
+        $method = $payment['method'];
+        if ($method === 'compliment') {
+            if (trim($payment['approver'] ?? '') === '' || trim($payment['reason'] ?? '') === '') {
+                throw new BoxOfficeError('Compliment wajib mencantumkan pemberi izin dan alasan.', 'reason_required');
+            }
+            foreach ($order['items'] as &$it) {
+                $it['price'] = 0;
+            }
+            unset($it);
+            $order['subtotal'] = $order['total'] = 0;
+        } elseif ((int) $order['total'] <= 0) {
+            throw new BoxOfficeError('Pesanan Rp0 hanya bisa lewat Compliment.', 'no_price');
+        }
+        $order['payments'][] = array_filter([
+            'key' => $payment['key'], 'method' => $method, 'amount' => (int) $order['total'],
+            'at' => gmdate('c'), 'by' => $by['name'], 'by_id' => $by['id'],
+            'approver' => $payment['approver'] ?? '', 'reason' => $payment['reason'] ?? '',
+        ], fn ($v) => $v !== '');
+        $order['payment'] = ['status' => 'PAID', 'payment_method' => $method, 'paid_amount' => (int) $order['total']];
+        $order['payment_status'] = 'Paid';
+        $order['paid_at'] = gmdate('c');
+        $order['log'][] = self::entry($by, 'paid', $method);
+        $this->shop->issueTickets($order);
+
+        return $order;
+    }
+
+    private static function entry(array $by, string $action, string $note = ''): array
+    {
+        return array_filter(['at' => gmdate('c'), 'by' => $by['name'], 'by_id' => $by['id'], 'action' => $action, 'note' => $note], fn ($v) => $v !== '');
+    }
+}
