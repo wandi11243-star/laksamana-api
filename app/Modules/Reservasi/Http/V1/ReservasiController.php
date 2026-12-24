@@ -3,7 +3,6 @@
 namespace App\Modules\Reservasi\Http\V1;
 
 use App\Auth\OfficeAccess;
-use App\Modules\Ticketing\Services\EventNight;
 use App\Modules\Reservasi\Services\DanaMasukGate;
 use App\Modules\Reservasi\Services\HapusReservasiGate;
 use App\Modules\Reservasi\Services\ReservasiAnalytics;
@@ -13,6 +12,7 @@ use App\Modules\Reservasi\Services\ReservasiDanaMasuk;
 use App\Modules\Reservasi\Services\ReservasiGuests;
 use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Modules\Reservasi\Services\ReservasiState;
+use App\Modules\Ticketing\Services\EventNight;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

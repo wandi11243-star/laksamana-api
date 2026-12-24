@@ -2,7 +2,6 @@
 
 namespace App\Modules\Ticketing\Services;
 
-use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventState;
 use App\Modules\Reservasi\Services\ReservasiBrowse;
 
