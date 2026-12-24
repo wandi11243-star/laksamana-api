@@ -33,6 +33,7 @@ Route::prefix('tickets')->group(function () {
 
 // The office's own ticket counter (Office users, not Buyers). Roles are checked in the service.
 Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
+    Route::get('events/{id}/seat-map', [BO::class, 'plan']);
     Route::post('events/{id}/bookings', [BO::class, 'book']);
     Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
     Route::post('events/{id}/seat-map/template', [BO::class, 'template']);

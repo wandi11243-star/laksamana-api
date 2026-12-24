@@ -14,6 +14,11 @@ class BoxOfficeController
 {
     public function __construct(private readonly BoxOffice $box) {}
 
+    public function plan(string $id): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->plan($id));
+    }
+
     public function book(Request $r, string $id): JsonResponse
     {
         $in = $r->validate([

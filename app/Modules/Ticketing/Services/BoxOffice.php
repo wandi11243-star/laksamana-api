@@ -56,6 +56,106 @@ class BoxOffice
         }
     }
 
+    // ───────────────────────────── the plan ──
+
+    /**
+     * Everything the office draws: each object with its live status, the
+     * bookings behind the taken seats, and what is left per class. The whole
+     * event at once: a plan is a map, not a paged list.
+     *
+     * Seat status: free | unpaid | paid | checked_in | locked | online
+     * (an online buyer holds it or is paying for it).
+     */
+    public function plan(string $eventId): array
+    {
+        $this->shop->sweepHolds();
+        $this->event($eventId);
+
+        $orders = array_column($this->ems->emsRows('orders', ['event_id' => $eventId]), null, 'id');
+        $sold = [];
+        foreach ($this->ems->emsColumns('tickets', ['seat_id', 'status', 'order_item_id'], ['seat_id' => ['notNull' => true]]) as $t) {
+            if ($t->status !== 'Cancelled') {
+                $sold[$t->seat_id] = [$t->status === 'Checked-In' ? 'checked_in' : 'paid', (string) $t->order_item_id];
+            }
+        }
+        $held = [];
+        foreach ($this->db()->select('SELECT seat_id, order_id FROM `'.TicketSchema::table('seat_holds').'` WHERE event_id = ?', [$eventId]) as $h) {
+            $o = $orders[(string) ($h->order_id ?? '')] ?? null;
+            $held[$h->seat_id] = isset($o['booking_key']) ? ['unpaid', $o['id']] : ['online', ''];
+        }
+
+        $objects = [];
+        $count = [];
+        $taken = [];
+        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+            $kind = $s['kind'] ?? 'seat';
+            $label = (string) ($s['table_no'] ?? $s['seat_no'] ?? '');
+            $o = [
+                'id' => $s['id'], 'kind' => $kind, 'shape' => $s['shape'] ?? 'rect', 'label' => $label,
+                'meja' => (string) ($s['meja'] ?? ''), 'area' => (string) ($s['zone'] ?? ''), 'floor' => (string) ($s['floor'] ?? '1'),
+                'x' => (float) ($s['x'] ?? 0), 'y' => (float) ($s['y'] ?? 0), 'w' => (float) ($s['w'] ?? 44), 'h' => (float) ($s['h'] ?? 44),
+            ];
+            if (! in_array($kind, ['area', 'table'], true)) {
+                [$status, $orderId] = $sold[$s['id']] ?? match (true) {
+                    ($s['status'] ?? '') === 'Sold' => ['paid', ''],
+                    ($s['status'] ?? '') === 'Locked' => ['locked', ''],
+                    default => $held[$s['id']] ?? ['free', ''],
+                };
+                $cid = (string) ($s['ticket_class_id'] ?? '');
+                $o += ['class_id' => $cid, 'status' => $status, 'order_id' => $orderId, 'lock_reason' => (string) ($s['lock_reason'] ?? '')];
+                $count[$cid] ??= ['total' => 0, 'free' => 0];
+                $count[$cid]['total']++;
+                $count[$cid]['free'] += $status === 'free' ? 1 : 0;
+                if ($orderId !== '') {
+                    $taken[$orderId] = true;
+                }
+            }
+            $objects[] = $o;
+        }
+
+        $bookings = [];
+        $unpaid = ['count' => 0, 'amount' => 0];
+        $pendingStanding = [];
+        foreach ($orders as $id => $o) {
+            $pending = ($o['payment_status'] ?? '') === 'Pending';
+            if ($pending && isset($o['booking_key'])) {
+                $unpaid['count']++;
+                $unpaid['amount'] += (int) $o['total'];
+            }
+            if ($pending && (empty($o['expires_at']) || strtotime($o['expires_at']) >= time())) {
+                foreach ($o['items'] ?? [] as $it) {
+                    if (($it['seat_id'] ?? '') === '') {
+                        $cid = (string) ($it['class_id'] ?? '');
+                        $pendingStanding[$cid] = ($pendingStanding[$cid] ?? 0) + max(1, (int) ($it['capacity'] ?? 1));
+                    }
+                }
+            }
+            // standing-only bookings have no seat to hang on, but still need paying
+            if (isset($taken[$id]) || ($pending && isset($o['booking_key']))) {
+                $bookings[] = [
+                    'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''),
+                    'status' => (string) $o['payment_status'], 'total' => (int) $o['total'], 'channel' => (string) ($o['channel'] ?? ''),
+                    'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'due_at' => $o['due_at'] ?? null,
+                    'method' => (string) ($o['payment']['payment_method'] ?? ''),
+                    'standing' => array_sum(array_map(fn ($it) => ($it['seat_id'] ?? '') === '' ? (int) ($it['capacity'] ?? 1) : 0, $o['items'] ?? [])),
+                ];
+            }
+        }
+
+        $classes = [];
+        foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+            $seated = ! empty($c['is_seated']);
+            $classes[] = [
+                'id' => $c['id'], 'name' => (string) $c['name'], 'price' => (int) $c['price'], 'seated' => $seated,
+                'total' => $seated ? ($count[$c['id']]['total'] ?? 0) : (int) $c['quota'],
+                'free' => $seated ? ($count[$c['id']]['free'] ?? 0)
+                    : max(0, (int) $c['quota'] - (int) $c['sold'] - ($pendingStanding[$c['id']] ?? 0)),
+            ];
+        }
+
+        return ['objects' => $objects, 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid];
+    }
+
     // ───────────────────────────── bookings ──
 
     /**

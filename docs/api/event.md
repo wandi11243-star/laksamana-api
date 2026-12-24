@@ -222,6 +222,7 @@ Module `event`. A booking is an ordinary EMS order (`recorded_via: "office"`); n
 
 | Method | Path | Body |
 |---|---|---|
+| GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], unpaid: {count,amount}}`; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
 | POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
 | POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
 | POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |

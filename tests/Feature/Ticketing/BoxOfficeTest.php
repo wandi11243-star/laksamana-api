@@ -217,3 +217,22 @@ it('still issues tickets for an online order paid through the shop', function ()
         ->and(seatStatus($ev['id'], $ev['seats'][0]))->toBe('sold')
         ->and($shop->markPaid('ord_web')['sudah'])->toBeTrue();
 });
+
+it('draws each seat with its live status and counts what is left', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]]));
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][1]], ['payment' => ['method' => 'cash']]));
+    $this->withToken($token)->postJson($url, booking([], ['general' => [['class_id' => $ev['reg'], 'qty' => 2]]]));
+
+    $plan = $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->assertOk()->json('data');
+    $status = collect($plan['objects'])->pluck('status', 'id');
+    $free = collect($plan['classes'])->pluck('free', 'name');
+
+    expect([$status[$ev['seats'][0]], $status[$ev['seats'][1]], $status[$ev['seats'][2]]])->toBe(['unpaid', 'paid', 'free'])
+        ->and($free['VIP'])->toBe(1)->and($free['Reguler'])->toBe(3)
+        ->and($plan['unpaid'])->toBe(['count' => 2, 'amount' => 400000])
+        ->and($plan['bookings'])->toHaveCount(3);
+});
