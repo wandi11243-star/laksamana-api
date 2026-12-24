@@ -196,7 +196,7 @@ it('lays the house plan on an empty event once', function () {
     $token = loginAs(officeUser('u-planner'));
     $url = "/api/v1/event/events/{$event['id']}/seat-map/template";
 
-    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 374);
+    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 383);
     $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('error.code', 'layout_exists');
 });
 
@@ -557,14 +557,18 @@ it('refreshes a house plan in place without touching a booking', function () {
     $records->update('seats', $seat['id'], ['x' => 5], $records->find('seats', $seat['id'])['version'], true);
     $records->create('seats', ['event_id' => $ev['id'], 'kind' => 'table', 'table_no' => 'SF1', 'floor' => '2', 'x' => 1, 'y' => 1], ['id' => 'u', 'name' => 'U']);
 
+    $last = collect($objects)->first(fn ($o) => $o['kind'] === 'seat' && $o['label'] === '83');
+    $records->delete('seats', $last['id'], $records->find('seats', $last['id'])['version']);
+
     $look = $this->withToken($token)->postJson("$base/refresh")->assertOk()
-        ->assertJsonPath('data.applied', false)->assertJsonPath('data.moved', 1)->assertJsonPath('data.removed_tables', ['SF1']);
+        ->assertJsonPath('data.applied', false)->assertJsonPath('data.moved', 1)->assertJsonPath('data.added', 1)
+        ->assertJsonPath('data.removed_tables', ['SF1']);
     $this->withToken($token)->postJson("$base/refresh", ['version' => 'lama'])->assertStatus(409);
     $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk()->assertJsonPath('data.applied', true);
 
     expect((int) $records->find('seats', $seat['id'])['record']['x'])->toBe((int) $seat['x'])
         ->and(seatStatus($ev['id'], $seat['id']))->toBe('held');
-    $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.moved', 0)->assertJsonPath('data.removed', 0);
+    $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.moved', 0)->assertJsonPath('data.added', 0)->assertJsonPath('data.removed', 0);
 });
 
 it('leaves a plan of another making alone, and the cashier out', function () {

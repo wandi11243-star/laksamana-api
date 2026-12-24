@@ -235,7 +235,7 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 | POST | `/event/seat-templates` | `{name, event_id}` — keeps that event's plan (no prices, bookings or locks); max 20 |
 | DELETE | `/event/seat-templates/{id}` | saved templates only |
 | POST | `/event/events/{id}/seat-map/template` | `{template_id?, replace?}` — default the house plan. `replace` only while no seat is booked, sold or locked; it reuses a class of the same category ("Reguler+" = "Regular+") and removes the old plan's classes that were never sold or ordered |
-| POST | `/event/events/{id}/seat-map/refresh` | `{version?}` — bring a plan laid from the house plan up to date: positions by floor and number; seatless tables, loose chairs and the VIP room that left the house plan are removed; numbered seats and orders untouched. Without `version`: summary only. 409 `not_house`, `stale_layout` |
+| POST | `/event/events/{id}/seat-map/refresh` | `{version?}` — bring a plan laid from the house plan up to date: seats and tables by floor and number take its position, missing ones are added; signs and loose chairs become the house plan's, seatless tables that left it are removed; numbered seats are never removed, orders untouched. Without `version`: summary only. 409 `not_house`, `stale_layout` |
 | PUT, PATCH | `/event/ticket-classes/{id}` | a seated class with seats on the plan keeps the plan's quota and stays seated: 422 `quota_from_plan` |
 | POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |
 

@@ -158,19 +158,19 @@ class SeatLayout
     }
 
     /**
-     * Bring a plan laid from the house plan up to date: objects found by floor,
-     * kind and number take its position and size, and what the house plan no
-     * longer draws (a table without seats, a loose chair, the VIP room) goes.
-     * Numbered seats are never added or removed, so no order is touched.
+     * Bring a plan laid from the house plan up to date. Seats and tables are
+     * found by floor and number: they take its position, table and area, and the
+     * missing ones are added. Signs and loose chairs become the house plan's.
+     * A numbered seat is never removed or renumbered, so no order is touched.
      * Without $version nothing is written: the answer is only the summary.
      *
-     * @return array{moved:int,removed:int,removed_tables:list<string>,version:string,applied:bool}
+     * @return array{moved:int,added:int,removed:int,removed_tables:list<string>,version:string,applied:bool}
      */
     public function refresh(string $eventId, ?string $version, array $by): array
     {
         $this->box->requirePlanner($by);
 
-        return $this->box->atomic(fn () => $this->records->write(function () use ($eventId, $version) {
+        return $this->box->atomic(fn () => $this->records->write(function () use ($eventId, $version, $by) {
             $this->box->event($eventId);
             $seats = $this->ems->emsRows('seats', ['event_id' => $eventId]);
             if (! $seats) {
@@ -181,37 +181,42 @@ class SeatLayout
                 throw new BoxOfficeError('Denah sudah diubah orang lain. Muat ulang lalu ulangi.', 'stale_layout', 409);
             }
 
-            $key = fn (string $floor, string $kind, string $label) => $floor.'|'.$kind.'|'.mb_strtolower(trim($label));
+            // a seat or a table is its number; a sign is exactly what and where it is
+            $key = fn (string $floor, string $kind, array $o, string $label) => $kind === 'area'
+                ? implode('|', [$floor, $kind, $o['shape'] ?? 'rect', $label, (int) ($o['x'] ?? 0), (int) ($o['y'] ?? 0), (int) ($o['w'] ?? 0), (int) ($o['h'] ?? 0)])
+                : $floor.'|'.$kind.'|'.mb_strtolower(trim($label));
             $house = [];
             foreach ($this->house()['objects'] as $o) {
-                $house[$key((string) $o['floor'], $o['kind'], (string) $o['label'])] = $o;
+                $house[$key((string) $o['floor'], $o['kind'], $o, (string) $o['label'])][] = $o;
             }
 
-            $moves = $drops = $tables = $seated = [];
+            $moves = $drops = $tables = $seated = $loose = $classes = [];
             $numbered = $found = 0;
-            foreach ($seats as $s) {
-                if (($s['kind'] ?? 'seat') === 'seat') {
-                    $seated[(string) ($s['floor'] ?? '1').'|'.($s['meja'] ?? '')] = true;
-                }
-            }
             foreach ($seats as $s) {
                 $kind = (string) ($s['kind'] ?? 'seat');
                 $floor = (string) ($s['floor'] ?? '1');
                 $label = (string) ($s['table_no'] ?? $s['seat_no'] ?? '');
-                $o = $house[$key($floor, $kind, $label)] ?? null;
-                $numbered += $kind === 'seat' ? 1 : 0;
-                if ($o !== null) {
-                    $found += $kind === 'seat' ? 1 : 0;
-                    $next = ['x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h']];
+                $k = $key($floor, $kind, $s, $label);
+                $o = empty($house[$k]) ? null : array_shift($house[$k]);
+                $meja = (string) ($s['meja'] ?? '');
+                if ($kind === 'seat') {
+                    $numbered++;
+                    $classes[$floor][] = (string) ($s['ticket_class_id'] ?? '');
+                    $found += $o === null ? 0 : 1;
+                    $meja = $o === null ? $meja : (string) $o['meja'];
+                    $seated[$floor.'|'.$meja] = true;
+                }
+                if ($o === null) {
+                    if ($kind !== 'seat') {
+                        $loose[] = [(string) $s['id'], $kind, $floor, $label];
+                    }
+                } elseif ($kind !== 'area') {
+                    $next = ['x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'zone' => $o['area']];
+                    if ($kind === 'seat') {
+                        $next['meja'] = $o['meja'];
+                    }
                     if (self::differs($s, $next)) {
                         $moves[(string) $s['id']] = $next;
-                    }
-                } elseif (($kind === 'table' && ! isset($seated[$floor.'|'.$label]))
-                    // an unnumbered chair, or the room that held them
-                    || ($kind === 'area' && (($s['shape'] ?? '') === 'circle' || $label === 'RUANG VIP'))) {
-                    $drops[] = (string) $s['id'];
-                    if ($kind === 'table') {
-                        $tables[] = $label;
                     }
                 }
             }
@@ -219,8 +224,26 @@ class SeatLayout
             if ($numbered === 0 || $found < $numbered * 0.8) {
                 throw new BoxOfficeError('Denah event ini bukan dari denah bawaan, jadi tidak bisa diperbarui otomatis.', 'not_house', 409);
             }
+            // a table the house plan no longer draws stays only while a seat still belongs to it
+            foreach ($loose as [$id, $kind, $floor, $label]) {
+                if ($kind === 'table' && isset($seated[$floor.'|'.$label])) {
+                    continue;
+                }
+                $drops[] = $id;
+                if ($kind === 'table') {
+                    $tables[] = $label;
+                }
+            }
+            // a new seat joins the class most seats of its floor have; a floor without seats is left alone
+            $classOf = [];
+            foreach ($classes as $floor => $ids) {
+                $count = array_count_values($ids);
+                arsort($count);
+                $classOf[$floor] = (string) array_key_first($count);
+            }
+            $adds = array_values(array_filter(array_merge(...array_values($house)), fn ($o) => isset($classOf[$o['floor']])));
 
-            $apply = $version !== null && ($moves || $drops);
+            $apply = $version !== null && ($moves || $drops || $adds);
             if ($apply) {
                 foreach ($moves as $id => $next) {
                     $this->records->updateUnlocked('seats', (string) $id, $next, $this->records->find('seats', (string) $id)['version'], true);
@@ -228,11 +251,18 @@ class SeatLayout
                 foreach ($drops as $id) {
                     $this->records->deleteUnlocked('seats', $id, $this->records->find('seats', $id)['version']);
                 }
+                $byId = array_column($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]), null, 'id');
+                foreach ($adds as $o) {
+                    $classId = $o['kind'] === 'area' ? '' : $classOf[$o['floor']];
+                    $this->records->createUnlocked('seats', self::row($eventId, $o, $classId, (string) ($byId[$classId]['name'] ?? '')), $by);
+                }
+                $this->syncQuota($eventId, array_keys($byId), $by);
                 $current = self::version($this->ems->emsRows('seats', ['event_id' => $eventId]));
             }
             sort($tables, SORT_NATURAL);
 
-            return ['moved' => count($moves), 'removed' => count($drops), 'removed_tables' => $tables, 'version' => $current, 'applied' => $apply];
+            return ['moved' => count($moves), 'added' => count($adds), 'removed' => count($drops),
+                'removed_tables' => $tables, 'version' => $current, 'applied' => $apply];
         }));
     }
 
@@ -360,13 +390,7 @@ class SeatLayout
 
             $n = 0;
             foreach ($template['objects'] as $o) {
-                $this->records->createUnlocked('seats', [
-                    'event_id' => $eventId, 'ticket_class_id' => $have[$o['kelas']] ?? '', 'tier' => $o['kelas'],
-                    'floor' => $o['floor'], 'zone' => $o['area'], 'kind' => $o['kind'], 'shape' => $o['shape'],
-                    'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'capacity' => $o['capacity'],
-                    // the old office and the shop label an object by table_no
-                    'table_no' => $o['label'], 'seat_no' => $o['label'], 'meja' => $o['meja'], 'status' => 'Available',
-                ], $by);
+                $this->records->createUnlocked('seats', self::row($eventId, $o, $have[$o['kelas']] ?? '', $o['kelas']), $by);
                 $n += $o['kind'] === 'seat' ? 1 : 0;
             }
             $used = array_values(array_intersect_key($have, array_flip(array_column($wanted, 0))));
@@ -380,6 +404,18 @@ class SeatLayout
     }
 
     // ───────────────────────────── internals ──
+
+    /** A template object as a new seat row of one event. */
+    private static function row(string $eventId, array $o, string $classId, string $tier): array
+    {
+        return [
+            'event_id' => $eventId, 'ticket_class_id' => $classId, 'tier' => $tier,
+            'floor' => $o['floor'], 'zone' => $o['area'], 'kind' => $o['kind'], 'shape' => $o['shape'],
+            'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'capacity' => $o['capacity'],
+            // the old office and the shop label an object by table_no
+            'table_no' => $o['label'], 'seat_no' => $o['label'], 'meja' => $o['meja'], 'status' => 'Available',
+        ];
+    }
 
     /** Classes of the replaced plan that nothing was ever sold or ordered in. */
     private function dropEmptyClasses(string $eventId, array $rows, array $used): void
