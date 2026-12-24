@@ -41,6 +41,8 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::post('bookings/{orderId}/payments', [BO::class, 'pay']);
     Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
     Route::post('bookings/{orderId}/move', [BO::class, 'move']);
+    Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
+    Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
 });
 
 // Locks and layout: the Event panel only.
@@ -52,6 +54,8 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
     Route::get('seat-templates', [BO::class, 'templates']);
     Route::post('seat-templates', [BO::class, 'saveTemplate']);
     Route::delete('seat-templates/{templateId}', [BO::class, 'deleteTemplate']);
+    // filed at the counter, decided by Manajemen (checked in the service)
+    Route::post('refunds/{refundId}/approve', [BO::class, 'approveRefund']);
 });
 
 // Ticket money: the Event crew and Finance. Who may void is decided in the service.

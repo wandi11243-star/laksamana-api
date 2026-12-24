@@ -514,6 +514,57 @@ it('moves several seats together, or none of them', function () {
         ->and(seatStatus($ev['id'], $c))->not->toBe('available')->and(seatStatus($ev['id'], $d))->not->toBe('available');
 });
 
+it('refunds a paid order at once, only when Manajemen approves', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    boxUser('u-bos', 'Manajemen');
+    [$a, $b] = $ev['seats'];
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $id = $this->withToken($token)->postJson($url, booking([$a, $b], ['email' => 'Tamu@Contoh.test', 'payment' => ['method' => 'cash']]))->assertCreated()
+        ->assertJsonPath('data.email', 'tamu@contoh.test')->json('data.id');
+    $this->withToken($token)->getJson("/api/v1/event/bookings/{$id}/tickets")->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.class', 'VIP');
+
+    $ask = fn (array $body) => $this->withToken($token)->postJson("/api/v1/event/bookings/{$id}/refunds", $body + ['method' => 'transfer_uob', 'reason' => 'batal datang']);
+    $ask(['amount' => 500001])->assertStatus(422)->assertJsonPath('error.code', 'bad_amount');
+    $ask(['amount' => 400000, 'method' => 'compliment'])->assertStatus(422);
+    $ref = $ask(['amount' => 400000])->assertCreated()->json('data.id');
+    $ask(['amount' => 100000])->assertStatus(409)->assertJsonPath('error.code', 'refund_exists');
+    $this->withToken($token)->postJson("/api/v1/event/refunds/{$ref}/approve")->assertStatus(403);
+    $this->withToken($token)->getJson("$url")->assertOk()->assertJsonPath('data.0.refund.status', 'Pending')->assertJsonPath('data.0.status', 'Paid');
+    expect(seatStatus($ev['id'], $a))->not->toBe('available');
+
+    $this->app['auth']->forgetGuards();
+    $boss = loginAs(officeUser('u-bos'));
+    $this->app['auth']->forgetGuards();
+    $approve = fn () => $this->withToken($boss)->postJson("/api/v1/event/refunds/{$ref}/approve");
+    $approve()->assertOk()->assertJsonPath('data.payment_status', 'Refunded')->assertJsonPath('data.refund.amount', 400000);
+    $approve()->assertStatus(409)->assertJsonPath('error.code', 'already_refunded');
+    expect(seatStatus($ev['id'], $a))->toBe('available')->and(seatStatus($ev['id'], $b))->toBe('available')
+        ->and((int) app(EventState::class)->emsRow('ticketClasses', $ev['vip'])['sold'])->toBe(0);
+    $this->withToken($boss)->getJson("/api/v1/event/bookings/{$id}/tickets")->assertOk()->assertJsonCount(0, 'data');
+
+    $this->withToken($boss)->getJson("/api/v1/event/ticket-recap?event_id={$ev['id']}")->assertOk()
+        ->assertJsonPath('data.summary.total.amount', 500000)->assertJsonPath('data.summary.refund.amount', 400000)
+        ->assertJsonPath('data.summary.net', 100000);
+});
+
+it('returns a DP through a refund, and holds payment while it is being decided', function () {
+    $ev = boxEvent();
+    boxUser('u-bos2', 'Manajemen');
+    $token = loginAs(officeUser('u-bos2'));
+    [$a] = $ev['seats'];
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $id = $this->withToken($token)->postJson($url, booking([$a], ['payment' => ['method' => 'cash', 'amount' => 100000]]))->assertCreated()->json('data.id');
+    $ref = $this->withToken($token)->postJson("/api/v1/event/bookings/{$id}/refunds", ['amount' => 100000, 'method' => 'cash', 'reason' => 'sakit'])->assertCreated()->json('data.id');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/{$id}/payments", ['key' => 'k-lunas', 'method' => 'cash'])->assertStatus(409)->assertJsonPath('error.code', 'refund_pending');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/{$id}/cancel", ['reason' => 'x', 'forfeit' => true])->assertStatus(409)->assertJsonPath('error.code', 'refund_pending');
+
+    $this->withToken($token)->postJson("/api/v1/event/refunds/{$ref}/approve")->assertOk()->assertJsonPath('data.payment_status', 'Refunded');
+    expect(seatStatus($ev['id'], $a))->toBe('available');
+    $this->withToken($token)->getJson("/api/v1/event/ticket-recap?event_id={$ev['id']}")->assertOk()->assertJsonPath('data.summary.net', 0);
+});
+
 it('closes the floors of a ticketed night to table reservations', function () {
     $ev = boxEvent(); // 19:00 WIB, seats on floor 1
     boxUser('u-meja', 'Reservasi', false);

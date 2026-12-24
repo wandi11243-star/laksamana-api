@@ -22,7 +22,7 @@ class BoxOfficeController
         $f = $r->validate([
             'q' => ['nullable', 'string', 'max:80'],
             'kolom' => ['nullable', Rule::in(['semua', 'meja', 'kursi', 'nama', 'hp'])],
-            'status' => ['nullable', Rule::in(['belum', 'dp', 'lunas', 'batal'])],
+            'status' => ['nullable', Rule::in(['belum', 'dp', 'lunas', 'batal', 'refund'])],
             'area' => ['nullable', 'string', 'max:60'],
             'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
             'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'paid', 'remaining', 'status', 'channel'])],
@@ -79,7 +79,7 @@ class BoxOfficeController
             $text = static fn (string $v) => preg_match('/^[=+\-@\t\r]/', $v) ? "'".$v : $v;
             fputcsv($out, ['Tanggal bayar', 'Event', 'Nama', 'No. HP', 'Metode', 'Nominal', 'Jenis', 'Sisa tagihan', 'Tiket', 'Sumber', 'Ticket Only', 'Diterima oleh', 'Pemberi izin', 'Alasan', 'Direfund'], ',', '"', '');
             foreach ($rows as $x) {
-                fputcsv($out, [$x['date'], $text($x['event']), $text($x['name']), $text($x['phone']), $x['method'], $x['amount'], $x['kind'], $x['remaining'], $x['tickets'],
+                fputcsv($out, [$x['date'], $text($x['event']), $text($x['name']), $text($x['phone']), $x['method'], ($x['out'] ? -$x['amount'] : $x['amount']), $x['kind'], $x['remaining'], $x['tickets'],
                     $x['channel'], $x['ticket_only'] ? 'ya' : '', $text($x['by']), $text($x['approver']), $text($x['reason']), $x['refunded'] ? 'ya' : ''], ',', '"', '');
             }
             fclose($out);
@@ -113,6 +113,7 @@ class BoxOfficeController
             'channel' => ['required', Rule::in(['pesan_dulu', 'on_the_spot'])],
             'name' => ['required', 'string', 'max:120'],
             'phone' => ['nullable', 'string', 'max:32'],
+            'email' => ['nullable', 'email', 'max:120'],
             'notes' => ['nullable', 'string', 'max:500'],
             'ticket_only' => ['boolean'],
             'seats' => ['array', 'max:100'],
@@ -195,6 +196,32 @@ class BoxOfficeController
         ]);
 
         return $this->answer(fn () => $this->layout->save($id, $in['version'], $in['objects'], self::by($r)));
+    }
+
+    public function refund(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate([
+            'amount' => ['required', 'integer', 'min:1', 'max:2000000000'],
+            'method' => ['required', Rule::in(array_values(array_diff(BoxOffice::METHODS, ['compliment'])))],
+            'reason' => ['required', 'string', 'max:200'],
+        ]);
+        $in['amount'] = (int) $in['amount'];
+
+        return $this->answer(fn () => $this->box->requestRefund($orderId, $in, self::by($r)), 201);
+    }
+
+    public function approveRefund(Request $r, string $refundId): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->approveRefund($refundId, self::by($r)));
+    }
+
+    public function tickets(string $orderId): JsonResponse
+    {
+        try {
+            return ApiResponse::ok($this->box->tickets($orderId));
+        } catch (BoxOfficeError $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
     }
 
     public function move(Request $r, string $orderId): JsonResponse

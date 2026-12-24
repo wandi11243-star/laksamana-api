@@ -12,6 +12,8 @@ use App\Modules\Event\Services\EventState;
  * shop as `xendit`, the old sales form as '' (it never asked how). A booking
  * paid in parts splits each part over its classes by their share of the price,
  * so the classes add up to the money received.
+ * A refund is its own line on the day it was approved (`out`): money in stays
+ * as it was received, and `net` is money in less refunds.
  * Dates are the day the money came in (WIB), not the event's day.
  */
 class TicketRecap
@@ -38,6 +40,14 @@ class TicketRecap
             }
         }
 
+        // old approvals left no record on the order: the day comes from the request
+        $approved = [];
+        foreach ($this->ems->emsRows('refunds') as $r) {
+            if (($r['status'] ?? '') === 'Approved') {
+                $approved[$r['order_id'] ?? ''] = $r;
+            }
+        }
+
         $rows = [];
         $unpaid = ['count' => 0, 'amount' => 0];
         $voided = ['count' => 0, 'amount' => 0];
@@ -47,6 +57,27 @@ class TicketRecap
             if ($status === 'Pending' && isset($o['booking_key'])) {
                 $unpaid['count']++;
                 $unpaid['amount'] += (int) ($o['total'] ?? 0) - BoxOffice::paid($o);
+            }
+            if ($status === 'Refunded') {
+                $old = $approved[$o['id']] ?? [];
+                $back = $o['refund'] ?? [
+                    'amount' => BoxOffice::received($o), 'method' => '', 'by' => (string) ($old['penyetuju'] ?? ''),
+                    'at' => $old['decided_at'] ?? $old['approved_at'] ?? $o['paid_at'] ?? $o['created'] ?? '', 'reason' => (string) ($old['reason'] ?? ''),
+                ];
+                $day = self::day((string) ($back['at'] ?? ''));
+                if (($day === '' || $day >= ($f['dari'] ?? '')) && (($f['sampai'] ?? '') === '' || $day <= $f['sampai'])
+                    && (! isset($f['method']) || $back['method'] === $f['method'])) {
+                    $rows[] = [
+                        'order_id' => $o['id'], 'event_id' => (string) ($o['event_id'] ?? ''),
+                        'event' => $titles[$o['event_id'] ?? ''] ?? '', 'date' => $day, 'at' => $back['at'] ?? '',
+                        'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''),
+                        'method' => (string) $back['method'], 'amount' => (int) $back['amount'], 'tickets' => 0,
+                        'channel' => (string) ($o['channel'] ?? ''), 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
+                        'by' => (string) ($back['by'] ?? ''), 'approver' => '', 'reason' => (string) ($back['reason'] ?? ''),
+                        'refunded' => true, 'box_office' => isset($o['booking_key']),
+                        'key' => 'refund', 'kind' => 'Refund', 'cancelled' => false, 'remaining' => 0, 'out' => true,
+                    ];
+                }
             }
             $payments = $o['payments'] ?? null;
             if ($payments === null) {
@@ -101,7 +132,7 @@ class TicketRecap
                     'by' => (string) ($p['by'] ?? ''), 'approver' => (string) ($p['approver'] ?? ''), 'reason' => (string) ($p['reason'] ?? ''),
                     'refunded' => $status === 'Refunded', 'box_office' => $crew,
                     'key' => (string) ($p['key'] ?? ''), 'kind' => $kind, 'cancelled' => $status === 'Failed',
-                    'remaining' => $status === 'Pending' ? max(0, $total - BoxOffice::paid($o)) : 0,
+                    'remaining' => $status === 'Pending' ? max(0, $total - BoxOffice::paid($o)) : 0, 'out' => false,
                 ];
                 if ($crew && $total > 0) {
                     $split = self::split($items, $total, $from + (int) $p['amount']);
@@ -125,29 +156,34 @@ class TicketRecap
         }
         usort($rows, fn ($a, $b) => strcmp((string) $b['at'], (string) $a['at']));
 
-        $group = function (string $key) use ($rows): array {
+        $in = array_values(array_filter($rows, fn ($r) => ! $r['out']));
+        $group = function (string $key) use ($in): array {
             $out = [];
-            foreach ($rows as $r) {
+            foreach ($in as $r) {
                 self::add($out, (string) $r[$key], $r['tickets'], $r['amount']);
             }
 
             return array_values($out);
         };
-        $part = function (callable $is) use ($rows): array {
-            $hit = array_filter($rows, $is);
+        $part = function (callable $is, ?array $of = null) use ($in): array {
+            $hit = array_filter($of ?? $in, $is);
 
             return ['count' => count($hit), 'tickets' => array_sum(array_column($hit, 'tickets')), 'amount' => array_sum(array_column($hit, 'amount'))];
         };
 
+        $total = $part(fn () => true);
+        $refund = $part(fn ($r) => $r['out'], $rows);
+
         return [
             'summary' => [
-                'total' => $part(fn () => true),
+                'total' => $total,
+                'net' => $total['amount'] - $refund['amount'],
                 'methods' => $group('method'),
                 'classes' => array_values($classes),
                 'channels' => $group('channel'),
                 'ticket_only' => $part(fn ($r) => $r['ticket_only']),
                 'compliment' => $part(fn ($r) => $r['method'] === 'compliment'),
-                'refunded' => $part(fn ($r) => $r['refunded']),
+                'refund' => $refund,
                 'unpaid' => $unpaid,
                 'voided' => $voided,
             ],

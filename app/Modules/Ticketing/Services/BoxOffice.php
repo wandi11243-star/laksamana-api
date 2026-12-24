@@ -125,6 +125,7 @@ class BoxOffice
         }
 
         $bookings = [];
+        $refunds = $this->liveRefunds();
         $unpaid = ['count' => 0, 'amount' => 0];
         $pendingStanding = [];
         foreach ($orders as $id => $o) {
@@ -147,7 +148,7 @@ class BoxOffice
                     'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''),
                     'status' => (string) $o['payment_status'], 'total' => (int) $o['total'], 'channel' => (string) ($o['channel'] ?? ''),
                     'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'due_at' => $o['due_at'] ?? null,
-                    ...self::money($o),
+                    ...self::money($o), 'refund' => self::refundView($o, $refunds[$id] ?? null),
                     'standing' => array_sum(array_map(fn ($it) => ($it['seat_id'] ?? '') === '' ? (int) ($it['capacity'] ?? 1) : 0, $o['items'] ?? [])),
                 ];
             }
@@ -303,7 +304,7 @@ class BoxOffice
             $total = array_sum(array_column($items, 'price'));
             $order = [
                 'id' => $id, 'event_id' => $eventId, 'buyer_name' => $in['name'], 'phone' => $in['phone'] ?? '',
-                'email' => '', 'birthdate' => '', 'notes' => $in['notes'] ?? '',
+                'email' => mb_strtolower($in['email'] ?? ''), 'birthdate' => '', 'notes' => $in['notes'] ?? '',
                 'subtotal' => $total, 'fee' => 0, 'total' => $total,
                 'payment_status' => 'Pending', 'payment_ref' => 'LM'.strtoupper(bin2hex(random_bytes(4))),
                 'recorded_by' => $by['name'], 'recorded_by_id' => $by['id'], 'recorded_via' => 'office',
@@ -337,7 +338,7 @@ class BoxOffice
         $payments = $o['payments'] ?? [];
         $live = array_values(array_filter($payments, fn ($p) => empty($p['void'])));
         // the shop and the old sales form keep no payment lines
-        $paid = isset($o['payments']) ? self::paid($o) : ($status === 'Paid' ? (int) ($o['total'] ?? 0) : 0);
+        $paid = self::received($o);
 
         return [
             'paid' => $paid,
@@ -370,6 +371,7 @@ class BoxOffice
                 throw new BoxOfficeError('Pesanan ini sudah lunas.', 'already_paid', 409);
             }
             $this->requirePending($order);
+            $this->requireNoRefund($orderId);
 
             return $this->settle($order, $payment, $by);
         });
@@ -384,6 +386,7 @@ class BoxOffice
         return $this->atomic(function () use ($orderId, $reason, $by, $forfeit) {
             $order = $this->crewOrder($orderId);
             $this->requirePending($order);
+            $this->requireNoRefund($orderId);
             if (($dp = self::paid($order)) > 0) {
                 if (! $forfeit) {
                     throw new BoxOfficeError('Pesanan ini sudah ada DP. Nyatakan DP hangus, atau batalkan dulu pembayarannya kalau DP dikembalikan.', 'has_dp', 409);
@@ -547,6 +550,177 @@ class BoxOffice
         return ($old['table_no'] ?? $old['seat_no'] ?? '').' → '.$label;
     }
 
+    // ───────────────────────────── refunds and tickets ──
+
+    /**
+     * Ask to give money back on a whole order: a paid one, or a booking with a
+     * DP. Nothing moves until Manajemen approves. `amount` may be less than
+     * what was received; the rest stays with the house.
+     *
+     * @param  array{amount:int,method:string,reason:string}  $in
+     * @return array<string,mixed> the request
+     */
+    public function requestRefund(string $orderId, array $in, array $by): array
+    {
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $in, $by) {
+            $order = $this->ems->emsRow('orders', $orderId);
+            if (! $order || ($order['payment_status'] ?? '') === 'Failed') {
+                throw new BoxOfficeError('Pesanan tidak ditemukan atau sudah dibatalkan.', 'not_found', 404);
+            }
+            if ($order['payment_status'] === 'Refunded') {
+                throw new BoxOfficeError('Pesanan ini sudah direfund.', 'already_refunded', 409);
+            }
+            $received = self::received($order);
+            if ($received < 1) {
+                throw new BoxOfficeError('Belum ada uang masuk di pesanan ini. Cukup batalkan.', 'nothing_paid', 409);
+            }
+            if ($in['amount'] > $received) {
+                throw new BoxOfficeError('Nominal refund tidak boleh melebihi uang masuk Rp'.number_format($received, 0, ',', '.').'.', 'bad_amount');
+            }
+            if (isset($this->liveRefunds()[$orderId])) {
+                throw new BoxOfficeError('Refund pesanan ini sudah diajukan.', 'refund_exists', 409);
+            }
+
+            return $this->records->create('refunds', [
+                'order_id' => $orderId, 'event_id' => (string) $order['event_id'], 'status' => 'Pending',
+                'amount' => $in['amount'], 'method' => $in['method'], 'reason' => $in['reason'],
+                'oleh' => $by['name'], 'requested_at' => gmdate('c'),
+            ], $by)['record'];
+        }));
+    }
+
+    /**
+     * Manajemen approves and it happens at once, all or nothing: order
+     * Refunded, tickets cancelled, seats free, class quota back. Also finishes
+     * an old approval that only changed the request.
+     *
+     * @return array<string,mixed> the order
+     */
+    public function approveRefund(string $refundId, array $by): array
+    {
+        if ($this->role($by['id']) !== 'manajemen') {
+            throw new BoxOfficeError('Hanya Manajemen yang boleh menyetujui refund.', 'role_not_allowed', 403);
+        }
+        $this->shop->sweepHolds();
+
+        return $this->atomic(fn () => $this->records->write(function () use ($refundId, $by) {
+            $refund = $this->ems->emsRow('refunds', $refundId);
+            $order = $refund ? $this->ems->emsRow('orders', (string) ($refund['order_id'] ?? '')) : null;
+            if (! $refund || ! $order || ($refund['status'] ?? '') === 'Rejected') {
+                throw new BoxOfficeError('Pengajuan refund tidak ditemukan.', 'not_found', 404);
+            }
+            if ($order['payment_status'] === 'Refunded') {
+                throw new BoxOfficeError('Refund ini sudah dijalankan.', 'already_refunded', 409);
+            }
+            if ($order['payment_status'] === 'Failed') {
+                throw new BoxOfficeError('Pesanannya sudah dibatalkan.', 'not_found', 409);
+            }
+            $orderId = (string) $order['id'];
+            $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled');
+            if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
+                throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini.', 'checked_in', 409);
+            }
+            // requests filed before amounts existed give everything back
+            $received = self::received($order);
+            $amount = min((int) ($refund['amount'] ?? $received), $received);
+
+            $back = [];
+            foreach ($tickets as $t) {
+                $t['status'] = 'Cancelled';
+                $this->ems->emsSetTicketStatus((string) $t['id'], 'Cancelled', $t, $this->ems->nowMs());
+                if (($t['seat_id'] ?? '') !== '' && ($seat = $this->ems->emsRow('seats', (string) $t['seat_id']))) {
+                    $seat['status'] = 'Available';
+                    $this->ems->emsSetSeatStatus((string) $t['seat_id'], 'Available', $seat, $this->ems->nowMs());
+                }
+                $back[$t['ticket_class_id'] ?? ''] = ($back[$t['ticket_class_id'] ?? ''] ?? 0) + 1;
+            }
+            foreach ($back as $classId => $n) {
+                if ($c = $this->ems->emsRow('ticketClasses', (string) $classId)) {
+                    $c['sold'] = max(0, (int) $c['sold'] - $n);
+                    $this->ems->emsSetClassSold((string) $classId, $c['sold'], $c, $this->ems->nowMs());
+                }
+            }
+            $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ?', [$orderId]);
+
+            $now = gmdate('c');
+            $order['payment_status'] = 'Refunded';
+            $order['refund'] = ['amount' => $amount, 'method' => (string) ($refund['method'] ?? ''), 'at' => $now, 'by' => $by['name'], 'reason' => (string) ($refund['reason'] ?? '')];
+            $order['log'][] = self::entry($by, 'refunded', (string) $amount);
+            $this->shop->saveOrder($order);
+            $version = $this->records->find('refunds', $refundId)['version'];
+            $this->records->updateUnlocked('refunds', $refundId, ($refund['status'] ?? '') === 'Approved'
+                ? ['diselesaikan_oleh' => $by['name'], 'diselesaikan_at' => $now]
+                : ['status' => 'Approved', 'penyetuju' => $by['name'], 'decided_at' => $now, 'approved_at' => $now], $version, true);
+
+            return $order;
+        }));
+    }
+
+    /** @return list<array<string,mixed>> the order's tickets, for the e-ticket screen */
+    public function tickets(string $orderId): array
+    {
+        if (! $this->ems->emsRow('orders', $orderId)) {
+            throw new BoxOfficeError('Pesanan tidak ditemukan.', 'not_found', 404);
+        }
+        $out = [];
+        foreach ($this->ems->emsRows('tickets', ['order_item_id' => $orderId]) as $t) {
+            if (($t['status'] ?? '') === 'Cancelled') {
+                continue;
+            }
+            $seat = ($t['seat_id'] ?? '') !== '' ? $this->ems->emsRow('seats', (string) $t['seat_id']) : null;
+            $class = $this->ems->emsRow('ticketClasses', (string) ($t['ticket_class_id'] ?? ''));
+            $out[] = [
+                'id' => $t['id'], 'number' => (string) ($t['ticket_number'] ?? ''), 'qr' => (string) ($t['qr_token'] ?? ''),
+                'status' => (string) ($t['status'] ?? ''), 'class' => (string) ($class['name'] ?? ''),
+                'seat' => (string) ($seat['table_no'] ?? $seat['seat_no'] ?? ''), 'table' => (string) ($seat['meja'] ?? ''),
+                'floor' => (string) ($seat['floor'] ?? ''),
+            ];
+        }
+        usort($out, fn ($a, $b) => strnatcasecmp($a['number'], $b['number']));
+
+        return $out;
+    }
+
+    /** Money the house holds for an order; a paid one without payment lines (online, old form) paid its total. */
+    public static function received(array $order): int
+    {
+        return isset($order['payments']) ? self::paid($order)
+            : (in_array($order['payment_status'] ?? '', ['Paid', 'Refunded'], true) ? (int) ($order['total'] ?? 0) : 0);
+    }
+
+    /** @return array<string,array<string,mixed>> the request still alive per order id */
+    private function liveRefunds(): array
+    {
+        $out = [];
+        foreach ($this->ems->emsRows('refunds') as $r) {
+            if (($r['status'] ?? '') !== 'Rejected') {
+                $out[(string) ($r['order_id'] ?? '')] = $r;
+            }
+        }
+
+        return $out;
+    }
+
+    /** What a screen shows of an order's refund; null when none was asked. */
+    private static function refundView(array $order, ?array $request): ?array
+    {
+        if (isset($order['refund'])) {
+            return ['status' => 'Approved', 'amount' => (int) $order['refund']['amount'], 'method' => (string) $order['refund']['method'], 'reason' => (string) $order['refund']['reason']];
+        }
+
+        return $request ? [
+            'status' => (string) $request['status'], 'amount' => (int) ($request['amount'] ?? self::received($order)),
+            'method' => (string) ($request['method'] ?? ''), 'reason' => (string) ($request['reason'] ?? ''),
+        ] : null;
+    }
+
+    private function requireNoRefund(string $orderId): void
+    {
+        if (isset($this->liveRefunds()[$orderId])) {
+            throw new BoxOfficeError('Pesanan ini sedang diajukan refund. Tunggu keputusannya.', 'refund_pending', 409);
+        }
+    }
+
     // ───────────────────────────── the list ──
 
     /**
@@ -575,8 +749,9 @@ class BoxOffice
 
         $q = mb_strtolower(trim($f['q'] ?? ''));
         $column = $f['kolom'] ?? 'semua';
-        $want = ['belum' => 'Pending', 'dp' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed'][$f['status'] ?? ''] ?? null;
+        $want = ['belum' => 'Pending', 'dp' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed', 'refund' => 'Refunded'][$f['status'] ?? ''] ?? null;
         $rows = [];
+        $refunds = $this->liveRefunds();
         foreach ($this->ems->emsRows('orders', ['event_id' => $eventId], 'created_at DESC') as $o) {
             $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
             $sold = array_column($o['items'] ?? [], null, 'seat_id');
@@ -598,6 +773,7 @@ class BoxOffice
                 'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine,
+                'refund' => self::refundView($o, $refunds[$o['id']] ?? null),
                 'standing' => array_sum(array_map(fn ($i) => ($i['seat_id'] ?? '') === '' ? (int) ($i['capacity'] ?? 1) : 0, $o['items'] ?? [])),
             ];
         }
