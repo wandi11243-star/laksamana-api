@@ -22,7 +22,7 @@ class BoxOfficeController
         $f = $r->validate([
             'q' => ['nullable', 'string', 'max:80'],
             'kolom' => ['nullable', Rule::in(['semua', 'meja', 'kursi', 'nama', 'hp'])],
-            'status' => ['nullable', Rule::in(['belum', 'lunas', 'batal'])],
+            'status' => ['nullable', Rule::in(['belum', 'dp', 'lunas', 'batal'])],
             'area' => ['nullable', 'string', 'max:60'],
             'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
             'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'status', 'channel'])],
@@ -47,9 +47,9 @@ class BoxOfficeController
 
     public function void(Request $r, string $orderId): JsonResponse
     {
-        $in = $r->validate(['reason' => ['required', 'string', 'max:200']]);
+        $in = $r->validate(['reason' => ['required', 'string', 'max:200'], 'key' => ['nullable', 'string', 'max:64']]);
 
-        return $this->answer(fn () => $this->box->voidPayment($orderId, $in['reason'], self::by($r)));
+        return $this->answer(fn () => $this->box->voidPayment($orderId, $in['reason'], self::by($r), $in['key'] ?? null));
     }
 
     public function recap(Request $r): JsonResponse
@@ -77,9 +77,9 @@ class BoxOfficeController
             fwrite($out, "\xEF\xBB\xBF"); // Excel reads UTF-8 only with a BOM
             // a name typed as "=..." must stay text in Excel, not become a formula
             $text = static fn (string $v) => preg_match('/^[=+\-@\t\r]/', $v) ? "'".$v : $v;
-            fputcsv($out, ['Tanggal bayar', 'Event', 'Nama', 'No. HP', 'Metode', 'Nominal', 'Tiket', 'Sumber', 'Ticket Only', 'Diterima oleh', 'Pemberi izin', 'Alasan', 'Direfund'], ',', '"', '');
+            fputcsv($out, ['Tanggal bayar', 'Event', 'Nama', 'No. HP', 'Metode', 'Nominal', 'Jenis', 'Sisa tagihan', 'Tiket', 'Sumber', 'Ticket Only', 'Diterima oleh', 'Pemberi izin', 'Alasan', 'Direfund'], ',', '"', '');
             foreach ($rows as $x) {
-                fputcsv($out, [$x['date'], $text($x['event']), $text($x['name']), $text($x['phone']), $x['method'], $x['amount'], $x['tickets'],
+                fputcsv($out, [$x['date'], $text($x['event']), $text($x['name']), $text($x['phone']), $x['method'], $x['amount'], $x['kind'], $x['remaining'], $x['tickets'],
                     $x['channel'], $x['ticket_only'] ? 'ya' : '', $text($x['by']), $text($x['approver']), $text($x['reason']), $x['refunded'] ? 'ya' : ''], ',', '"', '');
             }
             fclose($out);
@@ -142,9 +142,9 @@ class BoxOfficeController
 
     public function cancel(Request $r, string $orderId): JsonResponse
     {
-        $in = $r->validate(['reason' => ['required', 'string', 'max:200']]);
+        $in = $r->validate(['reason' => ['required', 'string', 'max:200'], 'forfeit' => ['boolean']]);
 
-        return $this->answer(fn () => $this->box->cancel($orderId, $in['reason'], self::by($r)));
+        return $this->answer(fn () => $this->box->cancel($orderId, $in['reason'], self::by($r), (bool) ($in['forfeit'] ?? false)));
     }
 
     public function lock(Request $r, string $id): JsonResponse
@@ -225,6 +225,8 @@ class BoxOfficeController
     {
         return [
             $prefix.'method' => [$required, Rule::in(BoxOffice::METHODS)],
+            // empty = everything that is left; less than that is a DP
+            $prefix.'amount' => ['nullable', 'integer', 'min:1', 'max:2000000000'],
             $prefix.'approver' => ['nullable', 'string', 'max:120'],
             $prefix.'reason' => ['nullable', 'string', 'max:200'],
         ];

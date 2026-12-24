@@ -71,7 +71,7 @@ class BoxOffice
      * bookings behind the taken seats, and what is left per class. The whole
      * event at once: a plan is a map, not a paged list.
      *
-     * Seat status: free | unpaid | paid | checked_in | locked | online
+     * Seat status: free | unpaid | partial (DP) | paid | checked_in | locked | online
      * (an online buyer holds it or is paying for it).
      */
     public function plan(string $eventId): array
@@ -91,7 +91,7 @@ class BoxOffice
         $held = [];
         foreach ($this->db()->select('SELECT seat_id, order_id FROM `'.TicketSchema::table('seat_holds').'` WHERE event_id = ?', [$eventId]) as $h) {
             $o = $orders[(string) ($h->order_id ?? '')] ?? null;
-            $held[$h->seat_id] = isset($o['booking_key']) ? ['unpaid', $o['id']] : ['online', ''];
+            $held[$h->seat_id] = isset($o['booking_key']) ? [self::paid($o) > 0 ? 'partial' : 'unpaid', $o['id']] : ['online', ''];
         }
 
         $rows = $this->ems->emsRows('seats', ['event_id' => $eventId]);
@@ -131,7 +131,7 @@ class BoxOffice
             $pending = ($o['payment_status'] ?? '') === 'Pending';
             if ($pending && isset($o['booking_key'])) {
                 $unpaid['count']++;
-                $unpaid['amount'] += (int) $o['total'];
+                $unpaid['amount'] += (int) $o['total'] - self::paid($o);
             }
             if ($pending && (empty($o['expires_at']) || strtotime($o['expires_at']) >= time())) {
                 foreach ($o['items'] ?? [] as $it) {
@@ -147,7 +147,7 @@ class BoxOffice
                     'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''),
                     'status' => (string) $o['payment_status'], 'total' => (int) $o['total'], 'channel' => (string) ($o['channel'] ?? ''),
                     'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'due_at' => $o['due_at'] ?? null,
-                    'method' => (string) ($o['payment']['payment_method'] ?? ''),
+                    ...self::money($o),
                     'standing' => array_sum(array_map(fn ($it) => ($it['seat_id'] ?? '') === '' ? (int) ($it['capacity'] ?? 1) : 0, $o['items'] ?? [])),
                 ];
             }
@@ -284,6 +284,10 @@ class BoxOffice
             if (! $items) {
                 throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
             }
+            // a guest at the counter pays now; only a booking ahead may wait
+            if ($in['channel'] === 'on_the_spot' && ! isset($in['payment'])) {
+                throw new BoxOfficeError('On The Spot harus dibayar saat itu juga. Kalau belum bayar, pilih Pesan dulu.', 'payment_required');
+            }
             $compliment = ($in['payment']['method'] ?? '') === 'compliment';
             foreach ($items as $it) {
                 if (! $compliment && $it['price'] <= 0) {
@@ -304,7 +308,7 @@ class BoxOffice
                 'payment_status' => 'Pending', 'payment_ref' => 'LM'.strtoupper(bin2hex(random_bytes(4))),
                 'recorded_by' => $by['name'], 'recorded_by_id' => $by['id'], 'recorded_via' => 'office',
                 'channel' => $in['channel'], 'ticket_only' => (bool) ($in['ticket_only'] ?? false),
-                'due_at' => gmdate('c', self::dueAt((string) ($event['start_datetime'] ?? ''), $now)),
+                'due_at' => $in['channel'] === 'on_the_spot' ? null : gmdate('c', self::dueAt((string) ($event['start_datetime'] ?? ''), $now)),
                 'items' => $items, 'payments' => [], 'booking_key' => $in['key'],
                 'access_token' => TicketShop::randomToken(18), 'created' => gmdate('c', $now),
                 'log' => [self::entry($by, 'booked')],
@@ -320,37 +324,79 @@ class BoxOffice
         });
     }
 
-    /** Receive the full amount of a booking. No part payments. */
+    /** Rupiah received and not voided. */
+    public static function paid(array $order): int
+    {
+        return array_sum(array_map(fn ($p) => empty($p['void']) ? (int) $p['amount'] : 0, $order['payments'] ?? []));
+    }
+
+    /** What the screens show of an order's money. */
+    private static function money(array $o): array
+    {
+        $status = (string) ($o['payment_status'] ?? '');
+        $payments = $o['payments'] ?? [];
+        $live = array_values(array_filter($payments, fn ($p) => empty($p['void'])));
+        // the shop and the old sales form keep no payment lines
+        $paid = isset($o['payments']) ? self::paid($o) : ($status === 'Paid' ? (int) ($o['total'] ?? 0) : 0);
+
+        return [
+            'paid' => $paid,
+            'remaining' => $status === 'Pending' ? max(0, (int) ($o['total'] ?? 0) - $paid) : 0,
+            'method' => (string) ($o['payment']['payment_method'] ?? ($live ? $live[count($live) - 1]['method'] : '')),
+            'payments' => array_map(fn ($p) => [
+                'key' => (string) ($p['key'] ?? ''), 'method' => (string) ($p['method'] ?? ''), 'amount' => (int) ($p['amount'] ?? 0),
+                'at' => $p['at'] ?? null, 'by' => (string) ($p['by'] ?? ''), 'void' => ! empty($p['void']),
+            ], $payments),
+        ];
+    }
+
+    /** Receive money for a booking: a part (DP) or, without an amount, all that is left. */
     public function pay(string $orderId, array $payment, array $by): array
     {
         return $this->atomic(function () use ($orderId, $payment, $by) {
             $order = $this->crewOrder($orderId);
-            if ($order['payment_status'] === 'Paid') {
-                if (in_array($payment['key'], array_column($order['payments'] ?? [], 'key'), true)) {
-                    return $order;
+            foreach ($order['payments'] ?? [] as $p) {
+                if (($p['key'] ?? '') !== $payment['key']) {
+                    continue;
                 }
+                // a late repeat of a request whose payment was voided must not pay again
+                if (! empty($p['void'])) {
+                    throw new BoxOfficeError('Pembayaran ini sudah pernah dibatalkan. Muat ulang lalu catat lagi.', 'payment_voided', 409);
+                }
+
+                return $order; // the same button press arriving twice
+            }
+            if ($order['payment_status'] === 'Paid') {
                 throw new BoxOfficeError('Pesanan ini sudah lunas.', 'already_paid', 409);
             }
             $this->requirePending($order);
-            // a late repeat of a request whose payment was voided must not pay again
-            if (in_array($payment['key'], array_column($order['payments'] ?? [], 'key'), true)) {
-                throw new BoxOfficeError('Pembayaran ini sudah pernah dibatalkan. Muat ulang lalu catat lagi.', 'payment_voided', 409);
-            }
 
             return $this->settle($order, $payment, $by);
         });
     }
 
-    /** Release an unpaid booking. A paid one is a refund, which is not done here. */
-    public function cancel(string $orderId, string $reason, array $by): array
+    /**
+     * Release a booking that is not fully paid. With a DP on it, Manajemen says
+     * the DP is forfeited; a DP that goes back to the guest is voided first.
+     */
+    public function cancel(string $orderId, string $reason, array $by, bool $forfeit = false): array
     {
-        return $this->atomic(function () use ($orderId, $reason, $by) {
+        return $this->atomic(function () use ($orderId, $reason, $by, $forfeit) {
             $order = $this->crewOrder($orderId);
             $this->requirePending($order);
+            if (($dp = self::paid($order)) > 0) {
+                if (! $forfeit) {
+                    throw new BoxOfficeError('Pesanan ini sudah ada DP. Nyatakan DP hangus, atau batalkan dulu pembayarannya kalau DP dikembalikan.', 'has_dp', 409);
+                }
+                if ($this->role($by['id']) !== 'manajemen') {
+                    throw new BoxOfficeError('Hanya Manajemen yang boleh menghanguskan DP.', 'role_not_allowed', 403);
+                }
+                $order['dp_forfeited'] = $dp;
+            }
             $order['payment_status'] = 'Failed';
             $order['cancel_reason'] = $reason;
             $order['cancelled_at'] = gmdate('c');
-            $order['log'][] = self::entry($by, 'cancelled', $reason);
+            $order['log'][] = self::entry($by, isset($order['dp_forfeited']) ? 'dp_forfeited' : 'cancelled', $reason);
             $this->shop->saveOrder($order);
             $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ?', [$orderId]);
 
@@ -359,19 +405,35 @@ class BoxOffice
     }
 
     /**
-     * A payment recorded wrongly is voided, never deleted: the booking goes back
-     * to unpaid, its tickets stop working and its seats are held again.
+     * A payment recorded wrongly is voided, never deleted; without a key the
+     * latest one. A booking that was fully paid goes back to not fully paid: its
+     * tickets stop working and its seats are held again.
      */
-    public function voidPayment(string $orderId, string $reason, array $by): array
+    public function voidPayment(string $orderId, string $reason, array $by, ?string $key = null): array
     {
         if ($this->role($by['id']) !== 'manajemen' && ! $this->access->hasModule($by['id'], 'finance')) {
             throw new BoxOfficeError('Hanya Manajemen atau Finance yang boleh membatalkan pembayaran.', 'role_not_allowed', 403);
         }
 
-        return $this->atomic(function () use ($orderId, $reason, $by) {
+        return $this->atomic(function () use ($orderId, $reason, $by, $key) {
             $order = $this->crewOrder($orderId);
-            if ($order['payment_status'] !== 'Paid') {
-                throw new BoxOfficeError('Pesanan ini belum lunas.', 'not_paid', 409);
+            $at = null;
+            foreach ($order['payments'] ?? [] as $i => $p) {
+                if (empty($p['void']) && ($key === null || ($p['key'] ?? '') === $key)) {
+                    $at = $i;
+                }
+            }
+            if ($at === null || ! in_array($order['payment_status'], ['Pending', 'Paid'], true)) {
+                throw new BoxOfficeError('Pembayaran ini tidak bisa dibatalkan.', 'not_paid', 409);
+            }
+            $compliment = $order['payments'][$at]['method'] === 'compliment';
+            $order['payments'][$at]['void'] = ['at' => gmdate('c'), 'by' => $by['name'], 'reason' => $reason];
+            $order['log'][] = self::entry($by, 'payment_voided', $reason);
+            // a DP on a booking that was never fully paid has no tickets to take back
+            if ($order['payment_status'] === 'Pending') {
+                $this->shop->saveOrder($order);
+
+                return $order;
             }
             $tickets = $this->ems->emsRows('tickets', ['order_item_id' => $orderId]);
             if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
@@ -393,9 +455,6 @@ class BoxOffice
                 }
             }
 
-            $last = array_key_last($order['payments']);
-            $compliment = $order['payments'][$last]['method'] === 'compliment';
-            $order['payments'][$last]['void'] = ['at' => gmdate('c'), 'by' => $by['name'], 'reason' => $reason];
             foreach ($order['items'] as &$it) {
                 if ($compliment) {
                     $it['price'] = $it['list_price'];
@@ -413,7 +472,6 @@ class BoxOffice
             $order['subtotal'] = $order['total'] = array_sum(array_column($order['items'], 'price'));
             $order['payment_status'] = 'Pending';
             unset($order['paid_at'], $order['payment']);
-            $order['log'][] = self::entry($by, 'payment_voided', $reason);
             $this->shop->saveOrder($order);
 
             return $order;
@@ -502,7 +560,7 @@ class BoxOffice
 
         $q = mb_strtolower(trim($f['q'] ?? ''));
         $column = $f['kolom'] ?? 'semua';
-        $want = ['belum' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed'][$f['status'] ?? ''] ?? null;
+        $want = ['belum' => 'Pending', 'dp' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed'][$f['status'] ?? ''] ?? null;
         $rows = [];
         foreach ($this->ems->emsRows('orders', ['event_id' => $eventId], 'created_at DESC') as $o) {
             $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
@@ -511,9 +569,10 @@ class BoxOffice
                 'id' => '', 'label' => (string) $sold[$id]['label'], 'meja' => (string) ($sold[$id]['meja'] ?? ''), 'area' => '', 'floor' => (string) ($sold[$id]['floor'] ?? '1'),
             ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
-            $method = (string) ($o['payment']['payment_method'] ?? '');
+            $money = self::money($o);
             if (($want !== null && $status !== $want)
-                || (($f['method'] ?? '') !== '' && $method !== $f['method'])
+                || (in_array($f['status'] ?? '', ['belum', 'dp'], true) && ($money['paid'] > 0) !== ($f['status'] === 'dp'))
+                || (($f['method'] ?? '') !== '' && $money['method'] !== $f['method'])
                 || (($f['area'] ?? '') !== '' && ! in_array($f['area'], array_column($mine, 'area'), true))
                 || ($q !== '' && ! self::matches($o, $mine, $q, $column))) {
                 continue;
@@ -521,7 +580,7 @@ class BoxOffice
             $rows[] = [
                 'id' => $o['id'], 'ref' => (string) ($o['payment_ref'] ?? ''), 'name' => (string) ($o['buyer_name'] ?? ''),
                 'phone' => (string) ($o['phone'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
-                'channel' => (string) ($o['channel'] ?? ''), 'method' => $method, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
+                'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine,
                 'standing' => array_sum(array_map(fn ($i) => ($i['seat_id'] ?? '') === '' ? (int) ($i['capacity'] ?? 1) : 0, $o['items'] ?? [])),
@@ -758,27 +817,52 @@ class BoxOffice
         }
     }
 
-    /** Mark paid and issue the tickets. Runs inside the caller's lock. */
+    /**
+     * Record one payment; when nothing is left, mark paid and issue the tickets.
+     * Runs inside the caller's lock.
+     */
     private function settle(array $order, array $payment, array $by): array
     {
         $method = $payment['method'];
+        $paid = self::paid($order);
         if ($method === 'compliment') {
             if (trim($payment['approver'] ?? '') === '' || trim($payment['reason'] ?? '') === '') {
                 throw new BoxOfficeError('Compliment wajib mencantumkan pemberi izin dan alasan.', 'reason_required');
+            }
+            if ($paid > 0) {
+                throw new BoxOfficeError('Pesanan ini sudah ada DP, jadi tidak bisa Compliment.', 'has_dp', 409);
             }
             foreach ($order['items'] as &$it) {
                 $it['price'] = 0;
             }
             unset($it);
             $order['subtotal'] = $order['total'] = 0;
-        } elseif ((int) $order['total'] <= 0) {
-            throw new BoxOfficeError('Pesanan Rp0 hanya bisa lewat Compliment.', 'no_price');
+            $amount = 0;
+        } else {
+            if ((int) $order['total'] <= 0) {
+                throw new BoxOfficeError('Pesanan Rp0 hanya bisa lewat Compliment.', 'no_price');
+            }
+            $left = (int) $order['total'] - $paid;
+            $amount = isset($payment['amount']) ? (int) $payment['amount'] : $left;
+            if ($amount < 1 || $amount > $left) {
+                throw new BoxOfficeError('Nominal harus antara Rp1 dan sisa tagihan Rp'.number_format($left, 0, ',', '.').'.', 'bad_amount');
+            }
+            if ($amount < $left && ($order['channel'] ?? '') === 'on_the_spot') {
+                throw new BoxOfficeError('On The Spot harus dibayar penuh. DP hanya untuk Pesan dulu.', 'full_only');
+            }
         }
         $order['payments'][] = array_filter([
-            'key' => $payment['key'], 'method' => $method, 'amount' => (int) $order['total'],
+            'key' => $payment['key'], 'method' => $method, 'amount' => $amount,
             'at' => gmdate('c'), 'by' => $by['name'], 'by_id' => $by['id'],
             'approver' => $payment['approver'] ?? '', 'reason' => $payment['reason'] ?? '',
         ], fn ($v) => $v !== '');
+
+        if ($paid + $amount < (int) $order['total']) {
+            $order['log'][] = self::entry($by, 'dp', $method.' '.$amount);
+            $this->shop->saveOrder($order);
+
+            return $order;
+        }
         $order['payment'] = ['status' => 'PAID', 'payment_method' => $method, 'paid_amount' => (int) $order['total']];
         $order['payment_status'] = 'Paid';
         $order['paid_at'] = gmdate('c');

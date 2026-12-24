@@ -587,3 +587,78 @@ it('leaves a plan of another making alone, and the cashier out', function () {
     $this->app['auth']->forgetGuards();
     $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('error.code', 'not_house');
 });
+
+it('takes a DP, then the rest, and issues tickets only when fully paid', function () {
+    $ev = boxEvent();
+    boxUser('u-dp', 'Kasir');
+    $token = loginAs(officeUser('u-dp'));
+    $order = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings",
+        booking([$ev['seats'][0], $ev['seats'][1]], ['payment' => ['method' => 'cash', 'amount' => 100000]]))->assertCreated()
+        ->assertJsonPath('data.payment_status', 'Pending')->assertJsonPath('data.total', 500000)->json('data.id');
+    $tickets = fn () => app(EventState::class)->emsRows('tickets', ['order_item_id' => $order]);
+    $pay = fn (array $body) => $this->withToken($token)->postJson("/api/v1/event/bookings/{$order}/payments", $body);
+
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('held')->and($tickets())->toBe([]);
+    $plan = $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->json('data');
+    expect(collect($plan['objects'])->firstWhere('id', $ev['seats'][0])['status'])->toBe('partial')
+        ->and($plan['unpaid'])->toBe(['count' => 1, 'amount' => 400000]);
+
+    $pay(['key' => 'a', 'method' => 'cash', 'amount' => 400001])->assertStatus(422)->assertJsonPath('error.code', 'bad_amount');
+    $pay(['key' => 'b', 'method' => 'qris_bri', 'amount' => 150000])->assertOk()->assertJsonPath('data.payment_status', 'Pending');
+    // the same press again records nothing more
+    $pay(['key' => 'b', 'method' => 'qris_bri', 'amount' => 150000])->assertOk()->assertJsonCount(2, 'data.payments');
+    $pay(['key' => 'c', 'method' => 'compliment', 'approver' => 'O', 'reason' => 'x'])->assertStatus(409)->assertJsonPath('error.code', 'has_dp');
+    $row = $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/bookings?status=dp")->assertOk()->json('data.0');
+    expect([$row['paid'], $row['remaining']])->toBe([250000, 250000])->and($tickets())->toBe([]);
+
+    $pay(['key' => 'd', 'method' => 'edc_bca'])->assertOk()->assertJsonPath('data.payment_status', 'Paid');
+    expect($tickets())->toHaveCount(2)->and(seatStatus($ev['id'], $ev['seats'][0]))->toBe('sold');
+
+    $recap = $this->withToken($token)->getJson('/api/v1/event/ticket-recap?event_id='.$ev['id'])->assertOk()->json('data');
+    expect($recap['summary']['total'])->toBe(['count' => 3, 'tickets' => 2, 'amount' => 500000])
+        ->and(array_sum(array_column($recap['summary']['classes'], 'amount')))->toBe(500000)
+        ->and(array_sum(array_column($recap['summary']['classes'], 'tickets')))->toBe(2)
+        ->and(collect($recap['rows'])->pluck('kind')->sort()->values()->all())->toBe(['DP', 'DP', 'Pelunasan']);
+});
+
+it('keeps On The Spot to full payment at once', function () {
+    $ev = boxEvent();
+    boxUser('u-ots', 'Kasir');
+    $token = loginAs(officeUser('u-ots'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $spot = ['channel' => 'on_the_spot'];
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], $spot))->assertStatus(422)->assertJsonPath('error.code', 'payment_required');
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], $spot + ['payment' => ['method' => 'cash', 'amount' => 1000]]))
+        ->assertStatus(422)->assertJsonPath('error.code', 'full_only');
+    // a refused payment leaves nothing behind
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], $spot + ['payment' => ['method' => 'cash']]))
+        ->assertCreated()->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.due_at', null);
+});
+
+it('forfeits a DP only by Manajemen, and voids one payment line at a time', function () {
+    $ev = boxEvent();
+    boxUser('u-kas4', 'Kasir');
+    boxUser('u-bos', 'Manajemen');
+    $token = loginAs(officeUser('u-kas4'));
+    $order = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings",
+        booking([$ev['seats'][0]], ['payment' => ['method' => 'cash', 'amount' => 50000]]))->json('data.id');
+    $base = "/api/v1/event/bookings/{$order}";
+    $this->withToken($token)->postJson("$base/payments", ['key' => 'z', 'method' => 'cash', 'amount' => 20000])->assertOk();
+    $this->withToken($token)->postJson("$base/cancel", ['reason' => 'batal'])->assertStatus(409)->assertJsonPath('error.code', 'has_dp');
+    $this->withToken($token)->postJson("$base/cancel", ['reason' => 'batal', 'forfeit' => true])->assertStatus(403);
+
+    $this->app['auth']->forgetGuards();
+    $boss = loginAs(officeUser('u-bos'));
+    $this->app['auth']->forgetGuards();
+    $this->withToken($boss)->postJson("$base/void", ['reason' => 'salah catat', 'key' => 'z'])->assertOk()
+        ->assertJsonPath('data.payment_status', 'Pending')->assertJsonPath('data.payments.1.void.reason', 'salah catat');
+    $this->withToken($boss)->postJson("$base/void", ['reason' => 'lagi', 'key' => 'z'])->assertStatus(409);
+    $this->withToken($boss)->postJson("$base/cancel", ['reason' => 'tidak datang', 'forfeit' => true])->assertOk()
+        ->assertJsonPath('data.payment_status', 'Failed')->assertJsonPath('data.dp_forfeited', 50000);
+
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
+    $s = $this->withToken($boss)->getJson('/api/v1/event/ticket-recap?event_id='.$ev['id'])->json('data.summary');
+    expect($s['total']['amount'])->toBe(50000)->and(array_sum(array_column($s['classes'], 'amount')))->toBe(50000)
+        ->and($s['unpaid']['count'])->toBe(0);
+});
