@@ -747,6 +747,18 @@ class BoxOffice
             }
         }
 
+        // the class as it is named now; `tier` covers an item of a class that is gone
+        $classNames = array_column($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]), 'name', 'id');
+        $labels = ['vip' => 'VIP', 'regular+' => 'Regular+', 'regular' => 'Regular'];
+        $present = [];
+        foreach ($classNames as $name) {
+            $present[self::category((string) $name)] = (string) $name;
+        }
+        $categories = [];
+        foreach (array_keys(array_intersect_key($labels, $present) + $present) as $key) {
+            $categories[] = ['key' => (string) $key, 'name' => $labels[$key] ?? $present[$key]];
+        }
+
         $q = mb_strtolower(trim($f['q'] ?? ''));
         $column = $f['kolom'] ?? 'semua';
         $want = ['belum' => 'Pending', 'dp' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed', 'refund' => 'Refunded'][$f['status'] ?? ''] ?? null;
@@ -764,6 +776,8 @@ class BoxOffice
                 || (in_array($f['status'] ?? '', ['belum', 'dp'], true) && ($money['paid'] > 0) !== ($f['status'] === 'dp'))
                 || (($f['method'] ?? '') !== '' && $money['method'] !== $f['method'])
                 || (($f['area'] ?? '') !== '' && ! in_array($f['area'], array_column($mine, 'area'), true))
+                || (($f['category'] ?? '') !== '' && ! in_array($f['category'], array_map(
+                    fn ($i) => self::category((string) ($classNames[$i['class_id'] ?? ''] ?? $i['tier'] ?? '')), $o['items'] ?? []), true))
                 || ($q !== '' && ! self::matches($o, $mine, $q, $column))) {
                 continue;
             }
@@ -793,6 +807,7 @@ class BoxOffice
         return [
             'rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'perPage' => $per,
             'areas' => array_values(array_unique(array_filter(array_column($seats, 'area')))),
+            'categories' => $categories,
         ];
     }
 

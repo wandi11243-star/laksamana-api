@@ -257,6 +257,12 @@ it('lists orders searched, filtered and paged by the server', function () {
     $this->withToken($token)->getJson("$url?perPage=1&page=2")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 2)->assertJsonPath('meta.page', 2);
     $this->withToken($token)->getJson("$url?perPage=1&page=99")->assertJsonPath('meta.page', 2);
     $this->withToken($token)->getJson("$url?perPage=101")->assertStatus(422);
+
+    $this->withToken($token)->postJson($url, booking([], ['name' => 'Rani', 'general' => [['class_id' => $ev['reg'], 'qty' => 1]]]))->assertStatus(201);
+    expect($names('category=vip'))->toBe(['Andi', 'Sari'])
+        ->and($names('category=regular'))->toBe(['Rani'])
+        ->and($names('category=regular%2B'))->toBe([]);
+    $this->withToken($token)->getJson($url)->assertJsonPath('meta.categories', [['key' => 'vip', 'name' => 'VIP'], ['key' => 'regular', 'name' => 'Regular']]);
 });
 
 it('adds up the recap per method to exactly what was received', function () {
