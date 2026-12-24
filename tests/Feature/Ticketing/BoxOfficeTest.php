@@ -262,7 +262,12 @@ it('lists orders searched, filtered and paged by the server', function () {
     expect($names('category=vip'))->toBe(['Andi', 'Sari'])
         ->and($names('category=regular'))->toBe(['Rani'])
         ->and($names('category=regular%2B'))->toBe([]);
-    $this->withToken($token)->getJson($url)->assertJsonPath('meta.categories', [['key' => 'vip', 'name' => 'VIP'], ['key' => 'regular', 'name' => 'Regular']]);
+    $this->withToken($token)->getJson($url)->assertJsonPath('meta.categories', [['key' => 'vip', 'name' => 'VIP', 'tickets' => 2, 'arrived' => 0], ['key' => 'regular', 'name' => 'Regular', 'tickets' => 1, 'arrived' => 0]]);
+
+    $andi = collect($this->withToken($token)->getJson($url)->json('data'))->firstWhere('name', 'Andi')['id'];
+    $ticket = $this->withToken($token)->getJson("/api/v1/event/bookings/$andi/tickets")->assertOk()->json('data.0.id');
+    app(EventRecords::class)->addCheckin(['ticket_id' => $ticket], 'Uji');
+    $this->withToken($token)->getJson("$url?q=andi&kolom=nama")->assertJsonPath('data.0.arrived', 1)->assertJsonPath('meta.categories.0.arrived', 1);
 });
 
 it('adds up the recap per method to exactly what was received', function () {
