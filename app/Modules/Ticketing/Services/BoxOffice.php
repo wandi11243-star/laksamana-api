@@ -145,7 +145,7 @@ class BoxOffice
             // standing-only bookings have no seat to hang on, but still need paying
             if (isset($taken[$id]) || ($pending && isset($o['booking_key']))) {
                 $bookings[] = [
-                    'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''),
+                    'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''),
                     'status' => (string) $o['payment_status'], 'total' => (int) $o['total'], 'channel' => (string) ($o['channel'] ?? ''),
                     'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'due_at' => $o['due_at'] ?? null,
                     ...self::money($o), 'refund' => self::refundView($o, $refunds[$id] ?? null),
@@ -769,7 +769,7 @@ class BoxOffice
             }
             $rows[] = [
                 'id' => $o['id'], 'ref' => (string) ($o['payment_ref'] ?? ''), 'name' => (string) ($o['buyer_name'] ?? ''),
-                'phone' => (string) ($o['phone'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
+                'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
                 'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine,
