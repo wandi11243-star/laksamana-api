@@ -229,8 +229,12 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 | GET | `/event/events/{id}/bookings` | `q`, `kolom` (semua/meja/kursi/nama/hp), `status` (belum/lunas/batal), `area`, `method`, `sort` (name/seats/total/status/channel) + `dir` (asc/desc), `page`, `perPage` (≤100) → orders, newest first unless sorted; `meta: {total,page,perPage,areas}` |
 | GET | `/event/ticket-recap` (and `.csv`) | module `event` or `finance`; `event_id`, `dari`, `sampai` (payment date, WIB), `method`, paging → `{summary, events, rows}`. **Already part of the cashier omset — never add it again** |
 | POST | `/event/bookings/{orderId}/void` | `{reason}` — Manajemen or module `finance`. Booking back to unpaid, tickets Cancelled, seats held again; refused after check-in |
+| PUT | `/event/events/{id}/seat-map` | `{version, objects:[{id?, kind, shape, label, meja, area, floor, class_id, capacity, x, y, w, h}]}` — the whole plan; `version` comes from the GET. 409 `stale_layout`, `seat_in_use` (a booked, sold or locked seat cannot be deleted or renumbered; it may move), 422 `duplicate_number`, `no_class`. Seated class quota follows the seat count |
+| GET | `/event/seat-templates` | `[{id, name, seats, tables, floors, created, by, builtin}]` |
+| POST | `/event/seat-templates` | `{name, event_id}` — keeps that event's plan (no prices, bookings or locks); max 20 |
+| DELETE | `/event/seat-templates/{id}` | saved templates only |
+| POST | `/event/events/{id}/seat-map/template` | `{template_id?, replace?}` — default the house plan. `replace` only while no seat is booked, sold or locked |
 | POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |
-| POST | `/event/events/{id}/seat-map/template` | Lantai 1 and 2 from `resources/ticketing/denah.json` on an event without seats; creates the classes VIP, Reguler+, Reguler at price 0 |
 
 - `key`: made by the client once per button press; sending it again returns the same order and takes no second payment.
 - `method`: `qris_bri`, `qris_mandiri`, `cash`, `transfer_uob`, `edc_bri`, `edc_bca`, `compliment` (needs `approver` and `reason`; amount 0).

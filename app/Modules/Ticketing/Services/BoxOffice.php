@@ -53,7 +53,7 @@ class BoxOffice
     }
 
     /** Locking seats and laying out a floor is not the cashier's job. */
-    private function requirePlanner(array $by): void
+    public function requirePlanner(array $by): void
     {
         if ($this->role($by['id']) === 'kasir') {
             throw new BoxOfficeError('Peran Kasir tidak boleh mengubah denah atau mengunci kursi.', 'role_not_allowed', 403);
@@ -88,10 +88,11 @@ class BoxOffice
             $held[$h->seat_id] = isset($o['booking_key']) ? ['unpaid', $o['id']] : ['online', ''];
         }
 
+        $rows = $this->ems->emsRows('seats', ['event_id' => $eventId]);
         $objects = [];
         $count = [];
         $taken = [];
-        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+        foreach ($rows as $s) {
             $kind = $s['kind'] ?? 'seat';
             $label = (string) ($s['table_no'] ?? $s['seat_no'] ?? '');
             $o = [
@@ -157,7 +158,7 @@ class BoxOffice
             ];
         }
 
-        return ['objects' => $objects, 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid];
+        return ['objects' => $objects, 'version' => SeatLayout::version($rows), 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid];
     }
 
     /** @return list<array{id:string,title:string,start:string,venue:string}> ticketed events on sale, soonest first */
@@ -368,7 +369,10 @@ class BoxOffice
         $rows = [];
         foreach ($this->ems->emsRows('orders', ['event_id' => $eventId], 'created_at DESC') as $o) {
             $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
-            $mine = array_values(array_filter(array_map(fn ($id) => $seats[$id] ?? null, $ids)));
+            $sold = array_column($o['items'] ?? [], null, 'seat_id');
+            $mine = array_values(array_filter(array_map(fn ($id) => $seats[$id] ?? (isset($sold[$id]['label']) ? [
+                'label' => (string) $sold[$id]['label'], 'meja' => (string) ($sold[$id]['meja'] ?? ''), 'area' => '', 'floor' => (string) ($sold[$id]['floor'] ?? '1'),
+            ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
             $method = (string) ($o['payment']['payment_method'] ?? '');
             if (($want !== null && $status !== $want)
@@ -455,52 +459,6 @@ class BoxOffice
         });
     }
 
-    /** Lay the house plan (Lantai 1 and 2) on an event that has no seats yet. */
-    public function applyTemplate(string $eventId, array $by): array
-    {
-        $this->requirePlanner($by);
-        $floors = json_decode((string) file_get_contents(resource_path('ticketing/denah.json')), true);
-
-        return $this->records->write(function () use ($eventId, $floors, $by) {
-            $this->event($eventId);
-            if ($this->ems->emsCount('seats', ['event_id' => $eventId]) > 0) {
-                throw new BoxOfficeError('Event ini sudah punya denah.', 'layout_exists', 409);
-            }
-            $have = [];
-            foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
-                $have[$c['name']] = $c['id'];
-            }
-            $seats = [];
-            foreach ($floors as $f) {
-                $seats[$f['kelas']] = count(array_filter($f['objek'], fn ($o) => $o['kind'] === 'seat'));
-            }
-            // prices stay 0 until the crew sets them; Reguler is standing, sold by quota
-            foreach ([['VIP', $seats['VIP'], true], ['Reguler+', $seats['Reguler+'], true], ['Reguler', 200, false]] as [$name, $quota, $seated]) {
-                $have[$name] ??= $this->records->createUnlocked('ticket-classes', [
-                    'event_id' => $eventId, 'name' => $name, 'price' => 0, 'quota' => $quota, 'sold' => 0,
-                    'is_seated' => $seated, 'benefit' => $name, 'description' => '',
-                ], $by)['record']['id'];
-            }
-
-            $n = 0;
-            foreach ($floors as $f) {
-                foreach ($f['objek'] as $o) {
-                    $label = $o['label'];
-                    $this->records->createUnlocked('seats', [
-                        'event_id' => $eventId, 'ticket_class_id' => $have[$f['kelas']], 'tier' => $f['kelas'],
-                        'floor' => $f['floor'], 'zone' => $o['area'] ?? '', 'kind' => $o['kind'], 'shape' => $o['shape'],
-                        'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'capacity' => $o['capacity'] ?? 0,
-                        // the old office and the shop label an object by table_no
-                        'table_no' => $label, 'seat_no' => $label, 'meja' => $o['meja'] ?? '', 'status' => 'Available',
-                    ], $by);
-                    $n += $o['kind'] === 'seat' ? 1 : 0;
-                }
-            }
-
-            return ['event_id' => $eventId, 'seats' => $n];
-        });
-    }
-
     // ───────────────────────────── internals ──
 
     /** H+24h, but no later than 18:00 WIB the day before; already past that = the event start. */
@@ -529,7 +487,7 @@ class BoxOffice
     }
 
     /** The shop's lock, and one transaction so a refused seat leaves nothing behind. */
-    private function atomic(\Closure $fn): mixed
+    public function atomic(\Closure $fn): mixed
     {
         $busy = 'Server sedang sibuk, coba lagi sebentar.';
         try {
@@ -539,7 +497,7 @@ class BoxOffice
         }
     }
 
-    private function event(string $id): array
+    public function event(string $id): array
     {
         $e = $this->ems->emsRow('events', $id);
         if (! $e) {

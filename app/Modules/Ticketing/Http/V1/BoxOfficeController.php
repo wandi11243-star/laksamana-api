@@ -4,6 +4,7 @@ namespace App\Modules\Ticketing\Http\V1;
 
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
+use App\Modules\Ticketing\Services\SeatLayout;
 use App\Modules\Ticketing\Services\TicketRecap;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -14,7 +15,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** /api/v1/event — tickets sold by the office crew (docs/api/event.md "Box office"). */
 class BoxOfficeController
 {
-    public function __construct(private readonly BoxOffice $box, private readonly TicketRecap $recap) {}
+    public function __construct(private readonly BoxOffice $box, private readonly TicketRecap $recap, private readonly SeatLayout $layout) {}
 
     public function orders(Request $r, string $id): JsonResponse
     {
@@ -160,7 +161,49 @@ class BoxOfficeController
 
     public function template(Request $r, string $id): JsonResponse
     {
-        return $this->answer(fn () => $this->box->applyTemplate($id, self::by($r)), 201);
+        $in = $r->validate(['template_id' => ['nullable', 'string', 'max:64'], 'replace' => ['boolean']]);
+
+        return $this->answer(fn () => $this->layout->apply($id, $in['template_id'] ?? SeatLayout::HOUSE, (bool) ($in['replace'] ?? false), self::by($r)), 201);
+    }
+
+    public function saveLayout(Request $r, string $id): JsonResponse
+    {
+        $in = $r->validate([
+            'version' => ['required', 'string', 'max:32'],
+            'objects' => ['required', 'array', 'max:2000'],
+            'objects.*.id' => ['nullable', 'string', 'max:64'],
+            'objects.*.kind' => ['required', Rule::in(['seat', 'table', 'area'])],
+            'objects.*.shape' => ['nullable', 'string', 'max:16'],
+            'objects.*.label' => ['required', 'string', 'max:32'],
+            'objects.*.meja' => ['nullable', 'string', 'max:32'],
+            'objects.*.area' => ['nullable', 'string', 'max:60'],
+            'objects.*.floor' => ['required', 'string', 'max:4'],
+            'objects.*.class_id' => ['nullable', 'string', 'max:64'],
+            'objects.*.capacity' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'objects.*.x' => ['required', 'numeric', 'min:0', 'max:20000'],
+            'objects.*.y' => ['required', 'numeric', 'min:0', 'max:20000'],
+            'objects.*.w' => ['required', 'numeric', 'min:10', 'max:5000'],
+            'objects.*.h' => ['required', 'numeric', 'min:10', 'max:5000'],
+        ]);
+
+        return $this->answer(fn () => $this->layout->save($id, $in['version'], $in['objects'], self::by($r)));
+    }
+
+    public function templates(): JsonResponse
+    {
+        return $this->answer(fn () => $this->layout->templates());
+    }
+
+    public function saveTemplate(Request $r): JsonResponse
+    {
+        $in = $r->validate(['name' => ['required', 'string', 'max:60'], 'event_id' => ['required', 'string', 'max:64']]);
+
+        return $this->answer(fn () => $this->layout->saveTemplate($in['event_id'], trim($in['name']), self::by($r)), 201);
+    }
+
+    public function deleteTemplate(Request $r, string $templateId): JsonResponse
+    {
+        return $this->answer(fn () => $this->layout->deleteTemplate($templateId, self::by($r)));
     }
 
     private static function paymentRules(string $prefix, string $required): array

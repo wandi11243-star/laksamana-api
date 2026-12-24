@@ -1,0 +1,398 @@
+<?php
+
+namespace App\Modules\Ticketing\Services;
+
+use App\Modules\Event\Services\EventRecords;
+use App\Modules\Event\Services\EventSchema;
+use App\Modules\Event\Services\EventState;
+use App\Support\Modules;
+use App\Support\RowSync;
+
+/**
+ * The floor plan of a ticketed event: laying one from a template, editing it,
+ * and keeping it as a template for the next event.
+ *
+ * A template is a copy. Applying it writes new seat rows for one event, so
+ * editing an event never changes a template or another event. Saved templates
+ * live in one EMS settings row (no new table); the house plan ships as a file.
+ *
+ * Writes run under the box office's `tix` lock, so a seat cannot be sold while
+ * it is being removed.
+ */
+class SeatLayout
+{
+    public const HOUSE = 'house';
+
+    private const SETTING = 'ticketTemplates';
+
+    private const MAX_TEMPLATES = 20;
+
+    private const GEOMETRY = ['x', 'y', 'w', 'h'];
+
+    public function __construct(
+        private readonly EventState $ems,
+        private readonly EventRecords $records,
+        private readonly BoxOffice $box,
+    ) {}
+
+    /** Changes whenever the drawing changes; a booking or a lock leaves it alone. */
+    public static function version(array $seats): string
+    {
+        $rows = array_map(fn ($s) => [
+            $s['id'], $s['kind'] ?? 'seat', $s['shape'] ?? '', (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), $s['meja'] ?? '',
+            $s['zone'] ?? '', (string) ($s['floor'] ?? '1'), $s['ticket_class_id'] ?? '',
+            (float) ($s['x'] ?? 0), (float) ($s['y'] ?? 0), (float) ($s['w'] ?? 44), (float) ($s['h'] ?? 44),
+        ], $seats);
+        sort($rows);
+
+        return substr(sha1((string) json_encode($rows)), 0, 16);
+    }
+
+    // ───────────────────────────── editing one event ──
+
+    /**
+     * The whole plan as the editor left it: a row with an id is updated, one
+     * without is new, a seat that is gone is deleted. A seat that is booked,
+     * sold or locked keeps its number, class and floor, and cannot be deleted;
+     * it may move.
+     *
+     * @param  list<array<string,mixed>>  $objects
+     * @return array{added:int,changed:int,removed:int,version:string}
+     */
+    public function save(string $eventId, string $version, array $objects, array $by): array
+    {
+        $this->box->requirePlanner($by);
+
+        return $this->box->atomic(fn () => $this->records->write(function () use ($eventId, $version, $objects, $by) {
+            $this->box->event($eventId);
+            $old = array_column($this->ems->emsRows('seats', ['event_id' => $eventId]), null, 'id');
+            if ($old === []) {
+                throw new BoxOfficeError('Event ini belum punya denah.', 'no_layout', 409);
+            }
+            if (! hash_equals(self::version(array_values($old)), $version)) {
+                throw new BoxOfficeError('Denah sudah diubah orang lain. Muat ulang lalu ulangi perubahannya.', 'stale_layout', 409);
+            }
+            $classes = array_column($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]), null, 'id');
+            $taken = $this->taken($eventId, $old);
+
+            $kept = [];
+            foreach ($objects as $o) {
+                $id = (string) ($o['id'] ?? '');
+                if ($id !== '' && (! isset($old[$id]) || isset($kept[$id]))) {
+                    throw new BoxOfficeError('Denah berisi benda yang tidak dikenal. Muat ulang lalu coba lagi.', 'unknown_object');
+                }
+                if ($id !== '') {
+                    $kept[$id] = true;
+                }
+            }
+            $removed = array_diff_key($old, $kept);
+            $blocked = array_values(array_intersect_key($removed, $taken));
+            if ($blocked) {
+                $names = implode(', ', array_map(fn ($s) => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), array_slice($blocked, 0, 8)));
+                throw new BoxOfficeError("Kursi $names sudah dipesan atau dikunci, tidak bisa dihapus.", 'seat_in_use', 409);
+            }
+            $this->checkNumbers($objects, $old);
+
+            $writes = [];
+            foreach ($objects as $o) {
+                $id = (string) ($o['id'] ?? '');
+                $was = $id === '' ? null : $old[$id];
+                $isSeat = $o['kind'] === 'seat';
+                $classId = (string) ($o['class_id'] ?? '');
+                // a table or an area carries no class on the screen: it keeps the one it has
+                if (! $isSeat && $classId === '') {
+                    $classId = (string) ($was['ticket_class_id'] ?? '');
+                }
+                $class = $classes[$classId] ?? null;
+                // the old office's plans carry other kinds and no class: only what is new or changed is judged
+                if ($isSeat && ($was === null || $classId !== (string) ($was['ticket_class_id'] ?? '')) && (! $class || empty($class['is_seated']))) {
+                    throw new BoxOfficeError('Setiap kursi harus punya kelas tiket berkursi.', 'no_class');
+                }
+                if ($was && ($was['kind'] ?? 'seat') !== $o['kind']) {
+                    throw new BoxOfficeError('Jenis benda di denah tidak bisa ditukar.', 'unknown_object');
+                }
+                $label = trim($o['label']);
+                if ($was && isset($taken[$id])
+                    && ($label !== (string) ($was['table_no'] ?? $was['seat_no'] ?? '')
+                        || $classId !== (string) ($was['ticket_class_id'] ?? '')
+                        || (string) $o['floor'] !== (string) ($was['floor'] ?? '1'))) {
+                    throw new BoxOfficeError('Kursi '.($was['table_no'] ?? '').' sudah dipesan atau dikunci: nomor, kelas, dan lantainya tidak bisa diubah.', 'seat_in_use', 409);
+                }
+                $next = [
+                    'event_id' => $eventId, 'kind' => $o['kind'], 'shape' => $o['shape'] ?? 'rect',
+                    'table_no' => $label, 'seat_no' => $label, 'meja' => trim($o['meja'] ?? ''), 'zone' => trim($o['area'] ?? ''),
+                    'floor' => (string) $o['floor'], 'ticket_class_id' => $classId,
+                    'x' => round($o['x']), 'y' => round($o['y']), 'w' => round($o['w']), 'h' => round($o['h']),
+                    'capacity' => (int) ($o['capacity'] ?? $was['capacity'] ?? ($isSeat ? 1 : 0)),
+                ];
+                if ($class) {
+                    $next['tier'] = $class['name'];
+                }
+                if ($was === null) {
+                    $writes[] = [null, $next + ['status' => 'Available', 'tier' => '']];
+                } elseif (self::differs($was, $next)) {
+                    $writes[] = [$id, $next];
+                }
+            }
+
+            foreach (array_keys($removed) as $id) {
+                $this->records->deleteUnlocked('seats', (string) $id, $this->records->find('seats', (string) $id)['version']);
+            }
+            $added = $changed = 0;
+            foreach ($writes as [$id, $data]) {
+                if ($id === null) {
+                    $this->records->createUnlocked('seats', $data, $by);
+                    $added++;
+                } else {
+                    $this->records->updateUnlocked('seats', $id, $data, $this->records->find('seats', $id)['version'], true);
+                    $changed++;
+                }
+            }
+            $this->syncQuota($eventId, array_keys($classes), $by);
+
+            return [
+                'added' => $added, 'changed' => $changed, 'removed' => count($removed),
+                'version' => self::version($this->ems->emsRows('seats', ['event_id' => $eventId])),
+            ];
+        }));
+    }
+
+    // ───────────────────────────── templates ──
+
+    /** @return list<array<string,mixed>> */
+    public function templates(): array
+    {
+        return array_map(fn ($t) => [
+            'id' => $t['id'], 'name' => $t['name'], 'created' => $t['created'] ?? null, 'by' => $t['by'] ?? '',
+            'seats' => count(array_filter($t['objects'], fn ($o) => $o['kind'] === 'seat')),
+            'tables' => count(array_filter($t['objects'], fn ($o) => $o['kind'] === 'table')),
+            'floors' => array_values(array_unique(array_column($t['objects'], 'floor'))),
+            'builtin' => $t['id'] === self::HOUSE,
+        ], [$this->house(), ...$this->saved()]);
+    }
+
+    /** Keep this event's plan (no prices, no bookings, no locks) for later events. */
+    public function saveTemplate(string $eventId, string $name, array $by): array
+    {
+        $this->box->requirePlanner($by);
+
+        return $this->records->write(function () use ($eventId, $name, $by) {
+            $this->box->event($eventId);
+            $seats = $this->ems->emsRows('seats', ['event_id' => $eventId]);
+            if (! $seats) {
+                throw new BoxOfficeError('Event ini belum punya denah.', 'no_layout', 409);
+            }
+            $saved = $this->saved();
+            foreach ($saved as $t) {
+                if (mb_strtolower($t['name']) === mb_strtolower($name)) {
+                    throw new BoxOfficeError('Nama template itu sudah dipakai.', 'name_taken', 409);
+                }
+            }
+            if (count($saved) >= self::MAX_TEMPLATES) {
+                throw new BoxOfficeError('Template sudah '.self::MAX_TEMPLATES.'. Hapus yang tidak dipakai dulu.', 'too_many', 409);
+            }
+            $classes = array_column($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]), null, 'id');
+            $template = [
+                'id' => TicketShop::uid('tpl'), 'name' => $name, 'created' => gmdate('Y-m-d\TH:i:s\Z'), 'by' => $by['name'],
+                'objects' => array_map(fn ($s) => [
+                    'kind' => $s['kind'] ?? 'seat', 'shape' => $s['shape'] ?? 'rect',
+                    'label' => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), 'meja' => $s['meja'] ?? '',
+                    'area' => $s['zone'] ?? '', 'floor' => (string) ($s['floor'] ?? '1'),
+                    'x' => $s['x'] ?? 0, 'y' => $s['y'] ?? 0, 'w' => $s['w'] ?? 44, 'h' => $s['h'] ?? 44,
+                    'capacity' => $s['capacity'] ?? 0,
+                    'kelas' => $classes[$s['ticket_class_id'] ?? '']['name'] ?? (string) ($s['tier'] ?? ''),
+                ], $seats),
+                'standing' => array_values(array_map(
+                    fn ($c) => ['name' => $c['name'], 'quota' => (int) $c['quota']],
+                    array_filter($classes, fn ($c) => empty($c['is_seated'])),
+                )),
+            ];
+            $this->store([...$saved, $template]);
+
+            return ['id' => $template['id'], 'name' => $name];
+        });
+    }
+
+    public function deleteTemplate(string $id, array $by): array
+    {
+        $this->box->requirePlanner($by);
+
+        return $this->records->write(function () use ($id) {
+            $saved = $this->saved();
+            $left = array_values(array_filter($saved, fn ($t) => $t['id'] !== $id));
+            if (count($left) === count($saved)) {
+                throw new BoxOfficeError('Template tidak ditemukan.', 'not_found', 404);
+            }
+            $this->store($left);
+
+            return ['id' => $id];
+        });
+    }
+
+    /**
+     * Lay a template on an event. `replace` swaps a plan that is already there,
+     * only while not one of its seats is booked, sold or locked.
+     */
+    public function apply(string $eventId, string $templateId, bool $replace, array $by): array
+    {
+        $this->box->requirePlanner($by);
+        $template = collect([$this->house(), ...$this->saved()])->firstWhere('id', $templateId);
+        if (! $template) {
+            throw new BoxOfficeError('Template tidak ditemukan.', 'not_found', 404);
+        }
+
+        return $this->box->atomic(fn () => $this->records->write(function () use ($eventId, $template, $replace, $by) {
+            $this->box->event($eventId);
+            $old = array_column($this->ems->emsRows('seats', ['event_id' => $eventId]), null, 'id');
+            if ($old && ! $replace) {
+                throw new BoxOfficeError('Event ini sudah punya denah.', 'layout_exists', 409);
+            }
+            if ($this->taken($eventId, $old)) {
+                throw new BoxOfficeError('Sudah ada kursi yang dipesan atau dikunci. Denah tidak bisa diganti, ubah saja yang perlu.', 'seat_in_use', 409);
+            }
+            foreach (array_keys($old) as $id) {
+                $this->records->deleteUnlocked('seats', (string) $id, $this->records->find('seats', (string) $id)['version']);
+            }
+
+            $rows = $this->ems->emsRows('ticketClasses', ['event_id' => $eventId]);
+            $have = array_column($rows, 'id', 'name');
+            $count = array_count_values(array_column(array_filter($template['objects'], fn ($o) => $o['kind'] === 'seat'), 'kelas'));
+            // prices stay 0 until the crew sets them; standing classes are sold by quota
+            $wanted = [
+                ...array_map(fn ($name, $n) => [(string) $name, $n, true], array_keys($count), $count),
+                ...array_map(fn ($s) => [$s['name'], $s['quota'], false], $template['standing'] ?? []),
+            ];
+            foreach ($wanted as [$name, $quota, $seated]) {
+                if ($name === '') {
+                    continue;
+                }
+                $have[$name] ??= $this->records->createUnlocked('ticket-classes', [
+                    'event_id' => $eventId, 'name' => $name, 'price' => 0, 'quota' => $quota, 'sold' => 0,
+                    'is_seated' => $seated, 'benefit' => $name, 'description' => '',
+                ], $by)['record']['id'];
+            }
+
+            $n = 0;
+            foreach ($template['objects'] as $o) {
+                $this->records->createUnlocked('seats', [
+                    'event_id' => $eventId, 'ticket_class_id' => $have[$o['kelas']] ?? '', 'tier' => $o['kelas'],
+                    'floor' => $o['floor'], 'zone' => $o['area'], 'kind' => $o['kind'], 'shape' => $o['shape'],
+                    'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'capacity' => $o['capacity'],
+                    // the old office and the shop label an object by table_no
+                    'table_no' => $o['label'], 'seat_no' => $o['label'], 'meja' => $o['meja'], 'status' => 'Available',
+                ], $by);
+                $n += $o['kind'] === 'seat' ? 1 : 0;
+            }
+            $this->syncQuota($eventId, array_values($have), $by);
+
+            return ['event_id' => $eventId, 'seats' => $n];
+        }));
+    }
+
+    // ───────────────────────────── internals ──
+
+    /** The house plan of resources/ticketing/denah.json in template form. */
+    private function house(): array
+    {
+        $floors = json_decode((string) file_get_contents(resource_path('ticketing/denah.json')), true);
+        $objects = [];
+        foreach ($floors as $f) {
+            foreach ($f['objek'] as $o) {
+                $objects[] = $o + ['meja' => '', 'area' => '', 'capacity' => 0, 'floor' => $f['floor'], 'kelas' => $f['kelas']];
+            }
+        }
+
+        return ['id' => self::HOUSE, 'name' => 'Denah bawaan', 'objects' => $objects, 'standing' => [['name' => 'Reguler', 'quota' => 200]]];
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function saved(): array
+    {
+        return array_values((array) $this->ems->setting(self::SETTING, []));
+    }
+
+    private function store(array $templates): void
+    {
+        RowSync::putSetting(Modules::db('event'), self::SETTING, $templates, EventSchema::table('settings'), EventSchema::onCore());
+    }
+
+    /** @return array<string,true> seat ids that are booked, sold or locked */
+    private function taken(string $eventId, array $seats): array
+    {
+        $taken = [];
+        foreach ($seats as $id => $s) {
+            if (in_array($s['status'] ?? '', ['Sold', 'Locked'], true)) {
+                $taken[$id] = true;
+            }
+        }
+        foreach ($this->ems->emsColumns('tickets', ['seat_id', 'status'], ['seat_id' => ['notNull' => true]]) as $t) {
+            if ($t->status !== 'Cancelled' && isset($seats[$t->seat_id])) {
+                $taken[$t->seat_id] = true;
+            }
+        }
+        foreach (Modules::db('ticketing')->select('SELECT seat_id FROM `'.TicketSchema::table('seat_holds').'` WHERE event_id = ?', [$eventId]) as $h) {
+            $taken[$h->seat_id] = true;
+        }
+
+        return $taken;
+    }
+
+    /** A number names one seat on a floor, and a table name one table; only what is new or renamed is judged. */
+    private function checkNumbers(array $objects, array $old): void
+    {
+        $count = [];
+        $key = fn ($o) => $o['kind'].'|'.$o['floor'].'|'.mb_strtolower(trim($o['label']));
+        foreach ($objects as $o) {
+            $count[$key($o)] = ($count[$key($o)] ?? 0) + 1;
+        }
+        foreach ($objects as $o) {
+            if (! in_array($o['kind'], ['seat', 'table'], true) || $count[$key($o)] < 2) {
+                continue;
+            }
+            $was = $old[$o['id'] ?? ''] ?? null;
+            if (! $was || trim($o['label']) !== (string) ($was['table_no'] ?? $was['seat_no'] ?? '') || (string) $o['floor'] !== (string) ($was['floor'] ?? '1')) {
+                $what = $o['kind'] === 'seat' ? 'Kursi' : 'Meja';
+                throw new BoxOfficeError("$what {$o['label']} di Lantai {$o['floor']} dipakai dua kali.", 'duplicate_number');
+            }
+        }
+    }
+
+    private static function differs(array $was, array $next): bool
+    {
+        foreach ($next as $k => $v) {
+            $a = $was[$k] ?? match ($k) {
+                // the same defaults the plan is read with, so an untouched object stays untouched
+                'kind' => 'seat', 'floor' => '1', 'shape' => 'rect', 'w', 'h' => 44, 'x', 'y' => 0, 'meja', 'zone', 'ticket_class_id', 'tier' => '', default => null,
+            };
+            if (in_array($k, self::GEOMETRY, true) ? (float) ($a ?? 0) !== (float) $v : (string) $a !== (string) $v) {
+                // a capacity or a seat_no the old office never wrote is not a change
+                if (! (in_array($k, ['capacity', 'seat_no'], true) && $a === null)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** A seated class sells exactly the seats drawn for it. */
+    private function syncQuota(string $eventId, array $classIds, array $by): void
+    {
+        $count = [];
+        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+            if (($s['kind'] ?? 'seat') === 'seat') {
+                $count[$s['ticket_class_id'] ?? ''] = ($count[$s['ticket_class_id'] ?? ''] ?? 0) + 1;
+            }
+        }
+        foreach ($classIds as $cid) {
+            $found = $this->records->find('ticket-classes', (string) $cid);
+            if (! $found || empty($found['record']['is_seated'])) {
+                continue;
+            }
+            $quota = max($count[$cid] ?? 0, (int) ($found['record']['sold'] ?? 0));
+            if ((int) ($found['record']['quota'] ?? 0) !== $quota) {
+                $this->records->updateUnlocked('ticket-classes', (string) $cid, ['quota' => $quota], $found['version'], true);
+            }
+        }
+    }
+}

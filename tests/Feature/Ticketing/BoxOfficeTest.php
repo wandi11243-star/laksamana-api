@@ -334,3 +334,124 @@ it('sorts the whole order list before paging it', function () {
     $this->withToken($token)->getJson("{$url}&sort=seats&dir=desc")->assertJsonPath('data.0.name', 'Budi');
     $this->withToken($token)->getJson("{$url}&sort=phone_secret")->assertStatus(422);
 });
+
+/** The plan of an event as the editor sends it back. */
+function editable($test, string $token, string $eventId): array
+{
+    $plan = $test->withToken($token)->getJson("/api/v1/event/events/{$eventId}/seat-map")->assertOk()->json('data');
+
+    return [$plan['version'], $plan['objects']];
+}
+
+it('saves an edited plan: adds, moves and removes, and the class quota follows', function () {
+    $ev = boxEvent();
+    boxUser('u-edit', 'Event');
+    $token = loginAs(officeUser('u-edit'));
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $url = "/api/v1/event/events/{$ev['id']}/seat-map";
+
+    $objects[0]['x'] = 500;
+    array_pop($objects);
+    $objects[] = ['kind' => 'seat', 'shape' => 'circle', 'label' => '9', 'meja' => '31', 'area' => '', 'floor' => '1', 'class_id' => $ev['vip'], 'x' => 10, 'y' => 10, 'w' => 44, 'h' => 44];
+    $objects[] = ['kind' => 'seat', 'shape' => 'circle', 'label' => '10', 'meja' => '31', 'area' => '', 'floor' => '1', 'class_id' => $ev['vip'], 'x' => 90, 'y' => 10, 'w' => 44, 'h' => 44];
+    $this->withToken($token)->putJson($url, ['version' => $version, 'objects' => $objects])->assertOk()
+        ->assertJsonPath('data.added', 2)->assertJsonPath('data.removed', 1);
+
+    $vip = collect($this->withToken($token)->getJson($url)->json('data.classes'))->firstWhere('id', $ev['vip']);
+    expect($vip['total'])->toBe(4)->and($vip['free'])->toBe(4)
+        ->and((int) app(EventRecords::class)->find('ticket-classes', $ev['vip'])['record']['quota'])->toBe(4);
+    // the old version is now stale
+    $this->withToken($token)->putJson($url, ['version' => $version, 'objects' => $objects])->assertStatus(409)->assertJsonPath('error.code', 'stale_layout');
+});
+
+it('never removes or renumbers a taken seat, and refuses a number used twice', function () {
+    $ev = boxEvent();
+    boxUser('u-jaga', 'Event');
+    $token = loginAs(officeUser('u-jaga'));
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertCreated();
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $url = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $put = fn (array $o) => $this->withToken($token)->putJson($url, ['version' => $version, 'objects' => array_values($o)]);
+    $i = array_search($ev['seats'][0], array_column($objects, 'id'), true);
+    $free = array_search($ev['seats'][1], array_column($objects, 'id'), true);
+
+    $gone = $objects;
+    unset($gone[$i]);
+    $put($gone)->assertStatus(409)->assertJsonPath('error.code', 'seat_in_use');
+    $renamed = $objects;
+    $renamed[$i]['label'] = '99';
+    $put($renamed)->assertStatus(409)->assertJsonPath('error.code', 'seat_in_use');
+    $double = $objects;
+    $double[$free]['label'] = $objects[$i]['label'];
+    $put($double)->assertStatus(422)->assertJsonPath('error.code', 'duplicate_number');
+    $moved = $objects;
+    $moved[$i]['x'] = 300;
+    $put($moved)->assertOk()->assertJsonPath('data.changed', 1);
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->not->toBe('available');
+});
+
+it('keeps a plan as a template that later changes do not touch', function () {
+    $from = boxEvent();
+    $to = boxEvent();
+    foreach ($to['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-tpl', 'Event');
+    $token = loginAs(officeUser('u-tpl'));
+
+    $id = $this->withToken($token)->postJson('/api/v1/event/seat-templates', ['name' => 'Malam VIP', 'event_id' => $from['id']])->assertCreated()->json('data.id');
+    $this->withToken($token)->postJson('/api/v1/event/seat-templates', ['name' => 'malam vip', 'event_id' => $from['id']])->assertStatus(409);
+    $list = collect($this->withToken($token)->getJson('/api/v1/event/seat-templates')->assertOk()->json('data'));
+    expect($list->firstWhere('id', 'house')['builtin'])->toBeTrue()->and($list->firstWhere('id', $id)['seats'])->toBe(3);
+
+    $apply = "/api/v1/event/events/{$to['id']}/seat-map/template";
+    $this->withToken($token)->postJson($apply, ['template_id' => $id])->assertCreated()->assertJsonPath('data.seats', 3);
+    $this->withToken($token)->postJson($apply, ['template_id' => $id])->assertStatus(409)->assertJsonPath('error.code', 'layout_exists');
+    $this->withToken($token)->postJson($apply, ['template_id' => $id, 'replace' => true])->assertCreated();
+
+    [$version, $objects] = editable($this, $token, $to['id']);
+    expect(array_column($objects, 'class_id'))->not->toContain($from['vip']);
+    array_pop($objects);
+    $this->withToken($token)->putJson("/api/v1/event/events/{$to['id']}/seat-map", ['version' => $version, 'objects' => $objects])->assertOk();
+    $list = collect($this->withToken($token)->getJson('/api/v1/event/seat-templates')->json('data'));
+    expect($list->firstWhere('id', $id)['seats'])->toBe(3)
+        ->and(app(TicketShop::class)->seatMap($from['id']))->toHaveCount(3);
+
+    $this->withToken($token)->deleteJson("/api/v1/event/seat-templates/{$id}")->assertOk();
+    $this->withToken($token)->deleteJson('/api/v1/event/seat-templates/house')->assertStatus(404);
+});
+
+it('will not swap the plan once a seat is taken', function () {
+    $ev = boxEvent();
+    boxUser('u-swap', 'Event');
+    $token = loginAs(officeUser('u-swap'));
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][2]]))->assertCreated();
+
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-map/template", ['replace' => true])
+        ->assertStatus(409)->assertJsonPath('error.code', 'seat_in_use');
+});
+
+it('keeps the cashier out of the plan editor and the templates', function () {
+    $ev = boxEvent();
+    boxUser('u-kas2', 'Kasir');
+    $token = loginAs(officeUser('u-kas2'));
+    [$version, $objects] = editable($this, $token, $ev['id']);
+
+    $this->withToken($token)->putJson("/api/v1/event/events/{$ev['id']}/seat-map", ['version' => $version, 'objects' => $objects])->assertStatus(403);
+    $this->withToken($token)->postJson('/api/v1/event/seat-templates', ['name' => 'x', 'event_id' => $ev['id']])->assertStatus(403);
+});
+
+it('saves the house plan back unchanged as no change at all', function () {
+    $ev = boxEvent();
+    foreach ($ev['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-rumah', 'Event');
+    $token = loginAs(officeUser('u-rumah'));
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-map/template")->assertCreated();
+    [$version, $objects] = editable($this, $token, $ev['id']);
+
+    $this->withToken($token)->putJson("/api/v1/event/events/{$ev['id']}/seat-map", ['version' => $version, 'objects' => $objects])->assertOk()
+        ->assertJsonPath('data.changed', 0)->assertJsonPath('data.added', 0)->assertJsonPath('data.removed', 0)
+        ->assertJsonPath('data.version', $version);
+});
