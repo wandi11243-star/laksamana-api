@@ -512,3 +512,11 @@ it('closes the floors of a ticketed night to table reservations', function () {
     $ours = collect($this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->assertOk()->json('data.reservations'));
     expect($ours)->toHaveCount(0); // the 15:00 booking leaves before the doors
 });
+
+it('groups the classes into the three categories the crew reads', function () {
+    expect(BoxOffice::category('Reguler (Lantai 1)'))->toBe('regular')
+        ->and(BoxOffice::category('Regular (standing)'))->toBe('regular')
+        ->and(BoxOffice::category('Reguler+'))->toBe('regular+')
+        ->and(BoxOffice::category('Regular +'))->toBe('regular+')
+        ->and(BoxOffice::category('VIP Table'))->toBe('viptable');
+});

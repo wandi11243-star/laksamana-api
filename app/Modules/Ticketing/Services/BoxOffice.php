@@ -166,8 +166,38 @@ class BoxOffice
 
         return [
             'objects' => $objects, 'version' => SeatLayout::version($rows), 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid,
+            'categories' => self::categories($classes),
             'reservations' => $this->clashingReservations($event),
         ];
+    }
+
+    /** "Reguler", "Regular (standing)" and "Reguler (Lantai 1)" are one category: regular. */
+    public static function category(string $name): string
+    {
+        $key = str_replace([' ', 'reguler'], ['', 'regular'], mb_strtolower((string) preg_replace('/\([^)]*\)/', '', $name)));
+
+        return $key === 'regularplus' ? 'regular+' : $key;
+    }
+
+    /** What is left as the crew reads it: VIP, Regular+, Regular, then anything else that has places. */
+    private static function categories(array $classes): array
+    {
+        $names = ['vip' => 'VIP', 'regular+' => 'Regular+', 'regular' => 'Regular'];
+        $out = array_fill_keys(array_keys($names), null);
+        foreach ($classes as $c) {
+            if (! $c['total']) {
+                continue;
+            }
+            $key = self::category($c['name']);
+            $now = $out[$key] ?? ['key' => $key, 'name' => $names[$key] ?? $c['name'], 'total' => 0, 'free' => 0, 'price_min' => $c['price'], 'price_max' => $c['price']];
+            $now['total'] += $c['total'];
+            $now['free'] += $c['free'];
+            $now['price_min'] = min($now['price_min'], $c['price']);
+            $now['price_max'] = max($now['price_max'], $c['price']);
+            $out[$key] = $now;
+        }
+
+        return array_values(array_filter($out));
     }
 
     /** Reservations made before the night was set up, sitting where it sells seats. No phone numbers. */

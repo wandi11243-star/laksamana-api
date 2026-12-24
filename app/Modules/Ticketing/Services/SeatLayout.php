@@ -266,6 +266,13 @@ class SeatLayout
                 if ($name === '') {
                     continue;
                 }
+                // "Reguler+" of an older setup is the same class as "Regular+": keep it and its price
+                foreach (isset($have[$name]) ? [] : $rows as $c) {
+                    if (BoxOffice::category((string) $c['name']) === BoxOffice::category($name) && ! empty($c['is_seated']) === $seated) {
+                        $have[$name] = $c['id'];
+                        break;
+                    }
+                }
                 $have[$name] ??= $this->records->createUnlocked('ticket-classes', [
                     'event_id' => $eventId, 'name' => $name, 'price' => 0, 'quota' => $quota, 'sold' => 0,
                     'is_seated' => $seated, 'benefit' => $name, 'description' => '',
@@ -283,13 +290,33 @@ class SeatLayout
                 ], $by);
                 $n += $o['kind'] === 'seat' ? 1 : 0;
             }
-            $this->syncQuota($eventId, array_values($have), $by);
+            $used = array_values(array_intersect_key($have, array_flip(array_column($wanted, 0))));
+            if ($replace) {
+                $this->dropEmptyClasses($eventId, $rows, $used);
+            }
+            $this->syncQuota($eventId, $used, $by);
 
             return ['event_id' => $eventId, 'seats' => $n];
         }));
     }
 
     // ───────────────────────────── internals ──
+
+    /** Classes of the replaced plan that nothing was ever sold or ordered in. */
+    private function dropEmptyClasses(string $eventId, array $rows, array $used): void
+    {
+        $ordered = [];
+        foreach ($this->ems->emsRows('orders', ['event_id' => $eventId]) as $o) {
+            foreach ($o['items'] ?? [] as $it) {
+                $ordered[(string) ($it['class_id'] ?? '')] = true;
+            }
+        }
+        foreach ($rows as $c) {
+            if (! in_array($c['id'], $used, true) && (int) ($c['sold'] ?? 0) === 0 && ! isset($ordered[$c['id']])) {
+                $this->records->deleteUnlocked('ticket-classes', (string) $c['id'], $this->records->find('ticket-classes', (string) $c['id'])['version']);
+            }
+        }
+    }
 
     /** The house plan of resources/ticketing/denah.json in template form. */
     private function house(): array
@@ -302,7 +329,7 @@ class SeatLayout
             }
         }
 
-        return ['id' => self::HOUSE, 'name' => 'Denah bawaan', 'objects' => $objects, 'standing' => [['name' => 'Reguler', 'quota' => 200]]];
+        return ['id' => self::HOUSE, 'name' => 'Denah bawaan', 'objects' => $objects, 'standing' => [['name' => 'Regular', 'quota' => 200]]];
     }
 
     /** @return list<array<string,mixed>> */

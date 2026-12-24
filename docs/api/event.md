@@ -222,7 +222,7 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], unpaid: {count,amount}, reservations: [{name,time,table,pax}]}`; `reservations` = table bookings that sit on a floor this event sells; seat `checked_in` follows the check-in log; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
+| GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], categories: [{key,name,total,free,price_min,price_max}], unpaid: {count,amount}, reservations: [{name,time,table,pax}]}`; `reservations` = table bookings that sit on a floor this event sells; seat `checked_in` follows the check-in log; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
 | POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
 | POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
 | POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |
@@ -234,7 +234,7 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 | GET | `/event/seat-templates` | `[{id, name, seats, tables, floors, created, by, builtin}]` |
 | POST | `/event/seat-templates` | `{name, event_id}` — keeps that event's plan (no prices, bookings or locks); max 20 |
 | DELETE | `/event/seat-templates/{id}` | saved templates only |
-| POST | `/event/events/{id}/seat-map/template` | `{template_id?, replace?}` — default the house plan. `replace` only while no seat is booked, sold or locked |
+| POST | `/event/events/{id}/seat-map/template` | `{template_id?, replace?}` — default the house plan. `replace` only while no seat is booked, sold or locked; it reuses a class of the same category ("Reguler+" = "Regular+") and removes the old plan's classes that were never sold or ordered |
 | POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |
 
 - `key`: made by the client once per button press; sending it again returns the same order and takes no second payment.
