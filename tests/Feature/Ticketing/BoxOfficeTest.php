@@ -482,7 +482,7 @@ it('moves a guest to a free seat of the same class, paid or not', function () {
     $url = "/api/v1/event/events/{$ev['id']}/bookings";
     $paid = $this->withToken($token)->postJson($url, booking([$a], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data.id');
     $unpaid = $this->withToken($token)->postJson($url, booking([$b]))->assertCreated()->json('data.id');
-    $move = fn (string $order, string $from, string $to) => $this->withToken($token)->postJson("/api/v1/event/bookings/{$order}/move", ['from' => $from, 'to' => $to]);
+    $move = fn (string $order, string $from, string $to) => $this->withToken($token)->postJson("/api/v1/event/bookings/{$order}/move", ['moves' => [['from' => $from, 'to' => $to]]]);
 
     $move($paid, $a, $b)->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
     $move($paid, $b, $c)->assertStatus(422)->assertJsonPath('error.code', 'unknown_seat');
@@ -491,6 +491,27 @@ it('moves a guest to a free seat of the same class, paid or not', function () {
     $move($unpaid, $b, $a)->assertOk();
     expect(seatStatus($ev['id'], $b))->toBe('available')->and(seatStatus($ev['id'], $a))->not->toBe('available')
         ->and(seatStatus($ev['id'], $c))->not->toBe('available');
+});
+
+it('moves several seats together, or none of them', function () {
+    $ev = boxEvent();
+    boxUser('u-banyak', 'Kasir');
+    $token = loginAs(officeUser('u-banyak'));
+    [$a, $b, $c] = $ev['seats'];
+    $d = app(EventRecords::class)->create('seats', ['event_id' => $ev['id'], 'ticket_class_id' => $ev['vip'], 'tier' => 'VIP', 'kind' => 'seat',
+        'table_no' => '4', 'seat_no' => '4', 'meja' => '31', 'floor' => '1', 'capacity' => 1, 'status' => 'Available'], ['id' => 'u-uji', 'name' => 'Uji'])['record']['id'];
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $paid = $this->withToken($token)->postJson($url, booking([$a, $b], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data.id');
+    $move = fn (array $moves) => $this->withToken($token)->postJson("/api/v1/event/bookings/{$paid}/move", ['moves' => $moves]);
+
+    // the second target is one of the guest's own seats, still taken
+    $move([['from' => $a, 'to' => $c], ['from' => $b, 'to' => $b]])->assertStatus(409);
+    expect(seatStatus($ev['id'], $c))->toBe('available')->and(seatStatus($ev['id'], $a))->not->toBe('available');
+    $move([['from' => $a, 'to' => $c], ['from' => $b, 'to' => $c]])->assertStatus(422);
+
+    $move([['from' => $a, 'to' => $c], ['from' => $b, 'to' => $d]])->assertOk();
+    expect(seatStatus($ev['id'], $a))->toBe('available')->and(seatStatus($ev['id'], $b))->toBe('available')
+        ->and(seatStatus($ev['id'], $c))->not->toBe('available')->and(seatStatus($ev['id'], $d))->not->toBe('available');
 });
 
 it('closes the floors of a ticketed night to table reservations', function () {

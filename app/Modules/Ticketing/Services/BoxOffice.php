@@ -481,55 +481,70 @@ class BoxOffice
     /**
      * Seat a guest somewhere else in the same class; the money does not change
      * and their QR stays the same. Any order with tickets, or a crew booking.
+     * Several seats move together: all of them or none.
+     *
+     * @param  list<array{from:string,to:string}>  $moves
      */
-    public function move(string $orderId, string $from, string $to, array $by): array
+    public function move(string $orderId, array $moves, array $by): array
     {
         $this->shop->sweepHolds();
 
-        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $from, $to, $by) {
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $moves, $by) {
             $order = $this->ems->emsRow('orders', $orderId);
             $paid = ($order['payment_status'] ?? '') === 'Paid';
             if (! $order || (! $paid && ! (isset($order['booking_key']) && $order['payment_status'] === 'Pending'))) {
                 throw new BoxOfficeError('Pesanan tidak ditemukan atau sudah dibatalkan.', 'not_found', 404);
             }
-            $eventId = (string) $order['event_id'];
-            $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]),
-                fn ($t) => ($t['status'] ?? '') !== 'Cancelled' && ($t['seat_id'] ?? '') === $from);
-            $items = array_keys(array_filter($order['items'] ?? [], fn ($i) => ($i['seat_id'] ?? '') === $from));
-            if (! $tickets && ! $items) {
-                throw new BoxOfficeError('Kursi itu bukan milik pesanan ini.', 'unknown_seat');
+            $notes = [];
+            foreach ($moves as $m) {
+                $notes[] = $this->moveSeat($order, $m['from'], $m['to'], $paid);
             }
-            $old = $this->seat($eventId, $from);
-            $new = $this->seat($eventId, $to);
-            $this->requireFree($new);
-            if (($old['ticket_class_id'] ?? '') !== ($new['ticket_class_id'] ?? '')) {
-                throw new BoxOfficeError('Pindah hanya bisa ke kursi di kelas yang sama.', 'class_differs');
-            }
-            $label = (string) ($new['table_no'] ?? $new['seat_no'] ?? '');
-
-            foreach ($items as $i) {
-                $order['items'][$i] = array_replace($order['items'][$i], [
-                    'seat_id' => $to, 'label' => $label, 'meja' => $new['meja'] ?? '', 'floor' => (string) ($new['floor'] ?? '1'),
-                ]);
-            }
-            foreach ($tickets as $t) {
-                $version = $this->records->find('tickets', (string) $t['id'])['version'];
-                $this->records->updateUnlocked('tickets', (string) $t['id'], ['seat_id' => $to, 'seat_label' => $label], $version, true);
-            }
-            if ($paid) {
-                foreach ([[$from, $old, 'Available'], [$to, $new, 'Sold']] as [$id, $seat, $status]) {
-                    $seat['status'] = $status;
-                    $this->ems->emsSetSeatStatus($id, $status, $seat, $this->ems->nowMs());
-                }
-            } else {
-                $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ? AND seat_id = ?', [$orderId, $from]);
-                $this->bindSeat($eventId, $to, $orderId);
-            }
-            $order['log'][] = self::entry($by, 'moved', ($old['table_no'] ?? '').' → '.$label);
+            $order['log'][] = self::entry($by, 'moved', implode(', ', $notes));
             $this->shop->saveOrder($order);
 
             return $order;
         }));
+    }
+
+    /** One seat of move(); returns "old → new" for the log. */
+    private function moveSeat(array &$order, string $from, string $to, bool $paid): string
+    {
+        $orderId = (string) $order['id'];
+        $eventId = (string) $order['event_id'];
+        $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]),
+            fn ($t) => ($t['status'] ?? '') !== 'Cancelled' && ($t['seat_id'] ?? '') === $from);
+        $items = array_keys(array_filter($order['items'] ?? [], fn ($i) => ($i['seat_id'] ?? '') === $from));
+        if (! $tickets && ! $items) {
+            throw new BoxOfficeError('Kursi itu bukan milik pesanan ini.', 'unknown_seat');
+        }
+        $old = $this->seat($eventId, $from);
+        $new = $this->seat($eventId, $to);
+        $this->requireFree($new);
+        if (($old['ticket_class_id'] ?? '') !== ($new['ticket_class_id'] ?? '')) {
+            throw new BoxOfficeError('Pindah hanya bisa ke kursi di kelas yang sama.', 'class_differs');
+        }
+        $label = (string) ($new['table_no'] ?? $new['seat_no'] ?? '');
+
+        foreach ($items as $i) {
+            $order['items'][$i] = array_replace($order['items'][$i], [
+                'seat_id' => $to, 'label' => $label, 'meja' => $new['meja'] ?? '', 'floor' => (string) ($new['floor'] ?? '1'),
+            ]);
+        }
+        foreach ($tickets as $t) {
+            $version = $this->records->find('tickets', (string) $t['id'])['version'];
+            $this->records->updateUnlocked('tickets', (string) $t['id'], ['seat_id' => $to, 'seat_label' => $label], $version, true);
+        }
+        if ($paid) {
+            foreach ([[$from, $old, 'Available'], [$to, $new, 'Sold']] as [$id, $seat, $status]) {
+                $seat['status'] = $status;
+                $this->ems->emsSetSeatStatus($id, $status, $seat, $this->ems->nowMs());
+            }
+        } else {
+            $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ? AND seat_id = ?', [$orderId, $from]);
+            $this->bindSeat($eventId, $to, $orderId);
+        }
+
+        return ($old['table_no'] ?? $old['seat_no'] ?? '').' → '.$label;
     }
 
     // ───────────────────────────── the list ──

@@ -25,7 +25,7 @@ class BoxOfficeController
             'status' => ['nullable', Rule::in(['belum', 'dp', 'lunas', 'batal'])],
             'area' => ['nullable', 'string', 'max:60'],
             'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
-            'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'status', 'channel'])],
+            'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'paid', 'remaining', 'status', 'channel'])],
             'dir' => ['nullable', Rule::in(['asc', 'desc'])],
             'page' => ['integer', 'min:1'],
             'perPage' => ['integer', 'min:1', 'max:100'],
@@ -199,9 +199,13 @@ class BoxOfficeController
 
     public function move(Request $r, string $orderId): JsonResponse
     {
-        $in = $r->validate(['from' => ['required', 'string', 'max:64'], 'to' => ['required', 'string', 'max:64', 'different:from']]);
+        $in = $r->validate([
+            'moves' => ['required', 'array', 'min:1', 'max:100'],
+            'moves.*.from' => ['required', 'string', 'max:64', 'distinct'],
+            'moves.*.to' => ['required', 'string', 'max:64', 'distinct'],
+        ]);
 
-        return $this->answer(fn () => $this->box->move($orderId, $in['from'], $in['to'], self::by($r)));
+        return $this->answer(fn () => $this->box->move($orderId, $in['moves'], self::by($r)));
     }
 
     public function templates(): JsonResponse
