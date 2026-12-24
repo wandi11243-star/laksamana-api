@@ -133,6 +133,9 @@ class EventController
         if (($v = self::intVersion($r)) === null) {
             return self::versionRequired();
         }
+        if ($resource === 'ticket-classes' && ($why = $this->planDecides($id, $body, $merge)) !== null) {
+            return ApiResponse::error('quota_from_plan', $why, 422);
+        }
         try {
             $row = $this->records->update($resource, $id, $body, $v, $merge);
         } catch (EventConflict $e) {
@@ -140,6 +143,26 @@ class EventController
         }
 
         return $row ? self::withVersion($row['record'], $row['version']) : self::notFound();
+    }
+
+    /** A seated class with seats drawn for it sells exactly those: the plan sets its quota. */
+    private function planDecides(string $id, array $body, bool $merge): ?string
+    {
+        $cur = $this->records->find('ticket-classes', $id)['record'] ?? null;
+        if (! $cur || empty($cur['is_seated'])) {
+            return null;
+        }
+        $next = $merge ? array_replace($cur, $body) : $body;
+        if (! empty($next['is_seated']) && (int) ($next['quota'] ?? 0) === (int) ($cur['quota'] ?? 0)) {
+            return null;
+        }
+        foreach ($this->state->emsRows('seats', ['event_id' => $cur['event_id'] ?? '']) as $s) {
+            if (($s['kind'] ?? 'seat') === 'seat' && (string) ($s['ticket_class_id'] ?? '') === $id) {
+                return 'Kuota kelas berkursi mengikuti jumlah kursi di denah. Ubah kursinya di denah.';
+            }
+        }
+
+        return null;
     }
 
     public function destroy(Request $r, string $resource, string $id): JsonResponse

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Reservasi\Services;
 
+use App\Modules\Ticketing\Services\EventNight;
 use App\Support\Modules;
 use Illuminate\Database\ConnectionInterface;
 use RuntimeException;
@@ -17,7 +18,7 @@ class ReservasiRecords
 {
     public const PUBLIC_CLOSURES = 'publicClosures';
 
-    public function __construct(private readonly ReservasiState $state) {}
+    public function __construct(private readonly ReservasiState $state, private readonly EventNight $nights) {}
 
     private function db(): ConnectionInterface
     {
@@ -88,6 +89,17 @@ class ReservasiRecords
             if ($slotChanged && empty($row['vip']) && ! $walkIn
                 && self::isPublicClosed($row['date'] ?? '', $row['time'] ?? '', $this->section(self::PUBLIC_CLOSURES))) {
                 throw new RuntimeException('Reservasi umum ditutup pada jam yang dipilih. Pilih jam setelah penutupan.');
+            }
+            // only a new or moved booking is judged: one made earlier can still be seated, noted or cancelled
+            $moved = ! $cur || ($previous['date'] ?? null) !== ($row['date'] ?? null)
+                || ($previous['time'] ?? null) !== ($row['time'] ?? null) || ($previous['table'] ?? '') !== ($row['table'] ?? '');
+            if ($moved) {
+                foreach ($this->nights->on((string) ($row['date'] ?? '')) as $night) {
+                    if ($this->nights->clashes($night, $row, $this->section('layouts'))) {
+                        throw new RuntimeException('Lantai '.implode(' & ', $night['floors']).' dipakai event "'.$night['title'].'" mulai jam '
+                            .$night['from'].'. Jual kursinya lewat Tiket event, atau pilih meja / jam lain.');
+                    }
+                }
             }
             $now = (int) floor(microtime(true) * 1000);
             $row['updatedAt'] = max($now, ($cur['version'] ?? 0) + 1);

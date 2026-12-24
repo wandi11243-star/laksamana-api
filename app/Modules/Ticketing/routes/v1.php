@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Ticketing\Http\V1\BoxOfficeController as BO;
 use App\Modules\Ticketing\Http\V1\BuyerController as B;
 use App\Modules\Ticketing\Http\V1\ShopController as C;
 use Illuminate\Support\Facades\Route;
@@ -28,4 +29,38 @@ Route::prefix('tickets')->group(function () {
     Route::get('orders/{ref}', [C::class, 'order']);
     Route::get('orders/{ref}/eticket.pdf', [C::class, 'eticket']);
     Route::post('orders/{ref}/simulate-payment', [C::class, 'simulatePayment']);
+});
+
+// The office's own ticket counter (Office users, not Buyers), used from the Event
+// and the Reservasi panel. Roles are checked in the service.
+Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->group(function () {
+    Route::get('ticketed-events', [BO::class, 'events']);
+    Route::get('events/{id}/seat-map', [BO::class, 'plan']);
+    Route::get('events/{id}/bookings', [BO::class, 'orders']);
+    Route::post('events/{id}/bookings', [BO::class, 'book']);
+    Route::post('bookings/{orderId}/payments', [BO::class, 'pay']);
+    Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
+    Route::post('bookings/{orderId}/move', [BO::class, 'move']);
+    Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
+    Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
+});
+
+// Locks and layout: the Event panel only.
+Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
+    Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
+    Route::put('events/{id}/seat-map', [BO::class, 'saveLayout']);
+    Route::post('events/{id}/seat-map/template', [BO::class, 'template']);
+    Route::post('events/{id}/seat-map/refresh', [BO::class, 'refreshLayout']);
+    Route::get('seat-templates', [BO::class, 'templates']);
+    Route::post('seat-templates', [BO::class, 'saveTemplate']);
+    Route::delete('seat-templates/{templateId}', [BO::class, 'deleteTemplate']);
+    // filed at the counter, decided by Manajemen (checked in the service)
+    Route::post('refunds/{refundId}/approve', [BO::class, 'approveRefund']);
+});
+
+// Ticket money: the Event crew and Finance. Who may void is decided in the service.
+Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->group(function () {
+    Route::get('ticket-recap', [BO::class, 'recap']);
+    Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
+    Route::post('bookings/{orderId}/void', [BO::class, 'void']);
 });

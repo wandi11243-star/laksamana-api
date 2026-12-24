@@ -215,3 +215,40 @@ There is **no orphan cleanup**, on purpose: a KTP scan that is still referenced 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/event/admin/reset` | **Module admin.** `{konfirmasi: "KOSONGKAN"}` (case-insensitive) — "KOSONGKAN SEMUA DATA" of the old Pengaturan. Empties every record collection (talents, events, schedules, recurring rules, talent payments, ticket classes, seats, orders, tickets, refunds, ideas, calendar extra) and the event details, under `ems_save` in one transaction; `entertainmentRules` back to seven blank days, `role` "Director". **Check-ins stay** (append-only); seat holds and `layoutTemplates` are not touched. (The old page sent an empty state through saveAll, which never empties a table — this endpoint does what the button says.) → `{reset: true, jumlah: {collection: rowsDeleted}}` |
+
+## Box office (tickets sold by the crew)
+
+Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no locks, no template, no recap, no void); `GET /event/ticketed-events` lists the events on sale. A booking is an ordinary EMS order (`recorded_via: "office"`); nothing new is stored in separate tables. One seat has one owner: the same `tix` lock and `UNIQUE(seat_holds.seat_id)` as the public shop.
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], categories: [{key,name,total,free,price_min,price_max}], unpaid: {count,amount}, reservations: [{name,time,table,pax}]}`; `reservations` = table bookings that sit on a floor this event sells; seat `checked_in` follows the check-in log; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
+| POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
+| POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. `amount` for a part (DP), empty = the rest; see Part payments |
+| POST | `/event/bookings/{orderId}/cancel` | `{reason, forfeit?}` — not fully paid bookings only; the seats are free again |
+| GET | `/event/events/{id}/bookings` | `q`, `kolom` (semua/meja/kursi/nama/hp), `status` (belum/lunas/batal), `area`, `method`, `sort` (name/seats/total/status/channel) + `dir` (asc/desc), `page`, `perPage` (≤100) → orders, newest first unless sorted; `meta: {total,page,perPage,areas}` |
+| GET | `/event/ticket-recap` (and `.csv`) | module `event` or `finance`; `event_id`, `dari`, `sampai` (payment date, WIB), `method`, paging → `{summary, events, rows}`. **Already part of the cashier omset — never add it again** |
+| POST | `/event/bookings/{orderId}/void` | `{reason, key?}` — Manajemen or module `finance`. Voids one payment (`key`, default the latest); a booking that was fully paid goes back to not fully paid, tickets Cancelled, seats held again; refused after check-in |
+| PUT | `/event/events/{id}/seat-map` | `{version, objects:[{id?, kind, shape, label, meja, area, floor, class_id, capacity, x, y, w, h}]}` — the whole plan; `version` comes from the GET. 409 `stale_layout`, `seat_in_use` (a booked, sold or locked seat cannot be deleted or renumbered; it may move), 422 `duplicate_number`, `no_class`. Seated class quota follows the seat count |
+| POST | `/event/bookings/{orderId}/move` | `{moves:[{from, to}]}` seat ids (1–100) — same class, every `to` free; all move or none; the QR stays. Paid orders (online too) and unpaid crew bookings. 422 `class_differs`, `unknown_seat`, 409 `seat_taken` |
+| POST | `/event/bookings/{orderId}/refunds` | `{amount, method, reason}` — a paid order or a booking with a DP; `amount` 1..money received; `method` = how it goes back (not `compliment`). Creates a `Pending` refund; while it lives, paying and cancelling answer 409 `refund_pending`. 409 `refund_exists`, `nothing_paid`, `already_refunded`; 422 `bad_amount` |
+| POST | `/event/refunds/{refundId}/approve` | Manajemen. In one transaction: order `Refunded`, tickets cancelled, seats free, class `sold` back, `order.refund` set. Also finishes an old approval that only changed the request. 409 `already_refunded`, `checked_in`. Rejecting stays `PATCH /event/refunds/{id}` |
+| GET | `/event/bookings/{orderId}/tickets` | `[{id, number, qr, status, class, seat, table, floor}]` — the order's live tickets |
+| GET | `/event/seat-templates` | `[{id, name, seats, tables, floors, created, by, builtin}]` |
+| POST | `/event/seat-templates` | `{name, event_id}` — keeps that event's plan (no prices, bookings or locks); max 20 |
+| DELETE | `/event/seat-templates/{id}` | saved templates only |
+| POST | `/event/events/{id}/seat-map/template` | `{template_id?, replace?}` — default the house plan. `replace` only while no seat is booked, sold or locked; it reuses a class of the same category ("Reguler+" = "Regular+") and removes the old plan's classes that were never sold or ordered |
+| POST | `/event/events/{id}/seat-map/refresh` | `{version?}` — bring a plan laid from the house plan up to date: seats and tables by floor and number take its position, missing ones are added; signs and loose chairs become the house plan's, seatless tables that left it are removed; numbered seats are never removed, orders untouched. Without `version`: summary only. 409 `not_house`, `stale_layout` |
+| PUT, PATCH | `/event/ticket-classes/{id}` | a seated class with seats on the plan keeps the plan's quota and stays seated: 422 `quota_from_plan` |
+| POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |
+
+- `key`: made by the client once per button press; sending it again returns the same order and takes no second payment.
+- `method`: `qris_bri`, `qris_mandiri`, `cash`, `transfer_uob`, `edc_bri`, `edc_bca`, `compliment` (needs `approver` and `reason`; amount 0).
+- `price` differs from the class price → `reason` required. `general.price` is per ticket.
+- Unpaid: `payment_status: "Pending"`, `due_at` (24 h, at most 18:00 WIB the day before the event). Nothing releases it by itself; there is no `expires_at`.
+- Order extras: `channel`, `ticket_only`, `due_at`, `payments[]`, `log[]`, per item `list_price`, `price`, `price_reason`, `meja`, `floor`.
+- Roles (from the user's `keterangan`, module admin = manajemen): `kasir` may book, take payment and cancel; locks and the template are refused (403 `role_not_allowed`). The generic `/event/seats` and `/event/orders` writes are **not** role-gated.
+- Errors: `seat_taken` (409), `quota` (409), `already_paid` (409), `not_pending` (409), `not_on_sale` (409), `layout_exists` (409), `no_price`, `reason_required`, `unknown_seat`, `unknown_class` (422), `busy` (503).
+- A seat with status `Locked` is now `held` in the public seat map and refused at checkout (the legacy shop sold it).
+
+**Part payments (DP).** `payments[].amount` / `payment.amount`: empty = all that is left; 1..remaining, else 422 `bad_amount`. The booking stays `Pending` (seats held, no tickets; seat status `partial`) until nothing is left. `on_the_spot` must send a payment (`payment_required`) for the full amount (`full_only`) and has no `due_at`. No compliment after a DP (`has_dp`). `POST /event/bookings/{id}/cancel` `{reason, forfeit?}`: with a DP on it, 409 `has_dp` unless `forfeit` (Manajemen). Orders carry `paid`, `remaining`, `payments[]`; the list takes `status=dp`. The recap has one line per payment (`kind` DP/Pelunasan/Lunas/DP hangus, `remaining`) and splits each part over the classes by price.

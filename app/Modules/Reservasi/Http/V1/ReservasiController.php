@@ -12,6 +12,7 @@ use App\Modules\Reservasi\Services\ReservasiDanaMasuk;
 use App\Modules\Reservasi\Services\ReservasiGuests;
 use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Modules\Reservasi\Services\ReservasiState;
+use App\Modules\Ticketing\Services\EventNight;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -137,7 +138,7 @@ class ReservasiController
         $found = $this->browse->filterReservations($f['from'] ?? null, $f['to'] ?? null, $f['q'] ?? null, $f['status'] ?? null);
         $csv = $this->browse->exportCsv(
             $this->browse->sortDisplay($found['rows']),
-            $this->browse->tableFloors($this->records->master()['value'] ?? []));
+            ReservasiBrowse::tableFloors($this->records->master()['value'] ?? []));
 
         return response($csv, 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',
@@ -175,6 +176,14 @@ class ReservasiController
     }
 
     /** Body = the reservation (app fields); `id` optional. Inline `data:` photos are moved to files. */
+    /** Ticketed events that close floors on a date (the form warns before saving). */
+    public function eventClosures(Request $r, EventNight $nights): JsonResponse
+    {
+        $date = $r->validate(['date' => ['required', 'date_format:Y-m-d']])['date'];
+
+        return ApiResponse::ok($nights->on($date));
+    }
+
     public function store(Request $r): JsonResponse
     {
         $row = $r->json()->all();
