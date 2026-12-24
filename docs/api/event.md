@@ -224,8 +224,8 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 |---|---|---|
 | GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], categories: [{key,name,total,free,price_min,price_max}], unpaid: {count,amount}, reservations: [{name,time,table,pax}]}`; `reservations` = table bookings that sit on a floor this event sells; seat `checked_in` follows the check-in log; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
 | POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
-| POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
-| POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |
+| POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. `amount` for a part (DP), empty = the rest; see Part payments |
+| POST | `/event/bookings/{orderId}/cancel` | `{reason, forfeit?}` — not fully paid bookings only; the seats are free again |
 | GET | `/event/events/{id}/bookings` | `q`, `kolom` (semua/meja/kursi/nama/hp), `status` (belum/lunas/batal), `area`, `method`, `sort` (name/seats/total/status/channel) + `dir` (asc/desc), `page`, `perPage` (≤100) → orders, newest first unless sorted; `meta: {total,page,perPage,areas}` |
 | GET | `/event/ticket-recap` (and `.csv`) | module `event` or `finance`; `event_id`, `dari`, `sampai` (payment date, WIB), `method`, paging → `{summary, events, rows}`. **Already part of the cashier omset — never add it again** |
 | POST | `/event/bookings/{orderId}/void` | `{reason, key?}` — Manajemen or module `finance`. Voids one payment (`key`, default the latest); a booking that was fully paid goes back to not fully paid, tickets Cancelled, seats held again; refused after check-in |
