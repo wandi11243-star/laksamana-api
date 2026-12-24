@@ -24,6 +24,7 @@ class BoxOfficeController
             'kolom' => ['nullable', Rule::in(['semua', 'meja', 'kursi', 'nama', 'hp'])],
             'status' => ['nullable', Rule::in(['belum', 'dp', 'lunas', 'batal', 'refund'])],
             'area' => ['nullable', 'string', 'max:60'],
+            'category' => ['nullable', 'string', 'max:60'],
             'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
             'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'paid', 'remaining', 'status', 'channel'])],
             'dir' => ['nullable', Rule::in(['asc', 'desc'])],
@@ -42,7 +43,7 @@ class BoxOfficeController
             return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
         }
 
-        return ApiResponse::ok($res['rows'], ['total' => $res['total'], 'page' => $res['page'], 'perPage' => $res['perPage'], 'areas' => $res['areas']]);
+        return ApiResponse::ok($res['rows'], ['total' => $res['total'], 'page' => $res['page'], 'perPage' => $res['perPage'], 'areas' => $res['areas'], 'categories' => $res['categories']]);
     }
 
     public function void(Request $r, string $orderId): JsonResponse
