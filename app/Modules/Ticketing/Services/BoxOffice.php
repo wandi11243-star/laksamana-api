@@ -40,6 +40,10 @@ class BoxOffice
         if ($this->access->isModuleAdmin($userId, 'event')) {
             return 'manajemen';
         }
+        // the Reservasi crew sells at the counter only
+        if (! $this->access->hasModule($userId, 'event')) {
+            return 'kasir';
+        }
         $tim = strtolower((string) ($this->accounts->userById($userId)['keterangan'] ?? ''));
         if (preg_match('/manajemen|owner|howandi|direk/', $tim)) {
             return 'manajemen';
@@ -156,6 +160,19 @@ class BoxOffice
         return ['objects' => $objects, 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid];
     }
 
+    /** @return list<array{id:string,title:string,start:string,venue:string}> ticketed events on sale, soonest first */
+    public function events(): array
+    {
+        $out = [];
+        foreach ($this->ems->emsRows('events', [], 'start_datetime ASC') as $e) {
+            if (! empty($e['is_ticketed']) && ! in_array($e['status'] ?? '', ['Planning', 'Cancelled', 'Event Done'], true)) {
+                $out[] = ['id' => $e['id'], 'title' => (string) ($e['title'] ?? ''), 'start' => (string) ($e['start_datetime'] ?? ''), 'venue' => (string) ($e['venue'] ?? '')];
+            }
+        }
+
+        return $out;
+    }
+
     // ───────────────────────────── bookings ──
 
     /**
@@ -231,6 +248,10 @@ class BoxOffice
                 throw new BoxOfficeError('Pesanan ini sudah lunas.', 'already_paid', 409);
             }
             $this->requirePending($order);
+            // a late repeat of a request whose payment was voided must not pay again
+            if (in_array($payment['key'], array_column($order['payments'] ?? [], 'key'), true)) {
+                throw new BoxOfficeError('Pembayaran ini sudah pernah dibatalkan. Muat ulang lalu catat lagi.', 'payment_voided', 409);
+            }
 
             return $this->settle($order, $payment, $by);
         });
@@ -251,6 +272,146 @@ class BoxOffice
 
             return $order;
         });
+    }
+
+    /**
+     * A payment recorded wrongly is voided, never deleted: the booking goes back
+     * to unpaid, its tickets stop working and its seats are held again.
+     */
+    public function voidPayment(string $orderId, string $reason, array $by): array
+    {
+        if ($this->role($by['id']) !== 'manajemen' && ! $this->access->hasModule($by['id'], 'finance')) {
+            throw new BoxOfficeError('Hanya Manajemen atau Finance yang boleh membatalkan pembayaran.', 'role_not_allowed', 403);
+        }
+
+        return $this->atomic(function () use ($orderId, $reason, $by) {
+            $order = $this->crewOrder($orderId);
+            if ($order['payment_status'] !== 'Paid') {
+                throw new BoxOfficeError('Pesanan ini belum lunas.', 'not_paid', 409);
+            }
+            $tickets = $this->ems->emsRows('tickets', ['order_item_id' => $orderId]);
+            if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In')) {
+                throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini.', 'checked_in', 409);
+            }
+            $back = [];
+            foreach ($tickets as $t) {
+                if (($t['status'] ?? '') === 'Cancelled') {
+                    continue;
+                }
+                $t['status'] = 'Cancelled';
+                $this->ems->emsSetTicketStatus((string) $t['id'], 'Cancelled', $t, $this->ems->nowMs());
+                $back[$t['ticket_class_id']] = ($back[$t['ticket_class_id']] ?? 0) + 1;
+            }
+            foreach ($back as $classId => $n) {
+                if ($c = $this->ems->emsRow('ticketClasses', (string) $classId)) {
+                    $c['sold'] = max(0, (int) $c['sold'] - $n);
+                    $this->ems->emsSetClassSold((string) $classId, $c['sold'], $c, $this->ems->nowMs());
+                }
+            }
+
+            $last = array_key_last($order['payments']);
+            $compliment = $order['payments'][$last]['method'] === 'compliment';
+            $order['payments'][$last]['void'] = ['at' => gmdate('c'), 'by' => $by['name'], 'reason' => $reason];
+            foreach ($order['items'] as &$it) {
+                if ($compliment) {
+                    $it['price'] = $it['list_price'];
+                }
+                if ($it['seat_id'] === '') {
+                    continue;
+                }
+                if ($seat = $this->ems->emsRow('seats', $it['seat_id'])) {
+                    $seat['status'] = 'Available';
+                    $this->ems->emsSetSeatStatus($it['seat_id'], 'Available', $seat, $this->ems->nowMs());
+                }
+                $this->bindSeat((string) $order['event_id'], $it['seat_id'], $orderId);
+            }
+            unset($it);
+            $order['subtotal'] = $order['total'] = array_sum(array_column($order['items'], 'price'));
+            $order['payment_status'] = 'Pending';
+            unset($order['paid_at'], $order['payment']);
+            $order['log'][] = self::entry($by, 'payment_voided', $reason);
+            $this->shop->saveOrder($order);
+
+            return $order;
+        });
+    }
+
+    // ───────────────────────────── the list ──
+
+    /**
+     * The event's orders, newest first, searched and paged here.
+     *
+     * @param  array{q?:string,kolom?:string,status?:string,area?:string,method?:string,page?:int,perPage?:int}  $f
+     * @return array{rows: list<array<string,mixed>>, total: int, page: int, perPage: int, areas: list<string>}
+     */
+    public function orders(string $eventId, array $f): array
+    {
+        $this->shop->sweepHolds();
+        $this->event($eventId);
+        $seats = [];
+        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+            $seats[$s['id']] = [
+                'label' => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), 'meja' => (string) ($s['meja'] ?? ''),
+                'area' => (string) ($s['zone'] ?? ''), 'floor' => (string) ($s['floor'] ?? '1'),
+            ];
+        }
+        $held = [];
+        foreach ($this->ems->emsColumns('tickets', ['order_item_id', 'seat_id', 'status']) as $t) {
+            if ($t->status !== 'Cancelled' && $t->seat_id) {
+                $held[$t->order_item_id][] = $t->seat_id;
+            }
+        }
+
+        $q = mb_strtolower(trim($f['q'] ?? ''));
+        $column = $f['kolom'] ?? 'semua';
+        $want = ['belum' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed'][$f['status'] ?? ''] ?? null;
+        $rows = [];
+        foreach ($this->ems->emsRows('orders', ['event_id' => $eventId], 'created_at DESC') as $o) {
+            $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
+            $mine = array_values(array_filter(array_map(fn ($id) => $seats[$id] ?? null, $ids)));
+            $status = (string) ($o['payment_status'] ?? '');
+            $method = (string) ($o['payment']['payment_method'] ?? '');
+            if (($want !== null && $status !== $want)
+                || (($f['method'] ?? '') !== '' && $method !== $f['method'])
+                || (($f['area'] ?? '') !== '' && ! in_array($f['area'], array_column($mine, 'area'), true))
+                || ($q !== '' && ! self::matches($o, $mine, $q, $column))) {
+                continue;
+            }
+            $rows[] = [
+                'id' => $o['id'], 'ref' => (string) ($o['payment_ref'] ?? ''), 'name' => (string) ($o['buyer_name'] ?? ''),
+                'phone' => (string) ($o['phone'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
+                'channel' => (string) ($o['channel'] ?? ''), 'method' => $method, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
+                'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
+                'box_office' => isset($o['booking_key']), 'seats' => $mine,
+                'standing' => array_sum(array_map(fn ($i) => ($i['seat_id'] ?? '') === '' ? (int) ($i['capacity'] ?? 1) : 0, $o['items'] ?? [])),
+            ];
+        }
+        $per = $f['perPage'] ?? 20;
+        $total = count($rows);
+        $page = min(max(1, $f['page'] ?? 1), max(1, (int) ceil($total / $per)));
+
+        return [
+            'rows' => array_slice($rows, ($page - 1) * $per, $per), 'total' => $total, 'page' => $page, 'perPage' => $per,
+            'areas' => array_values(array_unique(array_filter(array_column($seats, 'area')))),
+        ];
+    }
+
+    private static function matches(array $order, array $seats, string $q, string $column): bool
+    {
+        $digits = static fn (string $v) => preg_replace('/^(62|0)/', '', preg_replace('/\D/', '', $v));
+        $tests = [
+            'meja' => fn () => in_array($q, array_map(fn ($s) => mb_strtolower($s['meja']), $seats), true),
+            'kursi' => fn () => in_array($q, array_map(fn ($s) => mb_strtolower($s['label']), $seats), true),
+            'nama' => fn () => str_contains(mb_strtolower((string) ($order['buyer_name'] ?? '')), $q),
+            'hp' => fn () => strlen($digits($q)) > 2 && str_contains($digits((string) ($order['phone'] ?? '')), $digits($q)),
+        ];
+        foreach ($column === 'semua' ? $tests : [$tests[$column]] as $test) {
+            if ($test()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ───────────────────────────── locks and layout ──

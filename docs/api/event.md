@@ -218,7 +218,7 @@ There is **no orphan cleanup**, on purpose: a KTP scan that is still referenced 
 
 ## Box office (tickets sold by the crew)
 
-Module `event`. A booking is an ordinary EMS order (`recorded_via: "office"`); nothing new is stored in separate tables. One seat has one owner: the same `tix` lock and `UNIQUE(seat_holds.seat_id)` as the public shop.
+Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no locks, no template, no recap, no void); `GET /event/ticketed-events` lists the events on sale. A booking is an ordinary EMS order (`recorded_via: "office"`); nothing new is stored in separate tables. One seat has one owner: the same `tix` lock and `UNIQUE(seat_holds.seat_id)` as the public shop.
 
 | Method | Path | Body |
 |---|---|---|
@@ -226,6 +226,9 @@ Module `event`. A booking is an ordinary EMS order (`recorded_via: "office"`); n
 | POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
 | POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
 | POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |
+| GET | `/event/events/{id}/bookings` | `q`, `kolom` (semua/meja/kursi/nama/hp), `status` (belum/lunas/batal), `area`, `method`, `page`, `perPage` (≤100) → orders newest first; `meta: {total,page,perPage,areas}` |
+| GET | `/event/ticket-recap` (and `.csv`) | module `event` or `finance`; `event_id`, `dari`, `sampai` (payment date, WIB), `method`, paging → `{summary, events, rows}`. **Already part of the cashier omset — never add it again** |
+| POST | `/event/bookings/{orderId}/void` | `{reason}` — Manajemen or module `finance`. Booking back to unpaid, tickets Cancelled, seats held again; refused after check-in |
 | POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |
 | POST | `/event/events/{id}/seat-map/template` | Lantai 1 and 2 from `resources/ticketing/denah.json` on an event without seats; creates the classes VIP, Reguler+, Reguler at price 0 |
 

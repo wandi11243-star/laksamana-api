@@ -4,15 +4,99 @@ namespace App\Modules\Ticketing\Http\V1;
 
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
+use App\Modules\Ticketing\Services\TicketRecap;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** /api/v1/event — tickets sold by the office crew (docs/api/event.md "Box office"). */
 class BoxOfficeController
 {
-    public function __construct(private readonly BoxOffice $box) {}
+    public function __construct(private readonly BoxOffice $box, private readonly TicketRecap $recap) {}
+
+    public function orders(Request $r, string $id): JsonResponse
+    {
+        $f = $r->validate([
+            'q' => ['nullable', 'string', 'max:80'],
+            'kolom' => ['nullable', Rule::in(['semua', 'meja', 'kursi', 'nama', 'hp'])],
+            'status' => ['nullable', Rule::in(['belum', 'lunas', 'batal'])],
+            'area' => ['nullable', 'string', 'max:60'],
+            'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
+            'page' => ['integer', 'min:1'],
+            'perPage' => ['integer', 'min:1', 'max:100'],
+        ]);
+        $f = array_filter($f, fn ($v) => $v !== null);
+        foreach (['page', 'perPage'] as $k) {
+            if (isset($f[$k])) {
+                $f[$k] = (int) $f[$k];
+            }
+        }
+        try {
+            $res = $this->box->orders($id, $f);
+        } catch (BoxOfficeError $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
+
+        return ApiResponse::ok($res['rows'], ['total' => $res['total'], 'page' => $res['page'], 'perPage' => $res['perPage'], 'areas' => $res['areas']]);
+    }
+
+    public function void(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['reason' => ['required', 'string', 'max:200']]);
+
+        return $this->answer(fn () => $this->box->voidPayment($orderId, $in['reason'], self::by($r)));
+    }
+
+    public function recap(Request $r): JsonResponse
+    {
+        $f = $this->recapFilter($r);
+        $p = $r->validate(['page' => ['integer', 'min:1'], 'perPage' => ['integer', 'min:1', 'max:100']]);
+        $res = $this->recap->read($f);
+        $per = (int) ($p['perPage'] ?? 20);
+        $total = count($res['rows']);
+        $page = min((int) ($p['page'] ?? 1), max(1, (int) ceil($total / $per)));
+
+        return ApiResponse::ok(
+            ['summary' => $res['summary'], 'events' => $res['events'], 'rows' => array_slice($res['rows'], ($page - 1) * $per, $per)],
+            ['total' => $total, 'page' => $page, 'perPage' => $per],
+        );
+    }
+
+    /** The same lines as the screen, all of them, as a spreadsheet. */
+    public function recapCsv(Request $r): StreamedResponse
+    {
+        $rows = $this->recap->read($this->recapFilter($r))['rows'];
+
+        return response()->streamDownload(function () use ($rows) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF"); // Excel reads UTF-8 only with a BOM
+            // a name typed as "=..." must stay text in Excel, not become a formula
+            $text = static fn (string $v) => preg_match('/^[=+\-@\t\r]/', $v) ? "'".$v : $v;
+            fputcsv($out, ['Tanggal bayar', 'Event', 'Nama', 'No. HP', 'Metode', 'Nominal', 'Tiket', 'Sumber', 'Ticket Only', 'Diterima oleh', 'Pemberi izin', 'Alasan', 'Direfund'], ',', '"', '');
+            foreach ($rows as $x) {
+                fputcsv($out, [$x['date'], $text($x['event']), $text($x['name']), $text($x['phone']), $x['method'], $x['amount'], $x['tickets'],
+                    $x['channel'], $x['ticket_only'] ? 'ya' : '', $text($x['by']), $text($x['approver']), $text($x['reason']), $x['refunded'] ? 'ya' : ''], ',', '"', '');
+            }
+            fclose($out);
+        }, 'rekap-tiket.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function recapFilter(Request $r): array
+    {
+        return array_filter($r->validate([
+            'event_id' => ['nullable', 'string', 'max:64'],
+            'dari' => ['nullable', 'date_format:Y-m-d'],
+            'sampai' => ['nullable', 'date_format:Y-m-d'],
+            'method' => ['nullable', 'string', 'max:20'],
+        ]), fn ($v) => $v !== null);
+    }
+
+    public function events(): JsonResponse
+    {
+        return ApiResponse::ok($this->box->events());
+    }
 
     public function plan(string $id): JsonResponse
     {

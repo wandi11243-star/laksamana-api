@@ -2,6 +2,7 @@
 
 use App\Modules\Event\Services\EventRecords;
 use App\Modules\Ticketing\Services\BoxOffice;
+use App\Modules\Ticketing\Services\BoxOfficeError;
 use App\Modules\Ticketing\Services\TicketShop;
 use App\Support\Modules;
 
@@ -235,4 +236,85 @@ it('draws each seat with its live status and counts what is left', function () {
         ->and($free['VIP'])->toBe(1)->and($free['Reguler'])->toBe(3)
         ->and($plan['unpaid'])->toBe(['count' => 2, 'amount' => 400000])
         ->and($plan['bookings'])->toHaveCount(3);
+});
+
+it('lists orders searched, filtered and paged by the server', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['name' => 'Sari', 'phone' => '081299990000']));
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][1]], ['name' => 'Andi', 'payment' => ['method' => 'cash']]));
+    $names = fn (string $q) => collect($this->withToken($token)->getJson("$url?$q")->assertOk()->json('data'))->pluck('name')->sort()->values()->all();
+
+    expect($names(''))->toBe(['Andi', 'Sari'])
+        ->and($names('status=belum'))->toBe(['Sari'])
+        ->and($names('method=cash'))->toBe(['Andi'])
+        ->and($names('q=sari&kolom=nama'))->toBe(['Sari'])
+        ->and($names('q=1&kolom=kursi'))->toBe(['Sari'])
+        ->and($names('q=6281299'))->toBe(['Sari']);
+    $this->withToken($token)->getJson("$url?perPage=1&page=2")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('meta.total', 2)->assertJsonPath('meta.page', 2);
+    $this->withToken($token)->getJson("$url?perPage=1&page=99")->assertJsonPath('meta.page', 2);
+    $this->withToken($token)->getJson("$url?perPage=101")->assertStatus(422);
+});
+
+it('adds up the recap per method to exactly what was received', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['payment' => ['method' => 'cash'], 'ticket_only' => true]));
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][1]], ['payment' => ['method' => 'compliment', 'approver' => 'O', 'reason' => 'band']]));
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][2]], ['name' => '=HYPERLINK("x")']));
+    $this->withToken($token)->postJson($url, booking([], ['general' => [['class_id' => $ev['reg'], 'qty' => 2]], 'payment' => ['method' => 'qris_bri']]));
+
+    $s = $this->withToken($token)->getJson('/api/v1/event/ticket-recap?event_id='.$ev['id'])->assertOk()->json('data.summary');
+    expect($s['total'])->toBe(['count' => 3, 'tickets' => 4, 'amount' => 400000])
+        ->and(array_sum(array_column($s['methods'], 'amount')))->toBe(400000)
+        ->and(array_sum(array_column($s['classes'], 'amount')))->toBe(400000)
+        ->and($s['ticket_only']['amount'])->toBe(250000)->and($s['compliment']['count'])->toBe(1)
+        ->and($s['unpaid'])->toBe(['count' => 1, 'amount' => 250000]);
+    $this->withToken($token)->getJson('/api/v1/event/ticket-recap?event_id='.$ev['id'].'&dari=2099-01-01')->assertJsonPath('data.summary.total.count', 0);
+    $csv = $this->withToken($token)->get('/api/v1/event/ticket-recap.csv?event_id='.$ev['id'])->assertOk()->streamedContent();
+    expect(substr_count($csv, "\n"))->toBe(4)->and($csv)->toContain('qris_bri');
+});
+
+it('refuses a void from the cashier', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $by = ['id' => 'u-loket', 'name' => 'Loket'];
+    $id = app(BoxOffice::class)->book($ev['id'], booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]), $by)['id'];
+
+    $this->withToken(loginAs(officeUser('u-loket')))->postJson("/api/v1/event/bookings/$id/void", ['reason' => 'x'])
+        ->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
+});
+
+it('lets Finance void a payment, and never pays it again by replay', function () {
+    $ev = boxEvent();
+    boxUser('u-uang', '', false);
+    Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-uang','finance',1)");
+    $box = app(BoxOffice::class);
+    $by = ['id' => 'u-loket', 'name' => 'Loket'];
+    $id = $box->book($ev['id'], booking([$ev['seats'][0]]), $by)['id'];
+    $box->pay($id, ['key' => 'p1', 'method' => 'cash'], $by);
+
+    $this->withToken(loginAs(officeUser('u-uang')))->postJson("/api/v1/event/bookings/$id/void", ['reason' => 'salah metode'])->assertOk()
+        ->assertJsonPath('data.payment_status', 'Pending')->assertJsonPath('data.payments.0.void.reason', 'salah metode');
+
+    $sold = Modules::db('event')->selectOne(evSql('SELECT sold FROM ticket_classes WHERE id = ?'), [$ev['vip']])->sold;
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('held')->and((int) $sold)->toBe(0)
+        ->and(fn () => $box->pay($id, ['key' => 'p1', 'method' => 'cash'], $by))->toThrow(BoxOfficeError::class, 'sudah pernah dibatalkan')
+        ->and($box->pay($id, ['key' => 'p2', 'method' => 'edc_bca'], $by)['payment_status'])->toBe('Paid');
+});
+
+it('lets the Reservasi crew sell at the counter, but not lock seats', function () {
+    $ev = boxEvent();
+    boxUser('u-resv', 'Reservasi', false);
+    Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-resv','reservasi',1)");
+    $token = loginAs(officeUser('u-resv'));
+
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertCreated();
+    $this->withToken($token)->getJson('/api/v1/event/ticketed-events')->assertOk()->assertJsonFragment(['id' => $ev['id'], 'title' => 'Uji Loket']);
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][1]], 'locked' => true, 'reason' => 'x'])->assertStatus(403);
+    expect(app(BoxOffice::class)->role('u-resv'))->toBe('kasir');
 });

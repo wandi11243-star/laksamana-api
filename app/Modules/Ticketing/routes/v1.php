@@ -31,12 +31,26 @@ Route::prefix('tickets')->group(function () {
     Route::post('orders/{ref}/simulate-payment', [C::class, 'simulatePayment']);
 });
 
-// The office's own ticket counter (Office users, not Buyers). Roles are checked in the service.
-Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
+// The office's own ticket counter (Office users, not Buyers), used from the Event
+// and the Reservasi panel. Roles are checked in the service.
+Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->group(function () {
+    Route::get('ticketed-events', [BO::class, 'events']);
     Route::get('events/{id}/seat-map', [BO::class, 'plan']);
+    Route::get('events/{id}/bookings', [BO::class, 'orders']);
     Route::post('events/{id}/bookings', [BO::class, 'book']);
-    Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
-    Route::post('events/{id}/seat-map/template', [BO::class, 'template']);
     Route::post('bookings/{orderId}/payments', [BO::class, 'pay']);
     Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
+});
+
+// Locks and layout: the Event panel only.
+Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
+    Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
+    Route::post('events/{id}/seat-map/template', [BO::class, 'template']);
+});
+
+// Ticket money: the Event crew and Finance. Who may void is decided in the service.
+Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->group(function () {
+    Route::get('ticket-recap', [BO::class, 'recap']);
+    Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
+    Route::post('bookings/{orderId}/void', [BO::class, 'void']);
 });
