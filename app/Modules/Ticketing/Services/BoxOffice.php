@@ -5,7 +5,9 @@ namespace App\Modules\Ticketing\Services;
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Event\Services\EventRecords;
+use App\Modules\Event\Services\EventSchema;
 use App\Modules\Event\Services\EventState;
+use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Support\Modules;
 use App\Support\NamedLock;
 use Illuminate\Database\ConnectionInterface;
@@ -32,6 +34,8 @@ class BoxOffice
         private readonly TicketShop $shop,
         private readonly OfficeAccess $access,
         private readonly AccountRepository $accounts,
+        private readonly EventNight $nights,
+        private readonly ReservasiRecords $reservations,
     ) {}
 
     /** The Event Planner role of this user, worked out as the office does it. */
@@ -73,13 +77,15 @@ class BoxOffice
     public function plan(string $eventId): array
     {
         $this->shop->sweepHolds();
-        $this->event($eventId);
+        $event = $this->event($eventId);
 
         $orders = array_column($this->ems->emsRows('orders', ['event_id' => $eventId]), null, 'id');
         $sold = [];
-        foreach ($this->ems->emsColumns('tickets', ['seat_id', 'status', 'order_item_id'], ['seat_id' => ['notNull' => true]]) as $t) {
+        $tickets = $this->ems->emsColumns('tickets', ['id', 'seat_id', 'status', 'order_item_id'], ['seat_id' => ['notNull' => true]]);
+        $arrived = $this->arrived(array_column(array_filter($tickets, fn ($t) => isset($orders[$t->order_item_id])), 'id'));
+        foreach ($tickets as $t) {
             if ($t->status !== 'Cancelled') {
-                $sold[$t->seat_id] = [$t->status === 'Checked-In' ? 'checked_in' : 'paid', (string) $t->order_item_id];
+                $sold[$t->seat_id] = [$t->status === 'Checked-In' || isset($arrived[$t->id]) ? 'checked_in' : 'paid', (string) $t->order_item_id];
             }
         }
         $held = [];
@@ -158,7 +164,54 @@ class BoxOffice
             ];
         }
 
-        return ['objects' => $objects, 'version' => SeatLayout::version($rows), 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid];
+        return [
+            'objects' => $objects, 'version' => SeatLayout::version($rows), 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid,
+            'reservations' => $this->clashingReservations($event),
+        ];
+    }
+
+    /** Reservations made before the night was set up, sitting where it sells seats. No phone numbers. */
+    private function clashingReservations(array $event): array
+    {
+        $night = $this->nights->of($event);
+        if (! $night) {
+            return [];
+        }
+        $layouts = $this->reservations->section('layouts');
+        $out = [];
+        foreach ($this->reservations->list($night['date'], $night['date']) as $r) {
+            if ($this->nights->clashes($night, $r, $layouts)) {
+                $out[] = ['name' => (string) ($r['name'] ?? ''), 'time' => (string) ($r['time'] ?? ''), 'table' => (string) ($r['table'] ?? ''), 'pax' => (int) ($r['pax'] ?? 0)];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Tickets scanned in at the door. The check-in log is append-only: the newest
+     * row of a ticket wins, and a row with `batalDari` takes the arrival back.
+     *
+     * @param  list<string>  $ticketIds
+     * @return array<string,true>
+     */
+    private function arrived(array $ticketIds): array
+    {
+        $last = [];
+        foreach (array_chunk($ticketIds, 500) as $chunk) {
+            $rows = Modules::db('event')->select('SELECT data FROM `'.EventSchema::table('checkins').'` WHERE ticket_id IN ('
+                .implode(',', array_fill(0, count($chunk), '?')).')', $chunk);
+            foreach ($rows as $row) {
+                $c = json_decode((string) $row->data, true);
+                $key = ($c['checked_in_at'] ?? '').'|'.($c['id'] ?? '');
+                $t = (string) ($c['ticket_id'] ?? '');
+                if ($t !== '' && (! isset($last[$t]) || $key > $last[$t][0])) {
+                    $last[$t] = [$key, empty($c['batalDari'])];
+                }
+            }
+        }
+
+        return array_map(fn () => true, array_filter($last, fn ($l) => $l[1]));
     }
 
     /** @return list<array{id:string,title:string,start:string,venue:string}> ticketed events on sale, soonest first */
@@ -291,7 +344,7 @@ class BoxOffice
                 throw new BoxOfficeError('Pesanan ini belum lunas.', 'not_paid', 409);
             }
             $tickets = $this->ems->emsRows('tickets', ['order_item_id' => $orderId]);
-            if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In')) {
+            if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
                 throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini.', 'checked_in', 409);
             }
             $back = [];
@@ -337,6 +390,60 @@ class BoxOffice
         });
     }
 
+    /**
+     * Seat a guest somewhere else in the same class; the money does not change
+     * and their QR stays the same. Any order with tickets, or a crew booking.
+     */
+    public function move(string $orderId, string $from, string $to, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $from, $to, $by) {
+            $order = $this->ems->emsRow('orders', $orderId);
+            $paid = ($order['payment_status'] ?? '') === 'Paid';
+            if (! $order || (! $paid && ! (isset($order['booking_key']) && $order['payment_status'] === 'Pending'))) {
+                throw new BoxOfficeError('Pesanan tidak ditemukan atau sudah dibatalkan.', 'not_found', 404);
+            }
+            $eventId = (string) $order['event_id'];
+            $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]),
+                fn ($t) => ($t['status'] ?? '') !== 'Cancelled' && ($t['seat_id'] ?? '') === $from);
+            $items = array_keys(array_filter($order['items'] ?? [], fn ($i) => ($i['seat_id'] ?? '') === $from));
+            if (! $tickets && ! $items) {
+                throw new BoxOfficeError('Kursi itu bukan milik pesanan ini.', 'unknown_seat');
+            }
+            $old = $this->seat($eventId, $from);
+            $new = $this->seat($eventId, $to);
+            $this->requireFree($new);
+            if (($old['ticket_class_id'] ?? '') !== ($new['ticket_class_id'] ?? '')) {
+                throw new BoxOfficeError('Pindah hanya bisa ke kursi di kelas yang sama.', 'class_differs');
+            }
+            $label = (string) ($new['table_no'] ?? $new['seat_no'] ?? '');
+
+            foreach ($items as $i) {
+                $order['items'][$i] = array_replace($order['items'][$i], [
+                    'seat_id' => $to, 'label' => $label, 'meja' => $new['meja'] ?? '', 'floor' => (string) ($new['floor'] ?? '1'),
+                ]);
+            }
+            foreach ($tickets as $t) {
+                $version = $this->records->find('tickets', (string) $t['id'])['version'];
+                $this->records->updateUnlocked('tickets', (string) $t['id'], ['seat_id' => $to, 'seat_label' => $label], $version, true);
+            }
+            if ($paid) {
+                foreach ([[$from, $old, 'Available'], [$to, $new, 'Sold']] as [$id, $seat, $status]) {
+                    $seat['status'] = $status;
+                    $this->ems->emsSetSeatStatus($id, $status, $seat, $this->ems->nowMs());
+                }
+            } else {
+                $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ? AND seat_id = ?', [$orderId, $from]);
+                $this->bindSeat($eventId, $to, $orderId);
+            }
+            $order['log'][] = self::entry($by, 'moved', ($old['table_no'] ?? '').' → '.$label);
+            $this->shop->saveOrder($order);
+
+            return $order;
+        }));
+    }
+
     // ───────────────────────────── the list ──
 
     /**
@@ -352,7 +459,7 @@ class BoxOffice
         $seats = [];
         foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
             $seats[$s['id']] = [
-                'label' => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), 'meja' => (string) ($s['meja'] ?? ''),
+                'id' => $s['id'], 'label' => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), 'meja' => (string) ($s['meja'] ?? ''),
                 'area' => (string) ($s['zone'] ?? ''), 'floor' => (string) ($s['floor'] ?? '1'),
             ];
         }
@@ -371,7 +478,7 @@ class BoxOffice
             $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
             $sold = array_column($o['items'] ?? [], null, 'seat_id');
             $mine = array_values(array_filter(array_map(fn ($id) => $seats[$id] ?? (isset($sold[$id]['label']) ? [
-                'label' => (string) $sold[$id]['label'], 'meja' => (string) ($sold[$id]['meja'] ?? ''), 'area' => '', 'floor' => (string) ($sold[$id]['floor'] ?? '1'),
+                'id' => '', 'label' => (string) $sold[$id]['label'], 'meja' => (string) ($sold[$id]['meja'] ?? ''), 'area' => '', 'floor' => (string) ($sold[$id]['floor'] ?? '1'),
             ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
             $method = (string) ($o['payment']['payment_method'] ?? '');

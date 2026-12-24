@@ -199,3 +199,10 @@ Photos never stay inline. A `data:` URI in a photo field is written to `<RESERVA
 `GET /master/publicClosures` returns the versioned schedule. Any Reservasi user can use `PUT /master/publicClosures` with `If-Match` and `{value: [{from, to}]}`. Both timestamps use `YYYY-MM-DDTHH:mm` in Asia/Jakarta. The interval includes the start and excludes the end. An empty list clears the schedule.
 
 The v1 reservation create and reschedule paths reject regular bookings within the interval. VIP reservations, walk-ins already seated, and edits that leave the booking time unchanged can proceed.
+
+## Ticketed event nights
+
+A ticketed event (`is_ticketed`, not Planning / Cancelled) with a seat plan closes every floor that has seats, on its date, from three hours before the start. `POST` / `PUT` / `PATCH reservations` then answer 422 for a new booking, or one whose date, time or table changed, that sits there (table → floor: `resources/reservasi/meja-bawaan.json` + custom layouts; an unknown or empty table counts only when both floors are closed). The legacy `saveAll` of the old app is not checked.
+
+`GET /reservasi/event-closures?date=YYYY-MM-DD` → `[{event_id, title, date, from, floors}]`.
+

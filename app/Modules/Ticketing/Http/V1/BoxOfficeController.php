@@ -189,6 +189,13 @@ class BoxOfficeController
         return $this->answer(fn () => $this->layout->save($id, $in['version'], $in['objects'], self::by($r)));
     }
 
+    public function move(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['from' => ['required', 'string', 'max:64'], 'to' => ['required', 'string', 'max:64', 'different:from']]);
+
+        return $this->answer(fn () => $this->box->move($orderId, $in['from'], $in['to'], self::by($r)));
+    }
+
     public function templates(): JsonResponse
     {
         return $this->answer(fn () => $this->layout->templates());

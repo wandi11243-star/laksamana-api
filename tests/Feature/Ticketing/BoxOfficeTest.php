@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Event\Services\EventRecords;
+use App\Modules\Event\Services\EventState;
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
 use App\Modules\Ticketing\Services\TicketShop;
@@ -455,3 +456,60 @@ it('saves the house plan back unchanged as no change at all', function () {
         ->assertJsonPath('data.changed', 0)->assertJsonPath('data.added', 0)->assertJsonPath('data.removed', 0)
         ->assertJsonPath('data.version', $version);
 });
+
+it('turns a seat red from the door scan, and back when the scan is taken back', function () {
+    $ev = boxEvent();
+    boxUser('u-pintu', 'Event');
+    $token = loginAs(officeUser('u-pintu'));
+    $order = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings",
+        booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data.id');
+    $ticket = app(EventState::class)->emsRows('tickets', ['order_item_id' => $order])[0]['id'];
+    $status = fn () => collect($this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->json('data.objects'))
+        ->firstWhere('id', $ev['seats'][0])['status'];
+
+    $in = $this->withToken($token)->postJson('/api/v1/event/checkins', ['ticket_id' => $ticket, 'result' => 'Valid'])->assertSuccessful()->json('data.id');
+    expect($status())->toBe('checked_in');
+    $this->travel(2)->seconds();
+    $this->withToken($token)->postJson('/api/v1/event/checkins', ['batalDari' => $in, 'ticket_id' => $ticket, 'checked_in_at' => '2099-01-01T00:00:00.000Z'])->assertSuccessful();
+    expect($status())->toBe('paid');
+});
+
+it('moves a guest to a free seat of the same class, paid or not', function () {
+    $ev = boxEvent();
+    boxUser('u-pindah', 'Kasir');
+    $token = loginAs(officeUser('u-pindah'));
+    [$a, $b, $c] = $ev['seats'];
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $paid = $this->withToken($token)->postJson($url, booking([$a], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data.id');
+    $unpaid = $this->withToken($token)->postJson($url, booking([$b]))->assertCreated()->json('data.id');
+    $move = fn (string $order, string $from, string $to) => $this->withToken($token)->postJson("/api/v1/event/bookings/{$order}/move", ['from' => $from, 'to' => $to]);
+
+    $move($paid, $a, $b)->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
+    $move($paid, $b, $c)->assertStatus(422)->assertJsonPath('error.code', 'unknown_seat');
+    $move($paid, $a, $c)->assertOk()->assertJsonPath('data.items.0.seat_id', $c);
+    expect(app(EventState::class)->emsRows('tickets', ['order_item_id' => $paid])[0]['seat_id'])->toBe($c);
+    $move($unpaid, $b, $a)->assertOk();
+    expect(seatStatus($ev['id'], $b))->toBe('available')->and(seatStatus($ev['id'], $a))->not->toBe('available')
+        ->and(seatStatus($ev['id'], $c))->not->toBe('available');
+});
+
+it('closes the floors of a ticketed night to table reservations', function () {
+    $ev = boxEvent(); // 19:00 WIB, seats on floor 1
+    boxUser('u-meja', 'Reservasi', false);
+    Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-meja','reservasi',1)");
+    $token = loginAs(officeUser('u-meja'));
+    $post = fn (string $time, string $table, string $date = '2031-07-10') => $this->withToken($token)->postJson('/api/v1/reservasi/reservations',
+        ['name' => 'Tamu', 'phone' => '0812', 'date' => $date, 'time' => $time, 'pax' => 2, 'table' => $table, 'status' => 'Confirmed']);
+
+    $post('19:00', '11')->assertStatus(422);
+    $post('16:00', '12, M1')->assertStatus(422);
+    $post('15:00', '13')->assertStatus(201);
+    $post('19:00', 'M1')->assertStatus(201);
+    $post('19:00', '11', '2031-07-11')->assertStatus(201);
+    $this->withToken($token)->getJson('/api/v1/reservasi/event-closures?date=2031-07-10')->assertOk()
+        ->assertJsonPath('data.0.from', '16:00')->assertJsonPath('data.0.floors', [1]);
+
+    $ours = collect($this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->assertOk()->json('data.reservations'));
+    expect($ours)->toHaveCount(0); // the 15:00 booking leaves before the doors
+});
+

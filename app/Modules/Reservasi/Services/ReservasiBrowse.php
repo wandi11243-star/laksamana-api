@@ -167,7 +167,7 @@ final class ReservasiBrowse
      *
      * @return array<string, int> 0 = claimed by two floors (unknown)
      */
-    public function tableFloors(array $master): array
+    public static function tableFloors(array $master): array
     {
         $map = [];
         $layouts = isset($master['layouts']) && is_array($master['layouts']) ? $master['layouts'] : [];

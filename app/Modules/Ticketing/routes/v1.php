@@ -40,6 +40,7 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::post('events/{id}/bookings', [BO::class, 'book']);
     Route::post('bookings/{orderId}/payments', [BO::class, 'pay']);
     Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
+    Route::post('bookings/{orderId}/move', [BO::class, 'move']);
 });
 
 // Locks and layout: the Event panel only.

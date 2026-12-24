@@ -222,7 +222,7 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], unpaid: {count,amount}}`; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
+| GET | `/event/events/{id}/seat-map` | — → `{objects, bookings, classes: [{id,name,price,seated,total,free}], unpaid: {count,amount}, reservations: [{name,time,table,pax}]}`; `reservations` = table bookings that sit on a floor this event sells; seat `checked_in` follows the check-in log; seat `status`: `free`, `unpaid`, `paid`, `checked_in`, `locked`, `online` |
 | POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
 | POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
 | POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |
@@ -230,6 +230,7 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 | GET | `/event/ticket-recap` (and `.csv`) | module `event` or `finance`; `event_id`, `dari`, `sampai` (payment date, WIB), `method`, paging → `{summary, events, rows}`. **Already part of the cashier omset — never add it again** |
 | POST | `/event/bookings/{orderId}/void` | `{reason}` — Manajemen or module `finance`. Booking back to unpaid, tickets Cancelled, seats held again; refused after check-in |
 | PUT | `/event/events/{id}/seat-map` | `{version, objects:[{id?, kind, shape, label, meja, area, floor, class_id, capacity, x, y, w, h}]}` — the whole plan; `version` comes from the GET. 409 `stale_layout`, `seat_in_use` (a booked, sold or locked seat cannot be deleted or renumbered; it may move), 422 `duplicate_number`, `no_class`. Seated class quota follows the seat count |
+| POST | `/event/bookings/{orderId}/move` | `{from, to}` seat ids — same class, `to` free; the QR stays. Paid orders (online too) and unpaid crew bookings. 422 `class_differs`, 409 `seat_taken` |
 | GET | `/event/seat-templates` | `[{id, name, seats, tables, floors, created, by, builtin}]` |
 | POST | `/event/seat-templates` | `{name, event_id}` — keeps that event's plan (no prices, bookings or locks); max 20 |
 | DELETE | `/event/seat-templates/{id}` | saved templates only |
