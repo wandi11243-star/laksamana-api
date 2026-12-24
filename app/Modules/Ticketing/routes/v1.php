@@ -48,6 +48,7 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
     Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
     Route::put('events/{id}/seat-map', [BO::class, 'saveLayout']);
     Route::post('events/{id}/seat-map/template', [BO::class, 'template']);
+    Route::post('events/{id}/seat-map/refresh', [BO::class, 'refreshLayout']);
     Route::get('seat-templates', [BO::class, 'templates']);
     Route::post('seat-templates', [BO::class, 'saveTemplate']);
     Route::delete('seat-templates/{templateId}', [BO::class, 'deleteTemplate']);

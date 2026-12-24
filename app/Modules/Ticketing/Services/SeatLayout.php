@@ -157,6 +157,85 @@ class SeatLayout
         }));
     }
 
+    /**
+     * Bring a plan laid from the house plan up to date: objects found by floor,
+     * kind and number take its position and size, and what the house plan no
+     * longer draws (a table without seats, a loose chair, the VIP room) goes.
+     * Numbered seats are never added or removed, so no order is touched.
+     * Without $version nothing is written: the answer is only the summary.
+     *
+     * @return array{moved:int,removed:int,removed_tables:list<string>,version:string,applied:bool}
+     */
+    public function refresh(string $eventId, ?string $version, array $by): array
+    {
+        $this->box->requirePlanner($by);
+
+        return $this->box->atomic(fn () => $this->records->write(function () use ($eventId, $version) {
+            $this->box->event($eventId);
+            $seats = $this->ems->emsRows('seats', ['event_id' => $eventId]);
+            if (! $seats) {
+                throw new BoxOfficeError('Event ini belum punya denah.', 'no_layout', 409);
+            }
+            $current = self::version($seats);
+            if ($version !== null && ! hash_equals($current, $version)) {
+                throw new BoxOfficeError('Denah sudah diubah orang lain. Muat ulang lalu ulangi.', 'stale_layout', 409);
+            }
+
+            $key = fn (string $floor, string $kind, string $label) => $floor.'|'.$kind.'|'.mb_strtolower(trim($label));
+            $house = [];
+            foreach ($this->house()['objects'] as $o) {
+                $house[$key((string) $o['floor'], $o['kind'], (string) $o['label'])] = $o;
+            }
+
+            $moves = $drops = $tables = $seated = [];
+            $numbered = $found = 0;
+            foreach ($seats as $s) {
+                if (($s['kind'] ?? 'seat') === 'seat') {
+                    $seated[(string) ($s['floor'] ?? '1').'|'.($s['meja'] ?? '')] = true;
+                }
+            }
+            foreach ($seats as $s) {
+                $kind = (string) ($s['kind'] ?? 'seat');
+                $floor = (string) ($s['floor'] ?? '1');
+                $label = (string) ($s['table_no'] ?? $s['seat_no'] ?? '');
+                $o = $house[$key($floor, $kind, $label)] ?? null;
+                $numbered += $kind === 'seat' ? 1 : 0;
+                if ($o !== null) {
+                    $found += $kind === 'seat' ? 1 : 0;
+                    $next = ['x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h']];
+                    if (self::differs($s, $next)) {
+                        $moves[(string) $s['id']] = $next;
+                    }
+                } elseif (($kind === 'table' && ! isset($seated[$floor.'|'.$label]))
+                    // an unnumbered chair, or the room that held them
+                    || ($kind === 'area' && (($s['shape'] ?? '') === 'circle' || $label === 'RUANG VIP'))) {
+                    $drops[] = (string) $s['id'];
+                    if ($kind === 'table') {
+                        $tables[] = $label;
+                    }
+                }
+            }
+            // a plan of another making shares a few numbers by chance: moving those would scramble it
+            if ($numbered === 0 || $found < $numbered * 0.8) {
+                throw new BoxOfficeError('Denah event ini bukan dari denah bawaan, jadi tidak bisa diperbarui otomatis.', 'not_house', 409);
+            }
+
+            $apply = $version !== null && ($moves || $drops);
+            if ($apply) {
+                foreach ($moves as $id => $next) {
+                    $this->records->updateUnlocked('seats', (string) $id, $next, $this->records->find('seats', (string) $id)['version'], true);
+                }
+                foreach ($drops as $id) {
+                    $this->records->deleteUnlocked('seats', $id, $this->records->find('seats', $id)['version']);
+                }
+                $current = self::version($this->ems->emsRows('seats', ['event_id' => $eventId]));
+            }
+            sort($tables, SORT_NATURAL);
+
+            return ['moved' => count($moves), 'removed' => count($drops), 'removed_tables' => $tables, 'version' => $current, 'applied' => $apply];
+        }));
+    }
+
     // ───────────────────────────── templates ──
 
     /** @return list<array<string,mixed>> */

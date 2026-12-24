@@ -166,6 +166,14 @@ class BoxOfficeController
         return $this->answer(fn () => $this->layout->apply($id, $in['template_id'] ?? SeatLayout::HOUSE, (bool) ($in['replace'] ?? false), self::by($r)), 201);
     }
 
+    /** Without `version` only the summary of what would change. */
+    public function refreshLayout(Request $r, string $id): JsonResponse
+    {
+        $in = $r->validate(['version' => ['nullable', 'string', 'max:32']]);
+
+        return $this->answer(fn () => $this->layout->refresh($id, $in['version'] ?? null, self::by($r)));
+    }
+
     public function saveLayout(Request $r, string $id): JsonResponse
     {
         $in = $r->validate([

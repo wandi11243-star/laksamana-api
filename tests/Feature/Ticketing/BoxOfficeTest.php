@@ -520,3 +520,66 @@ it('groups the classes into the three categories the crew reads', function () {
         ->and(BoxOffice::category('Regular +'))->toBe('regular+')
         ->and(BoxOffice::category('VIP Table'))->toBe('viptable');
 });
+
+it('takes the quota of a seated class from the plan only', function () {
+    $ev = boxEvent();
+    boxUser('u-kuota', 'Event');
+    $token = loginAs(officeUser('u-kuota'));
+    $records = app(EventRecords::class);
+    $patch = fn (string $id, array $body) => $this->withToken($token)
+        ->patchJson("/api/v1/event/ticket-classes/{$id}?version=".$records->find('ticket-classes', $id)['version'], $body);
+
+    $patch($ev['vip'], ['quota' => 50])->assertStatus(422)->assertJsonPath('error.code', 'quota_from_plan');
+    $patch($ev['vip'], ['is_seated' => false])->assertStatus(422);
+    $patch($ev['vip'], ['price' => 300000, 'quota' => 3])->assertOk();
+    $patch($ev['reg'], ['quota' => 50])->assertOk();
+});
+
+it('refreshes a house plan in place without touching a booking', function () {
+    $ev = boxEvent();
+    foreach ($ev['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-baru', 'Event');
+    $token = loginAs(officeUser('u-baru'));
+    $base = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $this->withToken($token)->postJson("$base/template")->assertCreated();
+    [, $objects] = editable($this, $token, $ev['id']);
+    $seat = collect($objects)->first(fn ($o) => $o['kind'] === 'seat' && $o['label'] === '72');
+    // the house plan's classes come without a price; a free seat cannot be booked
+    $priced = app(EventRecords::class);
+    $class = $priced->find('ticket-classes', $seat['class_id']);
+    $priced->update('ticket-classes', $seat['class_id'], ['price' => 100000], $class['version'], true);
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$seat['id']]))->assertCreated();
+
+    // an older plan: the seat sits elsewhere and a table without seats is still drawn
+    $records = app(EventRecords::class);
+    $records->update('seats', $seat['id'], ['x' => 5], $records->find('seats', $seat['id'])['version'], true);
+    $records->create('seats', ['event_id' => $ev['id'], 'kind' => 'table', 'table_no' => 'SF1', 'floor' => '2', 'x' => 1, 'y' => 1], ['id' => 'u', 'name' => 'U']);
+
+    $look = $this->withToken($token)->postJson("$base/refresh")->assertOk()
+        ->assertJsonPath('data.applied', false)->assertJsonPath('data.moved', 1)->assertJsonPath('data.removed_tables', ['SF1']);
+    $this->withToken($token)->postJson("$base/refresh", ['version' => 'lama'])->assertStatus(409);
+    $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk()->assertJsonPath('data.applied', true);
+
+    expect((int) $records->find('seats', $seat['id'])['record']['x'])->toBe((int) $seat['x'])
+        ->and(seatStatus($ev['id'], $seat['id']))->toBe('held');
+    $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.moved', 0)->assertJsonPath('data.removed', 0);
+});
+
+it('leaves a plan of another making alone, and the cashier out', function () {
+    $ev = boxEvent();
+    foreach (['1', '2', '3'] as $i => $no) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$ev['seats'][$i]]);
+    }
+    app(EventRecords::class)->create('seats', ['event_id' => $ev['id'], 'kind' => 'seat', 'table_no' => 'A1', 'floor' => '1'], ['id' => 'u', 'name' => 'U']);
+    boxUser('u-kas3', 'Kasir');
+    $this->withToken(loginAs(officeUser('u-kas3')))->postJson("/api/v1/event/events/{$ev['id']}/seat-map/refresh")->assertStatus(403);
+    $this->app['auth']->forgetGuards();
+    boxUser('u-lain', 'Event');
+    $url = "/api/v1/event/events/{$ev['id']}/seat-map/refresh";
+
+    $token = loginAs(officeUser('u-lain'));
+    $this->app['auth']->forgetGuards();
+    $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('error.code', 'not_house');
+});
