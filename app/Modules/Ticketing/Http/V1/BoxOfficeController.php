@@ -24,6 +24,8 @@ class BoxOfficeController
             'status' => ['nullable', Rule::in(['belum', 'lunas', 'batal'])],
             'area' => ['nullable', 'string', 'max:60'],
             'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
+            'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'status', 'channel'])],
+            'dir' => ['nullable', Rule::in(['asc', 'desc'])],
             'page' => ['integer', 'min:1'],
             'perPage' => ['integer', 'min:1', 'max:100'],
         ]);

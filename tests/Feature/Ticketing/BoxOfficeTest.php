@@ -318,3 +318,19 @@ it('lets the Reservasi crew sell at the counter, but not lock seats', function (
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][1]], 'locked' => true, 'reason' => 'x'])->assertStatus(403);
     expect(app(BoxOffice::class)->role('u-resv'))->toBe('kasir');
 });
+
+it('sorts the whole order list before paging it', function () {
+    $ev = boxEvent();
+    boxUser('u-urut', 'Kasir');
+    $token = loginAs(officeUser('u-urut'));
+    foreach (['Citra', 'Andi', 'Budi'] as $i => $name) {
+        $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][$i]], ['name' => $name]))->assertCreated();
+    }
+    $url = "/api/v1/event/events/{$ev['id']}/bookings?perPage=2";
+
+    $this->withToken($token)->getJson("{$url}&sort=name")->assertOk()
+        ->assertJsonPath('data.0.name', 'Andi')->assertJsonPath('data.1.name', 'Budi')->assertJsonPath('meta.total', 3);
+    $this->withToken($token)->getJson("{$url}&sort=name&page=2")->assertJsonPath('data.0.name', 'Citra');
+    $this->withToken($token)->getJson("{$url}&sort=seats&dir=desc")->assertJsonPath('data.0.name', 'Budi');
+    $this->withToken($token)->getJson("{$url}&sort=phone_secret")->assertStatus(422);
+});

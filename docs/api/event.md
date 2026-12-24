@@ -226,7 +226,7 @@ Module `event` or `reservasi` (a user with `reservasi` only acts as `kasir`: no 
 | POST | `/event/events/{id}/bookings` | `{key, channel: pesan_dulu\|on_the_spot, name, phone?, notes?, ticket_only?, seats?: [{id, price?, reason?}], general?: [{class_id, qty, price?, reason?}], payment?: {method, approver?, reason?}}` → the order, 201 |
 | POST | `/event/bookings/{orderId}/payments` | `{key, method, approver?, reason?}` → the order. Full amount only |
 | POST | `/event/bookings/{orderId}/cancel` | `{reason}` — unpaid bookings only; the seats are free again |
-| GET | `/event/events/{id}/bookings` | `q`, `kolom` (semua/meja/kursi/nama/hp), `status` (belum/lunas/batal), `area`, `method`, `page`, `perPage` (≤100) → orders newest first; `meta: {total,page,perPage,areas}` |
+| GET | `/event/events/{id}/bookings` | `q`, `kolom` (semua/meja/kursi/nama/hp), `status` (belum/lunas/batal), `area`, `method`, `sort` (name/seats/total/status/channel) + `dir` (asc/desc), `page`, `perPage` (≤100) → orders, newest first unless sorted; `meta: {total,page,perPage,areas}` |
 | GET | `/event/ticket-recap` (and `.csv`) | module `event` or `finance`; `event_id`, `dari`, `sampai` (payment date, WIB), `method`, paging → `{summary, events, rows}`. **Already part of the cashier omset — never add it again** |
 | POST | `/event/bookings/{orderId}/void` | `{reason}` — Manajemen or module `finance`. Booking back to unpaid, tickets Cancelled, seats held again; refused after check-in |
 | POST | `/event/events/{id}/seat-locks` | `{seat_ids, locked, reason}` (reason required to lock) |

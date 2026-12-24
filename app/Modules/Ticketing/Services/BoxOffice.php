@@ -386,6 +386,15 @@ class BoxOffice
                 'standing' => array_sum(array_map(fn ($i) => ($i['seat_id'] ?? '') === '' ? (int) ($i['capacity'] ?? 1) : 0, $o['items'] ?? [])),
             ];
         }
+        if (isset($f['sort'])) {
+            // the whole list is sorted before it is paged; natural order, so seat 9 comes before 10
+            $value = static fn (array $r) => match ($f['sort']) {
+                'seats' => implode(' ', array_map(fn ($s) => $s['meja'].' '.$s['label'], $r['seats'])),
+                default => (string) $r[$f['sort']],
+            };
+            $sign = ($f['dir'] ?? 'asc') === 'desc' ? -1 : 1;
+            usort($rows, fn ($a, $b) => $sign * strnatcasecmp($value($a), $value($b)));
+        }
         $per = $f['perPage'] ?? 20;
         $total = count($rows);
         $page = min(max(1, $f['page'] ?? 1), max(1, (int) ceil($total / $per)));
