@@ -741,7 +741,8 @@ class BoxOffice
             ];
         }
         $held = [];
-        foreach ($this->ems->emsColumns('tickets', ['order_item_id', 'seat_id', 'status']) as $t) {
+        $tickets = $this->ems->emsColumns('tickets', ['id', 'order_item_id', 'ticket_class_id', 'seat_id', 'status']);
+        foreach ($tickets as $t) {
             if ($t->status !== 'Cancelled' && $t->seat_id) {
                 $held[$t->order_item_id][] = $t->seat_id;
             }
@@ -754,9 +755,33 @@ class BoxOffice
         foreach ($classNames as $name) {
             $present[self::category((string) $name)] = (string) $name;
         }
+        $orders = $this->ems->emsRows('orders', ['event_id' => $eventId], 'created_at DESC');
+        // totals of the whole event, whatever the list is filtered to
+        $count = [];
+        foreach ($orders as $o) {
+            if (! in_array($o['payment_status'] ?? '', ['Pending', 'Paid'], true)
+                || (! empty($o['expires_at']) && strtotime($o['expires_at']) < time() && $o['payment_status'] === 'Pending')) {
+                continue;
+            }
+            foreach ($o['items'] ?? [] as $i) {
+                $key = self::category((string) ($classNames[$i['class_id'] ?? ''] ?? $i['tier'] ?? ''));
+                $count[$key] = ($count[$key] ?? 0) + max(1, (int) ($i['capacity'] ?? 1));
+            }
+        }
+        $here = array_column($orders, null, 'id');
+        $live = array_filter($tickets, fn ($t) => isset($here[$t->order_item_id]) && $t->status !== 'Cancelled');
+        $scanned = $this->arrived(array_values(array_column($live, 'id')));
+        $inOrder = $inClass = [];
+        foreach ($live as $t) {
+            if ($t->status === 'Checked-In' || isset($scanned[$t->id])) {
+                $inOrder[$t->order_item_id] = ($inOrder[$t->order_item_id] ?? 0) + 1;
+                $key = self::category((string) ($classNames[$t->ticket_class_id] ?? ''));
+                $inClass[$key] = ($inClass[$key] ?? 0) + 1;
+            }
+        }
         $categories = [];
         foreach (array_keys(array_intersect_key($labels, $present) + $present) as $key) {
-            $categories[] = ['key' => (string) $key, 'name' => $labels[$key] ?? $present[$key]];
+            $categories[] = ['key' => (string) $key, 'name' => $labels[$key] ?? $present[$key], 'tickets' => $count[$key] ?? 0, 'arrived' => $inClass[$key] ?? 0];
         }
 
         $q = mb_strtolower(trim($f['q'] ?? ''));
@@ -764,7 +789,7 @@ class BoxOffice
         $want = ['belum' => 'Pending', 'dp' => 'Pending', 'lunas' => 'Paid', 'batal' => 'Failed', 'refund' => 'Refunded'][$f['status'] ?? ''] ?? null;
         $rows = [];
         $refunds = $this->liveRefunds();
-        foreach ($this->ems->emsRows('orders', ['event_id' => $eventId], 'created_at DESC') as $o) {
+        foreach ($orders as $o) {
             $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
             $sold = array_column($o['items'] ?? [], null, 'seat_id');
             $mine = array_values(array_filter(array_map(fn ($id) => $seats[$id] ?? (isset($sold[$id]['label']) ? [
@@ -786,7 +811,7 @@ class BoxOffice
                 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
                 'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
-                'box_office' => isset($o['booking_key']), 'seats' => $mine,
+                'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0,
                 'refund' => self::refundView($o, $refunds[$o['id']] ?? null),
                 'standing' => array_sum(array_map(fn ($i) => ($i['seat_id'] ?? '') === '' ? (int) ($i['capacity'] ?? 1) : 0, $o['items'] ?? [])),
             ];
