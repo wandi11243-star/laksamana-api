@@ -66,10 +66,13 @@ Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->gr
     Route::get('ticket-recap', [BO::class, 'recap']);
     Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
     Route::post('bookings/{orderId}/void', [BO::class, 'void']);
-    Route::post('bookings/{orderId}/corrections', [BO::class, 'correct']);
     Route::delete('bookings/{orderId}/proofs/{key}', [BO::class, 'removeProof'])->where('key', '[A-Za-z0-9._-]+');
 });
 
 // Looking at a proof of payment: whoever sells, runs the night or counts the money.
 Route::middleware(['auth:sanctum', 'module:event|reservasi|finance'])
     ->get('event/bookings/{orderId}/proofs/{key}', [BO::class, 'proofFile'])->where('key', '[A-Za-z0-9._-]+');
+
+// Putting a payment right: also the Reservasi crew (what each may change is decided in the service).
+Route::middleware(['auth:sanctum', 'module:event|finance|reservasi'])
+    ->post('event/bookings/{orderId}/corrections', [BO::class, 'correct']);

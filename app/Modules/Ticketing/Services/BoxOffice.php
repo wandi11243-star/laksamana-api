@@ -508,7 +508,11 @@ class BoxOffice
      */
     public function correct(string $orderId, array $in, array $by): array
     {
-        $this->requireMoneyRole($by, 'mengoreksi pesanan');
+        // the Reservasi crew may put right a payment they typed, never the price or the order itself
+        $onlyPayment = isset($in['payment']) && ! isset($in['total']) && empty($in['remove']);
+        if (! $onlyPayment || ! $this->access->hasModule($by['id'], 'reservasi')) {
+            $this->requireMoneyRole($by, 'mengoreksi pesanan');
+        }
 
         return $this->atomic(function () use ($orderId, $in, $by) {
             $order = $this->crewOrder($orderId);

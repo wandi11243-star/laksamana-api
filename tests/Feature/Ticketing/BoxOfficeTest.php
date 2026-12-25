@@ -249,6 +249,23 @@ it('files a proof of payment with a booking and serves only that order its own',
     @unlink(app(EventFiles::class)->path($key));
 });
 
+it('lets the Reservasi crew change a payment, but not the price nor delete the order', function () {
+    $ev = boxEvent();
+    boxUser('u-rsv', '', false);
+    Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-rsv','reservasi',1)");
+    $token = loginAs(officeUser('u-rsv'));
+    $order = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings",
+        booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data');
+    $url = "/api/v1/event/bookings/{$order['id']}/corrections";
+    $fix = ['key' => $order['payments'][0]['key'], 'method' => 'qris_bri', 'amount' => 250000];
+
+    $this->withToken($token)->postJson($url, ['reason' => 'x', 'remove' => true])->assertStatus(403);
+    $this->withToken($token)->postJson($url, ['reason' => 'x', 'total' => 1000])->assertStatus(403);
+    $this->withToken($token)->postJson($url, ['reason' => 'x', 'payment' => $fix, 'total' => 250000])->assertStatus(403);
+    $this->withToken($token)->postJson($url, ['reason' => 'salah metode', 'payment' => $fix])->assertOk()
+        ->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.payments.1.method', 'qris_bri');
+});
+
 it('lays the house plan on an empty event once', function () {
     $by = ['id' => 'u-uji', 'name' => 'Uji'];
     $event = app(EventRecords::class)->create('events', ['title' => 'Denah', 'status' => 'Upcoming', 'is_ticketed' => true], $by)['record'];
