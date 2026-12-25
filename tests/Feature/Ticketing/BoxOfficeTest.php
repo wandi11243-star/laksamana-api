@@ -273,6 +273,33 @@ it('lets the Reservasi crew correct money and contact, and keeps the trail', fun
     $this->withToken($token)->postJson("$url/corrections", ['reason' => 'dobel', 'remove' => true])->assertOk()->assertJsonPath('data.payment_status', 'Failed');
 });
 
+it('adds seats to a booking, unpaid or paid, without touching the old tickets', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $order = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]]))->assertCreated()->json('data');
+    $add = "/api/v1/event/bookings/{$order['id']}/seats";
+
+    $this->withToken($token)->postJson($add, ['key' => 'a1', 'seats' => [['id' => $ev['seats'][1]]]])->assertOk()->assertJsonPath('data.total', 500000);
+    // the same press twice adds once
+    $this->withToken($token)->postJson($add, ['key' => 'a1', 'seats' => [['id' => $ev['seats'][1]]]])->assertOk()->assertJsonPath('data.total', 500000);
+    $this->withToken($token)->postJson($add, ['key' => 'a2', 'seats' => [['id' => $ev['seats'][1]]]])->assertStatus(409);
+    $this->withToken($token)->postJson("/api/v1/event/bookings/{$order['id']}/payments", ['key' => 'p1', 'method' => 'cash'])->assertOk();
+    $old = collect($this->withToken($token)->getJson("/api/v1/event/bookings/{$order['id']}/tickets")->assertOk()->json('data'))->pluck('qr')->all();
+    expect($old)->toHaveCount(2);
+
+    $this->withToken($token)->postJson($add, ['key' => 'a3', 'general' => [['class_id' => $ev['reg'], 'qty' => 2]]])
+        ->assertStatus(422)->assertJsonPath('error.code', 'payment_required');
+    $this->withToken($token)->postJson($add, ['key' => 'a4', 'seats' => [['id' => $ev['seats'][2], 'price' => 200000, 'reason' => 'harga grup']], 'general' => [['class_id' => $ev['reg'], 'qty' => 2]], 'payment' => ['method' => 'qris_bri']])
+        ->assertOk()->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.total', 850000);
+    $now = collect($this->withToken($token)->getJson("/api/v1/event/bookings/{$order['id']}/tickets")->json('data'))->pluck('qr')->all();
+    expect($now)->toHaveCount(5)->and(array_intersect($old, $now))->toHaveCount(2)
+        ->and(seatStatus($ev['id'], $ev['seats'][2]))->toBe('sold');
+    $row = $this->withToken($token)->getJson($url)->assertOk()->json('data.0');
+    expect($row['paid'])->toBe(850000)->and(array_column($row['log'], 'action'))->toContain('seats_added');
+});
+
 it('shows Radar how many tickets are taken, their price and the package', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');
