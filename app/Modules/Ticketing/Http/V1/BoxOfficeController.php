@@ -11,6 +11,7 @@ use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** /api/v1/event — tickets sold by the office crew (docs/api/event.md "Box office"). */
@@ -158,6 +159,32 @@ class BoxOfficeController
         $in['notes'] = (string) ($in['notes'] ?? '');
 
         return $this->answer(fn () => $this->box->book($id, $in, self::by($r)), 201);
+    }
+
+    public function addProof(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate([
+            // 8 MB of file is about 11 MB of base64; the store checks the real size
+            'dataBase64' => ['required', 'string', 'max:12000000'],
+            'fileName' => ['nullable', 'string', 'max:160'],
+            'mimeType' => ['nullable', 'string', 'max:60'],
+        ]);
+
+        return $this->answer(fn () => $this->box->addProof($orderId, $in, self::by($r)), 201);
+    }
+
+    public function removeProof(Request $r, string $orderId, string $key): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->removeProof($orderId, $key, self::by($r)));
+    }
+
+    public function proofFile(string $orderId, string $key): Response
+    {
+        try {
+            return $this->box->proofFile($orderId, $key);
+        } catch (BoxOfficeError $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
     }
 
     public function savePromos(Request $r, string $id): JsonResponse

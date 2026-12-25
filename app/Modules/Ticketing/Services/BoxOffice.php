@@ -4,6 +4,7 @@ namespace App\Modules\Ticketing\Services;
 
 use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
+use App\Modules\Event\Services\EventFiles;
 use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventSchema;
 use App\Modules\Event\Services\EventState;
@@ -11,6 +12,8 @@ use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Support\Modules;
 use App\Support\NamedLock;
 use Illuminate\Database\ConnectionInterface;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Tickets sold by the office crew (booking ahead or on the spot).
@@ -23,6 +26,8 @@ use Illuminate\Database\ConnectionInterface;
 class BoxOffice
 {
     /** Cashier method keys (laksamana-office-vue app/utils/cashier.ts). */
+    private const MAX_PROOFS = 10;
+
     public const METHODS = ['qris_bri', 'qris_mandiri', 'cash', 'transfer_uob', 'edc_bri', 'edc_bca', 'compliment'];
 
     /** A crew hold lives until the booking is paid or cancelled. */
@@ -37,6 +42,7 @@ class BoxOffice
         private readonly EventNight $nights,
         private readonly ReservasiRecords $reservations,
         private readonly TicketPromo $promos,
+        private readonly EventFiles $files,
     ) {}
 
     /** The Event Planner role of this user, worked out as the office does it. */
@@ -351,6 +357,71 @@ class BoxOffice
         return array_sum(array_map(fn ($p) => empty($p['void']) ? (int) $p['amount'] : 0, $order['payments'] ?? []));
     }
 
+    /**
+     * File a proof of payment (photo or PDF) with a booking. Kept in the event
+     * module's file store; the order holds only the pointer.
+     *
+     * @param  array{dataBase64:string, fileName?:string, mimeType?:string}  $file
+     */
+    public function addProof(string $orderId, array $file, array $by): array
+    {
+        $this->crewOrder($orderId); // no file is written for an order that is not ours
+
+        try {
+            $saved = $this->files->save($file);
+        } catch (RuntimeException $e) {
+            throw new BoxOfficeError($e->getMessage(), 'invalid_file');
+        }
+
+        return $this->atomic(function () use ($orderId, $saved, $by) {
+            $order = $this->crewOrder($orderId);
+            if (count(self::proofs($order)) >= self::MAX_PROOFS) {
+                throw new BoxOfficeError('Bukti bayar pesanan ini sudah '.self::MAX_PROOFS.'. Hapus yang salah dulu.', 'too_many', 409);
+            }
+            $order['proofs'][] = ['key' => $saved['key'], 'name' => $saved['name'], 'at' => $saved['at'], 'by' => $by['name']];
+            $order['log'][] = self::entry($by, 'proof_added');
+            $this->shop->saveOrder($order);
+
+            return $order;
+        });
+    }
+
+    /** A wrong upload is taken off the order; the file and who did it stay on record. */
+    public function removeProof(string $orderId, string $key, array $by): array
+    {
+        $this->requireMoneyRole($by, 'menghapus bukti bayar');
+
+        return $this->atomic(function () use ($orderId, $key, $by) {
+            $order = $this->crewOrder($orderId);
+            foreach ($order['proofs'] ?? [] as $i => $p) {
+                if ($p['key'] === $key && empty($p['void'])) {
+                    $order['proofs'][$i]['void'] = ['at' => gmdate('c'), 'by' => $by['name']];
+                    $order['log'][] = self::entry($by, 'proof_removed');
+                    $this->shop->saveOrder($order);
+
+                    return $order;
+                }
+            }
+            throw new BoxOfficeError('Bukti ini sudah tidak ada. Muat ulang dulu.', 'not_found', 404);
+        });
+    }
+
+    /** Only a proof of this very order: the same store holds staff documents. */
+    public function proofFile(string $orderId, string $key): Response
+    {
+        if (! in_array($key, array_column(self::proofs($this->crewOrder($orderId)), 'key'), true)) {
+            throw new BoxOfficeError('Bukti tidak ditemukan.', 'not_found', 404);
+        }
+
+        return $this->files->stream($key);
+    }
+
+    /** @return list<array{key:string,name:string,at:string,by:string}> */
+    private static function proofs(array $order): array
+    {
+        return array_values(array_filter($order['proofs'] ?? [], fn ($p) => empty($p['void'])));
+    }
+
     /** What the screens show of an order's money. */
     private static function money(array $o): array
     {
@@ -361,6 +432,7 @@ class BoxOffice
         $paid = self::received($o);
 
         return [
+            'proofs' => self::proofs($o),
             'paid' => $paid,
             'remaining' => $status === 'Pending' ? max(0, (int) ($o['total'] ?? 0) - $paid) : 0,
             'method' => (string) ($o['payment']['payment_method'] ?? ($live ? $live[count($live) - 1]['method'] : '')),
@@ -1110,7 +1182,7 @@ class BoxOffice
         $busy = 'Server sedang sibuk, coba lagi sebentar.';
         try {
             return NamedLock::run('ticketing', 'tix', fn () => $this->db()->transaction($fn), 10, $busy);
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             throw $e->getMessage() === $busy ? new BoxOfficeError($busy, 'busy', 503) : $e;
         }
     }

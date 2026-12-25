@@ -43,6 +43,7 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::post('bookings/{orderId}/move', [BO::class, 'move']);
     Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
     Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
+    Route::post('bookings/{orderId}/proofs', [BO::class, 'addProof']);
 });
 
 // Locks and layout: the Event panel only.
@@ -66,4 +67,9 @@ Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->gr
     Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
     Route::post('bookings/{orderId}/void', [BO::class, 'void']);
     Route::post('bookings/{orderId}/corrections', [BO::class, 'correct']);
+    Route::delete('bookings/{orderId}/proofs/{key}', [BO::class, 'removeProof'])->where('key', '[A-Za-z0-9._-]+');
 });
+
+// Looking at a proof of payment: whoever sells, runs the night or counts the money.
+Route::middleware(['auth:sanctum', 'module:event|reservasi|finance'])
+    ->get('event/bookings/{orderId}/proofs/{key}', [BO::class, 'proofFile'])->where('key', '[A-Za-z0-9._-]+');
