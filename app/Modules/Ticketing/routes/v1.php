@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Ticketing\Http\Middleware\RequireTicketSeller;
 use App\Modules\Ticketing\Http\V1\BoxOfficeController as BO;
 use App\Modules\Ticketing\Http\V1\BuyerController as B;
 use App\Modules\Ticketing\Http\V1\ShopController as C;
@@ -32,12 +33,17 @@ Route::prefix('tickets')->group(function () {
 });
 
 // The office's own ticket counter (Office users, not Buyers), used from the Event
-// and the Reservasi panel. Roles are checked in the service.
+// and the Reservasi panel; neither needs the other's module. Reading is open to
+// both, writing goes through RequireTicketSeller. Roles are checked in the service.
 Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->group(function () {
     Route::get('ticketed-events', [BO::class, 'events']);
     Route::get('events/{id}/seat-map', [BO::class, 'plan']);
     Route::get('events/{id}/bookings', [BO::class, 'orders']);
+    Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
+});
+Route::middleware(['auth:sanctum', 'module:event|reservasi', RequireTicketSeller::class])->prefix('event')->group(function () {
     Route::post('events/{id}/bookings', [BO::class, 'book']);
+    Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
     Route::post('bookings/{orderId}/payments', [BO::class, 'pay']);
     Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
     Route::post('bookings/{orderId}/move', [BO::class, 'move']);
@@ -45,15 +51,13 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::post('bookings/{orderId}/exchange', [BO::class, 'exchange']);
     Route::post('bookings/{orderId}/contact', [BO::class, 'contact']);
     Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
-    Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
+    Route::post('bookings/{orderId}/arrivals', [BO::class, 'arrive']);
     Route::post('bookings/{orderId}/proofs', [BO::class, 'addProof']);
 });
 
-// Locks and layout: the Event panel only.
+// Prices and layout: the Event panel only.
 Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
-    Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
     Route::put('events/{id}/promos', [BO::class, 'savePromos']);
-    Route::post('bookings/{orderId}/arrivals', [BO::class, 'arrive']);
     Route::put('events/{id}/seat-map', [BO::class, 'saveLayout']);
     Route::post('events/{id}/seat-map/template', [BO::class, 'template']);
     Route::post('events/{id}/seat-map/refresh', [BO::class, 'refreshLayout']);
@@ -68,7 +72,6 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
 Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->group(function () {
     Route::get('ticket-recap', [BO::class, 'recap']);
     Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
-    Route::delete('bookings/{orderId}/proofs/{key}', [BO::class, 'removeProof'])->where('key', '[A-Za-z0-9._-]+');
 });
 
 // Looking at a proof of payment: whoever sells, runs the night or counts the money.
@@ -76,7 +79,8 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi|finance'])
     ->get('event/bookings/{orderId}/proofs/{key}', [BO::class, 'proofFile'])->where('key', '[A-Za-z0-9._-]+');
 
 // Putting recorded money right: also the Reservasi crew (who may is decided in the service).
-Route::middleware(['auth:sanctum', 'module:event|finance|reservasi'])->prefix('event/bookings/{orderId}')->group(function () {
+Route::middleware(['auth:sanctum', 'module:event|finance|reservasi', RequireTicketSeller::class.':finance'])->prefix('event/bookings/{orderId}')->group(function () {
+    Route::delete('proofs/{key}', [BO::class, 'removeProof'])->where('key', '[A-Za-z0-9._-]+');
     Route::post('corrections', [BO::class, 'correct']);
     Route::post('void', [BO::class, 'void']);
 });

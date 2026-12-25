@@ -4,6 +4,7 @@ use App\Modules\Event\Services\EventFiles;
 use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventState;
 use App\Modules\Radar\Services\RadarBoard;
+use App\Modules\Reservasi\Services\ReservasiState;
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
 use App\Modules\Ticketing\Services\TicketShop;
@@ -578,17 +579,54 @@ it('lets Finance void a payment, and never pays it again by replay', function ()
         ->and($box->pay($id, ['key' => 'p2', 'method' => 'edc_bca'], $by)['payment_status'])->toBe('Paid');
 });
 
-it('lets the Reservasi crew sell at the counter, but not lock seats', function () {
+it('lets the Reservasi crew do everything at the counter without the Event module', function () {
     $ev = boxEvent();
     boxUser('u-resv', 'Reservasi', false);
     Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-resv','reservasi',1)");
     $token = loginAs(officeUser('u-resv'));
+    $event = "/api/v1/event/events/{$ev['id']}";
 
-    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertCreated();
+    $order = $this->withToken($token)->postJson("$event/bookings", booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data');
     $this->withToken($token)->getJson('/api/v1/event/ticketed-events')->assertOk()->assertJsonFragment(['id' => $ev['id'], 'title' => 'Uji Loket']);
-    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][1]], 'locked' => true, 'reason' => 'x'])->assertStatus(403);
+    $this->withToken($token)->postJson("/api/v1/event/bookings/{$order['id']}/arrivals", ['arrived' => 1])->assertOk()->assertJsonPath('data.arrived', 1);
+    $lock = fn (bool $on) => $this->withToken($token)->postJson("$event/seat-locks", ['seat_ids' => [$ev['seats'][1]], 'locked' => $on, 'reason' => 'x']);
+    $lock(true)->assertOk();
+    expect(seatStatus($ev['id'], $ev['seats'][1]))->toBe('held');
+    $lock(false)->assertOk();
+    expect(seatStatus($ev['id'], $ev['seats'][1]))->toBe('available');
+    $proof = $this->withToken($token)->postJson("/api/v1/event/bookings/{$order['id']}/proofs", ['dataBase64' => base64_encode('gambar uji'), 'fileName' => 'bukti.png', 'mimeType' => 'image/png'])->assertCreated()->json('data.proofs.0.key');
+    $this->withToken($token)->deleteJson("/api/v1/event/bookings/{$order['id']}/proofs/$proof")->assertOk();
+    @unlink(app(EventFiles::class)->path($proof));
+
+    // prices, the plan and the money recap stay with Event and Finance
+    $this->withToken($token)->putJson("$event/promos", ['promos' => []])->assertStatus(403);
+    $this->withToken($token)->postJson("$event/seat-map/template")->assertStatus(403);
+    $this->withToken($token)->putJson("$event/seat-map", ['version' => 'x', 'objects' => []])->assertStatus(403);
+    $this->withToken($token)->getJson('/api/v1/event/ticket-recap')->assertStatus(403);
+    $this->withToken($token)->postJson('/api/v1/event/refunds/x/approve')->assertStatus(403);
     expect(app(BoxOffice::class)->role('u-resv'))->toBe('kasir');
 });
+
+it('refuses every ticket write from a Reservasi role that may only look', function (string $role, int $level) {
+    $ev = boxEvent();
+    boxUser('u-lihat', '', false);
+    Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-lihat','reservasi',1)");
+    $state = app(ReservasiState::class);
+    $before = $state->readMaster() ?? [];
+    $state->saveMasterRaw([...$before, 'users' => [['id' => 'u-lihat', 'name' => 'Uji u-lihat', 'role' => $role]], 'perms' => ['input' => [$role => $level]]]);
+    try {
+        $token = loginAs(officeUser('u-lihat'));
+        $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->assertOk();
+        $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
+        $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][0]], 'locked' => true, 'reason' => 'x'])->assertStatus(403);
+        foreach (['payments', 'cancel', 'move', 'seats', 'exchange', 'contact', 'refunds', 'proofs', 'arrivals', 'corrections', 'void'] as $path) {
+            $this->withToken($token)->postJson("/api/v1/event/bookings/x/$path")->assertStatus(403);
+        }
+        $this->withToken($token)->deleteJson('/api/v1/event/bookings/x/proofs/k')->assertStatus(403);
+    } finally {
+        $state->saveMasterRaw($before);
+    }
+})->with([['viewer', 2], ['cashier', 0], ['host', 1]]);
 
 it('sorts the whole order list before paging it', function () {
     $ev = boxEvent();
