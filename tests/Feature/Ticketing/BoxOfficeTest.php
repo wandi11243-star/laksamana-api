@@ -285,6 +285,8 @@ it('marks guests of a paid order as arrived, once per person', function () {
     $this->withToken($token)->postJson($masuk, ['arrived' => 3])->assertStatus(422);
     $this->withToken($token)->postJson($masuk, ['arrived' => 2])->assertOk()->assertJsonPath('data.arrived', 2);
     $this->withToken($token)->getJson("$url?status=lunas")->assertJsonPath('data.0.arrived', 2)->assertJsonPath('data.0.tickets', 2);
+    $plan = collect($this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->json('data.bookings'))->firstWhere('id', $paid);
+    expect($plan['arrived'])->toBe(2)->and($plan['tickets'])->toBe(2);
 });
 
 it('adds up the recap per method to exactly what was received', function () {
