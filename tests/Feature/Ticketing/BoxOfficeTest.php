@@ -262,6 +262,8 @@ it('lets the Reservasi crew correct money and contact, and keeps the trail', fun
     $this->withToken($token)->postJson("$url/contact", ['name' => 'Nama Benar', 'phone' => '0812999'])->assertOk()
         ->assertJsonPath('data.buyer_name', 'Nama Benar')->assertJsonPath('data.phone', '0812999');
     $this->withToken($token)->postJson("$url/contact", ['name' => ''])->assertStatus(422);
+    $this->withToken($token)->postJson("$url/contact", ['name' => 'Nama Benar', 'phone' => '0812999', 'jenis' => 'open_bill'])->assertOk()
+        ->assertJsonPath('data.open_bill', true)->assertJsonPath('data.ticket_only', false);
     expect(Modules::db('event')->scalar(evSql('SELECT COUNT(*) FROM tickets WHERE order_item_id = ? AND data LIKE ?'), [$order['id'], '%Nama Benar%']))->toBe(1);
     $this->withToken($token)->postJson("$url/corrections", ['reason' => 'harga teman', 'total' => 250000, 'payment' => ['key' => $order['payments'][0]['key'], 'method' => 'qris_bri', 'amount' => 250000]])->assertOk();
     $row = $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/bookings")->assertOk()->json('data.0');
