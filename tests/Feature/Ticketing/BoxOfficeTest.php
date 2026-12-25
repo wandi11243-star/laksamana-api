@@ -270,6 +270,23 @@ it('lists orders searched, filtered and paged by the server', function () {
     $this->withToken($token)->getJson("$url?q=andi&kolom=nama")->assertJsonPath('data.0.arrived', 1)->assertJsonPath('meta.categories.0.arrived', 1);
 });
 
+it('marks guests of a paid order as arrived, once per person', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $unpaid = $this->withToken($token)->postJson($url, booking([$ev['seats'][1]]))->assertCreated()->json('data.id');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$unpaid/arrivals", ['arrived' => 1])->assertStatus(409);
+
+    $paid = $this->withToken($token)->postJson($url, booking([$ev['seats'][0], $ev['seats'][2]], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data.id');
+    $masuk = "/api/v1/event/bookings/$paid/arrivals";
+    $this->withToken($token)->postJson($masuk, ['arrived' => 1])->assertOk()->assertJsonPath('data.arrived', 1)->assertJsonPath('data.tickets', 2);
+    $this->withToken($token)->postJson($masuk, ['arrived' => 1])->assertOk()->assertJsonPath('data.arrived', 1);
+    $this->withToken($token)->postJson($masuk, ['arrived' => 3])->assertStatus(422);
+    $this->withToken($token)->postJson($masuk, ['arrived' => 2])->assertOk()->assertJsonPath('data.arrived', 2);
+    $this->withToken($token)->getJson("$url?status=lunas")->assertJsonPath('data.0.arrived', 2)->assertJsonPath('data.0.tickets', 2);
+});
+
 it('adds up the recap per method to exactly what was received', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');

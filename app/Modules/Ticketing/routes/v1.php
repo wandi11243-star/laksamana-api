@@ -48,6 +48,7 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
 // Locks and layout: the Event panel only.
 Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(function () {
     Route::post('events/{id}/seat-locks', [BO::class, 'lock']);
+    Route::post('bookings/{orderId}/arrivals', [BO::class, 'arrive']);
     Route::put('events/{id}/seat-map', [BO::class, 'saveLayout']);
     Route::post('events/{id}/seat-map/template', [BO::class, 'template']);
     Route::post('events/{id}/seat-map/refresh', [BO::class, 'refreshLayout']);
