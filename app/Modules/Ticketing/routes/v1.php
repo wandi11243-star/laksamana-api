@@ -42,6 +42,7 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
     Route::post('bookings/{orderId}/move', [BO::class, 'move']);
     Route::post('bookings/{orderId}/seats', [BO::class, 'addSeats']);
+    Route::post('bookings/{orderId}/exchange', [BO::class, 'exchange']);
     Route::post('bookings/{orderId}/contact', [BO::class, 'contact']);
     Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
     Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);

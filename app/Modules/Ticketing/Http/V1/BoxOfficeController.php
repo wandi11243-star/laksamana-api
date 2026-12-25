@@ -189,6 +189,27 @@ class BoxOfficeController
         return $this->answer(fn () => $this->box->addSeats($orderId, $in, self::by($r)));
     }
 
+    public function exchange(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate([
+            'key' => ['required', 'string', 'max:64'],
+            'give' => ['required', 'array'],
+            'give.seat_ids' => ['array', 'max:100'],
+            'give.seat_ids.*' => ['required', 'string', 'max:64', 'distinct'],
+            'give.standing' => ['integer', 'min:0', 'max:100'],
+            'seats' => ['array', 'max:100'],
+            'seats.*.id' => ['required', 'string', 'max:64', 'distinct'],
+            'general' => ['array', 'max:5'],
+            'general.*.class_id' => ['required', 'string', 'max:64', 'distinct'],
+            'general.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
+            'change' => ['required', 'integer', 'min:-2000000000', 'max:2000000000'],
+            'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
+            'reason' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        return $this->answer(fn () => $this->box->exchange($orderId, $in, self::by($r)));
+    }
+
     public function addProof(Request $r, string $orderId): JsonResponse
     {
         $in = $r->validate([
