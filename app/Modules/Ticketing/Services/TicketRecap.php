@@ -134,6 +134,8 @@ class TicketRecap
                     'refunded' => $status === 'Refunded', 'box_office' => $crew,
                     'key' => (string) ($p['key'] ?? ''), 'kind' => $kind, 'cancelled' => $status === 'Failed',
                     'remaining' => $status === 'Pending' ? max(0, $total - BoxOffice::paid($o)) : 0, 'out' => false,
+                    // normal price of what was given away; `amount` stays 0, it is not money
+                    'free_value' => ($p['method'] ?? '') === 'compliment' ? array_sum(array_map(fn ($i) => (int) ($i['list_price'] ?? 0), $items)) : 0,
                 ];
                 if ($crew && $total > 0) {
                     $split = self::split($items, $total, $from + (int) $p['amount']);
@@ -183,7 +185,7 @@ class TicketRecap
                 'classes' => array_values($classes),
                 'channels' => $group('channel'),
                 'ticket_only' => $part(fn ($r) => $r['ticket_only']),
-                'compliment' => $part(fn ($r) => $r['method'] === 'compliment'),
+                'compliment' => $part(fn ($r) => $r['method'] === 'compliment') + ['value' => array_sum(array_column($in, 'free_value'))],
                 'refund' => $refund,
                 'unpaid' => $unpaid,
                 'voided' => $voided,
