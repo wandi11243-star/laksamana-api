@@ -64,4 +64,5 @@ Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->gr
     Route::get('ticket-recap', [BO::class, 'recap']);
     Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
     Route::post('bookings/{orderId}/void', [BO::class, 'void']);
+    Route::post('bookings/{orderId}/corrections', [BO::class, 'correct']);
 });

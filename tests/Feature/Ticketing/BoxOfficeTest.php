@@ -289,6 +289,33 @@ it('marks guests of a paid order as arrived, once per person', function () {
     expect($plan['arrived'])->toBe(2)->and($plan['tickets'])->toBe(2);
 });
 
+it('lets Manajemen put right a payment, a price, and remove an order', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    boxUser('u-bos', 'Manajemen');
+    $kasir = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $order = $this->withToken($kasir)->postJson($url, booking([$ev['seats'][0]], ['key' => 'k-fix', 'payment' => ['method' => 'cash']]))->assertCreated()->json('data');
+    $fix = "/api/v1/event/bookings/{$order['id']}/corrections";
+    $this->withToken($kasir)->postJson($fix, ['reason' => 'salah', 'remove' => true])->assertStatus(403);
+
+    $this->app['auth']->forgetGuards();
+    $bos = loginAs(officeUser('u-bos'));
+    $this->app['auth']->forgetGuards();
+    $method = $this->withToken($bos)->postJson($fix, ['reason' => 'salah metode', 'payment' => ['key' => 'k-fix', 'method' => 'qris_bri', 'amount' => 250000]])
+        ->assertOk()->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.payments.1.method', 'qris_bri');
+    $key = $method->json('data.payments.1.key');
+    $this->withToken($bos)->postJson($fix, ['reason' => 'ternyata DP', 'payment' => ['key' => $key, 'method' => 'qris_bri', 'amount' => 100000]])
+        ->assertOk()->assertJsonPath('data.payment_status', 'Pending');
+    $this->withToken($bos)->postJson($fix, ['reason' => 'x', 'total' => 90000])->assertStatus(422);
+    $this->withToken($bos)->postJson($fix, ['reason' => 'harga teman', 'total' => 100000])->assertOk()
+        ->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.total', 100000)->assertJsonPath('data.items.0.price', 100000);
+    $this->withToken($bos)->postJson($fix, ['reason' => 'dobel', 'remove' => true])->assertOk()->assertJsonPath('data.payment_status', 'Failed');
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
+    $live = collect(Modules::db('event')->select(evSql('SELECT status FROM tickets WHERE order_item_id = ?'), [$order['id']]))->where('status', '!=', 'Cancelled');
+    expect($live)->toHaveCount(0);
+});
+
 it('adds up the recap per method to exactly what was received', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');

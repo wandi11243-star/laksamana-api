@@ -53,6 +53,29 @@ class BoxOfficeController
         return $this->answer(fn () => $this->box->voidPayment($orderId, $in['reason'], self::by($r), $in['key'] ?? null));
     }
 
+    public function correct(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate([
+            'reason' => ['required', 'string', 'max:200'],
+            'remove' => ['boolean'],
+            'total' => ['integer', 'min:1', 'max:1000000000'],
+            'payment' => ['array'],
+            'payment.key' => ['required_with:payment', 'string', 'max:64'],
+            'payment.method' => ['required_with:payment', Rule::in(BoxOffice::METHODS)],
+            'payment.amount' => ['required_with:payment', 'integer', 'min:1', 'max:1000000000'],
+        ]);
+        foreach (['total'] as $k) {
+            if (isset($in[$k])) {
+                $in[$k] = (int) $in[$k];
+            }
+        }
+        if (isset($in['payment'])) {
+            $in['payment']['amount'] = (int) $in['payment']['amount'];
+        }
+
+        return $this->answer(fn () => $this->box->correct($orderId, $in, self::by($r)));
+    }
+
     public function recap(Request $r): JsonResponse
     {
         $f = $this->recapFilter($r);
