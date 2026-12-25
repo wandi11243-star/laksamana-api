@@ -57,7 +57,7 @@ class BoxOfficeController
 
     public function contact(Request $r, string $orderId): JsonResponse
     {
-        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32'], 'jenis' => ['nullable', Rule::in(['paket', 'tiket_saja', 'open_bill', 'voucher_makan'])], ...self::voucherRules()]);
+        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32'], 'jenis' => ['nullable', Rule::in(['paket', 'tiket_saja', 'open_bill', 'voucher_makan'])], 'voucher' => ['nullable', 'string', 'max:200']]);
 
         return $this->answer(fn () => $this->box->updateContact($orderId, $in, self::by($r)));
     }
@@ -151,7 +151,8 @@ class BoxOfficeController
             'ticket_only' => ['boolean'],
             'open_bill' => ['boolean'],
             'voucher_makan' => ['boolean'],
-            ...self::voucherRules(),
+            ...self::extraRules(),
+            'voucher' => ['nullable', 'string', 'max:200'],
             'promo_id' => ['nullable', 'string', 'max:64'],
             'seats' => ['array', 'max:100'],
             'seats.*.id' => ['required', 'string', 'max:64', 'distinct'],
@@ -184,11 +185,7 @@ class BoxOfficeController
             'general.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
             'general.*.price' => ['integer', 'min:0', 'max:100000000'],
             'general.*.reason' => ['nullable', 'string', 'max:200'],
-            'extra' => ['array', 'max:5'],
-            'extra.*.class_id' => ['required', 'string', 'max:64'],
-            'extra.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
-            'extra.*.price' => ['required', 'integer', 'min:0', 'max:100000000'],
-            'extra.*.note' => ['required', 'string', 'max:60'],
+            ...self::extraRules(),
             'payment' => ['array'],
             'payment.method' => ['required_with:payment', Rule::in(BoxOffice::METHODS)],
         ]);
@@ -408,12 +405,14 @@ class BoxOfficeController
         ];
     }
 
-    private static function voucherRules(): array
+    private static function extraRules(): array
     {
         return [
-            'vouchers' => ['array', 'max:10'],
-            'vouchers.*.nominal' => ['required', 'integer', 'min:1', 'max:100000000'],
-            'vouchers.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
+            'extra' => ['array', 'max:5'],
+            'extra.*.class_id' => ['required', 'string', 'max:64'],
+            'extra.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
+            'extra.*.price' => ['required', 'integer', 'min:0', 'max:100000000'],
+            'extra.*.note' => ['required', 'string', 'max:60'],
         ];
     }
 
