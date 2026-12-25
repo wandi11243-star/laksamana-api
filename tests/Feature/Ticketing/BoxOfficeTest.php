@@ -339,6 +339,34 @@ it('upgrades and downgrades a booking, keeping or returning the difference', fun
         ->assertStatus(409)->assertJsonPath('error.code', 'refund_line');
 });
 
+it('shows what a compliment is worth while its total stays 0', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0], $ev['seats'][1]], ['payment' => ['method' => 'compliment', 'approver' => 'Bos', 'reason' => 'media']]))->assertCreated();
+    $row = $this->withToken($token)->getJson($url)->assertOk()->json('data.0');
+    expect($row['free_value'])->toBe(500000)->and($row['total'])->toBe(0)->and($row['paid'])->toBe(0);
+});
+
+it('records snack vouchers without touching the bill', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $order = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['vouchers' => [['nominal' => 50000, 'qty' => 2]]]))->assertCreated()
+        ->assertJsonPath('data.total', 250000)->json('data');
+    $contact = "/api/v1/event/bookings/{$order['id']}/contact";
+    $this->withToken($token)->postJson($contact, ['name' => 'Budi', 'phone' => '0812', 'vouchers' => [['nominal' => 50000, 'qty' => 2], ['nominal' => 25000, 'qty' => 1]]])->assertOk();
+    $this->withToken($token)->postJson($contact, ['name' => 'Budi', 'phone' => '0812', 'vouchers' => [['nominal' => 0, 'qty' => 1]]])->assertStatus(422);
+    // left out: the vouchers stay
+    $this->withToken($token)->postJson($contact, ['name' => 'Budi Baru', 'phone' => '0812'])->assertOk();
+    $row = $this->withToken($token)->getJson($url)->assertOk()->json('data.0');
+    expect($row['vouchers'])->toBe([['nominal' => 50000, 'qty' => 2], ['nominal' => 25000, 'qty' => 1]])
+        ->and($row['total'])->toBe(250000)
+        ->and(collect($row['log'])->firstWhere('action', 'booked')['note'])->toContain('2 × Rp50.000');
+});
+
 it('shows Radar how many tickets are taken, their price and the package', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');

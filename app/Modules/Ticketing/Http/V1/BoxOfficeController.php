@@ -57,7 +57,7 @@ class BoxOfficeController
 
     public function contact(Request $r, string $orderId): JsonResponse
     {
-        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32'], 'jenis' => ['nullable', Rule::in(['paket', 'tiket_saja', 'open_bill'])]]);
+        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32'], 'jenis' => ['nullable', Rule::in(['paket', 'tiket_saja', 'open_bill'])], ...self::voucherRules()]);
 
         return $this->answer(fn () => $this->box->updateContact($orderId, $in, self::by($r)));
     }
@@ -150,6 +150,7 @@ class BoxOfficeController
             'notes' => ['nullable', 'string', 'max:500'],
             'ticket_only' => ['boolean'],
             'open_bill' => ['boolean'],
+            ...self::voucherRules(),
             'promo_id' => ['nullable', 'string', 'max:64'],
             'seats' => ['array', 'max:100'],
             'seats.*.id' => ['required', 'string', 'max:64', 'distinct'],
@@ -398,6 +399,15 @@ class BoxOfficeController
             $prefix.'amount' => ['nullable', 'integer', 'min:1', 'max:2000000000'],
             $prefix.'approver' => ['nullable', 'string', 'max:120'],
             $prefix.'reason' => ['nullable', 'string', 'max:200'],
+        ];
+    }
+
+    private static function voucherRules(): array
+    {
+        return [
+            'vouchers' => ['array', 'max:10'],
+            'vouchers.*.nominal' => ['required', 'integer', 'min:1', 'max:100000000'],
+            'vouchers.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
         ];
     }
 
