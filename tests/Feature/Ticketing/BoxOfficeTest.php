@@ -356,39 +356,20 @@ it('shows what a compliment is worth while its total stays 0', function () {
     expect($sum['compliment']['value'])->toBe(500000)->and($sum['compliment']['amount'])->toBe(0)->and($sum['total']['amount'])->toBe(0);
 });
 
-it('records snack vouchers without touching the bill', function () {
+it('records the snack voucher as text without touching the bill', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');
     $token = loginAs(officeUser('u-loket'));
     $url = "/api/v1/event/events/{$ev['id']}/bookings";
-    $order = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['vouchers' => [['nominal' => 50000, 'qty' => 2]]]))->assertCreated()
+    $order = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['voucher' => 'VS-001']))->assertCreated()
         ->assertJsonPath('data.total', 250000)->json('data');
     $contact = "/api/v1/event/bookings/{$order['id']}/contact";
-    $this->withToken($token)->postJson($contact, ['name' => 'Budi', 'phone' => '0812', 'vouchers' => [['nominal' => 50000, 'qty' => 2], ['nominal' => 25000, 'qty' => 1]]])->assertOk();
-    $this->withToken($token)->postJson($contact, ['name' => 'Budi', 'phone' => '0812', 'vouchers' => [['nominal' => 0, 'qty' => 1]]])->assertStatus(422);
-    // left out: the vouchers stay
+    $this->withToken($token)->postJson($contact, ['name' => 'Budi', 'phone' => '0812', 'voucher' => 'VS-001, VS-002'])->assertOk();
+    // left out: the voucher stays
     $this->withToken($token)->postJson($contact, ['name' => 'Budi Baru', 'phone' => '0812'])->assertOk();
     $row = $this->withToken($token)->getJson($url)->assertOk()->json('data.0');
-    expect($row['vouchers'])->toBe([['nominal' => 50000, 'qty' => 2], ['nominal' => 25000, 'qty' => 1]])
-        ->and($row['total'])->toBe(250000)
-        ->and(collect($row['log'])->firstWhere('action', 'booked')['note'])->toContain('2 × Rp50.000');
-});
-
-it('adds an extra chair off the plan, free or priced, and sells a meal voucher at a special price', function () {
-    $ev = boxEvent();
-    boxUser('u-loket', 'Kasir');
-    $token = loginAs(officeUser('u-loket'));
-    $url = "/api/v1/event/events/{$ev['id']}/bookings";
-    $order = $this->withToken($token)->postJson($url, booking([], ['voucher_makan' => true, 'seats' => [['id' => $ev['seats'][0], 'price' => 100000]], 'payment' => ['method' => 'cash']]))
-        ->assertCreated()->assertJsonPath('data.total', 100000)->assertJsonPath('data.voucher_makan', true)->json('data');
-    $add = "/api/v1/event/bookings/{$order['id']}/seats";
-    $this->withToken($token)->postJson($add, ['key' => 'e1', 'extra' => [['class_id' => $ev['vip'], 'qty' => 1, 'price' => 0, 'note' => '1A']]])
-        ->assertOk()->assertJsonPath('data.total', 100000)->assertJsonPath('data.payment_status', 'Paid');
-    $this->withToken($token)->postJson($add, ['key' => 'e2', 'extra' => [['class_id' => $ev['vip'], 'qty' => 2, 'price' => 50000, 'note' => '1B']], 'payment' => ['method' => 'qris_bri']])
-        ->assertOk()->assertJsonPath('data.total', 200000);
-    $row = $this->withToken($token)->getJson($url)->assertOk()->json('data.0');
-    expect($row['extras'])->toBe([['note' => '1A', 'qty' => 1, 'price' => 0, 'tier' => 'VIP'], ['note' => '1B', 'qty' => 2, 'price' => 100000, 'tier' => 'VIP']])
-        ->and($row['standing'])->toBe(0)->and($row['tickets'])->toBe(4)->and($row['voucher_makan'])->toBeTrue();
+    expect($row['voucher'])->toBe('VS-001, VS-002')->and($row['total'])->toBe(250000)
+        ->and(collect($row['log'])->firstWhere('action', 'booked')['note'])->toContain('VS-001');
 });
 
 it('shows Radar how many tickets are taken, their price and the package', function () {

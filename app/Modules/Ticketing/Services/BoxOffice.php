@@ -28,7 +28,7 @@ class BoxOffice
     /** Cashier method keys (laksamana-office-vue app/utils/cashier.ts). */
     private const MAX_PROOFS = 10;
 
-    public const METHODS = ['qris_bri', 'qris_mandiri', 'cash', 'transfer_uob', 'edc_bri', 'edc_bca', 'compliment'];
+    public const METHODS = ['qris_bri', 'qris_bca', 'qris_mandiri', 'cash', 'transfer_uob', 'edc_bri', 'edc_bca', 'compliment'];
 
     /** A crew hold lives until the booking is paid or cancelled. */
     private const HOLD_MS = 315_360_000_000; // ten years
@@ -391,7 +391,8 @@ class BoxOffice
                 $classes[$c['id']] = $c;
             }
             $items = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes)];
-            if (! $items) {
+            $extra = $this->extraItems($in['extra'] ?? [], $classes);
+            if (! $items && ! $extra) {
                 throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
             }
             // a guest at the counter pays now; only a booking ahead may wait
@@ -403,6 +404,7 @@ class BoxOffice
             if (! $compliment && ($in['promo_id'] ?? '') !== '') {
                 ['items' => $items, 'promo' => $promo] = $this->promos->apply($eventId, $in['promo_id'], $items);
             }
+            $items = [...$items, ...$extra];
             if (! empty($in['voucher_makan'])) {
                 foreach ($items as &$line) {
                     $line['price_reason'] = $line['price'] === $line['list_price'] || $line['price_reason'] !== '' ? $line['price_reason'] : 'Harga spesial voucher makan';
@@ -410,7 +412,7 @@ class BoxOffice
                 unset($line);
             }
             foreach ($items as $it) {
-                if (! $compliment && $it['price'] <= 0 && empty($it['promo_free'])) {
+                if (! $compliment && $it['price'] <= 0 && empty($it['promo_free']) && $it['kind'] !== 'extra') {
                     throw new BoxOfficeError('Harga '.($it['label'] !== '' ? 'kursi '.$it['label'] : $it['tier']).' masih Rp0. Isi harga kelasnya, atau pakai Compliment.', 'no_price');
                 }
                 if ($it['price'] !== $it['list_price'] && ($it['price_reason'] ?? '') === '') {
@@ -433,9 +435,9 @@ class BoxOffice
                 'access_token' => TicketShop::randomToken(18), 'created' => gmdate('c', $now),
                 'log' => [self::entry($by, 'booked')],
             ];
-            if ($vouchers = self::vouchers($in['vouchers'] ?? [])) {
-                $order['vouchers'] = $vouchers;
-                $order['log'][0]['note'] = 'Voucher snack '.self::voucherText($vouchers);
+            if (($voucher = trim((string) ($in['voucher'] ?? ''))) !== '') {
+                $order['voucher'] = $voucher;
+                $order['log'][0]['note'] = 'Voucher snack '.$voucher;
             }
             if ($promo) {
                 $order['promo'] = $promo;
@@ -750,22 +752,6 @@ class BoxOffice
         }
     }
 
-    /**
-     * Snack vouchers given to the guest as a bonus: recorded only, never money
-     * of the order.
-     *
-     * @return list<array{nominal:int,qty:int}>
-     */
-    private static function vouchers(array $rows): array
-    {
-        return array_values(array_map(fn ($v) => ['nominal' => (int) $v['nominal'], 'qty' => (int) $v['qty']], $rows));
-    }
-
-    private static function voucherText(array $vouchers): string
-    {
-        return implode(', ', array_map(fn ($v) => $v['qty'].' × '.self::rp((int) $v['nominal']), $vouchers));
-    }
-
     /** Rupiah received and not voided. */
     public static function paid(array $order): int
     {
@@ -848,7 +834,7 @@ class BoxOffice
 
         return [
             'proofs' => self::proofs($o),
-            'vouchers' => self::vouchers($o['vouchers'] ?? []),
+            'voucher' => (string) ($o['voucher'] ?? ''),
             'extras' => array_values(array_map(fn ($i) => [
                 'note' => (string) ($i['label'] ?? ''), 'qty' => (int) ($i['capacity'] ?? 1), 'price' => (int) ($i['price'] ?? 0), 'tier' => (string) ($i['tier'] ?? ''),
             ], array_filter($o['items'] ?? [], fn ($i) => ($i['kind'] ?? '') === 'extra'))),
@@ -1097,13 +1083,13 @@ class BoxOffice
                 $order['voucher_makan'] = $to === 'voucher_makan';
                 $notes[] = 'Jenis: '.$kinds[$kind].' → '.$kinds[$to];
             }
-            // sent = the whole new list; left out = leave the vouchers as they are
-            if (array_key_exists('vouchers', $in)) {
-                $vouchers = self::vouchers($in['vouchers'] ?? []);
-                $had = self::vouchers($order['vouchers'] ?? []);
-                if ($vouchers !== $had) {
-                    $order['vouchers'] = $vouchers;
-                    $notes[] = 'Voucher snack: '.(self::voucherText($had) ?: '(tidak ada)').' → '.(self::voucherText($vouchers) ?: '(tidak ada)');
+            // sent = the new text (empty clears it); left out = leave it as it is
+            if (array_key_exists('voucher', $in)) {
+                $voucher = trim((string) $in['voucher']);
+                $had = (string) ($order['voucher'] ?? '');
+                if ($voucher !== $had) {
+                    $order['voucher'] = $voucher;
+                    $notes[] = 'Voucher snack: '.($had ?: '(tidak ada)').' → '.($voucher ?: '(tidak ada)');
                 }
             }
             if (! $notes) {
