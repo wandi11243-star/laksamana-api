@@ -55,6 +55,13 @@ class BoxOfficeController
         return $this->answer(fn () => $this->box->voidPayment($orderId, $in['reason'], self::by($r), $in['key'] ?? null));
     }
 
+    public function contact(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32']]);
+
+        return $this->answer(fn () => $this->box->updateContact($orderId, $in, self::by($r)));
+    }
+
     public function correct(Request $r, string $orderId): JsonResponse
     {
         $in = $r->validate([

@@ -249,21 +249,25 @@ it('files a proof of payment with a booking and serves only that order its own',
     @unlink(app(EventFiles::class)->path($key));
 });
 
-it('lets the Reservasi crew change a payment, but not the price nor delete the order', function () {
+it('lets the Reservasi crew correct money and contact, and keeps the trail', function () {
     $ev = boxEvent();
     boxUser('u-rsv', '', false);
     Modules::db('account')->insert("REPLACE INTO grants (user_id,module,access) VALUES ('u-rsv','reservasi',1)");
     $token = loginAs(officeUser('u-rsv'));
     $order = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings",
         booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data');
-    $url = "/api/v1/event/bookings/{$order['id']}/corrections";
-    $fix = ['key' => $order['payments'][0]['key'], 'method' => 'qris_bri', 'amount' => 250000];
+    $url = "/api/v1/event/bookings/{$order['id']}";
 
-    $this->withToken($token)->postJson($url, ['reason' => 'x', 'remove' => true])->assertStatus(403);
-    $this->withToken($token)->postJson($url, ['reason' => 'x', 'total' => 1000])->assertStatus(403);
-    $this->withToken($token)->postJson($url, ['reason' => 'x', 'payment' => $fix, 'total' => 250000])->assertStatus(403);
-    $this->withToken($token)->postJson($url, ['reason' => 'salah metode', 'payment' => $fix])->assertOk()
-        ->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.payments.1.method', 'qris_bri');
+    $this->withToken($token)->postJson("$url/contact", ['name' => 'Nama Benar', 'phone' => '0812999'])->assertOk()
+        ->assertJsonPath('data.buyer_name', 'Nama Benar')->assertJsonPath('data.phone', '0812999');
+    $this->withToken($token)->postJson("$url/contact", ['name' => ''])->assertStatus(422);
+    expect(Modules::db('event')->scalar(evSql('SELECT COUNT(*) FROM tickets WHERE order_item_id = ? AND data LIKE ?'), [$order['id'], '%Nama Benar%']))->toBe(1);
+    $this->withToken($token)->postJson("$url/corrections", ['reason' => 'harga teman', 'total' => 250000, 'payment' => ['key' => $order['payments'][0]['key'], 'method' => 'qris_bri', 'amount' => 250000]])->assertOk();
+    $row = $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/bookings")->assertOk()->json('data.0');
+    expect(array_column($row['log'], 'action'))->toContain('booked', 'contact_corrected', 'payment_corrected', 'price_corrected')
+        ->and(collect($row['log'])->firstWhere('action', 'contact_corrected')['note'])->toContain('→ Nama Benar');
+    $this->withToken($token)->postJson("$url/void", ['reason' => 'salah catat'])->assertOk()->assertJsonPath('data.payment_status', 'Pending');
+    $this->withToken($token)->postJson("$url/corrections", ['reason' => 'dobel', 'remove' => true])->assertOk()->assertJsonPath('data.payment_status', 'Failed');
 });
 
 it('lays the house plan on an empty event once', function () {

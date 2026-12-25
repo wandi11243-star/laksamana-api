@@ -433,6 +433,9 @@ class BoxOffice
 
         return [
             'proofs' => self::proofs($o),
+            'log' => array_values(array_map(fn ($l) => [
+                'at' => $l['at'] ?? null, 'by' => (string) ($l['by'] ?? ''), 'action' => (string) ($l['action'] ?? ''), 'note' => (string) ($l['note'] ?? ''),
+            ], $o['log'] ?? [])),
             'paid' => $paid,
             'remaining' => $status === 'Pending' ? max(0, (int) ($o['total'] ?? 0) - $paid) : 0,
             'method' => (string) ($o['payment']['payment_method'] ?? ($live ? $live[count($live) - 1]['method'] : '')),
@@ -508,11 +511,7 @@ class BoxOffice
      */
     public function correct(string $orderId, array $in, array $by): array
     {
-        // the Reservasi crew may put right a payment they typed, never the price or the order itself
-        $onlyPayment = isset($in['payment']) && ! isset($in['total']) && empty($in['remove']);
-        if (! $onlyPayment || ! $this->access->hasModule($by['id'], 'reservasi')) {
-            $this->requireMoneyRole($by, 'mengoreksi pesanan');
-        }
+        $this->requireCorrector($by, 'mengoreksi pesanan');
 
         return $this->atomic(function () use ($orderId, $in, $by) {
             $order = $this->crewOrder($orderId);
@@ -563,7 +562,7 @@ class BoxOffice
                 $order['payments'][$at]['void'] = $void;
                 // same day and same cashier: only what was typed wrong changes
                 $order['payments'][] = ['key' => TicketShop::uid('fix'), 'method' => $fix['method'], 'amount' => $fix['amount'], 'reason' => $reason] + array_diff_key($old, ['void' => 1]);
-                $order['log'][] = self::entry($by, 'payment_corrected', $reason);
+                $order['log'][] = self::entry($by, 'payment_corrected', $old['method'].' '.self::rp((int) $old['amount']).' → '.$fix['method'].' '.self::rp($fix['amount']).' · '.$reason);
             }
 
             if (isset($in['total'])) {
@@ -581,8 +580,9 @@ class BoxOffice
                     $order['items'][$i]['price_reason'] = $reason;
                     $left -= $price;
                 }
+                $was = (int) $order['total'];
                 $order['subtotal'] = $order['total'] = $total;
-                $order['log'][] = self::entry($by, 'price_corrected', $reason);
+                $order['log'][] = self::entry($by, 'price_corrected', self::rp($was).' → '.self::rp($total).' · '.$reason);
             }
 
             return $this->rebalance($order, $by);
@@ -626,6 +626,49 @@ class BoxOffice
         if ($this->role($by['id']) !== 'manajemen' && ! $this->access->hasModule($by['id'], 'finance')) {
             throw new BoxOfficeError('Hanya Manajemen atau Finance yang boleh '.$what.'.', 'role_not_allowed', 403);
         }
+    }
+
+    /** Money already recorded may also be put right by the Reservasi crew; every change is logged. */
+    private function requireCorrector(array $by, string $what): void
+    {
+        if (! $this->access->hasModule($by['id'], 'reservasi')) {
+            $this->requireMoneyRole($by, $what);
+        }
+    }
+
+    /**
+     * The guest's name or number typed wrong. The tickets carry the name too.
+     *
+     * @param  array{name:string, phone?:?string}  $in
+     */
+    public function updateContact(string $orderId, array $in, array $by): array
+    {
+        return $this->atomic(function () use ($orderId, $in, $by) {
+            $order = $this->crewOrder($orderId);
+            $name = trim($in['name']);
+            $phone = trim((string) ($in['phone'] ?? ''));
+            $was = [(string) ($order['buyer_name'] ?? ''), (string) ($order['phone'] ?? '')];
+            $notes = [];
+            if ($name !== $was[0]) {
+                $notes[] = 'Nama: '.$was[0].' → '.$name;
+            }
+            if ($phone !== $was[1]) {
+                $notes[] = 'No. HP: '.($was[1] ?: '(kosong)').' → '.($phone ?: '(kosong)');
+            }
+            if (! $notes) {
+                return $order;
+            }
+            $order['buyer_name'] = $name;
+            $order['phone'] = $phone;
+            $order['log'][] = self::entry($by, 'contact_corrected', implode('; ', $notes));
+            $this->shop->saveOrder($order);
+            foreach ($this->ems->emsRows('tickets', ['order_item_id' => $orderId]) as $t) {
+                $t['buyer_name'] = $name;
+                $this->ems->emsSetTicketStatus((string) $t['id'], (string) $t['status'], $t, $this->ems->nowMs());
+            }
+
+            return $order;
+        });
     }
 
     /** A paid order goes back to unpaid: tickets cancelled, seats held again. */
@@ -678,7 +721,7 @@ class BoxOffice
      */
     public function voidPayment(string $orderId, string $reason, array $by, ?string $key = null): array
     {
-        $this->requireMoneyRole($by, 'membatalkan pembayaran');
+        $this->requireCorrector($by, 'membatalkan pembayaran');
 
         return $this->atomic(function () use ($orderId, $reason, $by, $key) {
             $order = $this->crewOrder($orderId);
@@ -912,9 +955,14 @@ class BoxOffice
                     $waiting[] = $t['id'];
                 }
             }
-            foreach (array_slice($waiting, 0, max(0, $count - $inside)) as $id) {
+            $new = array_slice($waiting, 0, max(0, $count - $inside));
+            foreach ($new as $id) {
                 $this->records->addCheckin(['ticket_id' => $id, 'result' => 'Valid', 'gate' => 'Pesanan'], $staff);
                 $inside++;
+            }
+            if ($new) {
+                $order['log'][] = ['at' => gmdate('c'), 'by' => $staff, 'action' => 'arrived', 'note' => count($new).' orang masuk ('.$inside.'/'.count($ids).')'];
+                $this->shop->saveOrder($order);
             }
 
             return ['arrived' => $inside, 'tickets' => count($ids)];
@@ -1368,6 +1416,11 @@ class BoxOffice
         $this->shop->issueTickets($order);
 
         return $order;
+    }
+
+    private static function rp(int $amount): string
+    {
+        return 'Rp'.number_format($amount, 0, ',', '.');
     }
 
     private static function entry(array $by, string $action, string $note = ''): array

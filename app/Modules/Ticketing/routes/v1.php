@@ -41,6 +41,7 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::post('bookings/{orderId}/payments', [BO::class, 'pay']);
     Route::post('bookings/{orderId}/cancel', [BO::class, 'cancel']);
     Route::post('bookings/{orderId}/move', [BO::class, 'move']);
+    Route::post('bookings/{orderId}/contact', [BO::class, 'contact']);
     Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
     Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
     Route::post('bookings/{orderId}/proofs', [BO::class, 'addProof']);
@@ -65,7 +66,6 @@ Route::middleware(['auth:sanctum', 'module:event'])->prefix('event')->group(func
 Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->group(function () {
     Route::get('ticket-recap', [BO::class, 'recap']);
     Route::get('ticket-recap.csv', [BO::class, 'recapCsv']);
-    Route::post('bookings/{orderId}/void', [BO::class, 'void']);
     Route::delete('bookings/{orderId}/proofs/{key}', [BO::class, 'removeProof'])->where('key', '[A-Za-z0-9._-]+');
 });
 
@@ -73,6 +73,8 @@ Route::middleware(['auth:sanctum', 'module:event|finance'])->prefix('event')->gr
 Route::middleware(['auth:sanctum', 'module:event|reservasi|finance'])
     ->get('event/bookings/{orderId}/proofs/{key}', [BO::class, 'proofFile'])->where('key', '[A-Za-z0-9._-]+');
 
-// Putting a payment right: also the Reservasi crew (what each may change is decided in the service).
-Route::middleware(['auth:sanctum', 'module:event|finance|reservasi'])
-    ->post('event/bookings/{orderId}/corrections', [BO::class, 'correct']);
+// Putting recorded money right: also the Reservasi crew (who may is decided in the service).
+Route::middleware(['auth:sanctum', 'module:event|finance|reservasi'])->prefix('event/bookings/{orderId}')->group(function () {
+    Route::post('corrections', [BO::class, 'correct']);
+    Route::post('void', [BO::class, 'void']);
+});
