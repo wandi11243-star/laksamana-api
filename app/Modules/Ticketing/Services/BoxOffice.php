@@ -426,6 +426,10 @@ class BoxOffice
                 'access_token' => TicketShop::randomToken(18), 'created' => gmdate('c', $now),
                 'log' => [self::entry($by, 'booked')],
             ];
+            if ($vouchers = self::vouchers($in['vouchers'] ?? [])) {
+                $order['vouchers'] = $vouchers;
+                $order['log'][0]['note'] = 'Voucher snack '.self::voucherText($vouchers);
+            }
             if ($promo) {
                 $order['promo'] = $promo;
             }
@@ -726,6 +730,22 @@ class BoxOffice
         }
     }
 
+    /**
+     * Snack vouchers given to the guest as a bonus: recorded only, never money
+     * of the order.
+     *
+     * @return list<array{nominal:int,qty:int}>
+     */
+    private static function vouchers(array $rows): array
+    {
+        return array_values(array_map(fn ($v) => ['nominal' => (int) $v['nominal'], 'qty' => (int) $v['qty']], $rows));
+    }
+
+    private static function voucherText(array $vouchers): string
+    {
+        return implode(', ', array_map(fn ($v) => $v['qty'].' × '.self::rp((int) $v['nominal']), $vouchers));
+    }
+
     /** Rupiah received and not voided. */
     public static function paid(array $order): int
     {
@@ -808,6 +828,10 @@ class BoxOffice
 
         return [
             'proofs' => self::proofs($o),
+            'vouchers' => self::vouchers($o['vouchers'] ?? []),
+            // what a compliment order would have cost; its total stays 0, so no money is counted
+            'free_value' => array_filter($live, fn ($p) => ($p['method'] ?? '') === 'compliment')
+                ? array_sum(array_map(fn ($i) => (int) ($i['list_price'] ?? 0), $o['items'] ?? [])) : 0,
             'lines' => array_values(array_map(fn ($i) => [
                 'seat_id' => (string) ($i['seat_id'] ?? ''), 'price' => (int) ($i['price'] ?? 0), 'capacity' => max(1, (int) ($i['capacity'] ?? 1)),
             ], $o['items'] ?? [])),
@@ -1043,6 +1067,15 @@ class BoxOffice
                 $order['ticket_only'] = $to === 'tiket_saja';
                 $order['open_bill'] = $to === 'open_bill';
                 $notes[] = 'Jenis: '.$kinds[$kind].' → '.$kinds[$to];
+            }
+            // sent = the whole new list; left out = leave the vouchers as they are
+            if (array_key_exists('vouchers', $in)) {
+                $vouchers = self::vouchers($in['vouchers'] ?? []);
+                $had = self::vouchers($order['vouchers'] ?? []);
+                if ($vouchers !== $had) {
+                    $order['vouchers'] = $vouchers;
+                    $notes[] = 'Voucher snack: '.(self::voucherText($had) ?: '(tidak ada)').' → '.(self::voucherText($vouchers) ?: '(tidak ada)');
+                }
             }
             if (! $notes) {
                 return $order;
