@@ -52,11 +52,28 @@ class TicketRecap
         $unpaid = ['count' => 0, 'amount' => 0];
         $voided = ['count' => 0, 'amount' => 0];
         $classes = [];
+        $snack = ['count' => 0, 'orders' => 0, 'rows' => []];
+        $meal = ['tickets' => 0, 'orders' => 0, 'amount' => 0];
         foreach ($this->ems->emsRows('orders', $eventId === '' ? [] : ['event_id' => $eventId]) as $o) {
             $status = (string) ($o['payment_status'] ?? '');
             if ($status === 'Pending' && isset($o['booking_key'])) {
                 $unpaid['count']++;
                 $unpaid['amount'] += (int) ($o['total'] ?? 0) - BoxOffice::paid($o);
+            }
+            $voucher = trim((string) ($o['voucher'] ?? ''));
+            if (($voucher !== '' || ! empty($o['voucher_makan'])) && self::handedOut($o, $f)) {
+                $n = $tickets[$o['id']] ?? array_sum(array_map(fn ($i) => (int) ($i['capacity'] ?? 1), $o['items'] ?? []));
+                if ($voucher !== '') {
+                    $snack['orders']++;
+                    $snack['count'] += self::voucherCount($voucher);
+                    $snack['rows'][] = ['order_id' => $o['id'], 'event' => $titles[$o['event_id'] ?? ''] ?? '', 'name' => (string) ($o['buyer_name'] ?? ''),
+                        'voucher' => $voucher, 'count' => self::voucherCount($voucher), 'tickets' => $n];
+                }
+                if (! empty($o['voucher_makan'])) {
+                    $meal['orders']++;
+                    $meal['tickets'] += $n;
+                    $meal['amount'] += BoxOffice::paid($o);
+                }
             }
             if ($status === 'Refunded') {
                 $old = $approved[$o['id']] ?? [];
@@ -135,6 +152,7 @@ class TicketRecap
                     'key' => (string) ($p['key'] ?? ''), 'kind' => $kind, 'cancelled' => $status === 'Failed',
                     'remaining' => $status === 'Pending' ? max(0, $total - BoxOffice::paid($o)) : 0, 'out' => false,
                     // normal price of what was given away; `amount` stays 0, it is not money
+                    'voucher' => $first ? $voucher : '', 'voucher_makan' => (bool) ($o['voucher_makan'] ?? false),
                     'free_value' => ($p['method'] ?? '') === 'compliment' ? array_sum(array_map(fn ($i) => (int) ($i['list_price'] ?? 0), $items)) : 0,
                 ];
                 if ($crew && $total > 0) {
@@ -187,12 +205,57 @@ class TicketRecap
                 'ticket_only' => $part(fn ($r) => $r['ticket_only']),
                 'compliment' => $part(fn ($r) => $r['method'] === 'compliment') + ['value' => array_sum(array_column($in, 'free_value'))],
                 'refund' => $refund,
+                'voucher_snack' => $snack,
+                'voucher_makan' => $meal,
                 'unpaid' => $unpaid,
                 'voided' => $voided,
             ],
             'rows' => $rows,
             'events' => array_map(fn ($id, $t) => ['id' => (string) $id, 'title' => $t], array_keys($titles), $titles),
         ];
+    }
+
+    /**
+     * Whether an order's vouchers belong in this recap: it still stands, and its
+     * first payment (or the booking itself, while unpaid) falls in the filter.
+     */
+    private static function handedOut(array $o, array $f): bool
+    {
+        if (! in_array($o['payment_status'] ?? '', ['Paid', 'Pending'], true)) {
+            return false;
+        }
+        $live = array_values(array_filter($o['payments'] ?? [], fn ($p) => empty($p['void'])));
+        if (isset($f['method']) && ! in_array($f['method'], array_column($live, 'method'), true)) {
+            return false;
+        }
+        $day = self::day((string) ($live[0]['at'] ?? $o['created'] ?? ''));
+
+        return $day === '' || ($day >= ($f['dari'] ?? '') && (($f['sampai'] ?? '') === '' || $day <= $f['sampai']));
+    }
+
+    /**
+     * How many vouchers a typed list of numbers stands for: "001, 002", "001 002"
+     * and "001-010" (ten). Words without a number count as one.
+     */
+    public static function voucherCount(string $text): int
+    {
+        $n = 0;
+        $rest = preg_replace_callback('/(?<![\w-])(\d+)\s*(?:-|–|s\/d|sd|sampai)\s*(\d+)(?![\w-])/iu', function ($m) use (&$n) {
+            $many = (int) $m[2] - (int) $m[1] + 1;
+            if ($many < 2 || $many > 1000) {
+                return $m[0];
+            }
+            $n += $many;
+
+            return ',';
+        }, $text) ?? $text;
+        foreach (preg_split('/[,;\n&+]|\bdan\b/iu', $rest) ?: [] as $part) {
+            $words = preg_split('/\s+/', trim($part), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            $numbers = array_filter($words, fn ($w) => preg_match('/\d/', $w));
+            $n += count($words) === count($numbers) ? count($words) : 1;
+        }
+
+        return $n;
     }
 
     /**

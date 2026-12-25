@@ -2160,6 +2160,29 @@ class BoxOffice
         throw new BoxOfficeError('Meja tidak ada di denah event ini.', 'unknown_table');
     }
 
+    /**
+     * Tables with extra chairs on a live booking, which the plan must keep.
+     *
+     * @param  list<array<string,mixed>>  $seats  the plan's rows
+     * @return array<string, array{table:string,name:string}> by "floor|table"
+     */
+    public function extraTables(string $eventId, array $seats): array
+    {
+        $out = [];
+        foreach ($this->ems->emsRows('orders', ['event_id' => $eventId]) as $o) {
+            if (! in_array($o['payment_status'] ?? '', ['Pending', 'Paid'], true)) {
+                continue;
+            }
+            foreach (self::extras($o, $seats) as $e) {
+                if ($e['meja'] !== '') {
+                    $out[$e['floor'].'|'.$e['meja']] = ['table' => self::tableName($e['meja']), 'name' => (string) ($o['buyer_name'] ?? '')];
+                }
+            }
+        }
+
+        return $out;
+    }
+
     private static function tableName(string $meja): string
     {
         return ctype_digit($meja) ? 'Meja '.$meja : $meja;
