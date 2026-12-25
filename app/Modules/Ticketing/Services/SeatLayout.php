@@ -91,6 +91,10 @@ class SeatLayout
                 $names = implode(', ', array_map(fn ($s) => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), array_slice($blocked, 0, 8)));
                 throw new BoxOfficeError("Kursi $names sudah dipesan atau dikunci, tidak bisa dihapus.", 'seat_in_use', 409);
             }
+            $tables = array_flip(array_map(fn ($o) => $o['floor'].'|'.trim($o['meja'] ?? ''), $objects));
+            foreach (array_diff_key($this->box->extraTables($eventId, array_values($old)), $tables) as $e) {
+                throw new BoxOfficeError($e['table'].' masih punya kursi ekstra atas nama '.$e['name'].'. Ganti meja kursi ekstranya dulu di pesanannya.', 'seat_in_use', 409);
+            }
             $this->checkNumbers($objects, $old);
 
             $writes = [];

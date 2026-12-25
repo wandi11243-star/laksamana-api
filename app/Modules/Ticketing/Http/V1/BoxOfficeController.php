@@ -110,10 +110,11 @@ class BoxOfficeController
             fwrite($out, "\xEF\xBB\xBF"); // Excel reads UTF-8 only with a BOM
             // a name typed as "=..." must stay text in Excel, not become a formula
             $text = static fn (string $v) => preg_match('/^[=+\-@\t\r]/', $v) ? "'".$v : $v;
-            fputcsv($out, ['Tanggal bayar', 'Event', 'Nama', 'No. HP', 'Metode', 'Nominal', 'Jenis', 'Sisa tagihan', 'Tiket', 'Sumber', 'Ticket Only', 'Diterima oleh', 'Pemberi izin', 'Alasan', 'Direfund'], ',', '"', '');
+            fputcsv($out, ['Tanggal bayar', 'Event', 'Nama', 'No. HP', 'Metode', 'Nominal', 'Jenis', 'Sisa tagihan', 'Tiket', 'Sumber', 'Ticket Only', 'Diterima oleh', 'Pemberi izin', 'Alasan', 'Direfund', 'Voucher snack', 'Voucher Makan'], ',', '"', '');
             foreach ($rows as $x) {
                 fputcsv($out, [$x['date'], $text($x['event']), $text($x['name']), $text($x['phone']), $x['method'], ($x['out'] ? -$x['amount'] : $x['amount']), $x['kind'], $x['remaining'], $x['tickets'],
-                    $x['channel'], $x['ticket_only'] ? 'ya' : '', $text($x['by']), $text($x['approver']), $text($x['reason']), $x['refunded'] ? 'ya' : ''], ',', '"', '');
+                    $x['channel'], $x['ticket_only'] ? 'ya' : '', $text($x['by']), $text($x['approver']), $text($x['reason']), $x['refunded'] ? 'ya' : '',
+                    $text($x['voucher'] ?? ''), ($x['voucher_makan'] ?? false) ? 'ya' : ''], ',', '"', '');
             }
             fclose($out);
         }, 'rekap-tiket.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);

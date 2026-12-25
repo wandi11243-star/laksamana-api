@@ -7,6 +7,7 @@ use App\Modules\Radar\Services\RadarBoard;
 use App\Modules\Reservasi\Services\ReservasiState;
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
+use App\Modules\Ticketing\Services\TicketRecap;
 use App\Modules\Ticketing\Services\TicketShop;
 use App\Support\Modules;
 
@@ -359,6 +360,44 @@ it('puts extra chairs at a table of the plan', function () {
     expect($onPlan($named)['extras'][0])->toMatchArray(['note' => 'R5', 'meja' => 'R5']);
     $this->withToken($token)->postJson("/api/v1/event/bookings/$named/seats/remove", ['key' => 'x1', 'reason' => 'Salah input', 'extras' => [['line' => 0, 'note' => 'R5', 'qty' => 1]]])
         ->assertOk()->assertJsonPath('data.total', 100000);
+});
+
+it('counts the vouchers handed out in the recap', function () {
+    foreach (['001, 002, 003' => 3, '001 002' => 2, '001-010' => 10, '1 s/d 5, 9' => 6, 'A-12' => 1, '7 dan 8' => 2, 'voucher biru' => 1, '5 voucher' => 1, '001,' => 1, '' => 0] as $text => $n) {
+        expect(TicketRecap::voucherCount((string) $text))->toBe($n, (string) $text);
+    }
+    $ev = boxEvent();
+    boxUser('u-bos', 'Manajemen');
+    $token = loginAs(officeUser('u-bos'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['voucher' => '001-003', 'payment' => ['method' => 'cash']]))->assertCreated();
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][1]], ['voucher' => '010, 011', 'voucher_makan' => true, 'payment' => ['method' => 'qris_bri']]))->assertCreated();
+    $off = $this->withToken($token)->postJson($url, booking([$ev['seats'][2]], ['voucher' => '099']))->assertCreated()->json('data.id');
+    $recap = '/api/v1/event/ticket-recap?event_id='.$ev['id'];
+    $this->withToken($token)->getJson($recap)->assertJsonPath('data.summary.voucher_snack.count', 6)->assertJsonPath('data.summary.voucher_snack.orders', 3);
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$off/cancel", ['reason' => 'batal'])->assertOk();
+    $s = $this->withToken($token)->getJson($recap)->assertOk()->json('data.summary');
+    expect($s['voucher_snack']['count'])->toBe(5)->and($s['voucher_snack']['rows'])->toHaveCount(2)
+        ->and($s['voucher_makan'])->toBe(['tickets' => 1, 'orders' => 1, 'amount' => 250000]);
+    $this->withToken($token)->getJson("$recap&method=cash")->assertJsonPath('data.summary.voucher_snack.count', 3);
+    $this->withToken($token)->getJson("$recap&dari=2099-01-01")->assertJsonPath('data.summary.voucher_snack.count', 0);
+    expect($this->withToken($token)->get(str_replace('recap?', 'recap.csv?', $recap))->assertOk()->streamedContent())->toContain('Voucher snack')->toContain('001-003');
+});
+
+it('keeps a table with extra chairs on the plan', function () {
+    $ev = boxEvent();
+    boxUser('u-bos', 'Manajemen');
+    $token = loginAs(officeUser('u-bos'));
+    app(EventRecords::class)->create('seats', ['event_id' => $ev['id'], 'ticket_class_id' => $ev['vip'], 'tier' => 'VIP', 'kind' => 'seat',
+        'table_no' => '9', 'seat_no' => '9', 'meja' => 'R5', 'floor' => '1', 'capacity' => 1, 'status' => 'Available'], ['id' => 'u-uji', 'name' => 'Uji']);
+    $id = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([], ['extra' => [['class_id' => $ev['vip'], 'qty' => 1, 'price' => 50000, 'meja' => 'R5', 'floor' => '1']]]))
+        ->assertCreated()->json('data.id');
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $left = array_values(array_filter($objects, fn ($o) => $o['meja'] !== 'R5'));
+    $save = fn () => $this->withToken($token)->putJson("/api/v1/event/events/{$ev['id']}/seat-map", ['version' => $version, 'objects' => $left]);
+    $save()->assertStatus(409)->assertJsonPath('error.code', 'seat_in_use');
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/extras/table", ['line' => 0, 'meja' => '31', 'floor' => '1'])->assertOk();
+    $save()->assertOk();
 });
 
 it('takes places entered by mistake off a booking', function () {
