@@ -43,6 +43,7 @@ class BoxOffice
         private readonly ReservasiRecords $reservations,
         private readonly TicketPromo $promos,
         private readonly EventFiles $files,
+        private readonly ReservasiSeller $seller,
     ) {}
 
     /** The Event Planner role of this user, worked out as the office does it. */
@@ -63,11 +64,11 @@ class BoxOffice
         return preg_match('/kasir|ticketing|tiket/', $tim) ? 'kasir' : 'event';
     }
 
-    /** Locking seats and laying out a floor is not the cashier's job. */
+    /** Prices and laying out a floor are not the cashier's job. */
     public function requirePlanner(array $by): void
     {
         if ($this->role($by['id']) === 'kasir') {
-            throw new BoxOfficeError('Peran Kasir tidak boleh mengubah denah atau mengunci kursi.', 'role_not_allowed', 403);
+            throw new BoxOfficeError('Peran Kasir tidak boleh mengubah denah atau harga.', 'role_not_allowed', 403);
         }
     }
 
@@ -790,7 +791,7 @@ class BoxOffice
     /** A wrong upload is taken off the order; the file and who did it stay on record. */
     public function removeProof(string $orderId, string $key, array $by): array
     {
-        $this->requireMoneyRole($by, 'menghapus bukti bayar');
+        $this->requireCorrector($by, 'menghapus bukti bayar');
 
         return $this->atomic(function () use ($orderId, $key, $by) {
             $order = $this->crewOrder($orderId);
@@ -1045,7 +1046,7 @@ class BoxOffice
     /** Money already recorded may also be put right by the Reservasi crew; every change is logged. */
     private function requireCorrector(array $by, string $what): void
     {
-        if (! $this->access->hasModule($by['id'], 'reservasi')) {
+        if (! $this->seller->may($by['id'])) {
             $this->requireMoneyRole($by, $what);
         }
     }
@@ -1615,7 +1616,10 @@ class BoxOffice
     /** @param  list<string>  $seatIds */
     public function lockSeats(string $eventId, array $seatIds, bool $locked, string $reason, array $by): array
     {
-        $this->requirePlanner($by);
+        // the Event cashier may not; the Reservasi crew at the front desk may
+        if ($this->role($by['id']) === 'kasir' && ! $this->seller->may($by['id'])) {
+            throw new BoxOfficeError('Peran Kasir tidak boleh mengunci atau membuka kunci kursi.', 'role_not_allowed', 403);
+        }
         $this->shop->sweepHolds();
 
         return $this->atomic(function () use ($eventId, $seatIds, $locked, $reason, $by) {
@@ -1633,6 +1637,7 @@ class BoxOffice
                     }
                     $seat['status'] = 'Available';
                     unset($seat['lock_reason'], $seat['locked_by']);
+                    $seat['unlocked_by'] = $by['name'];
                 }
                 $seat['updatedAt'] = $this->ems->nowMs();
                 $this->ems->emsSetSeatStatus($sid, $seat['status'], $seat, $seat['updatedAt']);
