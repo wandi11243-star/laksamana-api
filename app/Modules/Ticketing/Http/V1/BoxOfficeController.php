@@ -5,6 +5,7 @@ namespace App\Modules\Ticketing\Http\V1;
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
 use App\Modules\Ticketing\Services\SeatLayout;
+use App\Modules\Ticketing\Services\TicketPromo;
 use App\Modules\Ticketing\Services\TicketRecap;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -15,7 +16,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** /api/v1/event — tickets sold by the office crew (docs/api/event.md "Box office"). */
 class BoxOfficeController
 {
-    public function __construct(private readonly BoxOffice $box, private readonly TicketRecap $recap, private readonly SeatLayout $layout) {}
+    public function __construct(private readonly BoxOffice $box, private readonly TicketRecap $recap, private readonly SeatLayout $layout, private readonly TicketPromo $promos) {}
 
     public function orders(Request $r, string $id): JsonResponse
     {
@@ -140,6 +141,7 @@ class BoxOfficeController
             'email' => ['nullable', 'email', 'max:120'],
             'notes' => ['nullable', 'string', 'max:500'],
             'ticket_only' => ['boolean'],
+            'promo_id' => ['nullable', 'string', 'max:64'],
             'seats' => ['array', 'max:100'],
             'seats.*.id' => ['required', 'string', 'max:64', 'distinct'],
             'seats.*.price' => ['integer', 'min:0', 'max:100000000'],
@@ -156,6 +158,29 @@ class BoxOfficeController
         $in['notes'] = (string) ($in['notes'] ?? '');
 
         return $this->answer(fn () => $this->box->book($id, $in, self::by($r)), 201);
+    }
+
+    public function savePromos(Request $r, string $id): JsonResponse
+    {
+        $in = $r->validate([
+            'promos' => ['present', 'array', 'max:20'],
+            'promos.*.id' => ['nullable', 'string', 'max:64'],
+            'promos.*.name' => ['required', 'string', 'max:60'],
+            'promos.*.type' => ['required', Rule::in(['bertingkat', 'gratis'])],
+            'promos.*.class_ids' => ['required', 'array', 'min:1', 'max:20'],
+            'promos.*.class_ids.*' => ['required', 'string', 'max:64'],
+            'promos.*.active' => ['boolean'],
+            'promos.*.tiers' => ['array', 'max:10'],
+            'promos.*.tiers.*.min' => ['required', 'integer', 'min:1', 'max:500'],
+            'promos.*.tiers.*.price' => ['required', 'integer', 'min:1', 'max:100000000'],
+            'promos.*.buy' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'promos.*.free' => ['nullable', 'integer', 'min:0', 'max:500'],
+        ]);
+        try {
+            return ApiResponse::ok($this->promos->save($id, $in['promos']));
+        } catch (BoxOfficeError $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
     }
 
     public function pay(Request $r, string $orderId): JsonResponse

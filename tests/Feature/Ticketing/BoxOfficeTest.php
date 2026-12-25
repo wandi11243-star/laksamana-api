@@ -189,6 +189,38 @@ it('takes a locked seat off sale everywhere, and gives it back', function () {
     expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
 });
 
+it('prices a booking by the promo the crew picks', function () {
+    $ev = boxEvent();
+    boxUser('u-promo', 'Kasir');
+    $token = loginAs(officeUser('u-promo'));
+    $base = "/api/v1/event/events/{$ev['id']}";
+    $promos = $this->withToken($token)->putJson("$base/promos", ['promos' => [
+        ['name' => 'Rombongan', 'type' => 'bertingkat', 'class_ids' => [$ev['vip']], 'tiers' => [['min' => 3, 'price' => 210000]]],
+        ['name' => 'Beli 2 Gratis 1', 'type' => 'gratis', 'class_ids' => [$ev['vip']], 'buy' => 2, 'free' => 1],
+    ]])->assertOk()->json('data');
+    [$tier, $gift] = array_column($promos, 'id');
+    $this->withToken($token)->getJson("$base/seat-map")->assertOk()->assertJsonPath('data.promos.1.name', 'Beli 2 Gratis 1');
+
+    // not enough tickets for the free one: nothing is booked
+    $this->withToken($token)->postJson("$base/bookings", booking([$ev['seats'][0]], ['promo_id' => $gift]))
+        ->assertStatus(422)->assertJsonPath('error.code', 'promo_not_met');
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('available');
+
+    $this->withToken($token)->postJson("$base/bookings", booking($ev['seats'], ['promo_id' => $gift]))->assertCreated()
+        ->assertJsonPath('data.total', 500000)->assertJsonPath('data.promo.name', 'Beli 2 Gratis 1')
+        ->assertJsonPath('data.items.0.price', 0)->assertJsonPath('data.items.1.price', 250000);
+
+    $other = boxEvent();
+    $base = "/api/v1/event/events/{$other['id']}";
+    $this->withToken($token)->postJson("$base/bookings", booking($other['seats'], ['promo_id' => $tier]))
+        ->assertStatus(409)->assertJsonPath('error.code', 'promo_gone');
+    $tier = $this->withToken($token)->putJson("$base/promos", ['promos' => [
+        ['name' => 'Rombongan', 'type' => 'bertingkat', 'class_ids' => [$other['vip']], 'tiers' => [['min' => 3, 'price' => 210000]]],
+    ]])->json('data.0.id');
+    $this->withToken($token)->postJson("$base/bookings", booking($other['seats'], ['promo_id' => $tier]))->assertCreated()
+        ->assertJsonPath('data.total', 630000)->assertJsonPath('data.items.0.price_reason', 'Promo: Rombongan');
+});
+
 it('lays the house plan on an empty event once', function () {
     $by = ['id' => 'u-uji', 'name' => 'Uji'];
     $event = app(EventRecords::class)->create('events', ['title' => 'Denah', 'status' => 'Upcoming', 'is_ticketed' => true], $by)['record'];
