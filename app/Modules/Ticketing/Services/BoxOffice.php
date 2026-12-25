@@ -338,6 +338,12 @@ class BoxOffice
      */
     private function arrived(array $ticketIds): array
     {
+        return array_map(fn () => true, array_filter($this->presence($ticketIds), fn ($l) => $l['in']));
+    }
+
+    /** @return array<string,array{key:string,id:string,in:bool}> the newest check-in row per ticket id */
+    private function presence(array $ticketIds): array
+    {
         $last = [];
         foreach (array_chunk($ticketIds, 500) as $chunk) {
             $rows = Modules::db('event')->select('SELECT data FROM `'.EventSchema::table('checkins').'` WHERE ticket_id IN ('
@@ -346,13 +352,13 @@ class BoxOffice
                 $c = json_decode((string) $row->data, true);
                 $key = ($c['checked_in_at'] ?? '').'|'.($c['id'] ?? '');
                 $t = (string) ($c['ticket_id'] ?? '');
-                if ($t !== '' && (! isset($last[$t]) || $key > $last[$t][0])) {
-                    $last[$t] = [$key, empty($c['batalDari'])];
+                if ($t !== '' && (! isset($last[$t]) || $key > $last[$t]['key'])) {
+                    $last[$t] = ['key' => $key, 'id' => (string) ($c['id'] ?? ''), 'in' => empty($c['batalDari'])];
                 }
             }
         }
 
-        return array_map(fn () => true, array_filter($last, fn ($l) => $l[1]));
+        return $last;
     }
 
     /** @return list<array{id:string,title:string,start:string,venue:string}> ticketed events on sale, soonest first */
@@ -514,6 +520,7 @@ class BoxOffice
                 throw new BoxOfficeError('Pesanan ini belum lunas: simpan dulu, lalu Terima bayar.', 'bad_request');
             }
 
+            $items = array_map(fn ($i) => $i + ['added' => $in['key']], $items);
             $order['items'] = [...$order['items'], ...$items];
             $order['subtotal'] = $order['total'] = (int) $order['total'] + $more;
             $order['added_keys'][] = $in['key'];
@@ -522,6 +529,8 @@ class BoxOffice
                 $i['seat_id'] === '' => $i['capacity'].' tiket '.$i['tier'],
                 default => 'kursi '.$i['label'],
             }, $items);
+            $order['additions'][] = ['key' => $in['key'], 'note' => implode(', ', $names), 'amount' => $more,
+                'places' => self::people($items), 'at' => gmdate('c'), 'by' => $by['name']];
             $order['log'][] = self::entry($by, 'seats_added', implode(', ', $names).' (+'.self::rp($more).($paid && $more > 0 ? ', '.$method : '').')');
 
             if (! $paid) {
@@ -542,6 +551,86 @@ class BoxOffice
 
             return $order;
         });
+    }
+
+    /**
+     * Take one addSeats() back as if it never happened: its places are free
+     * again, its tickets stop working and the money it brought in is voided.
+     * Only while those places are still as they were added.
+     */
+    public function undoAddition(string $orderId, string $key, array $by): array
+    {
+        return $this->atomic(function () use ($orderId, $key, $by) {
+            $order = $this->crewOrder($orderId);
+            $at = array_search($key, array_column($order['additions'] ?? [], 'key'), true);
+            if ($at === false) {
+                throw new BoxOfficeError('Tambahan ini tidak ditemukan. Muat ulang dulu.', 'not_found', 404);
+            }
+            $add = $order['additions'][$at];
+            if (! empty($add['undone'])) {
+                return $order; // the same button press arriving twice
+            }
+            $paid = $order['payment_status'] === 'Paid';
+            if (! $paid) {
+                $this->requirePending($order);
+            }
+            $this->requireNoRefund($orderId);
+            $gone = array_values(array_filter($order['items'], fn ($i) => ($i['added'] ?? '') === $key));
+            $amount = array_sum(array_column($gone, 'price'));
+            if (self::people($gone) !== (int) $add['places'] || $amount !== (int) $add['amount']) {
+                throw new BoxOfficeError('Kursi atau harga tambahan ini sudah diubah, jadi tidak bisa dibatalkan sekaligus. Pakai Upgrade / downgrade atau Refund.', 'addition_changed', 409);
+            }
+            $line = null;
+            foreach ($order['payments'] ?? [] as $i => $p) {
+                if (($p['key'] ?? '') === $key && empty($p['void'])) {
+                    $line = $i;
+                }
+            }
+            if ($paid && $amount > 0 && $line === null) {
+                throw new BoxOfficeError('Tambahan ini sudah dibayar bersama pesanannya. Hapus dulu pembayarannya, atau pakai Refund.', 'has_payment', 409);
+            }
+            if ($line !== null) {
+                $this->requireCorrector($by, 'membatalkan tambahan yang sudah dibayar');
+                $order['payments'][$line]['void'] = ['at' => gmdate('c'), 'by' => $by['name'], 'reason' => 'Tambahan dibatalkan'];
+            }
+
+            if ($paid) {
+                $this->releaseTickets($orderId, $gone);
+            } else {
+                $this->dropHolds($orderId, $gone);
+            }
+            $order['items'] = array_values(array_filter($order['items'], fn ($i) => ($i['added'] ?? '') !== $key));
+            $order['subtotal'] = $order['total'] = (int) $order['total'] - $amount;
+            $order['additions'][$at]['undone'] = ['at' => gmdate('c'), 'by' => $by['name']];
+            $order['log'][] = self::entry($by, 'seats_removed', $add['note'].' (-'.self::rp($amount).')');
+            if ($paid) {
+                if (isset($order['payment'])) {
+                    $order['payment']['paid_amount'] = (int) $order['total'];
+                }
+                $this->shop->saveOrder($order);
+
+                return $order;
+            }
+
+            // a DP that covers what is left makes the order paid
+            return $this->rebalance($order, $by);
+        });
+    }
+
+    /** How many people these lines are for. */
+    private static function people(array $items): int
+    {
+        return array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $items));
+    }
+
+    /** Chairs of an unpaid booking go back on sale. */
+    private function dropHolds(string $orderId, array $items): void
+    {
+        foreach ($items as $it) {
+            if ($it['seat_id'] !== '') {
+                $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ? AND seat_id = ?', [$orderId, $it['seat_id']]);
+            }
+        }
     }
 
     /**
@@ -613,7 +702,7 @@ class BoxOffice
             if ($found !== count($seatIds) || $standing > 0) {
                 throw new BoxOfficeError('Tiket yang ditukar bukan milik pesanan ini.', 'unknown_seat');
             }
-            $places = fn (array $items) => array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $items));
+            $places = self::people(...);
             if (! $gone) {
                 throw new BoxOfficeError('Pilih dulu tiket yang mau ditukar.');
             }
@@ -665,11 +754,7 @@ class BoxOffice
             if ($paid) {
                 $this->releaseTickets($orderId, $gone);
             } else {
-                foreach ($gone as $it) {
-                    if ($it['seat_id'] !== '') {
-                        $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ? AND seat_id = ?', [$orderId, $it['seat_id']]);
-                    }
-                }
+                $this->dropHolds($orderId, $gone);
             }
 
             $label = fn (array $items) => implode(', ', array_map(fn ($i) => $i['seat_id'] === '' ? $i['capacity'].' tiket '.$i['tier'] : 'kursi '.$i['label'].' ('.$i['tier'].')', $items));
@@ -721,18 +806,19 @@ class BoxOffice
             $want = $it['seat_id'] !== '' ? 1 : (int) $it['capacity'];
             foreach ($live as $t) {
                 $same = $it['seat_id'] !== '' ? ($t['seat_id'] ?? '') === $it['seat_id']
-                    : ($t['seat_id'] ?? '') === '' && ($t['kind'] ?? '') !== 'extra' && ($t['ticket_class_id'] ?? '') === $it['class_id'] && ! $in($t);
+                    : ($t['seat_id'] ?? '') === '' && (($t['kind'] ?? '') === 'extra') === (($it['kind'] ?? '') === 'extra')
+                        && (($it['kind'] ?? '') !== 'extra' || ($t['seat_label'] ?? '') === $it['label']) && ($t['ticket_class_id'] ?? '') === $it['class_id'] && ! $in($t);
                 if ($want === 0 || ! $same || isset($drop[$t['id']])) {
                     continue;
                 }
                 if ($in($t)) {
-                    throw new BoxOfficeError('Tamu di kursi '.$it['label'].' sudah masuk, tidak bisa ditukar.', 'checked_in', 409);
+                    throw new BoxOfficeError('Tamu di kursi '.$it['label'].' sudah masuk, jadi tiketnya tidak bisa ditukar atau dibatalkan. Batalkan masuknya dulu.', 'checked_in', 409);
                 }
                 $drop[$t['id']] = $t;
                 $want--;
             }
             if ($want > 0 && $it['seat_id'] === '') {
-                throw new BoxOfficeError('Tamunya sudah masuk, tidak bisa ditukar.', 'checked_in', 409);
+                throw new BoxOfficeError('Tamunya sudah masuk, jadi tiketnya tidak bisa ditukar atau dibatalkan. Batalkan masuknya dulu.', 'checked_in', 409);
             }
             if ($it['seat_id'] !== '' && ($seat = $this->ems->emsRow('seats', $it['seat_id']))) {
                 $seat['status'] = 'Available';
@@ -835,6 +921,8 @@ class BoxOffice
 
         return [
             'proofs' => self::proofs($o),
+            // seats added later that can still be taken back
+            'additions' => array_values(array_map(fn ($a) => array_diff_key($a, ['places' => 1]), array_filter($o['additions'] ?? [], fn ($a) => empty($a['undone'])))),
             'voucher' => (string) ($o['voucher'] ?? ''),
             'extras' => array_values(array_map(fn ($i) => [
                 'note' => (string) ($i['label'] ?? ''), 'qty' => (int) ($i['capacity'] ?? 1), 'price' => (int) ($i['price'] ?? 0), 'tier' => (string) ($i['tier'] ?? ''),
@@ -937,7 +1025,7 @@ class BoxOffice
             if (! empty($in['remove'])) {
                 foreach ($order['payments'] ?? [] as $i => $p) {
                     if (empty($p['void'])) {
-                        $order['payments'][$i]['void'] = $void;
+                        $order['payments'][$i]['void'] = $void + ['removed' => true];
                     }
                 }
                 if ($order['payment_status'] === 'Paid') {
@@ -998,6 +1086,76 @@ class BoxOffice
                 $was = (int) $order['total'];
                 $order['subtotal'] = $order['total'] = $total;
                 $order['log'][] = self::entry($by, 'price_corrected', self::rp($was).' → '.self::rp($total).' · '.$reason);
+            }
+
+            return $this->rebalance($order, $by);
+        });
+    }
+
+    /**
+     * Bring a cancelled or removed booking back as it was, as long as nobody
+     * took its places meanwhile. Payments struck out by the removal count again;
+     * a paid one gets new tickets (the old QR codes stay dead).
+     */
+    public function restore(string $orderId, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->atomic(function () use ($orderId, $by) {
+            $order = $this->crewOrder($orderId);
+            if ($order['payment_status'] !== 'Failed') {
+                throw new BoxOfficeError('Pesanan ini tidak sedang dibatalkan. Muat ulang dulu.', 'not_cancelled', 409);
+            }
+            $this->requireNoRefund($orderId);
+            $eventId = (string) $order['event_id'];
+            $this->event($eventId);
+
+            $ended = array_values(array_filter($order['log'] ?? [], fn ($l) => in_array($l['action'] ?? '', ['cancelled', 'dp_forfeited', 'removed'], true)));
+            $removed = ($ended ? $ended[count($ended) - 1]['action'] : '') === 'removed';
+            foreach ($order['payments'] ?? [] as $i => $p) {
+                $void = $p['void'] ?? null;
+                // orders removed before the mark existed: struck out in the same moment, for the same reason
+                $same = is_array($void) && (! empty($void['removed']) || (($void['reason'] ?? null) === ($order['cancel_reason'] ?? '')
+                    && abs(strtotime((string) ($void['at'] ?? '')) - strtotime((string) ($order['cancelled_at'] ?? ''))) <= 2));
+                if ($removed && $same) {
+                    unset($order['payments'][$i]['void']);
+                }
+            }
+            $live = array_filter($order['payments'] ?? [], fn ($p) => empty($p['void']));
+            if ($live) {
+                $this->requireCorrector($by, 'memulihkan pesanan yang sudah ada uangnya');
+            }
+
+            $classes = [];
+            foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+                $classes[$c['id']] = $c;
+            }
+            $standing = [];
+            foreach ($order['items'] as $it) {
+                if ($it['seat_id'] !== '') {
+                    $this->requireFree($this->seat($eventId, $it['seat_id']));
+                } elseif (($it['kind'] ?? '') !== 'extra') {
+                    $standing[$it['class_id']] = ($standing[$it['class_id']] ?? 0) + max(1, (int) ($it['capacity'] ?? 1));
+                }
+            }
+            // refuses when the quota is gone
+            $this->standingItems($eventId, array_map(fn ($id, $qty) => ['class_id' => (string) $id, 'qty' => $qty], array_keys($standing), $standing), $classes);
+
+            $order['payment_status'] = 'Pending';
+            unset($order['cancel_reason'], $order['cancelled_at'], $order['dp_forfeited']);
+            $order['log'][] = self::entry($by, 'restored');
+            foreach ($order['items'] as $it) {
+                if ($it['seat_id'] !== '') {
+                    $this->bindSeat($eventId, $it['seat_id'], $orderId);
+                }
+            }
+            if (array_filter($live, fn ($p) => ($p['method'] ?? '') === 'compliment')) {
+                $order['payment'] = ['status' => 'PAID', 'payment_method' => 'compliment', 'paid_amount' => 0];
+                $order['payment_status'] = 'Paid';
+                $order['paid_at'] = gmdate('c');
+                $this->shop->issueTickets($order);
+
+                return $order;
             }
 
             return $this->rebalance($order, $by);
@@ -1115,7 +1273,7 @@ class BoxOffice
         $orderId = (string) $order['id'];
         $tickets = $this->ems->emsRows('tickets', ['order_item_id' => $orderId]);
         if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
-            throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini.', 'checked_in', 409);
+            throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini. Batalkan masuknya dulu.', 'checked_in', 409);
         }
         $back = [];
         foreach ($tickets as $t) {
@@ -1328,7 +1486,7 @@ class BoxOffice
             $orderId = (string) $order['id'];
             $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled');
             if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
-                throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini.', 'checked_in', 409);
+                throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini. Batalkan masuknya dulu.', 'checked_in', 409);
             }
             // requests filed before amounts existed give everything back
             $received = self::received($order);
@@ -1407,6 +1565,40 @@ class BoxOffice
             }
 
             return ['arrived' => $inside, 'tickets' => count($ids)];
+        });
+    }
+
+    /**
+     * Pressed for the wrong guest: brings the number of this order's tickets that
+     * are inside down to `$count`, the last ones in first. The check-in rows stay;
+     * a cancellation row is added for each (docs/api/event.md "Presence rule").
+     */
+    public function unarrive(string $orderId, int $count, array $by): array
+    {
+        return $this->atomic(function () use ($orderId, $count, $by) {
+            $order = $this->ems->emsRow('orders', $orderId);
+            $live = $this->tickets($orderId);
+            $rows = $this->presence(array_column($live, 'id'));
+            $inside = array_values(array_filter($live, fn ($t) => $t['status'] === 'Checked-In' || ($rows[$t['id']]['in'] ?? false)));
+            $total = count($inside);
+            usort($inside, fn ($a, $b) => strcmp($rows[$b['id']]['key'] ?? '', $rows[$a['id']]['key'] ?? ''));
+            $out = array_slice($inside, 0, max(0, $total - $count));
+            foreach ($out as $t) {
+                if ($rows[$t['id']]['in'] ?? false) {
+                    $this->records->addCheckin(['batalDari' => $rows[$t['id']]['id'], 'ticket_id' => $t['id']], $by['name']);
+                }
+                if ($t['status'] === 'Checked-In' && ($row = $this->ems->emsRow('tickets', $t['id']))) {
+                    $row['status'] = 'Valid';
+                    $this->ems->emsSetTicketStatus($t['id'], 'Valid', $row, $this->ems->nowMs());
+                }
+            }
+            $left = $total - count($out);
+            if ($out) {
+                $order['log'][] = self::entry($by, 'arrival_undone', count($out).' orang dibatalkan masuknya ('.$left.'/'.count($live).')');
+                $this->shop->saveOrder($order);
+            }
+
+            return ['arrived' => $left, 'tickets' => count($live)];
         });
     }
 

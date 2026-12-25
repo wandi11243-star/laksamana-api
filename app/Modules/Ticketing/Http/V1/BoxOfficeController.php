@@ -366,6 +366,25 @@ class BoxOfficeController
         }
     }
 
+    public function unarrive(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['arrived' => ['required', 'integer', 'min:0', 'max:500']]);
+
+        return $this->answer(fn () => $this->box->unarrive($orderId, (int) $in['arrived'], self::by($r)));
+    }
+
+    public function restore(Request $r, string $orderId): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->restore($orderId, self::by($r)));
+    }
+
+    public function undoAddition(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['key' => ['required', 'string', 'max:64']]);
+
+        return $this->answer(fn () => $this->box->undoAddition($orderId, $in['key'], self::by($r)));
+    }
+
     public function move(Request $r, string $orderId): JsonResponse
     {
         $in = $r->validate([
