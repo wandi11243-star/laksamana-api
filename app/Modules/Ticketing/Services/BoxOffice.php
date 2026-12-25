@@ -657,6 +657,44 @@ class BoxOffice
     }
 
     /** @return list<array<string,mixed>> the order's tickets, for the e-ticket screen */
+    /**
+     * Guests of a paid order walking in without their QR at hand: brings the number
+     * of this order's tickets that are inside up to `$count`. Saying the same number
+     * twice changes nothing, so a repeated press cannot let in more people.
+     */
+    public function arrive(string $orderId, int $count, string $staff): array
+    {
+        return $this->atomic(function () use ($orderId, $count, $staff) {
+            $order = $this->ems->emsRow('orders', $orderId);
+            if (! $order) {
+                throw new BoxOfficeError('Pesanan tidak ditemukan.', 'not_found', 404);
+            }
+            if (($order['payment_status'] ?? '') !== 'Paid') {
+                throw new BoxOfficeError('Pesanan belum lunas, jadi belum punya tiket. Terima bayar dulu.', 'not_paid', 409);
+            }
+            $ids = array_column($this->tickets($orderId), 'id');
+            if ($count > count($ids)) {
+                throw new BoxOfficeError('Pesanan ini hanya punya '.count($ids).' tiket.', 'too_many');
+            }
+            $scanned = $this->arrived($ids);
+            $inside = 0;
+            $waiting = [];
+            foreach ($this->tickets($orderId) as $t) {
+                if ($t['status'] === 'Checked-In' || isset($scanned[$t['id']])) {
+                    $inside++;
+                } else {
+                    $waiting[] = $t['id'];
+                }
+            }
+            foreach (array_slice($waiting, 0, max(0, $count - $inside)) as $id) {
+                $this->records->addCheckin(['ticket_id' => $id, 'result' => 'Valid', 'gate' => 'Pesanan'], $staff);
+                $inside++;
+            }
+
+            return ['arrived' => $inside, 'tickets' => count($ids)];
+        });
+    }
+
     public function tickets(string $orderId): array
     {
         if (! $this->ems->emsRow('orders', $orderId)) {
@@ -812,6 +850,7 @@ class BoxOffice
                 'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0,
+                'tickets' => array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $o['items'] ?? [])),
                 'refund' => self::refundView($o, $refunds[$o['id']] ?? null),
                 'standing' => array_sum(array_map(fn ($i) => ($i['seat_id'] ?? '') === '' ? (int) ($i['capacity'] ?? 1) : 0, $o['items'] ?? [])),
             ];

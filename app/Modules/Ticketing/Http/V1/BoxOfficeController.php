@@ -26,7 +26,7 @@ class BoxOfficeController
             'area' => ['nullable', 'string', 'max:60'],
             'category' => ['nullable', 'string', 'max:60'],
             'method' => ['nullable', Rule::in(BoxOffice::METHODS)],
-            'sort' => ['nullable', Rule::in(['name', 'seats', 'total', 'paid', 'remaining', 'status', 'channel'])],
+            'sort' => ['nullable', Rule::in(['name', 'seats', 'tickets', 'total', 'paid', 'remaining', 'status', 'channel'])],
             'dir' => ['nullable', Rule::in(['asc', 'desc'])],
             'page' => ['integer', 'min:1'],
             'perPage' => ['integer', 'min:1', 'max:100'],
@@ -220,6 +220,16 @@ class BoxOfficeController
     {
         try {
             return ApiResponse::ok($this->box->tickets($orderId));
+        } catch (BoxOfficeError $e) {
+            return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+        }
+    }
+
+    public function arrive(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['arrived' => ['required', 'integer', 'min:1', 'max:500']]);
+        try {
+            return ApiResponse::ok($this->box->arrive($orderId, (int) $in['arrived'], (string) $r->user()->name));
         } catch (BoxOfficeError $e) {
             return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
         }
