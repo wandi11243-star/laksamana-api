@@ -52,6 +52,8 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi', RequireTicketSeller
     Route::post('bookings/{orderId}/contact', [BO::class, 'contact']);
     Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
     Route::post('bookings/{orderId}/arrivals', [BO::class, 'arrive']);
+    Route::post('bookings/{orderId}/extras/table', [BO::class, 'placeExtra']);
+    Route::post('bookings/{orderId}/seats/remove', [BO::class, 'removePlaces']);
     // taking an action back
     Route::post('bookings/{orderId}/arrivals/undo', [BO::class, 'unarrive']);
     Route::post('bookings/{orderId}/seats/undo', [BO::class, 'undoAddition']);

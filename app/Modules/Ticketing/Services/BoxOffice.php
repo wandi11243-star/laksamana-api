@@ -248,13 +248,15 @@ class BoxOffice
                     }
                 }
             }
-            // standing-only bookings have no seat to hang on, but still need paying
-            if (isset($taken[$id]) || ($pending && isset($o['booking_key']))) {
+            $extras = in_array($o['payment_status'] ?? '', ['Pending', 'Paid'], true) ? self::extras($o, $rows) : [];
+            // standing-only bookings have no seat to hang on, but still need paying;
+            // extra chairs are shown at their table
+            if (isset($taken[$id]) || $extras || ($pending && isset($o['booking_key']))) {
                 $bookings[] = [
                     'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''),
                     'status' => (string) $o['payment_status'], 'total' => (int) $o['total'], 'channel' => (string) ($o['channel'] ?? ''),
                     'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'open_bill' => (bool) ($o['open_bill'] ?? false), 'due_at' => $o['due_at'] ?? null,
-                    ...self::money($o), 'refund' => self::refundView($o, $refunds[$id] ?? null),
+                    ...self::money($o), 'extras' => $extras, 'refund' => self::refundView($o, $refunds[$id] ?? null),
                     'standing' => self::standingCount($o['items'] ?? []),
                     'voucher_makan' => (bool) ($o['voucher_makan'] ?? false),
                     'tickets' => array_sum(array_map(fn ($it) => max(1, (int) ($it['capacity'] ?? 1)), $o['items'] ?? [])),
@@ -398,7 +400,7 @@ class BoxOffice
                 $classes[$c['id']] = $c;
             }
             $items = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes)];
-            $extra = $this->extraItems($in['extra'] ?? [], $classes);
+            $extra = $this->extraItems($eventId, $in['extra'] ?? [], $classes);
             if (! $items && ! $extra) {
                 throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
             }
@@ -489,7 +491,7 @@ class BoxOffice
                 $classes[$c['id']] = $c;
             }
             $items = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes),
-                ...$this->extraItems($in['extra'] ?? [], $classes)];
+                ...$this->extraItems($eventId, $in['extra'] ?? [], $classes)];
             if (! $items) {
                 throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
             }
@@ -525,7 +527,7 @@ class BoxOffice
             $order['subtotal'] = $order['total'] = (int) $order['total'] + $more;
             $order['added_keys'][] = $in['key'];
             $names = array_map(fn ($i) => match (true) {
-                $i['kind'] === 'extra' => $i['capacity'].' kursi ekstra '.$i['tier'].' ('.$i['label'].($i['price'] ? '' : ', free').')',
+                $i['kind'] === 'extra' => $i['capacity'].' kursi ekstra '.$i['tier'].' ('.implode(', ', array_unique(array_filter([$i['label'], self::tableName($i['meja'] ?? ''), $i['price'] ? '' : 'free']))).')',
                 $i['seat_id'] === '' => $i['capacity'].' tiket '.$i['tier'],
                 default => 'kursi '.$i['label'],
             }, $items);
@@ -615,6 +617,152 @@ class BoxOffice
             // a DP that covers what is left makes the order paid
             return $this->rebalance($order, $by);
         });
+    }
+
+    /**
+     * Take places entered by mistake off a booking that stays: seats, zone
+     * tickets or extra chairs. They are free again and their tickets stop
+     * working. Money recorded above the new total was either never received (the
+     * payment is put right, the old line stays struck out) or, with a `method`,
+     * goes back to the guest (Manajemen only, a negative payment line).
+     *
+     * @param  array{key:string,reason:string,seat_ids?:list<string>,standing?:int,extras?:list<array{line:int,note:string,qty:int}>,method?:?string}  $in
+     * @return array<string,mixed> the order
+     */
+    public function removePlaces(string $orderId, array $in, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $in, $by) {
+            $order = $this->crewOrder($orderId);
+            if (in_array($in['key'], $order['added_keys'] ?? [], true)) {
+                return $order; // the same button press arriving twice
+            }
+            $paid = $order['payment_status'] === 'Paid';
+            if (! $paid) {
+                $this->requirePending($order);
+            }
+            $this->requireNoRefund($orderId);
+
+            $seatIds = $in['seat_ids'] ?? [];
+            $standing = (int) ($in['standing'] ?? 0);
+            $extras = [];
+            foreach ($in['extras'] ?? [] as $e) {
+                $it = $order['items'][$e['line']] ?? null;
+                if (($it['kind'] ?? '') !== 'extra' || $it['label'] !== $e['note'] || (int) $it['capacity'] < $e['qty']) {
+                    throw new BoxOfficeError('Kursi ekstra ini sudah berubah. Muat ulang dulu.', 'unknown_seat', 409);
+                }
+                $extras[$e['line']] = (int) $e['qty'];
+            }
+            $kept = [];
+            $gone = [];
+            foreach ($order['items'] as $line => $it) {
+                $have = max(1, (int) ($it['capacity'] ?? 1));
+                if ($it['seat_id'] !== '') {
+                    $n = in_array($it['seat_id'], $seatIds, true) ? $have : 0;
+                    $seatIds = array_diff($seatIds, [$it['seat_id']]);
+                } elseif (($it['kind'] ?? '') === 'extra') {
+                    $n = $extras[$line] ?? 0;
+                } else {
+                    $n = min($standing, $have);
+                    $standing -= $n;
+                }
+                if ($n > 0) {
+                    $value = intdiv((int) $it['price'] * $n, $have);
+                    $gone[] = array_replace($it, ['capacity' => $n, 'price' => $value]);
+                    $it = array_replace($it, ['capacity' => $have - $n, 'price' => (int) $it['price'] - $value,
+                        'list_price' => intdiv((int) $it['list_price'] * ($have - $n), $have)]);
+                }
+                if ($n < $have) {
+                    $kept[] = $it;
+                }
+            }
+            if ($seatIds || $standing > 0) {
+                throw new BoxOfficeError('Kursi yang dihapus bukan milik pesanan ini. Muat ulang dulu.', 'unknown_seat', 409);
+            }
+            if (! $gone) {
+                throw new BoxOfficeError('Pilih dulu kursi yang mau dihapus.');
+            }
+            if (! $kept) {
+                throw new BoxOfficeError('Itu semua isi pesanannya. Pakai Hapus pesanan.', 'all_removed');
+            }
+
+            // ── the money ──
+            $compliment = (bool) array_filter($order['payments'] ?? [], fn ($p) => empty($p['void']) && ($p['method'] ?? '') === 'compliment');
+            $amount = array_sum(array_column($gone, 'price'));
+            $total = (int) $order['total'] - $amount;
+            if ($total <= 0 && ! $compliment) {
+                throw new BoxOfficeError('Sisa pesanannya jadi Rp0. Hapus pesanannya, lalu catat ulang sebagai Compliment.', 'no_price');
+            }
+            if ($paid) {
+                $this->requireCorrector($by, 'menghapus kursi yang sudah dibayar');
+            }
+            $back = max(0, self::paid($order) - $total);
+            $method = (string) ($in['method'] ?? '');
+            if ($back > 0 && $method !== '') {
+                if ($this->role($by['id']) !== 'manajemen') {
+                    throw new BoxOfficeError('Hanya Manajemen yang boleh mengembalikan uang.', 'role_not_allowed', 403);
+                }
+                $order['payments'][] = ['key' => $in['key'], 'method' => $method, 'amount' => -$back,
+                    'at' => gmdate('c'), 'by' => $by['name'], 'by_id' => $by['id'], 'reason' => $in['reason']];
+            } elseif ($back > 0) {
+                $this->requireCorrector($by, 'mengoreksi pembayaran');
+                $this->lowerPayments($order, $back, $in['reason'], $by);
+            }
+
+            if ($paid) {
+                $this->releaseTickets($orderId, $gone);
+            } else {
+                $this->dropHolds($orderId, $gone);
+            }
+            $order['items'] = $kept;
+            $order['subtotal'] = $order['total'] = $total;
+            $order['added_keys'][] = $in['key'];
+            // an addition with a place gone can no longer be taken back as a whole
+            $touched = array_filter(array_column($gone, 'added'));
+            foreach ($order['additions'] ?? [] as $i => $a) {
+                if (in_array($a['key'], $touched, true) && empty($a['undone'])) {
+                    $order['additions'][$i]['undone'] = ['at' => gmdate('c'), 'by' => $by['name']];
+                }
+            }
+            $names = array_map(fn ($i) => match (true) {
+                ($i['kind'] ?? '') === 'extra' => $i['capacity'].' kursi ekstra ('.$i['label'].')',
+                $i['seat_id'] === '' => $i['capacity'].' tiket '.$i['tier'],
+                default => 'kursi '.$i['label'],
+            }, $gone);
+            $order['log'][] = self::entry($by, 'places_removed', implode(', ', $names).' (-'.self::rp($amount)
+                .($back > 0 ? ($method !== '' ? ', uang kembali '.self::rp($back).' '.$method : ', pembayaran dikurangi '.self::rp($back)) : '').') · '.$in['reason']);
+
+            if ($paid) {
+                if (isset($order['payment'])) {
+                    $order['payment']['paid_amount'] = $total;
+                }
+                $this->shop->saveOrder($order);
+
+                return $order;
+            }
+
+            // a DP that covers what is left makes the order paid
+            return $this->rebalance($order, $by);
+        }));
+    }
+
+    /** Money written down but never received: the latest payments shrink, the old lines stay struck out. */
+    private function lowerPayments(array &$order, int $amount, string $reason, array $by): void
+    {
+        $void = ['at' => gmdate('c'), 'by' => $by['name'], 'reason' => $reason];
+        for ($i = count($order['payments']) - 1; $i >= 0 && $amount > 0; $i--) {
+            $old = $order['payments'][$i];
+            if (! empty($old['void']) || (int) $old['amount'] <= 0) {
+                continue;
+            }
+            $less = min($amount, (int) $old['amount']);
+            $amount -= $less;
+            $order['payments'][$i]['void'] = $void;
+            if ((int) $old['amount'] > $less) {
+                $order['payments'][] = ['key' => TicketShop::uid('fix'), 'amount' => (int) $old['amount'] - $less, 'reason' => $reason] + $old;
+            }
+        }
     }
 
     /** How many people these lines are for. */
@@ -910,6 +1058,41 @@ class BoxOffice
         return array_values(array_filter($order['proofs'] ?? [], fn ($p) => empty($p['void'])));
     }
 
+    /**
+     * The extra chairs of an order and the table each stands at. One booked before
+     * tables could be chosen counts for the table its note names ("R3", "meja 34").
+     *
+     * @param  list<array{meja:string,floor:string}>  $seats  the chairs of the plan
+     * @return list<array{line:int,note:string,qty:int,price:int,tier:string,meja:string,floor:string}>
+     */
+    private static function extras(array $o, array $seats): array
+    {
+        $out = [];
+        foreach ($o['items'] ?? [] as $n => $i) {
+            if (($i['kind'] ?? '') !== 'extra') {
+                continue;
+            }
+            $note = (string) ($i['label'] ?? '');
+            $at = ['meja' => (string) ($i['meja'] ?? ''), 'floor' => (string) ($i['floor'] ?? '')];
+            if ($at['meja'] === '') {
+                $name = preg_replace('/^meja\s+/', '', mb_strtolower(trim($note)));
+                $found = [];
+                foreach ($seats as $s) {
+                    if (($s['meja'] ?? '') !== '' && mb_strtolower((string) $s['meja']) === $name) {
+                        $found[(string) ($s['floor'] ?? '1')] = (string) $s['meja'];
+                    }
+                }
+                // the same name on two floors: leave it for the crew to choose
+                if (count($found) === 1) {
+                    $at = ['meja' => reset($found), 'floor' => (string) array_key_first($found)];
+                }
+            }
+            $out[] = ['line' => $n, 'note' => $note, 'qty' => (int) ($i['capacity'] ?? 1), 'price' => (int) ($i['price'] ?? 0), 'tier' => (string) ($i['tier'] ?? '')] + $at;
+        }
+
+        return $out;
+    }
+
     /** What the screens show of an order's money. */
     private static function money(array $o): array
     {
@@ -924,14 +1107,11 @@ class BoxOffice
             // seats added later that can still be taken back
             'additions' => array_values(array_map(fn ($a) => array_diff_key($a, ['places' => 1]), array_filter($o['additions'] ?? [], fn ($a) => empty($a['undone'])))),
             'voucher' => (string) ($o['voucher'] ?? ''),
-            'extras' => array_values(array_map(fn ($i) => [
-                'note' => (string) ($i['label'] ?? ''), 'qty' => (int) ($i['capacity'] ?? 1), 'price' => (int) ($i['price'] ?? 0), 'tier' => (string) ($i['tier'] ?? ''),
-            ], array_filter($o['items'] ?? [], fn ($i) => ($i['kind'] ?? '') === 'extra'))),
             // what a compliment order would have cost; its total stays 0, so no money is counted
             'free_value' => array_filter($live, fn ($p) => ($p['method'] ?? '') === 'compliment')
                 ? array_sum(array_map(fn ($i) => (int) ($i['list_price'] ?? 0), $o['items'] ?? [])) : 0,
             'lines' => array_values(array_map(fn ($i) => [
-                'seat_id' => (string) ($i['seat_id'] ?? ''), 'price' => (int) ($i['price'] ?? 0), 'capacity' => max(1, (int) ($i['capacity'] ?? 1)),
+                'seat_id' => (string) ($i['seat_id'] ?? ''), 'price' => (int) ($i['price'] ?? 0), 'capacity' => max(1, (int) ($i['capacity'] ?? 1)), 'kind' => (string) ($i['kind'] ?? ''),
             ], $o['items'] ?? [])),
             'log' => array_values(array_map(fn ($l) => [
                 'at' => $l['at'] ?? null, 'by' => (string) ($l['by'] ?? ''), 'action' => (string) ($l['action'] ?? ''), 'note' => (string) ($l['note'] ?? ''),
@@ -1742,6 +1922,7 @@ class BoxOffice
             ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
             $money = self::money($o);
+            $extras = self::extras($o, array_values($seats));
             // without a status filter only bookings that still stand; cancelled and refunded are asked for
             if (($want !== null ? $status !== $want : ! in_array($status, ['Pending', 'Paid'], true))
                 || (in_array($f['status'] ?? '', ['belum', 'dp'], true) && ($money['paid'] > 0) !== ($f['status'] === 'dp'))
@@ -1749,13 +1930,13 @@ class BoxOffice
                 || (($f['area'] ?? '') !== '' && ! in_array($f['area'], array_column($mine, 'area'), true))
                 || (($f['category'] ?? '') !== '' && ! in_array($f['category'], array_map(
                     fn ($i) => self::category((string) ($classNames[$i['class_id'] ?? ''] ?? $i['tier'] ?? '')), $o['items'] ?? []), true))
-                || ($q !== '' && ! self::matches($o, $mine, $q, $column))) {
+                || ($q !== '' && ! self::matches($o, [...$mine, ...array_map(fn ($e) => ['label' => $e['note'], 'meja' => $e['meja']], $extras)], $q, $column))) {
                 continue;
             }
             $rows[] = [
                 'id' => $o['id'], 'ref' => (string) ($o['payment_ref'] ?? ''), 'name' => (string) ($o['buyer_name'] ?? ''),
                 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
-                'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'open_bill' => (bool) ($o['open_bill'] ?? false),
+                'channel' => (string) ($o['channel'] ?? ''), ...$money, 'extras' => $extras, 'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'open_bill' => (bool) ($o['open_bill'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'promo' => (string) ($o['promo']['name'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0,
@@ -1941,11 +2122,11 @@ class BoxOffice
 
     /**
      * Places added by hand, not drawn on the plan (an extra chair at a full
-     * table): a note saying where, and its own price per person, 0 = free.
+     * table): the table and/or a note, and its own price per person, 0 = free.
      *
-     * @param  list<array{class_id:string,qty:int,price:int,note:string}>  $picked
+     * @param  list<array{class_id:string,qty:int,price:int,note?:?string,meja?:?string,floor?:?string}>  $picked
      */
-    private function extraItems(array $picked, array $classes): array
+    private function extraItems(string $eventId, array $picked, array $classes): array
     {
         $items = [];
         foreach ($picked as $p) {
@@ -1954,13 +2135,67 @@ class BoxOffice
                 throw new BoxOfficeError('Kelas tiket tidak ditemukan.', 'unknown_class');
             }
             $qty = (int) $p['qty'];
+            $at = ($p['meja'] ?? '') !== '' ? $this->table($eventId, (string) $p['meja'], (string) ($p['floor'] ?? '1')) : [];
+            $note = trim($p['note'] ?? '') ?: self::tableName($at['meja'] ?? '');
+            if ($note === '') {
+                throw new BoxOfficeError('Pilih meja atau isi catatan kursi ekstra.', 'reason_required');
+            }
             $items[] = [
-                'seat_id' => '', 'label' => trim($p['note']), 'tier' => $c['name'], 'class_id' => $c['id'], 'kind' => 'extra', 'capacity' => $qty,
-                'list_price' => (int) $c['price'] * $qty, 'price' => (int) $p['price'] * $qty, 'price_reason' => trim($p['note']),
-            ];
+                'seat_id' => '', 'label' => $note, 'tier' => $c['name'], 'class_id' => $c['id'], 'kind' => 'extra', 'capacity' => $qty,
+                'list_price' => (int) $c['price'] * $qty, 'price' => (int) $p['price'] * $qty, 'price_reason' => $note,
+            ] + $at;
         }
 
         return $items;
+    }
+
+    /** @return array{meja:string,floor:string} a table drawn on this event's plan */
+    private function table(string $eventId, string $name, string $floor): array
+    {
+        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+            if ((string) ($s['meja'] ?? '') === $name && (string) ($s['floor'] ?? '1') === $floor) {
+                return ['meja' => $name, 'floor' => $floor];
+            }
+        }
+        throw new BoxOfficeError('Meja tidak ada di denah event ini.', 'unknown_table');
+    }
+
+    private static function tableName(string $meja): string
+    {
+        return ctype_digit($meja) ? 'Meja '.$meja : $meja;
+    }
+
+    /** Put an extra chair at another table; money and tickets stay as they are. */
+    public function placeExtra(string $orderId, int $line, string $meja, string $floor, array $by): array
+    {
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $line, $meja, $floor, $by) {
+            $order = $this->crewOrder($orderId);
+            if (! in_array($order['payment_status'], ['Pending', 'Paid'], true)) {
+                throw new BoxOfficeError('Pesanan ini sudah dibatalkan.', 'not_pending', 409);
+            }
+            $item = $order['items'][$line] ?? null;
+            if (($item['kind'] ?? '') !== 'extra') {
+                throw new BoxOfficeError('Kursi ekstra ini sudah berubah. Muat ulang dulu.', 'not_found', 404);
+            }
+            $eventId = (string) $order['event_id'];
+            $was = array_column(self::extras($order, $this->ems->emsRows('seats', ['event_id' => $eventId])), 'meja', 'line')[$line];
+            $order['items'][$line] = array_replace($item, $this->table($eventId, $meja, $floor));
+            // a note that only named the old table follows to the new one, on the tickets too
+            if ($was !== '' && in_array(mb_strtolower($item['label']), [mb_strtolower($was), mb_strtolower('meja '.$was)], true)) {
+                $label = self::tableName($meja);
+                $order['items'][$line]['label'] = $order['items'][$line]['price_reason'] = $label;
+                $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled'
+                    && ($t['kind'] ?? '') === 'extra' && ($t['seat_label'] ?? '') === $item['label'] && ($t['ticket_class_id'] ?? '') === $item['class_id']);
+                foreach (array_slice($tickets, 0, (int) $item['capacity']) as $t) {
+                    $version = $this->records->find('tickets', (string) $t['id'])['version'];
+                    $this->records->updateUnlocked('tickets', (string) $t['id'], ['seat_label' => $label], $version, true);
+                }
+            }
+            $order['log'][] = self::entry($by, 'moved', 'Kursi ekstra '.$item['label'].' → '.self::tableName($meja));
+            $this->shop->saveOrder($order);
+
+            return $order;
+        }));
     }
 
     /** How many people of these lines stand: no chair and not an extra one. */
