@@ -81,11 +81,20 @@ class BoxOffice
 
         $orders = array_column($this->ems->emsRows('orders', ['event_id' => $eventId]), null, 'id');
         $sold = [];
-        $tickets = $this->ems->emsColumns('tickets', ['id', 'seat_id', 'status', 'order_item_id'], ['seat_id' => ['notNull' => true]]);
+        $tickets = $this->ems->emsColumns('tickets', ['id', 'seat_id', 'status', 'order_item_id']);
         $arrived = $this->arrived(array_column(array_filter($tickets, fn ($t) => isset($orders[$t->order_item_id])), 'id'));
+        $inside = [];
         foreach ($tickets as $t) {
-            if ($t->status !== 'Cancelled') {
-                $sold[$t->seat_id] = [$t->status === 'Checked-In' || isset($arrived[$t->id]) ? 'checked_in' : 'paid', (string) $t->order_item_id];
+            if ($t->status === 'Cancelled') {
+                continue;
+            }
+            $here = $t->status === 'Checked-In' || isset($arrived[$t->id]);
+            if ($here) {
+                $inside[$t->order_item_id] = ($inside[$t->order_item_id] ?? 0) + 1;
+            }
+            // a ticket without a chair counts as a guest but colours nothing on the plan
+            if ($t->seat_id) {
+                $sold[$t->seat_id] = [$here ? 'checked_in' : 'paid', (string) $t->order_item_id];
             }
         }
         $held = [];
@@ -150,6 +159,8 @@ class BoxOffice
                     'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'due_at' => $o['due_at'] ?? null,
                     ...self::money($o), 'refund' => self::refundView($o, $refunds[$id] ?? null),
                     'standing' => array_sum(array_map(fn ($it) => ($it['seat_id'] ?? '') === '' ? (int) ($it['capacity'] ?? 1) : 0, $o['items'] ?? [])),
+                    'tickets' => array_sum(array_map(fn ($it) => max(1, (int) ($it['capacity'] ?? 1)), $o['items'] ?? [])),
+                    'arrived' => $inside[$id] ?? 0,
                 ];
             }
         }
