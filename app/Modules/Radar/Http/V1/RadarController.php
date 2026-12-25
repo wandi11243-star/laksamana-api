@@ -2,6 +2,7 @@
 
 namespace App\Modules\Radar\Http\V1;
 
+use App\Modules\Event\Services\EventFiles;
 use App\Modules\Marketing\Services\MarketingFiles;
 use App\Modules\Radar\Services\RadarBoard;
 use App\Support\Api\ApiResponse;
@@ -42,6 +43,10 @@ class RadarController
     {
         $row = $this->board->detail($sumber, $id, $this->money($r));
 
+        if ($row && $sumber === 'evt' && ($row['event']['is_ticketed'] ?? false)) {
+            $row['tiket'] = $this->board->tiket($id);
+        }
+
         return $row
             ? ApiResponse::ok($row + ['bolehUang' => $this->money($r)])
             : ApiResponse::error('not_found', 'Not on the board: it may have changed in its own module.', 404);
@@ -52,14 +57,17 @@ class RadarController
         return ApiResponse::ok($this->board->promos(self::today()->toDateString()));
     }
 
-    /** An attachment of a Marketing event on the board (Detail Lengkap), nothing else. */
-    public function file(Request $r, string $key, MarketingFiles $files): Response
+    /** An attachment of a Marketing event on the board (Detail Lengkap) or a ticket menu poster, nothing else. */
+    public function file(Request $r, string $key, MarketingFiles $files, EventFiles $eventFiles): Response
     {
-        if (! $this->board->attachmentAllowed($key, $this->money($r))) {
-            return ApiResponse::error('not_found', 'No such attachment on the board.', 404);
+        if ($this->board->attachmentAllowed($key, $this->money($r))) {
+            return $files->stream($key);
+        }
+        if ($this->board->menuAllowed($key)) {
+            return $eventFiles->stream($key);
         }
 
-        return $files->stream($key);
+        return ApiResponse::error('not_found', 'No such attachment on the board.', 404);
     }
 
     private function money(Request $r): bool
