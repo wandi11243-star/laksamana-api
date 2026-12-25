@@ -57,7 +57,7 @@ class BoxOfficeController
 
     public function contact(Request $r, string $orderId): JsonResponse
     {
-        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32']]);
+        $in = $r->validate(['name' => ['required', 'string', 'max:120'], 'phone' => ['nullable', 'string', 'max:32'], 'jenis' => ['nullable', Rule::in(['paket', 'tiket_saja', 'open_bill'])]]);
 
         return $this->answer(fn () => $this->box->updateContact($orderId, $in, self::by($r)));
     }
@@ -149,6 +149,7 @@ class BoxOfficeController
             'email' => ['nullable', 'email', 'max:120'],
             'notes' => ['nullable', 'string', 'max:500'],
             'ticket_only' => ['boolean'],
+            'open_bill' => ['boolean'],
             'promo_id' => ['nullable', 'string', 'max:64'],
             'seats' => ['array', 'max:100'],
             'seats.*.id' => ['required', 'string', 'max:64', 'distinct'],

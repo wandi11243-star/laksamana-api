@@ -222,7 +222,7 @@ class BoxOffice
                 $bookings[] = [
                     'id' => $id, 'name' => (string) ($o['buyer_name'] ?? ''), 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''),
                     'status' => (string) $o['payment_status'], 'total' => (int) $o['total'], 'channel' => (string) ($o['channel'] ?? ''),
-                    'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'due_at' => $o['due_at'] ?? null,
+                    'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'open_bill' => (bool) ($o['open_bill'] ?? false), 'due_at' => $o['due_at'] ?? null,
                     ...self::money($o), 'refund' => self::refundView($o, $refunds[$id] ?? null),
                     'standing' => array_sum(array_map(fn ($it) => ($it['seat_id'] ?? '') === '' ? (int) ($it['capacity'] ?? 1) : 0, $o['items'] ?? [])),
                     'tickets' => array_sum(array_map(fn ($it) => max(1, (int) ($it['capacity'] ?? 1)), $o['items'] ?? [])),
@@ -390,7 +390,7 @@ class BoxOffice
                 'subtotal' => $total, 'fee' => 0, 'total' => $total,
                 'payment_status' => 'Pending', 'payment_ref' => 'LM'.strtoupper(bin2hex(random_bytes(4))),
                 'recorded_by' => $by['name'], 'recorded_by_id' => $by['id'], 'recorded_via' => 'office',
-                'channel' => $in['channel'], 'ticket_only' => (bool) ($in['ticket_only'] ?? false),
+                'channel' => $in['channel'], 'ticket_only' => (bool) ($in['ticket_only'] ?? false) && empty($in['open_bill']), 'open_bill' => (bool) ($in['open_bill'] ?? false),
                 'due_at' => $in['channel'] === 'on_the_spot' ? null : gmdate('c', self::dueAt((string) ($event['start_datetime'] ?? ''), $now)),
                 'items' => $items, 'payments' => [], 'booking_key' => $in['key'],
                 'access_token' => TicketShop::randomToken(18), 'created' => gmdate('c', $now),
@@ -696,9 +696,10 @@ class BoxOffice
     }
 
     /**
-     * The guest's name or number typed wrong. The tickets carry the name too.
+     * The guest's name or number typed wrong (the tickets carry the name too),
+     * or what the guest gets with the ticket: `jenis` paket | tiket_saja | open_bill.
      *
-     * @param  array{name:string, phone?:?string}  $in
+     * @param  array{name:string, phone?:?string, jenis?:?string}  $in
      */
     public function updateContact(string $orderId, array $in, array $by): array
     {
@@ -713,6 +714,13 @@ class BoxOffice
             }
             if ($phone !== $was[1]) {
                 $notes[] = 'No. HP: '.($was[1] ?: '(kosong)').' → '.($phone ?: '(kosong)');
+            }
+            $kinds = ['paket' => 'Menu Paket', 'tiket_saja' => 'Ticket Only', 'open_bill' => 'Open Bill'];
+            $kind = ! empty($order['open_bill']) ? 'open_bill' : (! empty($order['ticket_only']) ? 'tiket_saja' : 'paket');
+            if (($to = $in['jenis'] ?? null) && $to !== $kind) {
+                $order['ticket_only'] = $to === 'tiket_saja';
+                $order['open_bill'] = $to === 'open_bill';
+                $notes[] = 'Jenis: '.$kinds[$kind].' → '.$kinds[$to];
             }
             if (! $notes) {
                 return $order;
@@ -1181,7 +1189,7 @@ class BoxOffice
             $rows[] = [
                 'id' => $o['id'], 'ref' => (string) ($o['payment_ref'] ?? ''), 'name' => (string) ($o['buyer_name'] ?? ''),
                 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
-                'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
+                'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'open_bill' => (bool) ($o['open_bill'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'promo' => (string) ($o['promo']['name'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0,
