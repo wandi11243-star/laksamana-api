@@ -36,6 +36,7 @@ class BoxOffice
         private readonly AccountRepository $accounts,
         private readonly EventNight $nights,
         private readonly ReservasiRecords $reservations,
+        private readonly TicketPromo $promos,
     ) {}
 
     /** The Event Planner role of this user, worked out as the office does it. */
@@ -180,6 +181,7 @@ class BoxOffice
             'objects' => $objects, 'version' => SeatLayout::version($rows), 'bookings' => $bookings, 'classes' => $classes, 'unpaid' => $unpaid,
             'categories' => self::categories($classes),
             'reservations' => $this->clashingReservations($event),
+            'promos' => $this->promos->list($eventId),
         ];
     }
 
@@ -301,8 +303,12 @@ class BoxOffice
                 throw new BoxOfficeError('On The Spot harus dibayar saat itu juga. Kalau belum bayar, pilih Pesan dulu.', 'payment_required');
             }
             $compliment = ($in['payment']['method'] ?? '') === 'compliment';
+            $promo = null;
+            if (! $compliment && ($in['promo_id'] ?? '') !== '') {
+                ['items' => $items, 'promo' => $promo] = $this->promos->apply($eventId, $in['promo_id'], $items);
+            }
             foreach ($items as $it) {
-                if (! $compliment && $it['price'] <= 0) {
+                if (! $compliment && $it['price'] <= 0 && empty($it['promo_free'])) {
                     throw new BoxOfficeError('Harga '.($it['label'] !== '' ? 'kursi '.$it['label'] : $it['tier']).' masih Rp0. Isi harga kelasnya, atau pakai Compliment.', 'no_price');
                 }
                 if ($it['price'] !== $it['list_price'] && ($it['price_reason'] ?? '') === '') {
@@ -325,6 +331,9 @@ class BoxOffice
                 'access_token' => TicketShop::randomToken(18), 'created' => gmdate('c', $now),
                 'log' => [self::entry($by, 'booked')],
             ];
+            if ($promo) {
+                $order['promo'] = $promo;
+            }
             $this->shop->saveOrder($order);
             foreach ($items as $it) {
                 if ($it['seat_id'] !== '') {
@@ -976,7 +985,8 @@ class BoxOffice
             ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
             $money = self::money($o);
-            if (($want !== null && $status !== $want)
+            // without a status filter only bookings that still stand; cancelled and refunded are asked for
+            if (($want !== null ? $status !== $want : ! in_array($status, ['Pending', 'Paid'], true))
                 || (in_array($f['status'] ?? '', ['belum', 'dp'], true) && ($money['paid'] > 0) !== ($f['status'] === 'dp'))
                 || (($f['method'] ?? '') !== '' && $money['method'] !== $f['method'])
                 || (($f['area'] ?? '') !== '' && ! in_array($f['area'], array_column($mine, 'area'), true))
@@ -990,6 +1000,7 @@ class BoxOffice
                 'phone' => (string) ($o['phone'] ?? ''), 'email' => (string) ($o['email'] ?? ''), 'status' => $status, 'total' => (int) ($o['total'] ?? 0),
                 'channel' => (string) ($o['channel'] ?? ''), ...$money, 'ticket_only' => (bool) ($o['ticket_only'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
+                'promo' => (string) ($o['promo']['name'] ?? ''),
                 'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0,
                 'tickets' => array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $o['items'] ?? [])),
                 'refund' => self::refundView($o, $refunds[$o['id']] ?? null),
