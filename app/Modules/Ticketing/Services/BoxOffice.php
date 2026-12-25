@@ -985,7 +985,8 @@ class BoxOffice
             ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
             $money = self::money($o);
-            if (($want !== null && $status !== $want)
+            // without a status filter only bookings that still stand; cancelled and refunded are asked for
+            if (($want !== null ? $status !== $want : ! in_array($status, ['Pending', 'Paid'], true))
                 || (in_array($f['status'] ?? '', ['belum', 'dp'], true) && ($money['paid'] > 0) !== ($f['status'] === 'dp'))
                 || (($f['method'] ?? '') !== '' && $money['method'] !== $f['method'])
                 || (($f['area'] ?? '') !== '' && ! in_array($f['area'], array_column($mine, 'area'), true))

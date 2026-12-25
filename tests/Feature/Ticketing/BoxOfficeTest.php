@@ -300,6 +300,11 @@ it('lists orders searched, filtered and paged by the server', function () {
     $ticket = $this->withToken($token)->getJson("/api/v1/event/bookings/$andi/tickets")->assertOk()->json('data.0.id');
     app(EventRecords::class)->addCheckin(['ticket_id' => $ticket], 'Uji');
     $this->withToken($token)->getJson("$url?q=andi&kolom=nama")->assertJsonPath('data.0.arrived', 1)->assertJsonPath('meta.categories.0.arrived', 1);
+
+    // a cancelled booking leaves the list and is found only by asking for it
+    $sari = collect($this->withToken($token)->getJson($url)->json('data'))->firstWhere('name', 'Sari')['id'];
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$sari/cancel", ['reason' => 'batal'])->assertOk();
+    expect($names(''))->toBe(['Andi', 'Rani'])->and($names('status=batal'))->toBe(['Sari']);
 });
 
 it('marks guests of a paid order as arrived, once per person', function () {
