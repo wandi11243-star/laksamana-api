@@ -347,6 +347,13 @@ it('shows what a compliment is worth while its total stays 0', function () {
     $this->withToken($token)->postJson($url, booking([$ev['seats'][0], $ev['seats'][1]], ['payment' => ['method' => 'compliment', 'approver' => 'Bos', 'reason' => 'media']]))->assertCreated();
     $row = $this->withToken($token)->getJson($url)->assertOk()->json('data.0');
     expect($row['free_value'])->toBe(500000)->and($row['total'])->toBe(0)->and($row['paid'])->toBe(0);
+
+    boxUser('u-uang', 'Manajemen');
+    app('auth')->forgetGuards();
+    $boss = loginAs(officeUser('u-uang'));
+    app('auth')->forgetGuards();
+    $sum = $this->withToken($boss)->getJson("/api/v1/event/ticket-recap?event_id={$ev['id']}")->assertOk()->json('data.summary');
+    expect($sum['compliment']['value'])->toBe(500000)->and($sum['compliment']['amount'])->toBe(0)->and($sum['total']['amount'])->toBe(0);
 });
 
 it('records snack vouchers without touching the bill', function () {
