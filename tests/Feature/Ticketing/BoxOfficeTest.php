@@ -73,6 +73,7 @@ it('keeps the cashier away from locks and the layout', function () {
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][0]], 'locked' => true, 'reason' => 'x'])
         ->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-map/template")->assertStatus(403);
+    $this->withToken($token)->putJson("/api/v1/event/events/{$ev['id']}/promos", ['promos' => []])->assertStatus(403);
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertCreated();
 });
 
@@ -192,7 +193,7 @@ it('takes a locked seat off sale everywhere, and gives it back', function () {
 
 it('prices a booking by the promo the crew picks', function () {
     $ev = boxEvent();
-    boxUser('u-promo', 'Kasir');
+    boxUser('u-promo', 'Event');
     $token = loginAs(officeUser('u-promo'));
     $base = "/api/v1/event/events/{$ev['id']}";
     $promos = $this->withToken($token)->putJson("$base/promos", ['promos' => [

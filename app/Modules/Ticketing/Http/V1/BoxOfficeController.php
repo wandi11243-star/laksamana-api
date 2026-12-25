@@ -204,6 +204,9 @@ class BoxOfficeController
             'promos.*.free' => ['nullable', 'integer', 'min:0', 'max:500'],
         ]);
         try {
+            // prices: the same people who may change the plan
+            $this->box->requirePlanner(self::by($r));
+
             return ApiResponse::ok($this->promos->save($id, $in['promos']));
         } catch (BoxOfficeError $e) {
             return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
