@@ -522,6 +522,210 @@ class BoxOffice
         });
     }
 
+    /**
+     * Upgrade or downgrade: give up places of a booking and take the same number
+     * elsewhere. `change` is how the total moves, chosen by the crew: up (the
+     * guest pays the difference), 0 (the price stays) or down (money goes back,
+     * Manajemen only, kept as a negative payment line).
+     *
+     * @param  array{key:string,give:array{seat_ids?:list<string>,standing?:int},seats?:list<array>,general?:list<array>,change:int,method?:string,reason?:string}  $in
+     * @return array<string,mixed> the order
+     */
+    public function exchange(string $orderId, array $in, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $in, $by) {
+            $order = $this->crewOrder($orderId);
+            if (in_array($in['key'], $order['added_keys'] ?? [], true)) {
+                return $order; // the same button press arriving twice
+            }
+            $paid = $order['payment_status'] === 'Paid';
+            if (! $paid) {
+                $this->requirePending($order);
+            }
+            $this->requireNoRefund($orderId);
+            $eventId = (string) $order['event_id'];
+            $change = (int) $in['change'];
+            $method = (string) ($in['method'] ?? '');
+            $reason = trim((string) ($in['reason'] ?? ''));
+
+            // ── what is given up ──
+            $seatIds = array_values($in['give']['seat_ids'] ?? []);
+            $standing = (int) ($in['give']['standing'] ?? 0);
+            $kept = [];
+            $gone = [];
+            $released = 0;
+            $found = 0;
+            foreach ($order['items'] as $it) {
+                if ($it['seat_id'] !== '') {
+                    if (in_array($it['seat_id'], $seatIds, true)) {
+                        $gone[] = $it;
+                        $released += (int) $it['price'];
+                        $found++;
+                    } else {
+                        $kept[] = $it;
+                    }
+
+                    continue;
+                }
+                $have = max(1, (int) ($it['capacity'] ?? 1));
+                $n = min($standing, $have);
+                $standing -= $n;
+                if ($n > 0) {
+                    $value = intdiv((int) $it['price'] * $n, $have);
+                    $gone[] = array_replace($it, ['capacity' => $n, 'price' => $value]);
+                    $released += $value;
+                    $it = array_replace($it, ['capacity' => $have - $n, 'price' => (int) $it['price'] - $value,
+                        'list_price' => intdiv((int) $it['list_price'] * ($have - $n), $have)]);
+                }
+                if ($n < $have) {
+                    $kept[] = $it;
+                }
+            }
+            if ($found !== count($seatIds) || $standing > 0) {
+                throw new BoxOfficeError('Tiket yang ditukar bukan milik pesanan ini.', 'unknown_seat');
+            }
+            $places = fn (array $items) => array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $items));
+            if (! $gone) {
+                throw new BoxOfficeError('Pilih dulu tiket yang mau ditukar.');
+            }
+
+            // ── what is taken instead ──
+            $classes = [];
+            foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+                $classes[$c['id']] = $c;
+            }
+            $new = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes)];
+            if ($places($new) !== $places($gone)) {
+                throw new BoxOfficeError('Penggantinya harus '.$places($gone).' tiket juga. Untuk menambah orang pakai Tambah meja.', 'count_differs');
+            }
+
+            // ── the money ──
+            $compliment = (bool) array_filter($order['payments'] ?? [], fn ($p) => empty($p['void']) && ($p['method'] ?? '') === 'compliment');
+            if ($compliment && $change !== 0) {
+                throw new BoxOfficeError('Pesanan compliment tetap Rp0.', 'compliment');
+            }
+            $value = $released + $change;
+            $total = (int) $order['total'] + $change;
+            if ($value < 0 || ($total <= 0 && ! $compliment)) {
+                throw new BoxOfficeError('Pengembalian lebih besar daripada harga tiket yang ditukar.', 'bad_amount');
+            }
+            if ($change < 0) {
+                $this->requireCorrector($by, 'menurunkan harga');
+            }
+            $back = max(0, self::paid($order) - $total);
+            if ($back > 0 && $this->role($by['id']) !== 'manajemen') {
+                throw new BoxOfficeError('Hanya Manajemen yang boleh mengembalikan uang. Pilih harga tetap.', 'role_not_allowed', 403);
+            }
+            $takes = $paid && $change > 0;
+            if (($takes || $back > 0) && ($method === '' || $method === 'compliment')) {
+                throw new BoxOfficeError($back > 0 ? 'Pilih cara mengembalikan uangnya.' : 'Pesanan ini sudah lunas: selisihnya dibayar sekarang. Pilih metode bayar.', 'payment_required');
+            }
+
+            // the new lines carry exactly the value of the old ones plus the change, shared per person
+            $left = $value;
+            $rest = $places($new);
+            foreach ($new as &$it) {
+                $pax = max(1, (int) ($it['capacity'] ?? 1));
+                $it['price'] = intdiv($left * $pax, $rest);
+                $it['price_reason'] = $it['price'] === $it['list_price'] ? '' : ($reason !== '' ? $reason : 'Tukar tiket');
+                $left -= $it['price'];
+                $rest -= $pax;
+            }
+            unset($it);
+
+            if ($paid) {
+                $this->releaseTickets($orderId, $gone);
+            } else {
+                foreach ($gone as $it) {
+                    if ($it['seat_id'] !== '') {
+                        $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ? AND seat_id = ?', [$orderId, $it['seat_id']]);
+                    }
+                }
+            }
+
+            $label = fn (array $items) => implode(', ', array_map(fn ($i) => $i['seat_id'] === '' ? $i['capacity'].' tiket '.$i['tier'] : 'kursi '.$i['label'].' ('.$i['tier'].')', $items));
+            $order['items'] = [...$kept, ...$new];
+            $order['subtotal'] = $order['total'] = $total;
+            $order['added_keys'][] = $in['key'];
+            $money = match (true) {
+                $back > 0 => 'uang kembali '.self::rp($back).', '.$method,
+                $change > 0 => '+'.self::rp($change).($takes ? ', '.$method : ''),
+                $change < 0 => '-'.self::rp(-$change),
+                default => 'harga tetap',
+            };
+            $order['log'][] = self::entry($by, 'exchanged', $label($gone).' → '.$label($new).' ('.$money.')'.($reason !== '' ? ' · '.$reason : ''));
+            if ($takes || $back > 0) {
+                $order['payments'][] = ['key' => $in['key'], 'method' => $method, 'amount' => $back > 0 ? -$back : $change,
+                    'at' => gmdate('c'), 'by' => $by['name'], 'by_id' => $by['id'], 'reason' => $reason !== '' ? $reason : 'Tukar tiket'];
+            }
+
+            if ($paid) {
+                if ($takes || $back > 0) {
+                    $order['payment'] = ['status' => 'PAID', 'payment_method' => $method, 'paid_amount' => $total];
+                } elseif (isset($order['payment'])) {
+                    $order['payment']['paid_amount'] = $total;
+                }
+                $this->shop->issueTickets($order, $new);
+
+                return $order;
+            }
+            $this->shop->saveOrder($order);
+            foreach ($new as $it) {
+                if ($it['seat_id'] !== '') {
+                    $this->bindSeat($eventId, $it['seat_id'], $orderId);
+                }
+            }
+
+            // a DP that covers the cheaper total makes the order paid
+            return $this->rebalance($order, $by);
+        }));
+    }
+
+    /** Cancel the tickets of places given up in a paid order and put them back on sale. */
+    private function releaseTickets(string $orderId, array $gone): void
+    {
+        $live = array_values(array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled'));
+        $scanned = $this->arrived(array_column($live, 'id'));
+        $in = fn (array $t) => ($t['status'] ?? '') === 'Checked-In' || isset($scanned[$t['id']]);
+        $drop = [];
+        foreach ($gone as $it) {
+            $want = $it['seat_id'] !== '' ? 1 : (int) $it['capacity'];
+            foreach ($live as $t) {
+                $same = $it['seat_id'] !== '' ? ($t['seat_id'] ?? '') === $it['seat_id']
+                    : ($t['seat_id'] ?? '') === '' && ($t['ticket_class_id'] ?? '') === $it['class_id'] && ! $in($t);
+                if ($want === 0 || ! $same || isset($drop[$t['id']])) {
+                    continue;
+                }
+                if ($in($t)) {
+                    throw new BoxOfficeError('Tamu di kursi '.$it['label'].' sudah masuk, tidak bisa ditukar.', 'checked_in', 409);
+                }
+                $drop[$t['id']] = $t;
+                $want--;
+            }
+            if ($want > 0 && $it['seat_id'] === '') {
+                throw new BoxOfficeError('Tamunya sudah masuk, tidak bisa ditukar.', 'checked_in', 409);
+            }
+            if ($it['seat_id'] !== '' && ($seat = $this->ems->emsRow('seats', $it['seat_id']))) {
+                $seat['status'] = 'Available';
+                $this->ems->emsSetSeatStatus($it['seat_id'], 'Available', $seat, $this->ems->nowMs());
+            }
+        }
+        $back = [];
+        foreach ($drop as $t) {
+            $t['status'] = 'Cancelled';
+            $this->ems->emsSetTicketStatus((string) $t['id'], 'Cancelled', $t, $this->ems->nowMs());
+            $back[$t['ticket_class_id']] = ($back[$t['ticket_class_id']] ?? 0) + 1;
+        }
+        foreach ($back as $classId => $n) {
+            if ($c = $this->ems->emsRow('ticketClasses', (string) $classId)) {
+                $c['sold'] = max(0, (int) $c['sold'] - $n);
+                $this->ems->emsSetClassSold((string) $classId, $c['sold'], $c, $this->ems->nowMs());
+            }
+        }
+    }
+
     /** Rupiah received and not voided. */
     public static function paid(array $order): int
     {
@@ -604,6 +808,9 @@ class BoxOffice
 
         return [
             'proofs' => self::proofs($o),
+            'lines' => array_values(array_map(fn ($i) => [
+                'seat_id' => (string) ($i['seat_id'] ?? ''), 'price' => (int) ($i['price'] ?? 0), 'capacity' => max(1, (int) ($i['capacity'] ?? 1)),
+            ], $o['items'] ?? [])),
             'log' => array_values(array_map(fn ($l) => [
                 'at' => $l['at'] ?? null, 'by' => (string) ($l['by'] ?? ''), 'action' => (string) ($l['action'] ?? ''), 'note' => (string) ($l['note'] ?? ''),
             ], $o['log'] ?? [])),
@@ -724,6 +931,9 @@ class BoxOffice
                     throw new BoxOfficeError('Pembayaran ini sudah berubah. Muat ulang dulu.', 'payment_voided', 409);
                 }
                 $old = $order['payments'][$at];
+                if ((int) $old['amount'] < 0) {
+                    throw new BoxOfficeError('Catatan uang kembali tidak bisa diubah.', 'refund_line', 409);
+                }
                 if ($old['method'] === 'compliment' || $fix['method'] === 'compliment') {
                     throw new BoxOfficeError('Compliment tidak bisa diubah. Hapus pembayarannya, lalu catat ulang.', 'compliment');
                 }
@@ -912,6 +1122,9 @@ class BoxOffice
             }
             if ($at === null || ! in_array($order['payment_status'], ['Pending', 'Paid'], true)) {
                 throw new BoxOfficeError('Pembayaran ini tidak bisa dibatalkan.', 'not_paid', 409);
+            }
+            if ((int) $order['payments'][$at]['amount'] < 0) {
+                throw new BoxOfficeError('Catatan uang kembali tidak bisa dibatalkan.', 'refund_line', 409);
             }
             $compliment = $order['payments'][$at]['method'] === 'compliment';
             $order['payments'][$at]['void'] = ['at' => gmdate('c'), 'by' => $by['name'], 'reason' => $reason];

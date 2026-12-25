@@ -118,6 +118,7 @@ class TicketRecap
                 }
                 $n = $first ? ($tickets[$o['id']] ?? array_sum(array_map(fn ($i) => (int) ($i['capacity'] ?? 1), $items))) : 0;
                 $kind = match (true) {
+                    (int) $p['amount'] < 0 => 'Refund selisih',
                     $status === 'Failed' => 'DP hangus',
                     $from + (int) $p['amount'] < $total => 'DP',
                     $from > 0 => 'Pelunasan',

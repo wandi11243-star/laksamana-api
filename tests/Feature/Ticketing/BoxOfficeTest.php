@@ -300,6 +300,45 @@ it('adds seats to a booking, unpaid or paid, without touching the old tickets', 
     expect($row['paid'])->toBe(850000)->and(array_column($row['log'], 'action'))->toContain('seats_added');
 });
 
+it('upgrades and downgrades a booking, keeping or returning the difference', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $order = $this->withToken($token)->postJson($url, booking([], ['general' => [['class_id' => $ev['reg'], 'qty' => 2]], 'payment' => ['method' => 'cash']]))->assertCreated()->json('data');
+    $swap = "/api/v1/event/bookings/{$order['id']}/exchange";
+    $seats = [['id' => $ev['seats'][0]], ['id' => $ev['seats'][1]]];
+
+    $this->withToken($token)->postJson($swap, ['key' => 'x0', 'give' => ['standing' => 2], 'seats' => [$seats[0]], 'change' => 0])
+        ->assertStatus(422)->assertJsonPath('error.code', 'count_differs');
+    $this->withToken($token)->postJson($swap, ['key' => 'x1', 'give' => ['standing' => 2], 'seats' => $seats, 'change' => 350000])
+        ->assertStatus(422)->assertJsonPath('error.code', 'payment_required');
+    $up = ['key' => 'x2', 'give' => ['standing' => 2], 'seats' => $seats, 'change' => 350000, 'method' => 'qris_bri'];
+    $this->withToken($token)->postJson($swap, $up)->assertOk()->assertJsonPath('data.total', 500000)->assertJsonPath('data.payment_status', 'Paid');
+    $this->withToken($token)->postJson($swap, $up)->assertOk()->assertJsonPath('data.total', 500000);
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('sold')
+        ->and($this->withToken($token)->getJson("/api/v1/event/bookings/{$order['id']}/tickets")->json('data'))->toHaveCount(2);
+
+    // the cashier may not hand money back, but may move a guest down at the same price
+    $down = ['key' => 'x3', 'give' => ['seat_ids' => [$ev['seats'][1]]], 'general' => [['class_id' => $ev['reg'], 'qty' => 1]], 'change' => -175000, 'method' => 'cash'];
+    $this->withToken($token)->postJson($swap, $down)->assertStatus(403);
+    $this->withToken($token)->postJson($swap, ['change' => 0, 'key' => 'x4'] + $down)->assertOk()->assertJsonPath('data.total', 500000);
+    expect(seatStatus($ev['id'], $ev['seats'][1]))->toBe('available');
+
+    boxUser('u-bos', 'Manajemen');
+    app('auth')->forgetGuards();
+    $boss = loginAs(officeUser('u-bos'));
+    app('auth')->forgetGuards();
+    $this->withToken($boss)->postJson($swap, ['key' => 'x5', 'give' => ['seat_ids' => [$ev['seats'][0]]], 'general' => [['class_id' => $ev['reg'], 'qty' => 1]], 'change' => -175000, 'method' => 'cash'])
+        ->assertOk()->assertJsonPath('data.total', 325000);
+    $row = $this->withToken($boss)->getJson($url)->assertOk()->json('data.0');
+    expect($row['paid'])->toBe(325000)->and(array_column($row['log'], 'action'))->toContain('exchanged')
+        ->and(collect($row['payments'])->pluck('amount')->all())->toContain(-175000)
+        ->and(array_sum(array_column($row['lines'], 'price')))->toBe(325000);
+    $this->withToken($boss)->postJson("/api/v1/event/bookings/{$order['id']}/void", ['reason' => 'x', 'key' => 'x5'])
+        ->assertStatus(409)->assertJsonPath('error.code', 'refund_line');
+});
+
 it('shows Radar how many tickets are taken, their price and the package', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');
@@ -734,6 +773,7 @@ it('refunds a paid order at once, only when Manajemen approves', function () {
 
     $this->app['auth']->forgetGuards();
     $boss = loginAs(officeUser('u-bos'));
+    app('auth')->forgetGuards();
     $this->app['auth']->forgetGuards();
     $approve = fn () => $this->withToken($boss)->postJson("/api/v1/event/refunds/{$ref}/approve");
     $approve()->assertOk()->assertJsonPath('data.payment_status', 'Refunded')->assertJsonPath('data.refund.amount', 400000);
@@ -920,6 +960,7 @@ it('forfeits a DP only by Manajemen, and voids one payment line at a time', func
 
     $this->app['auth']->forgetGuards();
     $boss = loginAs(officeUser('u-bos'));
+    app('auth')->forgetGuards();
     $this->app['auth']->forgetGuards();
     $this->withToken($boss)->postJson("$base/void", ['reason' => 'salah catat', 'key' => 'z'])->assertOk()
         ->assertJsonPath('data.payment_status', 'Pending')->assertJsonPath('data.payments.1.void.reason', 'salah catat');
