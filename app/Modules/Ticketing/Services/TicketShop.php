@@ -1152,14 +1152,16 @@ class TicketShop
      *
      * @return list<array<string,mixed>>
      */
-    public function issueTickets(array $o): array
+    public function issueTickets(array $o, ?array $only = null): array
     {
+        // $only: the lines just added to a paid order; the rest has its tickets already
+        $lines = $only ?? $o['items'];
         $oid = (string) $o['id'];
         $tickets = [];
         $no = $this->ems->emsCount('tickets');
         // one ticket PER GUEST; the number runs over the whole order
         $seq = 0;
-        foreach ($o['items'] as $it) {
+        foreach ($lines as $it) {
             $pax = max(1, (int) ($it['capacity'] ?? 1));
             $kind = $it['kind'] ?? ($pax > 1 ? 'table' : 'seat');
             for ($p = 1; $p <= $pax; $p++) {
@@ -1186,8 +1188,10 @@ class TicketShop
                 }
             }
         }
-        $this->raiseSold($o['items']);
-        $this->applyUpgrade($o);
+        $this->raiseSold($lines);
+        if ($only === null) {
+            $this->applyUpgrade($o);
+        }
         $this->saveOrder($o);
         $this->db()->delete('DELETE FROM `'.TicketSchema::table('seat_holds').'` WHERE order_id = ?', [$oid]);
 

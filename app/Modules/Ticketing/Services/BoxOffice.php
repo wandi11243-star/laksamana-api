@@ -440,6 +440,88 @@ class BoxOffice
         });
     }
 
+    /**
+     * More seats or zone tickets on a booking that exists, for a group that grew.
+     * An unpaid booking simply owes more. A paid one takes the difference at once,
+     * so it stays paid and the QR codes its guests already hold keep working.
+     *
+     * @param  array{key:string,seats?:list<array>,general?:list<array>,payment?:array{method:string}}  $in
+     * @return array<string,mixed> the order
+     */
+    public function addSeats(string $orderId, array $in, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->atomic(function () use ($orderId, $in, $by) {
+            $order = $this->crewOrder($orderId);
+            if (in_array($in['key'], $order['added_keys'] ?? [], true)) {
+                return $order; // the same button press arriving twice
+            }
+            $paid = $order['payment_status'] === 'Paid';
+            if (! $paid) {
+                $this->requirePending($order);
+            }
+            $this->requireNoRefund($orderId);
+
+            $eventId = (string) $order['event_id'];
+            $classes = [];
+            foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+                $classes[$c['id']] = $c;
+            }
+            $items = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes)];
+            if (! $items) {
+                throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
+            }
+            $compliment = (bool) array_filter($order['payments'] ?? [], fn ($p) => empty($p['void']) && ($p['method'] ?? '') === 'compliment');
+            foreach ($items as &$it) {
+                if ($compliment) {
+                    $it['price'] = 0;
+
+                    continue;
+                }
+                if ($it['price'] <= 0) {
+                    throw new BoxOfficeError('Harga tiket tambahan masih Rp0.', 'no_price');
+                }
+                if ($it['price'] !== $it['list_price'] && $it['price_reason'] === '') {
+                    throw new BoxOfficeError('Harga diubah: alasan wajib diisi.', 'reason_required');
+                }
+            }
+            unset($it);
+            $more = array_sum(array_column($items, 'price'));
+            $method = (string) ($in['payment']['method'] ?? '');
+            if ($paid && $more > 0 && ($method === '' || $method === 'compliment')) {
+                throw new BoxOfficeError('Pesanan ini sudah lunas: tambahannya dibayar sekarang. Pilih metode bayar.', 'payment_required');
+            }
+            if (! $paid && $method !== '') {
+                throw new BoxOfficeError('Pesanan ini belum lunas: simpan dulu, lalu Terima bayar.', 'bad_request');
+            }
+
+            $order['items'] = [...$order['items'], ...$items];
+            $order['subtotal'] = $order['total'] = (int) $order['total'] + $more;
+            $order['added_keys'][] = $in['key'];
+            $names = array_map(fn ($i) => $i['seat_id'] === '' ? $i['capacity'].' tiket '.$i['tier'] : 'kursi '.$i['label'], $items);
+            $order['log'][] = self::entry($by, 'seats_added', implode(', ', $names).' (+'.self::rp($more).($paid && $more > 0 ? ', '.$method : '').')');
+
+            if (! $paid) {
+                $this->shop->saveOrder($order);
+                foreach ($items as $it) {
+                    if ($it['seat_id'] !== '') {
+                        $this->bindSeat($eventId, $it['seat_id'], $orderId);
+                    }
+                }
+
+                return $order;
+            }
+            if ($more > 0) {
+                $order['payments'][] = ['key' => $in['key'], 'method' => $method, 'amount' => $more, 'at' => gmdate('c'), 'by' => $by['name'], 'by_id' => $by['id']];
+                $order['payment'] = ['status' => 'PAID', 'payment_method' => $method, 'paid_amount' => (int) $order['total']];
+            }
+            $this->shop->issueTickets($order, $items);
+
+            return $order;
+        });
+    }
+
     /** Rupiah received and not voided. */
     public static function paid(array $order): int
     {
