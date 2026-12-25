@@ -378,6 +378,32 @@ class BoxOfficeController
         return $this->answer(fn () => $this->box->restore($orderId, self::by($r)));
     }
 
+    public function removePlaces(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate([
+            'key' => ['required', 'string', 'max:64'],
+            'reason' => ['required', 'string', 'max:200'],
+            'seat_ids' => ['array', 'max:100'],
+            'seat_ids.*' => ['required', 'string', 'max:64', 'distinct'],
+            'standing' => ['integer', 'min:0', 'max:100'],
+            'extras' => ['array', 'max:20'],
+            'extras.*.line' => ['required', 'integer', 'min:0', 'max:1000', 'distinct'],
+            'extras.*.note' => ['required', 'string', 'max:60'],
+            'extras.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
+            // given: the money goes back to the guest; left out: it was never received
+            'method' => ['nullable', Rule::in(array_diff(BoxOffice::METHODS, ['compliment']))],
+        ]);
+
+        return $this->answer(fn () => $this->box->removePlaces($orderId, $in, self::by($r)));
+    }
+
+    public function placeExtra(Request $r, string $orderId): JsonResponse
+    {
+        $in = $r->validate(['line' => ['required', 'integer', 'min:0', 'max:1000'], 'meja' => ['required', 'string', 'max:32'], 'floor' => ['required', 'string', 'max:4']]);
+
+        return $this->answer(fn () => $this->box->placeExtra($orderId, (int) $in['line'], $in['meja'], $in['floor'], self::by($r)));
+    }
+
     public function undoAddition(Request $r, string $orderId): JsonResponse
     {
         $in = $r->validate(['key' => ['required', 'string', 'max:64']]);
@@ -431,7 +457,9 @@ class BoxOfficeController
             'extra.*.class_id' => ['required', 'string', 'max:64'],
             'extra.*.qty' => ['required', 'integer', 'min:1', 'max:100'],
             'extra.*.price' => ['required', 'integer', 'min:0', 'max:100000000'],
-            'extra.*.note' => ['required', 'string', 'max:60'],
+            'extra.*.note' => ['nullable', 'string', 'max:60'],
+            'extra.*.meja' => ['nullable', 'string', 'max:32'],
+            'extra.*.floor' => ['nullable', 'string', 'max:4'],
         ];
     }
 
