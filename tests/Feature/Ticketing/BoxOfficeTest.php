@@ -274,6 +274,90 @@ it('lets the Reservasi crew correct money and contact, and keeps the trail', fun
     $this->withToken($token)->postJson("$url/corrections", ['reason' => 'dobel', 'remove' => true])->assertOk()->assertJsonPath('data.payment_status', 'Failed');
 });
 
+it('takes guests back out when they were marked as arrived by mistake', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $id = $this->withToken($token)->postJson($url, booking([$ev['seats'][0], $ev['seats'][1]], ['payment' => ['method' => 'cash']]))->assertCreated()->json('data.id');
+    $masuk = "/api/v1/event/bookings/$id/arrivals";
+    $this->withToken($token)->postJson($masuk, ['arrived' => 2])->assertOk();
+    usleep(2000);
+    $this->withToken($token)->postJson("$masuk/undo", ['arrived' => 1])->assertOk()->assertJsonPath('data.arrived', 1)->assertJsonPath('data.tickets', 2);
+    $this->withToken($token)->postJson("$masuk/undo", ['arrived' => 1])->assertOk()->assertJsonPath('data.arrived', 1);
+    $this->withToken($token)->postJson("$masuk/undo", ['arrived' => 0])->assertOk()->assertJsonPath('data.arrived', 0);
+    $row = $this->withToken($token)->getJson($url)->json('data.0');
+    expect($row['arrived'])->toBe(0)->and(array_column($row['log'], 'action'))->toContain('arrived', 'arrival_undone');
+    // and in again
+    usleep(2000);
+    $this->withToken($token)->postJson($masuk, ['arrived' => 2])->assertOk()->assertJsonPath('data.arrived', 2);
+});
+
+it('brings a cancelled or removed booking back, unless its seat is gone', function () {
+    $ev = boxEvent();
+    boxUser('u-bos', 'Manajemen');
+    $token = loginAs(officeUser('u-bos'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $at = fn (string $id, string $do) => "/api/v1/event/bookings/$id/$do";
+
+    $open = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]]))->assertCreated()->json('data.id');
+    $this->withToken($token)->postJson($at($open, 'restore'))->assertStatus(409)->assertJsonPath('error.code', 'not_cancelled');
+    $this->withToken($token)->postJson($at($open, 'cancel'), ['reason' => 'salah'])->assertOk();
+    $this->withToken($token)->postJson($at($open, 'restore'))->assertOk()->assertJsonPath('data.payment_status', 'Pending');
+    expect(seatStatus($ev['id'], $ev['seats'][0]))->toBe('held');
+
+    // the seat was sold on while it was cancelled
+    $this->withToken($token)->postJson($at($open, 'cancel'), ['reason' => 'salah'])->assertOk();
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]]))->assertCreated();
+    $this->withToken($token)->postJson($at($open, 'restore'))->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
+
+    // removed with its money: paid again, with new tickets; a payment voided earlier stays void
+    $paid = $this->withToken($token)->postJson($url, booking([$ev['seats'][1]], ['general' => [['class_id' => $ev['reg'], 'qty' => 2]], 'payment' => ['method' => 'cash']]))->assertCreated()->json('data');
+    $this->withToken($token)->postJson($at($paid['id'], 'void'), ['reason' => 'salah metode'])->assertOk();
+    $this->withToken($token)->postJson($at($paid['id'], 'payments'), ['key' => 'p2', 'method' => 'qris_bca'])->assertOk();
+    $this->withToken($token)->postJson($at($paid['id'], 'corrections'), ['reason' => 'dobel', 'remove' => true])->assertOk()->assertJsonPath('data.payment_status', 'Failed');
+    $back = $this->withToken($token)->postJson($at($paid['id'], 'restore'))->assertOk()->assertJsonPath('data.payment_status', 'Paid')->json('data');
+    expect(BoxOffice::paid($back))->toBe((int) $paid['total'])->and($back)->not->toHaveKey('cancelled_at')
+        ->and($this->withToken($token)->getJson($at($paid['id'], 'tickets'))->json('data'))->toHaveCount(3)
+        ->and(seatStatus($ev['id'], $ev['seats'][1]))->toBe('sold');
+
+    $free = $this->withToken($token)->postJson($url, booking([$ev['seats'][2]], ['payment' => ['method' => 'compliment', 'approver' => 'Bos', 'reason' => 'media']]))->assertCreated()->json('data.id');
+    $this->withToken($token)->postJson($at($free, 'corrections'), ['reason' => 'salah', 'remove' => true])->assertOk();
+    $this->withToken($token)->postJson($at($free, 'restore'))->assertOk()->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.total', 0);
+});
+
+it('takes seats added by mistake off again, with their payment', function () {
+    $ev = boxEvent();
+    boxUser('u-bos', 'Manajemen');
+    $token = loginAs(officeUser('u-bos'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $id = $this->withToken($token)->postJson($url, booking([$ev['seats'][0]]))->assertCreated()->json('data.id');
+    $add = "/api/v1/event/bookings/$id/seats";
+
+    // unpaid
+    $this->withToken($token)->postJson($add, ['key' => 'a1', 'seats' => [['id' => $ev['seats'][1]]]])->assertOk()->assertJsonPath('data.total', 500000);
+    $this->withToken($token)->postJson("$add/undo", ['key' => 'a1'])->assertOk()->assertJsonPath('data.total', 250000)->assertJsonCount(1, 'data.items');
+    $this->withToken($token)->postJson("$add/undo", ['key' => 'a1'])->assertOk()->assertJsonPath('data.total', 250000);
+    $this->withToken($token)->postJson("$add/undo", ['key' => 'zz'])->assertStatus(404);
+    expect(seatStatus($ev['id'], $ev['seats'][1]))->toBe('available');
+
+    // paid: a chair, standing tickets and an extra chair at once
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/payments", ['key' => 'p1', 'method' => 'cash'])->assertOk();
+    $this->withToken($token)->postJson($add, ['key' => 'a2', 'seats' => [['id' => $ev['seats'][1]]], 'general' => [['class_id' => $ev['reg'], 'qty' => 2]],
+        'extra' => [['class_id' => $ev['reg'], 'qty' => 1, 'price' => 50000, 'note' => '88A']], 'payment' => ['method' => 'cash']])->assertOk();
+    $row = $this->withToken($token)->getJson($url)->json('data.0');
+    expect($row['additions'])->toHaveCount(1)->and($row['additions'][0]['key'])->toBe('a2')->and($row['tickets'])->toBe(5);
+    $this->withToken($token)->postJson("$add/undo", ['key' => 'a2'])->assertOk()->assertJsonPath('data.payment_status', 'Paid')->assertJsonPath('data.total', 250000);
+    $row = $this->withToken($token)->getJson($url)->json('data.0');
+    expect($row['tickets'])->toBe(1)->and($row['paid'])->toBe(250000)->and($row['additions'])->toBe([])
+        ->and(seatStatus($ev['id'], $ev['seats'][1]))->toBe('available');
+
+    // a guest already sits there
+    $this->withToken($token)->postJson($add, ['key' => 'a3', 'seats' => [['id' => $ev['seats'][1]]], 'payment' => ['method' => 'cash']])->assertOk();
+    $this->withToken($token)->postJson("/api/v1/event/bookings/$id/arrivals", ['arrived' => 2])->assertOk();
+    $this->withToken($token)->postJson("$add/undo", ['key' => 'a3'])->assertStatus(409)->assertJsonPath('error.code', 'checked_in');
+});
+
 it('adds seats to a booking, unpaid or paid, without touching the old tickets', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');
@@ -619,7 +703,7 @@ it('refuses every ticket write from a Reservasi role that may only look', functi
         $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->assertOk();
         $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
         $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][0]], 'locked' => true, 'reason' => 'x'])->assertStatus(403);
-        foreach (['payments', 'cancel', 'move', 'seats', 'exchange', 'contact', 'refunds', 'proofs', 'arrivals', 'corrections', 'void'] as $path) {
+        foreach (['payments', 'cancel', 'move', 'seats', 'exchange', 'contact', 'refunds', 'proofs', 'arrivals', 'arrivals/undo', 'seats/undo', 'restore', 'corrections', 'void'] as $path) {
             $this->withToken($token)->postJson("/api/v1/event/bookings/x/$path")->assertStatus(403);
         }
         $this->withToken($token)->deleteJson('/api/v1/event/bookings/x/proofs/k')->assertStatus(403);
