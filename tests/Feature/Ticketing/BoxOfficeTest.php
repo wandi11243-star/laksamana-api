@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Event\Services\EventFiles;
 use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventState;
 use App\Modules\Ticketing\Services\BoxOffice;
@@ -72,6 +73,7 @@ it('keeps the cashier away from locks and the layout', function () {
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][0]], 'locked' => true, 'reason' => 'x'])
         ->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-map/template")->assertStatus(403);
+    $this->withToken($token)->putJson("/api/v1/event/events/{$ev['id']}/promos", ['promos' => []])->assertStatus(403);
     $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertCreated();
 });
 
@@ -191,7 +193,7 @@ it('takes a locked seat off sale everywhere, and gives it back', function () {
 
 it('prices a booking by the promo the crew picks', function () {
     $ev = boxEvent();
-    boxUser('u-promo', 'Kasir');
+    boxUser('u-promo', 'Event');
     $token = loginAs(officeUser('u-promo'));
     $base = "/api/v1/event/events/{$ev['id']}";
     $promos = $this->withToken($token)->putJson("$base/promos", ['promos' => [
@@ -219,6 +221,32 @@ it('prices a booking by the promo the crew picks', function () {
     ]])->json('data.0.id');
     $this->withToken($token)->postJson("$base/bookings", booking($other['seats'], ['promo_id' => $tier]))->assertCreated()
         ->assertJsonPath('data.total', 630000)->assertJsonPath('data.items.0.price_reason', 'Promo: Rombongan');
+});
+
+it('files a proof of payment with a booking and serves only that order its own', function () {
+    $ev = boxEvent();
+    boxUser('u-bukti', 'Kasir');
+    boxUser('u-bos2', 'Manajemen');
+    $token = loginAs(officeUser('u-bukti'));
+    $order = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->json('data.id');
+    $other = $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][1]]))->json('data.id');
+    $png = base64_encode('gambar uji');
+    $url = "/api/v1/event/bookings/$order/proofs";
+
+    $this->withToken($token)->postJson($url, ['dataBase64' => $png, 'fileName' => 'x.exe'])->assertStatus(422)->assertJsonPath('error.code', 'invalid_file');
+    $key = $this->withToken($token)->postJson($url, ['dataBase64' => $png, 'fileName' => 'bukti.png', 'mimeType' => 'image/png'])
+        ->assertCreated()->assertJsonPath('data.proofs.0.name', 'bukti.png')->json('data.proofs.0.key');
+    $this->withToken($token)->get("$url/$key")->assertOk()->assertHeader('content-type', 'image/png');
+    $this->withToken($token)->getJson("/api/v1/event/bookings/$other/proofs/$key")->assertStatus(404);
+    $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/bookings?q=1&kolom=kursi")->assertJsonPath('data.0.proofs.0.key', $key);
+    $this->withToken($token)->deleteJson("$url/$key")->assertStatus(403);
+
+    $this->app['auth']->forgetGuards();
+    $boss = loginAs(officeUser('u-bos2'));
+    $this->app['auth']->forgetGuards();
+    $this->withToken($boss)->deleteJson("$url/$key")->assertOk();
+    $this->withToken($boss)->getJson("$url/$key")->assertStatus(404);
+    @unlink(app(EventFiles::class)->path($key));
 });
 
 it('lays the house plan on an empty event once', function () {
