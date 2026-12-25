@@ -4,9 +4,11 @@ namespace App\Modules\Radar\Services;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Bd\Services\BdState;
+use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventState;
 use App\Modules\Marketing\Services\MarketingState;
 use App\Modules\Reservasi\Services\ReservasiRecords;
+use App\Modules\Ticketing\Services\BoxOffice;
 use Throwable;
 
 /**
@@ -32,6 +34,8 @@ class RadarBoard
         private readonly EventState $event,
         private readonly ReservasiRecords $reservasi,
         private readonly BdState $bd,
+        private readonly EventRecords $records,
+        private readonly BoxOffice $tickets,
     ) {}
 
     /** radarBolehUang(): Head in the Tim column, or admin of radar / superadmin. */
@@ -178,6 +182,50 @@ class RadarBoard
      * Marketing files also hold payment receipts, which a Radar holder must not
      * reach by guessing a key.
      */
+    /**
+     * Ticket sales of a ticketed event on the board, with what each ticket gets:
+     * the categories, packages and menu posters of the event briefing (E.3).
+     */
+    public function tiket(string $eventId): array
+    {
+        $b = $this->briefing($eventId);
+        $text = fn (mixed $v) => is_scalar($v) ? (string) $v : '';
+        $list = fn (string $k) => array_values(array_filter(is_array($b[$k] ?? null) ? $b[$k] : [], 'is_array'));
+
+        return $this->tickets->salesSummary($eventId) + [
+            'paket' => array_map(fn ($k) => [
+                'nama' => $text($k['nama'] ?? ''), 'paket' => $text($k['paket'] ?? ''), 'area' => $text($k['area'] ?? ''),
+                'harga' => (int) ($k['harga'] ?? 0), 'free' => (bool) ($k['free'] ?? false),
+            ], $list('kategori')),
+            'catatanPaket' => $text($b['catatanPaket'] ?? ''),
+            'menu' => array_map(fn ($f) => ['key' => $text($f['key'] ?? ''), 'name' => $text($f['name'] ?? ''), 'ket' => $text($f['ket'] ?? '')], $list('posterMenu')),
+        ];
+    }
+
+    /** Is $key a menu poster of a ticketed event on the board? Nothing else of the briefing opens. */
+    public function menuAllowed(string $key): bool
+    {
+        foreach ($this->event->emsRows('events') as $e) {
+            if (! is_array($e) || empty($e['is_ticketed']) || ! RadarRules::willHappen(['sumber' => 'evt', 'status' => $e['status'] ?? ''])) {
+                continue;
+            }
+            foreach ($this->briefing((string) ($e['id'] ?? ''))['posterMenu'] ?? [] as $f) {
+                if (($f['key'] ?? null) === $key) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function briefing(string $eventId): array
+    {
+        $b = $this->records->detail($eventId)['record']['briefing'] ?? [];
+
+        return is_array($b) ? $b : [];
+    }
+
     public function attachmentAllowed(string $key, bool $money): bool
     {
         foreach ($this->marketing->eventsWithStatus(RadarRules::MKT_JALAN) as $e) {

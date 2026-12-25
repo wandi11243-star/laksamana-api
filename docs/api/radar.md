@@ -46,7 +46,7 @@ Every reservation with a date in range, **all statuses** (the page hides Cancell
 The agenda item plus:
 - `mkt`: `mkt: {mktPIC (name), pembayaran (count, or null without bolehUang), detail}` and `klien: {nama, perusahaan, pic, hp} | null`. `detail` is the event's `detail` object **filtered**: money keys (a closed list plus a word pattern — `harga`, `nominal`, `deposit`, `dp…`, `bayar`, `biaya`, `diskon`, `budget`, `sewa`, `invoice`, …) and the `nominal` of list rows are dropped without `bolehUang`; bill lines (`{desc, harga|jumlah}`) are always dropped. Formatting (labels, menu tables, attachments) is the screen's job.
 - `vip`: `vip: {mktPIC, hp, perusahaan, catatan, dp}`, `klien`. `dp: {ada, total, rincian: [{nominal, metode}]}` is summed from the DP proof rows: `ada` for everyone, `total` (null) and `rincian` (empty) only with `bolehUang`.
-- `evt`: `event: {venue, category, capacity, pic, co_pic, theme, is_ticketed, description}`, `talents: [{nama, jam, tipe}]`.
+- `evt`: `event: {venue, category, capacity, pic, co_pic, theme, is_ticketed, description}`, `talents: [{nama, jam, tipe}]`. A ticketed event adds `tiket: {total, lunas, masuk, kelas: [{nama, harga, terjual, lunas, masuk}], promo: [{name, type, tiers, buy, free}], paket: [{nama, paket, area, harga, free}], catatanPaket, menu: [{key, name, ket}]}` — `terjual` counts booked and paid; `paket`, `catatanPaket` and `menu` come from the event briefing (E.3); `menu` files open at `/files/{key}`. Ticket prices are public, so they are sent without `bolehUang`; no sales money is sent.
 
 ### `/promos`
 

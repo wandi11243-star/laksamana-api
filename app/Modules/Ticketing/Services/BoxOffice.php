@@ -71,6 +71,65 @@ class BoxOffice
         }
     }
 
+    /**
+     * Tickets of one event per category: what a ticket costs and how many are
+     * taken (booked or paid), paid for, and inside. Reads only, no money taken.
+     *
+     * @return array{total:int, lunas:int, masuk:int, kelas:list<array{nama:string, harga:int, terjual:int, lunas:int, masuk:int}>, promo:list<array>}
+     */
+    public function salesSummary(string $eventId): array
+    {
+        $labels = ['vip' => 'VIP', 'regular+' => 'Regular+', 'regular' => 'Regular'];
+        $classNames = [];
+        $rows = [];
+        foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+            $classNames[$c['id']] = (string) $c['name'];
+            $key = self::category((string) $c['name']);
+            $rows[$key] ??= ['nama' => $labels[$key] ?? (string) $c['name'], 'harga' => (int) $c['price'], 'terjual' => 0, 'lunas' => 0, 'masuk' => 0];
+        }
+        $category = fn (string $classId, string $tier = '') => self::category($classNames[$classId] ?? $tier);
+        $live = [];
+        foreach ($this->ems->emsRows('orders', ['event_id' => $eventId]) as $o) {
+            $status = (string) ($o['payment_status'] ?? '');
+            if (! in_array($status, ['Pending', 'Paid'], true)
+                || ($status === 'Pending' && ! empty($o['expires_at']) && strtotime($o['expires_at']) < time())) {
+                continue;
+            }
+            $live[$o['id']] = true;
+            foreach ($o['items'] ?? [] as $i) {
+                $key = $category((string) ($i['class_id'] ?? ''), (string) ($i['tier'] ?? ''));
+                $rows[$key] ??= ['nama' => $labels[$key] ?? (string) ($i['tier'] ?? ''), 'harga' => 0, 'terjual' => 0, 'lunas' => 0, 'masuk' => 0];
+                $n = max(1, (int) ($i['capacity'] ?? 1));
+                $rows[$key]['terjual'] += $n;
+                $rows[$key]['lunas'] += $status === 'Paid' ? $n : 0;
+            }
+        }
+        $tickets = array_values(array_filter($this->ems->emsColumns('tickets', ['id', 'order_item_id', 'ticket_class_id', 'status']),
+            fn ($t) => isset($live[$t->order_item_id]) && $t->status !== 'Cancelled'));
+        $scanned = $this->arrived(array_column($tickets, 'id'));
+        foreach ($tickets as $t) {
+            if ($t->status === 'Checked-In' || isset($scanned[$t->id])) {
+                $key = $category((string) $t->ticket_class_id);
+                if (isset($rows[$key])) {
+                    $rows[$key]['masuk']++;
+                }
+            }
+        }
+        $order = array_flip(array_keys($labels));
+        uksort($rows, fn ($a, $b) => ($order[$a] ?? 9) <=> ($order[$b] ?? 9));
+        $kelas = array_values($rows);
+
+        return [
+            'total' => array_sum(array_column($kelas, 'terjual')),
+            'lunas' => array_sum(array_column($kelas, 'lunas')),
+            'masuk' => array_sum(array_column($kelas, 'masuk')),
+            'kelas' => $kelas,
+            'promo' => array_values(array_map(
+                fn ($p) => ['name' => $p['name'], 'type' => $p['type'], 'tiers' => $p['tiers'] ?? [], 'buy' => $p['buy'] ?? 0, 'free' => $p['free'] ?? 0],
+                array_filter($this->promos->list($eventId), fn ($p) => ! empty($p['active'])))),
+        ];
+    }
+
     // ───────────────────────────── the plan ──
 
     /**

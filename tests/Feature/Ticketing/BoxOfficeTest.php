@@ -3,6 +3,7 @@
 use App\Modules\Event\Services\EventFiles;
 use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventState;
+use App\Modules\Radar\Services\RadarBoard;
 use App\Modules\Ticketing\Services\BoxOffice;
 use App\Modules\Ticketing\Services\BoxOfficeError;
 use App\Modules\Ticketing\Services\TicketShop;
@@ -268,6 +269,26 @@ it('lets the Reservasi crew correct money and contact, and keeps the trail', fun
         ->and(collect($row['log'])->firstWhere('action', 'contact_corrected')['note'])->toContain('→ Nama Benar');
     $this->withToken($token)->postJson("$url/void", ['reason' => 'salah catat'])->assertOk()->assertJsonPath('data.payment_status', 'Pending');
     $this->withToken($token)->postJson("$url/corrections", ['reason' => 'dobel', 'remove' => true])->assertOk()->assertJsonPath('data.payment_status', 'Failed');
+});
+
+it('shows Radar how many tickets are taken, their price and the package', function () {
+    $ev = boxEvent();
+    boxUser('u-loket', 'Kasir');
+    $token = loginAs(officeUser('u-loket'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][0]], ['payment' => ['method' => 'cash']]))->assertCreated();
+    $this->withToken($token)->postJson($url, booking([$ev['seats'][1]]))->assertCreated();
+    app(EventRecords::class)->putDetail($ev['id'], ['briefing' => ['kategori' => [['nama' => 'VIP', 'paket' => 'Main course + soft drink', 'harga' => 250000]], 'posterMenu' => [['key' => 'ev_menu.png', 'name' => 'menu.png']]]], null);
+
+    boxUser('u-rdr', '', false);
+    app('auth')->forgetGuards();
+    $t = $this->withToken(loginAs(officeUser('u-rdr')))->getJson("/api/v1/radar/agenda/evt/{$ev['id']}")->assertOk()->json('data.tiket');
+    expect($t['total'])->toBe(2)->and($t['lunas'])->toBe(1)
+        ->and($t['kelas'][0])->toMatchArray(['nama' => 'VIP', 'harga' => 250000, 'terjual' => 2, 'lunas' => 1, 'masuk' => 0])
+        ->and($t['paket'][0]['paket'])->toBe('Main course + soft drink')
+        ->and($t['menu'][0]['key'])->toBe('ev_menu.png')
+        ->and(app(RadarBoard::class)->menuAllowed('ev_menu.png'))->toBeTrue()
+        ->and(app(RadarBoard::class)->menuAllowed('ev_lain.png'))->toBeFalse();
 });
 
 it('lays the house plan on an empty event once', function () {
