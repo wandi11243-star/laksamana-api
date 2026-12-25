@@ -284,7 +284,12 @@ it('shows Radar how many tickets are taken, their price and the package', functi
 
     boxUser('u-rdr', '', false);
     app('auth')->forgetGuards();
-    $t = $this->withToken(loginAs(officeUser('u-rdr')))->getJson("/api/v1/radar/agenda/evt/{$ev['id']}")->assertOk()->json('data.tiket');
+    $d = $this->withToken(loginAs(officeUser('u-rdr')))->getJson("/api/v1/radar/agenda/evt/{$ev['id']}")->assertOk()->json('data');
+    $t = $d['tiket'];
+    // capacity is the places on the plan, not the number typed on the event
+    $places = array_sum(app(BoxOffice::class)->places($ev['id']));
+    expect($places)->toBeGreaterThan(0)->and($d['event']['capacity'])->toBe($places)->and($d['pax'])->toBe($places)
+        ->and($t['kapasitas'])->toBe($places);
     expect($t['total'])->toBe(2)->and($t['lunas'])->toBe(1)
         ->and($t['kelas'][0])->toMatchArray(['nama' => 'VIP', 'harga' => 250000, 'terjual' => 2, 'lunas' => 1, 'masuk' => 0])
         ->and($t['paket'][0]['paket'])->toBe('Main course + soft drink')

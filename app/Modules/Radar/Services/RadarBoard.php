@@ -76,7 +76,7 @@ class RadarBoard
         $mktEvents = is_array($mkt) ? (is_array($mkt['events'] ?? null) ? $mkt['events'] : []) : [];
         $mktVip = is_array($mkt) ? (is_array($mkt['vip'] ?? null) ? $mkt['vip'] : []) : [];
         $evtEvents = is_array($evt) ? (is_array($evt['events'] ?? null) ? $evt['events'] : []) : [];
-        $agenda = RadarRules::agenda($mktEvents, $mktVip, $evtEvents, $from, $to);
+        $agenda = RadarRules::agenda($mktEvents, $mktVip, array_map($this->realCapacity(...), $evtEvents), $from, $to);
 
         $reservations = [];
         foreach (is_array($rsv) ? $rsv : [] as $r) {
@@ -105,6 +105,20 @@ class RadarBoard
     }
 
     /**
+     * A ticketed event shows the places it really sells, not the number typed on
+     * its form. The typed one stays when there is no plan yet or it cannot be read.
+     */
+    private function realCapacity(mixed $event): mixed
+    {
+        if (! is_array($event) || empty($event['is_ticketed'])) {
+            return $event;
+        }
+        $n = rescue(fn () => array_sum($this->tickets->places((string) ($event['id'] ?? ''))), 0);
+
+        return $n > 0 ? ['capacity' => $n] + $event : $event;
+    }
+
+    /**
      * One agenda item for the detail panel and the Detail Lengkap page, in the
      * narrow shape of its source. null = not found or not on the board (only
      * what will happen is shown, so only that can be opened).
@@ -116,6 +130,7 @@ class RadarBoard
             if (! $e) {
                 return null;
             }
+            $e = $this->realCapacity($e);
             $a = RadarRules::agenda([], [], [$e], '0000-00-00', '9999-12-31')[0] ?? null;
             if (! $a) {
                 return null;

@@ -72,6 +72,29 @@ class BoxOffice
     }
 
     /**
+     * Real places of an event per class id: the chairs drawn on the plan, or the
+     * quota for a zone without numbers. Not the capacity typed on the event form.
+     *
+     * @return array<string, int>
+     */
+    public function places(string $eventId): array
+    {
+        $chairs = [];
+        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+            if (! in_array($s['kind'] ?? 'seat', ['area', 'table'], true)) {
+                $cid = (string) ($s['ticket_class_id'] ?? '');
+                $chairs[$cid] = ($chairs[$cid] ?? 0) + 1;
+            }
+        }
+        $out = [];
+        foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
+            $out[(string) $c['id']] = empty($c['is_seated']) ? (int) $c['quota'] : ($chairs[$c['id']] ?? 0);
+        }
+
+        return $out;
+    }
+
+    /**
      * Tickets of one event per category: what a ticket costs and how many are
      * taken (booked or paid), paid for, and inside. Reads only, no money taken.
      *
@@ -85,7 +108,13 @@ class BoxOffice
         foreach ($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]) as $c) {
             $classNames[$c['id']] = (string) $c['name'];
             $key = self::category((string) $c['name']);
-            $rows[$key] ??= ['nama' => $labels[$key] ?? (string) $c['name'], 'harga' => (int) $c['price'], 'terjual' => 0, 'lunas' => 0, 'masuk' => 0];
+            $rows[$key] ??= ['nama' => $labels[$key] ?? (string) $c['name'], 'harga' => (int) $c['price'], 'kapasitas' => 0, 'terjual' => 0, 'lunas' => 0, 'masuk' => 0];
+        }
+        foreach ($this->places($eventId) as $classId => $n) {
+            $key = self::category($classNames[$classId] ?? '');
+            if (isset($rows[$key])) {
+                $rows[$key]['kapasitas'] += $n;
+            }
         }
         $category = fn (string $classId, string $tier = '') => self::category($classNames[$classId] ?? $tier);
         $live = [];
@@ -98,7 +127,7 @@ class BoxOffice
             $live[$o['id']] = true;
             foreach ($o['items'] ?? [] as $i) {
                 $key = $category((string) ($i['class_id'] ?? ''), (string) ($i['tier'] ?? ''));
-                $rows[$key] ??= ['nama' => $labels[$key] ?? (string) ($i['tier'] ?? ''), 'harga' => 0, 'terjual' => 0, 'lunas' => 0, 'masuk' => 0];
+                $rows[$key] ??= ['nama' => $labels[$key] ?? (string) ($i['tier'] ?? ''), 'harga' => 0, 'kapasitas' => 0, 'terjual' => 0, 'lunas' => 0, 'masuk' => 0];
                 $n = max(1, (int) ($i['capacity'] ?? 1));
                 $rows[$key]['terjual'] += $n;
                 $rows[$key]['lunas'] += $status === 'Paid' ? $n : 0;
@@ -120,6 +149,7 @@ class BoxOffice
         $kelas = array_values($rows);
 
         return [
+            'kapasitas' => array_sum(array_column($kelas, 'kapasitas')),
             'total' => array_sum(array_column($kelas, 'terjual')),
             'lunas' => array_sum(array_column($kelas, 'lunas')),
             'masuk' => array_sum(array_column($kelas, 'masuk')),
