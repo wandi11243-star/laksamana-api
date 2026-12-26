@@ -43,6 +43,9 @@ return [
         'auth' => env('GOWA_AUTH'),
         'device' => env('GOWA_DEVICE_ID'),
         'uji' => env('GOWA_UJI'),
+        // The Purchasing number: vendor orders from Monitor Order go out from it,
+        // so the n8n "Admin Purchasing" agent reads the vendors' replies.
+        'device_purchasing' => env('GOWA_DEVICE_PURCHASING', 'purchasing'),
     ],
 
     // Weak Office PINs (LM-SEC-006, Des 2026). PIN_LEMAH_WA = the owner's
