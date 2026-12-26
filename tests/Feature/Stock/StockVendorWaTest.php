@@ -2,6 +2,7 @@
 
 use App\Modules\Stock\Services\StockCatalog;
 use App\Modules\Stock\Services\StockOrders;
+use App\Modules\Stock\Services\StockOrderWa;
 use App\Modules\Stock\Services\StockRecords;
 use App\Support\Modules;
 use Illuminate\Http\Client\ConnectionException;
@@ -155,6 +156,34 @@ it('sends everything to the test number in test mode and reports the connection'
     vwKirim(['vendor' => 'Tes Vendor WA', 'items' => [$a + ['qty' => 5]]])->assertOk()->assertJsonPath('data.uji', true);
     Http::assertSent(fn ($q) => $q['phone'] === '6289999999999' && str_contains($q['message'], 'UJI'));
     $this->getJson('/api/v1/stock/vendor-wa')->assertOk()->assertJsonPath('data', ['siap' => true, 'uji' => true]);
+});
+
+it('tells the Purchasing group once who sent what, in one message', function () {
+    config(['services.gowa.grup_purchasing' => 'GRUP@g.us']);
+    $grupMati = true;
+    Http::fake(function ($q) use (&$grupMati) {
+        return match (true) {
+            $q['phone'] === 'GRUP@g.us' && $grupMati => Http::response(['code' => 'X'], 400),
+            $q['phone'] === '6281234567891' => throw new ConnectionException('cURL error 28: Operation timed out'),
+            default => Http::response(['code' => 'SUCCESS', 'results' => ['message_id' => 'M']]),
+        };
+    });
+    [$a, $b, $c] = vwOrder([['item' => 'Tes Ayam', 'qty' => 5], ['item' => 'Tes Cabe', 'qty' => 2], ['item' => 'Tes Tahu', 'qty' => 1]]);
+    $x = vwKirim(['vendor' => 'Tes Vendor WA', 'items' => [$a + ['qty' => 7.5], $b + ['qty' => 2]]])->json('data.id');
+    $y = vwKirim(['vendor' => 'Tes Vendor Jemput', 'tglJemput' => '2026-12-30', 'items' => [$c + ['qty' => 1]]])->json('data.id');
+    $lapor = fn (array $ids) => test()->postJson('/api/v1/stock/vendor-wa/laporan', ['ids' => $ids]);
+    $lapor([$x, $y])->assertStatus(502);
+    $grupMati = false;
+    $lapor([$x, $y, 'WA-tidak-ada'])->assertOk()->assertJsonPath('data.dilaporkan', 2);
+    $lapor([$x, $y])->assertOk()->assertJsonPath('data.dilaporkan', 0);
+    $pesan = Http::recorded(fn ($q) => $q['phone'] === 'GRUP@g.us')->last()[0]['message'];
+    expect($pesan)->toContain('Dikirim oleh: *'.officeUser('u-wandi')['name'].'*', "*Tes Vendor WA*\nDatang Rabu, 30 Des 2026\n1. Tes Ayam — 7,5 Kg\n2. Tes Cabe — 2 Kg")
+        ->and(strpos($pesan, 'BELUM PASTI'))->toBeLessThan(strpos($pesan, 'Tes Vendor Jemput'));
+    Http::assertSentCount(3); // 1 vendor + 2 to the group; the send that hung up is not recorded
+
+    // someone else's send is not theirs to report
+    vwKirim(['vendor' => 'Tes Vendor WA', 'paksa' => true, 'items' => [vwItem($c['nomorOrder']) + ['qty' => 1]]])->assertOk();
+    expect(app(StockOrderWa::class)->laporan([vwBaca($c['nomorOrder'])->kirimWa->id], 'Orang Lain'))->toBe(0);
 });
 
 it('is closed to people without Purchasing', function () {

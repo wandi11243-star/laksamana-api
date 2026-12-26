@@ -49,4 +49,18 @@ class StockVendorWaController
             };
         }
     }
+
+    /** Body {ids: [id of each send]}: one recap of the caller's own sends to the Purchasing group. */
+    public function laporan(Request $r): JsonResponse
+    {
+        $b = $r->validate([
+            'ids' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'ids.*' => ['required', 'string', 'max:60'],
+        ]);
+        try {
+            return ApiResponse::ok(['dilaporkan' => $this->wa->laporan($b['ids'], (string) $r->user()->name)]);
+        } catch (GowaGagal $e) {
+            return ApiResponse::error('wa_gagal', $e->getMessage(), 502);
+        }
+    }
 }

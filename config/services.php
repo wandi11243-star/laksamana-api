@@ -46,6 +46,8 @@ return [
         // The Purchasing number: vendor orders from Monitor Order go out from it,
         // so the n8n "Admin Purchasing" agent reads the vendors' replies.
         'device_purchasing' => env('GOWA_DEVICE_PURCHASING', 'purchasing'),
+        // "PURCHASING - LAKSAMANA": told who sent which vendor orders. Empty = no report.
+        'grup_purchasing' => env('GOWA_GRUP_PURCHASING', '120363381938202238@g.us'),
     ],
 
     // Weak Office PINs (LM-SEC-006, Des 2026). PIN_LEMAH_WA = the owner's

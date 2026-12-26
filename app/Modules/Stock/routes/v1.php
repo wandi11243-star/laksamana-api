@@ -82,6 +82,7 @@ Route::middleware(['auth:sanctum', 'module:purchasing'])->prefix('stock')->group
     // Monitor Order › Order: one vendor's lines sent straight to its WhatsApp (Dec 2026).
     Route::get('vendor-wa', [VW::class, 'status'])->middleware(PP::class.':dashboard');
     Route::post('vendor-wa', [VW::class, 'kirim'])->middleware([PP::class.':dashboard', 'throttle:60,1']);
+    Route::post('vendor-wa/laporan', [VW::class, 'laporan'])->middleware([PP::class.':dashboard', 'throttle:20,1']);
 });
 
 // ─── #35: Central Kitchen, Usage Panel records, activity log ───

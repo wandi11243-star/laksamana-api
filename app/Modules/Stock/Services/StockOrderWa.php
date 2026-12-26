@@ -47,7 +47,7 @@ class StockOrderWa
      * the lines are closed as sent without a second message.
      *
      * @param  list<array{nomorOrder:string,qty:float,version:string}>  $items
-     * @return array{status:string, vendor:string, nomor:string, jumlah:int, teks:string, uji:bool}
+     * @return array{status:string, id:string, vendor:string, nomor:string, jumlah:int, teks:string, uji:bool}
      *
      * @throws StockConflict invalid | stale | sedang_dikirim | kirim_ragu
      * @throws GowaGagal the message was certainly not sent
@@ -66,7 +66,7 @@ class StockOrderWa
         $id = StockSupport::uid('WA');
         $klaim = StockSupport::db()->transaction(fn () => $this->klaim($id, $v, $items, $tglJemput, $oleh, $paksa || $sudahMasuk, $pratinjau, $sudahMasuk));
         $teks = $this->teks($vendor, $klaim);
-        $hasil = ['vendor' => $vendor, 'nomor' => $nomor, 'jumlah' => count($klaim), 'teks' => $teks, 'uji' => Gowa::modeUji()];
+        $hasil = ['id' => $id, 'vendor' => $vendor, 'nomor' => $nomor, 'jumlah' => count($klaim), 'teks' => $teks, 'uji' => Gowa::modeUji()];
         if ($pratinjau) {
             return ['status' => 'pratinjau'] + $hasil;
         }
@@ -247,6 +247,83 @@ class StockOrderWa
 
         // One pass: a value that happens to contain "{pic}" is not filled again.
         return preg_replace_callback('/\{(\w+)\}/', fn ($m) => $nilai[$m[1]] ?? $m[0], $templat !== '' ? $templat : self::TEMPLATE);
+    }
+
+    /**
+     * Tell the Purchasing group who ordered what: ONE message for every vendor
+     * of one press of the button. Built from the stored sends, only the
+     * caller's own, and each send is reported once. Answers how many sends
+     * were reported (0 = nothing new, or no group set).
+     *
+     * @param  list<string>  $ids
+     *
+     * @throws GowaGagal
+     */
+    public function laporan(array $ids, string $oleh): int
+    {
+        $grup = (string) config('services.gowa.grup_purchasing');
+        if ($grup === '') {
+            return 0;
+        }
+        $kirim = StockSupport::db()->transaction(function () use ($ids, $oleh) {
+            $per = [];
+            $tanya = implode(',', array_fill(0, count($ids), '?'));
+            foreach (StockSupport::rows(StockSupport::db()->select(StockSupport::q('SELECT {*orders} FROM {orders}')
+                ." WHERE JSON_VALID(`data`) AND JSON_UNQUOTE(JSON_EXTRACT(`data`, '$.kirimWa.id')) IN ($tanya) ORDER BY `row_index` FOR UPDATE", $ids)) as $r) {
+                $o = StockOrders::fromRow($r);
+                $w = $o->kirimWa;
+                if (($w->oleh ?? '') !== $oleh || ! empty($w->lapor) || ! in_array($w->status, ['terkirim', 'ragu'], true)) {
+                    continue;
+                }
+                $w->lapor = StockSupport::now();
+                $this->tulis($o->nomorOrder, ['kirimWa' => $w]);
+                $per[$w->id][] = $o;
+            }
+
+            return $per;
+        });
+        if (! $kirim) {
+            return 0;
+        }
+        try {
+            Gowa::kirimDari(self::device(), $grup, self::teksLaporan($kirim, $oleh));
+        } catch (GowaGagal $e) {
+            if (! $e->ragu) {
+                StockSupport::db()->transaction(function () use ($kirim) {
+                    foreach (array_merge(...array_values($kirim)) as $x) {
+                        $o = $this->records->orderFind($x->nomorOrder, true)['record'] ?? null;
+                        if ($o && ($o->kirimWa->id ?? '') === $x->kirimWa->id) {
+                            unset($o->kirimWa->lapor);
+                            $this->tulis($o->nomorOrder, ['kirimWa' => $o->kirimWa]);
+                        }
+                    }
+                });
+            }
+            throw $e;
+        }
+
+        return count($kirim);
+    }
+
+    /** @param  array<string, list<stdClass>>  $kirim */
+    private static function teksLaporan(array $kirim, string $oleh): string
+    {
+        $bagian = ['terkirim' => [], 'ragu' => []];
+        foreach ($kirim as $rows) {
+            $w = $rows[0]->kirimWa;
+            $baris = array_map(fn ($o, $i) => ($i + 1).". {$o->item} — "
+                .self::angka((float) $o->kirimWa->qty - (float) ($o->kirimWa->dasar ?? 0)).rtrim(' '.$o->unit), $rows, array_keys($rows));
+            $bagian[$w->status][] = "*{$w->vendor}*\nDatang ".self::tanggal((string) $rows[0]->tglDatang)."\n".implode("\n", $baris);
+        }
+        $teks = "*ORDER KE VENDOR*\nDikirim oleh: *{$oleh}*\nWaktu: ".self::tanggal(StockSupport::now('Y-m-d')).' jam '.StockSupport::now('H.i');
+        if ($bagian['terkirim']) {
+            $teks .= "\n\n".implode("\n\n", $bagian['terkirim']);
+        }
+        if ($bagian['ragu']) {
+            $teks .= "\n\n⚠️ *BELUM PASTI TERKIRIM, mohon cek HP Purchasing:*\n\n".implode("\n\n", $bagian['ragu']);
+        }
+
+        return $teks;
     }
 
     private static function angka(float $q): string
