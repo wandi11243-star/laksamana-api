@@ -9,6 +9,7 @@ use App\Modules\Stock\Http\V1\StockController as C;
 use App\Modules\Stock\Http\V1\StockEntriesController as E;
 use App\Modules\Stock\Http\V1\StockEventController as EV;
 use App\Modules\Stock\Http\V1\StockPeranController as P;
+use App\Modules\Stock\Http\V1\StockVendorWaController as VW;
 use Illuminate\Support\Facades\Route;
 
 // One Backend, several Panels (Office Modul): ordering, purchasing, hpp, usage.
@@ -78,6 +79,10 @@ Route::middleware(['auth:sanctum', 'module:purchasing'])->prefix('stock')->group
     // Monitor Order › Event: bought Prasmanan menus of coming Deal events (Dec 2026).
     Route::get('event-snacks', [EV::class, 'index'])->middleware(PP::class.':dashboard');
     Route::post('event-snacks/{eventId}/order', [EV::class, 'order'])->middleware(PP::class.':dashboard');
+    // Monitor Order › Order: one vendor's lines sent straight to its WhatsApp (Dec 2026).
+    Route::get('vendor-wa', [VW::class, 'status'])->middleware(PP::class.':dashboard');
+    Route::post('vendor-wa', [VW::class, 'kirim'])->middleware([PP::class.':dashboard', 'throttle:60,1']);
+    Route::post('vendor-wa/laporan', [VW::class, 'laporan'])->middleware([PP::class.':dashboard', 'throttle:20,1']);
 });
 
 // ─── #35: Central Kitchen, Usage Panel records, activity log ───
