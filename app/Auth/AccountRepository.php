@@ -2,6 +2,7 @@
 
 namespace App\Auth;
 
+use App\Modules\Hris\Models\HrisKaryawanArsip;
 use App\Support\Modules;
 use Illuminate\Database\ConnectionInterface;
 
@@ -101,7 +102,9 @@ class AccountRepository
 
     /**
      * Display names for many users in ONE query (id → name; unknown ids
-     * are absent). Batch twin of userById() for list shaping.
+     * are absent). Batch twin of userById() for list shaping. An id whose
+     * User was deleted with its employee record falls back to the name
+     * HRIS archived, so old slips and requests still show a person.
      *
      * @param  array<int,string>  $ids
      * @return array<string,string>
@@ -121,8 +124,15 @@ class AccountRepository
             $a = (array) $r;
             $out[(string) ($a['id'] ?? '')] = (string) ($a['name'] ?? '');
         }
+        $hilang = array_values(array_diff($ids, array_keys($out)));
 
-        return $out;
+        return $hilang === [] ? $out : $out + HrisKaryawanArsip::namaUntuk($hilang);
+    }
+
+    /** Name HRIS kept for a deleted employee, or null when the id was never archived. */
+    public function archivedName(string $id): ?string
+    {
+        return HrisKaryawanArsip::namaUntuk([self::s($id)])[self::s($id)] ?? null;
     }
 
     /**

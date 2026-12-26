@@ -336,6 +336,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('kelola/karyawan-calon', [W::class, 'calon']);
     Route::get('kelola/karyawan/{userId}', [W::class, 'show'])->where('userId', $uid);
     Route::patch('kelola/karyawan/{userId}', [W::class, 'update'])->where('userId', $uid);
+    Route::delete('kelola/karyawan/{userId}', [W::class, 'hapus'])->where('userId', $uid);
     Route::post('kelola/karyawan/{userId}/jadikan', [W::class, 'jadikan'])->where('userId', $uid);
     Route::post('kelola/karyawan/{userId}/keluar', [W::class, 'keluar'])->where('userId', $uid);
     Route::post('kelola/karyawan/{userId}/batal-keluar', [W::class, 'batalKeluar'])->where('userId', $uid);

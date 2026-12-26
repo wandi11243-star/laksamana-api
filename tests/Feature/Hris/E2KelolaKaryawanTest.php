@@ -227,3 +227,18 @@ it('exposes the legacy shiftKru as read-only shift_lama on karyawan detail', fun
     $d = test()->getJson('/api/v1/hris/kelola/karyawan/u-adit', $h)->assertOk()->json('data');
     expect($d['shift_lama'])->toBe('LEGACYX');
 });
+
+it('deletes only a former employee, with the login, and keeps the name for history', function () {
+    kelolaSiap();
+    $svc = app(HrisKaryawanService::class);
+
+    expect(fn () => $svc->hapus('u-aldialfayat', 'u-admin', 'HR Uji'))->toThrow(HrisError::class, 'masih aktif');
+
+    $svc->keluar('u-aldialfayat', ['tanggal' => '2026-10-01', 'alasan' => 'RESIGN'], 'test');
+    $nama = app(AccountRepository::class)->userById('u-aldialfayat')['name'];
+    $svc->hapus('u-aldialfayat', 'u-admin', 'HR Uji');
+
+    expect(app(AccountRepository::class)->userById('u-aldialfayat'))->toBeNull()
+        ->and(HrisKaryawan::query()->where('user_id', 'u-aldialfayat')->exists())->toBeFalse()
+        ->and(app(AccountRepository::class)->namesByIds(['u-aldialfayat']))->toBe(['u-aldialfayat' => $nama]);
+});
