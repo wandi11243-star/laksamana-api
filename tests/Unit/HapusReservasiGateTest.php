@@ -27,6 +27,13 @@ it('always lets admin through, even when the row says no', function () {
     expect(G::allowed('admin', ['inputDelete' => ['admin' => 0]]))->toBeTrue();
 });
 
+it('reads another row, with its own defaults (booking rules)', function () {
+    expect(G::allowed('manager', null, 'master'))->toBeTrue()
+        ->and(G::allowed('marketing', null, 'master'))->toBeFalse()
+        ->and(G::allowed('host', ['master' => ['host' => 2]], 'master'))->toBeTrue()
+        ->and(G::allowed('manager', ['inputDelete' => ['manager' => 2]], 'master'))->toBeFalse();
+});
+
 it('denies an unknown person', function () use ($perms) {
     expect(G::allowed('', $perms))->toBeFalse();
 });
