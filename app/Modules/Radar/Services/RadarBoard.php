@@ -179,6 +179,7 @@ class RadarBoard
                 'mktPIC' => $picNama, 'hp' => (string) ($row['hp'] ?? ''), 'perusahaan' => (string) ($row['perusahaan'] ?? ''),
                 'catatan' => (string) ($row['catatan'] ?? ''),
                 'dp' => RadarRules::vipDp($row, $money),
+                'lampiran' => RadarRules::vipFiles($row),
             ], 'klien' => $klien];
         }
 
@@ -249,6 +250,20 @@ class RadarBoard
             }
             $d = RadarRules::detailForBoard(is_array($e['detail'] ?? null) ? $e['detail'] : [], $money);
             if (in_array($key, RadarRules::attachmentKeys($d), true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Is $key a supporting document of a VIP reservation on the board? Its DP proofs never are. */
+    public function vipFileAllowed(string $key): bool
+    {
+        foreach ($this->marketing->vipMentioning($key) as $v) {
+            // agenda() is the same gate the detail uses: a cancelled reservation closes its files too.
+            if (in_array($key, array_column(RadarRules::vipFiles($v), 'key'), true)
+                && RadarRules::agenda([], [$v], [], '0000-00-00', '9999-12-31') !== []) {
                 return true;
             }
         }

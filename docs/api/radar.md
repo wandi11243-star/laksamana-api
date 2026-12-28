@@ -15,7 +15,7 @@ The read-only coordination board (laksamana-office `deploy/radar`, "Pusat Koordi
 | GET | `/board?from=&to=` | `{agenda, reservations, hiburan, fbFormats, sumber, bolehUang, from, to}`. Both dates optional (default today −31 … today +62, WIB); at most 400 days → **422** otherwise. |
 | GET | `/agenda/{sumber}/{id}` | One agenda item for the detail panel / Detail Lengkap. `sumber` = `mkt`, `evt` or `vip`. **404** when the item is not on the board (only what will happen can be opened). |
 | GET | `/promos` | `{promos, arsip, sumber}` — running and upcoming BD promos. |
-| GET | `/files/{key}` | The binary of a Marketing **event attachment** shown on the board (layout, voucher, rundown files). Any other key — payment receipts included — → **404**. |
+| GET | `/files/{key}` | The binary of a Marketing **event attachment** shown on the board (layout, voucher, rundown files) or a supporting document (`lampiran`) of a VIP reservation on it. Any other key — payment receipts included — → **404**. |
 
 ### `agenda[]` (satukan)
 
@@ -45,7 +45,7 @@ Every reservation with a date in range, **all statuses** (the page hides Cancell
 
 The agenda item plus:
 - `mkt`: `mkt: {mktPIC (name), pembayaran (count, or null without bolehUang), detail}` and `klien: {nama, perusahaan, pic, hp} | null`. `detail` is the event's `detail` object **filtered**: money keys (a closed list plus a word pattern — `harga`, `nominal`, `deposit`, `dp…`, `bayar`, `biaya`, `diskon`, `budget`, `sewa`, `invoice`, …) and the `nominal` of list rows are dropped without `bolehUang`; bill lines (`{desc, harga|jumlah}`) are always dropped. Formatting (labels, menu tables, attachments) is the screen's job.
-- `vip`: `vip: {mktPIC, hp, perusahaan, catatan, dp}`, `klien`. `dp: {ada, total, rincian: [{nominal, metode}]}` is summed from the DP proof rows: `ada` for everyone, `total` (null) and `rincian` (empty) only with `bolehUang`.
+- `vip`: `vip: {mktPIC, hp, perusahaan, catatan, dp, lampiran}`, `klien`. `lampiran: [{key, name}]` = the supporting documents of the reservation, for everyone who holds Radar; DP proofs (`bukti`) are never listed or served. `dp: {ada, total, rincian: [{nominal, metode}]}` is summed from the DP proof rows: `ada` for everyone, `total` (null) and `rincian` (empty) only with `bolehUang`.
 - `evt`: `event: {venue, category, capacity, pic, co_pic, theme, is_ticketed, description}`, `talents: [{nama, jam, tipe}]`. A ticketed event adds `tiket: {kapasitas, total, lunas, masuk, kelas: [{nama, harga, kapasitas, terjual, lunas, masuk}], promo: [{name, type, tiers, buy, free}], paket: [{nama, paket, area, harga, free}], catatanPaket, menu: [{key, name, ket}]}` — `kapasitas` is the chairs on the plan plus the quota of zones without numbers, and for a ticketed event it also replaces `event.capacity` and the agenda `pax`; `terjual` counts booked and paid; `paket`, `catatanPaket` and `menu` come from the event briefing (E.3); `menu` files open at `/files/{key}`. Ticket prices are public, so they are sent without `bolehUang`; no sales money is sent.
 
 ### `/promos`
