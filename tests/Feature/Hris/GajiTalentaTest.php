@@ -125,6 +125,12 @@ it('previews over HTTP without saving, and only for HR', function () {
     expect(HrisPayrollRun::query()->where('bulan', '2026-01')->exists())->toBeFalse();
 });
 
+it('accepts Rp0 for someone whose deductions exceed their pay', function () {
+    hrisMakeHr('u-admin');
+    $berkas = gajiTalentaBerkas([gajiTalentaDuaOrang()[0], ['102', 'Tono Uji', 'Waiter', 'FOH', 40000, 20000, 0, 110000, 0, 0]]);
+    expect(app(HrisGajiTalentaService::class)->simpan(hrisMe('u-admin'), $berkas, '2026-07')['total'])->toBe(1480000);
+});
+
 it('refuses someone who is not HR', function () {
     $e = hrisError(fn () => app(HrisGajiTalentaService::class)->pratinjau(hrisMe('u-arif'), gajiTalentaBerkas(gajiTalentaDuaOrang()), null));
     expect($e->errorCode)->toBe('forbidden');
