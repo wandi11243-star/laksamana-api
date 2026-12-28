@@ -30,6 +30,12 @@ Route::middleware(['auth:sanctum', 'module:marketing|bd'])->prefix('marketing')-
     Route::get('agenda-range', [C::class, 'agendaRange']);
 });
 
+// Breakdown Sumber Omset (Finance) is filled by `kompas` holders, cashiers who
+// hold no marketing: this read creates their Marketing and VIP rows. One day only.
+Route::middleware(['auth:sanctum', 'module:marketing|kompas'])->prefix('marketing')->group(function () {
+    Route::get('events-on/{date}', [C::class, 'eventsOn'])->where('date', '\d{4}-\d{2}-\d{2}');
+});
+
 // Event calendar: its Marketing band for an account with module event but not
 // marketing (calendar fields only; Deal / Event Done only unless it holds marketing).
 Route::middleware(['auth:sanctum', 'module:marketing|event'])->prefix('marketing')->group(function () {
@@ -39,7 +45,6 @@ Route::middleware(['auth:sanctum', 'module:marketing|event'])->prefix('marketing
 Route::middleware(['auth:sanctum', 'module:marketing'])->prefix('marketing')->group(function () {
     // bootstrap + read models
     Route::get('state', [C::class, 'state']);
-    Route::get('events-on/{date}', [C::class, 'eventsOn'])->where('date', '\d{4}-\d{2}-\d{2}');
 
     // timeline
     Route::get('activities', [C::class, 'activities']);
