@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Services\HrisGajiTalentaService;
 use App\Modules\Hris\Services\HrisSlipService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,6 +22,7 @@ final class HrisSlipController extends HrisBaseController
     public function __construct(
         OfficeAccess $access,
         private readonly HrisSlipService $slip,
+        private readonly HrisGajiTalentaService $talenta,
     ) {
         parent::__construct($access);
     }
@@ -67,5 +69,20 @@ final class HrisSlipController extends HrisBaseController
         $me = $this->me($r);
 
         return $this->run(fn () => $this->slip->laporan($me, $d['bulan'], $d['divisi'] ?? null));
+    }
+
+    public function imporTalenta(Request $r): JsonResponse
+    {
+        $d = $r->validate([
+            'berkas' => ['required', 'file', 'max:12288', 'mimes:xlsx'],
+            'bulan' => ['nullable', 'required_if:simpan,1', 'date_format:Y-m'],
+            'simpan' => ['nullable', 'in:0,1'],
+        ]);
+        $me = $this->me($r);
+        $path = (string) $d['berkas']->getRealPath();
+
+        return $this->run(fn () => ($d['simpan'] ?? '0') === '1'
+            ? $this->talenta->simpan($me, $path, $d['bulan'])
+            : $this->talenta->pratinjau($me, $path, $d['bulan'] ?? null));
     }
 }

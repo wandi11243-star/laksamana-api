@@ -236,6 +236,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('slip/pdf', [SL::class, 'pdf']);
     Route::get('slip', [SL::class, 'slip']);
     Route::get('payroll/laporan', [SL::class, 'laporan']);
+    // Paid months from before HRIS payroll, read from the Talenta salary report.
+    Route::post('payroll/impor-talenta', [SL::class, 'imporTalenta']);
 
     // Payroll runs (Task 5): HR drafts; HR, Finance and the owner each approve
     // bound to sidik_draf (any order), the third approval locks the run with an
