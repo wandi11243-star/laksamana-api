@@ -185,11 +185,12 @@ final class HrisGajiTalentaService
                     $potongan[] = ['nama' => $judul, 'nominal' => $rp($c)];
                 }
             }
+            // Talenta pays Rp0, never a negative amount, when deductions exceed the pay.
             // One rupiah of slack per summed column: Talenta rounds each figure on its own.
             $beda = fn (int $a, int $b, int $kali): bool => abs($a - $b) > $kali;
             if ($beda(array_sum(array_column($tunjangan, 'nilai')), $rp($cTunjangan), count($kolTunjangan))
                 || $beda(array_sum(array_column($potongan, 'nominal')), $rp($cPotongan), count($kolPotongan))
-                || $beda($rp($cPokok) + $rp($cTunjangan) - $rp($cPotongan), $rp($cThp), 2)) {
+                || $beda(max(0, $rp($cPokok) + $rp($cTunjangan) - $rp($cPotongan)), $rp($cThp), 2)) {
                 throw new RuntimeException("Angka gaji {$nama} (baris {$n}) tidak cocok dengan totalnya.");
             }
             foreach ($jumlah as $c => $v) {
