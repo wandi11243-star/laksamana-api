@@ -322,6 +322,8 @@ class BoxOfficeController
             'objects.*.floor' => ['required', 'string', 'max:4'],
             'objects.*.class_id' => ['nullable', 'string', 'max:64'],
             'objects.*.capacity' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'objects.*.jenis_meja' => ['nullable', 'string', 'max:24'],
+            'objects.*.jenis_kursi' => ['nullable', 'string', 'max:24'],
             'objects.*.x' => ['required', 'numeric', 'min:0', 'max:20000'],
             'objects.*.y' => ['required', 'numeric', 'min:0', 'max:20000'],
             'objects.*.w' => ['required', 'numeric', 'min:10', 'max:5000'],

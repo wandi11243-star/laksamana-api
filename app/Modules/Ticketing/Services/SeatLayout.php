@@ -29,6 +29,9 @@ class SeatLayout
 
     private const GEOMETRY = ['x', 'y', 'w', 'h'];
 
+    /** A table's furniture in the 3D view, picked by the crew; '' = the screen decides from the name. */
+    private const FURNITURE = ['jenis_meja', 'jenis_kursi'];
+
     public function __construct(
         private readonly EventState $ems,
         private readonly EventRecords $records,
@@ -43,6 +46,14 @@ class SeatLayout
             $s['zone'] ?? '', (string) ($s['floor'] ?? '1'), $s['ticket_class_id'] ?? '',
             (float) ($s['x'] ?? 0), (float) ($s['y'] ?? 0), (float) ($s['w'] ?? 44), (float) ($s['h'] ?? 44),
         ], $seats);
+        // added only when picked, so the version of a plan without furniture does not change
+        foreach (array_values($seats) as $i => $s) {
+            foreach (self::FURNITURE as $k) {
+                if (($s[$k] ?? '') !== '') {
+                    $rows[$i][] = "$k:{$s[$k]}";
+                }
+            }
+        }
         sort($rows);
 
         return substr(sha1((string) json_encode($rows)), 0, 16);
@@ -131,6 +142,10 @@ class SeatLayout
                 ];
                 if ($class) {
                     $next['tier'] = $class['name'];
+                }
+                // sent empty it is cleared (and arrives as null); not sent at all it is kept
+                foreach ($o['kind'] === 'table' ? self::FURNITURE : [] as $k) {
+                    $next[$k] = (string) (array_key_exists($k, $o) ? $o[$k] : ($was[$k] ?? ''));
                 }
                 if ($was === null) {
                     $writes[] = [null, $next + ['status' => 'Available', 'tier' => '']];
@@ -313,6 +328,7 @@ class SeatLayout
                     'area' => $s['zone'] ?? '', 'floor' => (string) ($s['floor'] ?? '1'),
                     'x' => $s['x'] ?? 0, 'y' => $s['y'] ?? 0, 'w' => $s['w'] ?? 44, 'h' => $s['h'] ?? 44,
                     'capacity' => $s['capacity'] ?? 0,
+                    ...array_filter(array_intersect_key($s, array_flip(self::FURNITURE))),
                     'kelas' => $classes[$s['ticket_class_id'] ?? '']['name'] ?? (string) ($s['tier'] ?? ''),
                 ], $seats),
                 'standing' => array_values(array_map(
@@ -418,6 +434,7 @@ class SeatLayout
             'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w'], 'h' => $o['h'], 'capacity' => $o['capacity'],
             // the old office and the shop label an object by table_no
             'table_no' => $o['label'], 'seat_no' => $o['label'], 'meja' => $o['meja'], 'status' => 'Available',
+            ...array_filter(array_intersect_key($o, array_flip(self::FURNITURE))),
         ];
     }
 
@@ -508,7 +525,7 @@ class SeatLayout
         foreach ($next as $k => $v) {
             $a = $was[$k] ?? match ($k) {
                 // the same defaults the plan is read with, so an untouched object stays untouched
-                'kind' => 'seat', 'floor' => '1', 'shape' => 'rect', 'w', 'h' => 44, 'x', 'y' => 0, 'meja', 'zone', 'ticket_class_id', 'tier' => '', default => null,
+                'kind' => 'seat', 'floor' => '1', 'shape' => 'rect', 'w', 'h' => 44, 'x', 'y' => 0, 'meja', 'zone', 'ticket_class_id', 'tier', 'jenis_meja', 'jenis_kursi' => '', default => null,
             };
             if (in_array($k, self::GEOMETRY, true) ? (float) ($a ?? 0) !== (float) $v : (string) $a !== (string) $v) {
                 // a capacity or a seat_no the old office never wrote is not a change
