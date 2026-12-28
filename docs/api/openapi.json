@@ -1916,6 +1916,73 @@
         },
         "description": "Month report over the frozen snapshot (docs/api/hris.md)."
       },
+      "HrisGajiTalentaImpor": {
+        "type": "object",
+        "required": [
+          "bulan",
+          "periode_berkas",
+          "tersimpan",
+          "jumlah_orang",
+          "total",
+          "baris"
+        ],
+        "properties": {
+          "bulan": {
+            "type": "string"
+          },
+          "periode_berkas": {
+            "type": "string"
+          },
+          "tersimpan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "impor",
+              "sistem",
+              null
+            ],
+            "description": "What the month already holds"
+          },
+          "jumlah_orang": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "baris": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "user_id",
+                "nama",
+                "jabatan",
+                "divisi",
+                "total"
+              ],
+              "properties": {
+                "user_id": {
+                  "type": "string"
+                },
+                "nama": {
+                  "type": "string"
+                },
+                "jabatan": {
+                  "type": "string"
+                },
+                "divisi": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
       "HrisKontrak": {
         "type": "object",
         "required": [
@@ -14176,6 +14243,108 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/hris/payroll/impor-talenta": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Import a past month from the Talenta salary report (HR; simpan=1 stores, else preview)",
+        "operationId": "postApiV1HrisPayrollImporTalenta",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berkas"
+                ],
+                "properties": {
+                  "berkas": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "bulan": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}$",
+                    "description": "Month to store under; required with simpan=1, else the month in the file title"
+                  },
+                  "simpan": {
+                    "type": "string",
+                    "enum": [
+                      "0",
+                      "1"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/HrisGajiTalentaImpor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "run_sudah_ada: the month was drafted in HRIS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "berkas_tidak_valid (figures do not add up) or bulan_tidak_bisa_diimpor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/hris/pelanggaran": {
@@ -31358,8 +31527,25 @@
           }
         ],
         "parameters": [
-          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
-          {"name": "per_page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
         ],
         "responses": {
           "200": {

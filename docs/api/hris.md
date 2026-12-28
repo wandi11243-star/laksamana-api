@@ -763,6 +763,7 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
 | GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); renders allowances from `komponen` if present, with separate single line for meal allowance from `uang_makan` and `hari_makan`. Legacy slips without `komponen` render from old columns. Missing slip is `404 not_found` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
+| POST | `/hris/payroll/impor-talenta` | HR | Multipart `berkas` (Talenta "Salary Report" xlsx), `bulan?`, `simpan?`. Without `simpan=1` only a preview (`{bulan, periode_berkas, tersimpan: null\|impor\|sistem, jumlah_orang, total, baris[{user_id, nama, jabatan, divisi, total}]}`). Saving stores a locked run whose rows are `talenta-<Employee ID>`, linked to no user, and replaces an earlier import. Every row and the grand total must add up (422 `berkas_tidak_valid`); a month drafted in HRIS is 409 `run_sudah_ada`; 2027-01 and later is 422 `bulan_tidak_bisa_diimpor` |
 
 Run header (`GET run/{bulan}`, `susun`, `setuju`, `kembalikan`): `bulan`, `status`
 (`BELUM` no run, `DRAF` no approvals, `REVIEW` at least one, `TERKUNCI`),
