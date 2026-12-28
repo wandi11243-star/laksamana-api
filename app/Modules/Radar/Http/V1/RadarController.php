@@ -57,10 +57,10 @@ class RadarController
         return ApiResponse::ok($this->board->promos(self::today()->toDateString()));
     }
 
-    /** An attachment of a Marketing event on the board (Detail Lengkap) or a ticket menu poster, nothing else. */
+    /** An attachment of a Marketing event or VIP reservation on the board, or a ticket menu poster, nothing else. */
     public function file(Request $r, string $key, MarketingFiles $files, EventFiles $eventFiles): Response
     {
-        if ($this->board->attachmentAllowed($key, $this->money($r))) {
+        if ($this->board->attachmentAllowed($key, $this->money($r)) || $this->board->vipFileAllowed($key)) {
             return $files->stream($key);
         }
         if ($this->board->menuAllowed($key)) {

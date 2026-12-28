@@ -155,6 +155,26 @@ final class RadarRules
     }
 
     /**
+     * Supporting documents (`lampiran`) of a VIP reservation. DP proofs live in
+     * `bukti` and never leave through Radar, not even when the same file is in both.
+     *
+     * @return list<array{key:string,name:string}>
+     */
+    public static function vipFiles(array $v): array
+    {
+        $proofs = array_column(array_filter(is_array($v['bukti'] ?? null) ? $v['bukti'] : [], 'is_array'), 'key');
+        $files = [];
+        foreach (is_array($v['lampiran'] ?? null) ? $v['lampiran'] : [] as $f) {
+            $key = is_array($f) && is_string($f['key'] ?? null) ? $f['key'] : '';
+            if ($key !== '' && ! in_array($key, $proofs, true)) {
+                $files[] = ['key' => $key, 'name' => is_string($f['name'] ?? null) && $f['name'] !== '' ? $f['name'] : 'berkas'];
+            }
+        }
+
+        return $files;
+    }
+
+    /**
      * satukan(): one agenda list from the three shapes, already filtered to
      * willHappen() and to [from, to], sorted by date then time with no-time
      * items LAST in their day (an empty string would sort as the earliest).
