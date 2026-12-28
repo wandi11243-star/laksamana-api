@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Models;
 
 use App\Core\Models\CoreRecord;
+use Illuminate\Database\QueryException;
 
 /**
  * Name and last position of a deleted employee, keyed by the user id their
@@ -19,6 +20,23 @@ final class HrisKaryawanArsip extends CoreRecord
     protected function casts(): array
     {
         return parent::casts() + ['tanggal_keluar' => 'immutable_date'];
+    }
+
+    /**
+     * True when the id belonged to a deleted employee. Their slips still carry
+     * it, so it must never be given to another person. Unlike namaUntuk, only
+     * a missing table reads as "no"; any other failure stops the caller.
+     */
+    public static function pernah(string $id): bool
+    {
+        try {
+            return self::query()->where('user_id', trim($id))->exists();
+        } catch (QueryException $e) {
+            if ((string) $e->getCode() === '42S02') {
+                return false;
+            }
+            throw $e;
+        }
     }
 
     /**

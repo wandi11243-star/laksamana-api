@@ -129,6 +129,12 @@ class AccountRepository
         return $hilang === [] ? $out : $out + HrisKaryawanArsip::namaUntuk($hilang);
     }
 
+    /** True when the id belonged to a deleted employee and may not be reused. */
+    public function idDiarsipkan(string $id): bool
+    {
+        return HrisKaryawanArsip::pernah(self::s($id));
+    }
+
     /** Name HRIS kept for a deleted employee, or null when the id was never archived. */
     public function archivedName(string $id): ?string
     {

@@ -6,6 +6,7 @@ use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisJabatanLevel;
 use App\Modules\Hris\Models\HrisKaryawan;
+use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisImporKaryawanService;
@@ -235,6 +236,7 @@ it('deletes only a former employee, with the login, and keeps the name for histo
     expect(fn () => $svc->hapus('u-aldialfayat', 'u-admin', 'HR Uji'))->toThrow(HrisError::class, 'masih aktif');
 
     $svc->keluar('u-aldialfayat', ['tanggal' => '2026-10-01', 'alasan' => 'RESIGN'], 'test');
+    HrisPayrollRun::query()->updateOrCreate(['bulan' => '2026-10'], ['status' => 'TERKUNCI']);
     $nama = app(AccountRepository::class)->userById('u-aldialfayat')['name'];
     $svc->hapus('u-aldialfayat', 'u-admin', 'HR Uji');
 
