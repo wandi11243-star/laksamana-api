@@ -57,9 +57,10 @@ final class HrisDwKehadiranService
     // ------------------------------------------------------------ activation
 
     /**
-     * Whether a DW may punch a SCHEDULED shift now. The divisi list only limits
-     * scheduled punches (and the ALFA job): a DW with no assignment punches as
-     * "dadakan" whenever the switch is on (see HrisDwDadakanService).
+     * Whether a DW may punch now. The divisi list only limits scheduled
+     * punches (and the ALFA job): a DW with no assignment has no divisi to
+     * check and punches as "dadakan" whenever the switch is on (see
+     * HrisDwDadakanService), so the screen must not close for them.
      *
      * @param  array<string,mixed>|null|false  $shift  the DW shift of the work date, if any
      * @return array{aktif:bool,alasan:string,mulai:string}
@@ -71,8 +72,8 @@ final class HrisDwKehadiranService
         if ($cfg['mulai'] === '' || $cfg['mulai'] > $hari) {
             return ['aktif' => false, 'alasan' => 'belum_aktif', 'mulai' => $cfg['mulai']];
         }
-        if ($cfg['divisi'] !== []) {
-            $div = is_array($shift) ? mb_strtolower(self::s($shift['divisi'] ?? ''), 'UTF-8') : '';
+        if ($cfg['divisi'] !== [] && is_array($shift)) {
+            $div = mb_strtolower(self::s($shift['divisi'] ?? ''), 'UTF-8');
             $boleh = array_map(fn (string $d) => mb_strtolower(trim($d), 'UTF-8'), $cfg['divisi']);
             if ($div === '' || ! in_array($div, $boleh, true)) {
                 return ['aktif' => false, 'alasan' => 'divisi', 'mulai' => $cfg['mulai']];

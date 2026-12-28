@@ -145,7 +145,7 @@ class MarketingState
      */
     private function koleksiRentang(string $name, string $from, string $to, string $order): array
     {
-        $table = MarketingSchema::defs()[$name]['table'];
+        $table = MarketingSchema::table($name);
         $rows = [];
         foreach ($this->db()->select(
             "SELECT `data` FROM `$table` WHERE `tanggal` >= ? AND `tanggal` <= ? ORDER BY $order",
@@ -245,13 +245,15 @@ class MarketingState
         if ($id === '') {
             return null;
         }
-        $defs = MarketingSchema::defs();
-        if (! isset($defs[$name])) {
+        // designreqs / vip have a table of their own only on core.
+        $known = isset(MarketingSchema::defs()[$name])
+            || (MarketingSchema::onCore() && in_array($name, MarketingSchema::settingsCollections(), true));
+        if (! $known) {
             return null;
         }
-        $c = $defs[$name];
+        $table = MarketingSchema::table($name);
         $idCol = MarketingSchema::idCol();
-        $row = $this->db()->selectOne("SELECT `data` FROM `{$c['table']}` WHERE `$idCol` = ? LIMIT 1", [$id]);
+        $row = $this->db()->selectOne("SELECT `data` FROM `$table` WHERE `$idCol` = ? LIMIT 1", [$id]);
         if (! $row) {
             return null;
         }
@@ -276,6 +278,26 @@ class MarketingState
         }
 
         return $this->rowById('vip', $id);
+    }
+
+    /** VIP rows whose stored data mentions a file key, for the Radar file gate. @return list<array<string,mixed>> */
+    public function vipMentioning(string $key): array
+    {
+        if ($key === '') {
+            return [];
+        }
+        if (! MarketingSchema::onCore()) {
+            return array_values(array_filter($this->settingRows('vip'), 'is_array'));
+        }
+        $table = MarketingSchema::table('vip');
+        $rows = [];
+        foreach ($this->db()->select("SELECT `data` FROM `$table` WHERE LOCATE(?, `data`) > 0", [$key]) as $row) {
+            if (($r = self::baris($row->data)) !== null) {
+                $rows[] = $r;
+            }
+        }
+
+        return $rows;
     }
 
     public function saveAll(mixed $state, ?array $dikenal = null): array

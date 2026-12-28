@@ -6,12 +6,14 @@ use App\Auth\OfficeAccess;
 use App\Modules\Reservasi\Services\DanaMasukGate;
 use App\Modules\Reservasi\Services\HapusReservasiGate;
 use App\Modules\Reservasi\Services\ReservasiAnalytics;
+use App\Modules\Reservasi\Services\ReservasiAturan;
 use App\Modules\Reservasi\Services\ReservasiBrowse;
 use App\Modules\Reservasi\Services\ReservasiConflict;
 use App\Modules\Reservasi\Services\ReservasiDanaMasuk;
 use App\Modules\Reservasi\Services\ReservasiGuests;
 use App\Modules\Reservasi\Services\ReservasiRecords;
 use App\Modules\Reservasi\Services\ReservasiState;
+use App\Modules\Ticketing\Services\EventNight;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -137,7 +139,7 @@ class ReservasiController
         $found = $this->browse->filterReservations($f['from'] ?? null, $f['to'] ?? null, $f['q'] ?? null, $f['status'] ?? null);
         $csv = $this->browse->exportCsv(
             $this->browse->sortDisplay($found['rows']),
-            $this->browse->tableFloors($this->records->master()['value'] ?? []));
+            ReservasiBrowse::tableFloors($this->records->master()['value'] ?? []));
 
         return response($csv, 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',
@@ -175,6 +177,14 @@ class ReservasiController
     }
 
     /** Body = the reservation (app fields); `id` optional. Inline `data:` photos are moved to files. */
+    /** Ticketed events that close floors on a date (the form warns before saving). */
+    public function eventClosures(Request $r, EventNight $nights): JsonResponse
+    {
+        $date = $r->validate(['date' => ['required', 'date_format:Y-m-d']])['date'];
+
+        return ApiResponse::ok($nights->on($date));
+    }
+
     public function store(Request $r): JsonResponse
     {
         $row = $r->json()->all();
@@ -188,7 +198,7 @@ class ReservasiController
         }
         $row['id'] = isset($row['id']) && is_string($row['id']) && $row['id'] !== '' ? substr($row['id'], 0, 64) : 'r'.base_convert((string) (int) (microtime(true) * 1000), 10, 36).bin2hex(random_bytes(3));
 
-        return $this->write(fn () => $this->records->put($row, null, false, $this->reservationAudit($r, $row['id'])), 201);
+        return $this->write(fn () => $this->records->put($row, null, false, $this->reservationAudit($r, $row['id']), $this->pengatur($r)), 201);
     }
 
     public function update(Request $r, string $id): JsonResponse
@@ -226,7 +236,7 @@ class ReservasiController
         }
         $row = ['id' => $id] + ($merge ? array_replace($cur['row'], $body) : $body);
 
-        return $this->write(fn () => $this->records->put($row, (int) $v, true, $this->reservationAudit($r, $id)));
+        return $this->write(fn () => $this->records->put($row, (int) $v, true, $this->reservationAudit($r, $id), $this->pengatur($r)));
     }
 
     public function destroy(Request $r, string $id): JsonResponse
@@ -332,7 +342,20 @@ class ReservasiController
             ]);
         }
 
-        return $this->write(fn () => $this->records->putSection($section, $body['value'], $v));
+        if ($section !== ReservasiAturan::SECTION) {
+            return $this->write(fn () => $this->records->putSection($section, $body['value'], $v));
+        }
+        if (! $this->pengatur($r)) {
+            return ApiResponse::error('forbidden', 'Hanya admin Reservasi yang boleh mengubah aturan reservasi.', 403);
+        }
+        $r->validate(ReservasiAturan::validasi());
+
+        return $this->write(function () use ($r, $section, $body, $v) {
+            $out = $this->records->putSection($section, $body['value'], $v);
+            $this->records->logAudit('Ubah Aturan Reservasi', json_encode($body['value']), $this->actor($r));
+
+            return $out;
+        });
     }
 
     /** Replace one review / feedback / waitlist item without touching its neighbours. */
@@ -558,7 +581,7 @@ class ReservasiController
         'tfAmount', 'tfAt', 'tfBank', 'tfBy', 'tfDate', 'tfName', 'tfNote',
         'tfOcrAt', 'tfOcrText', 'tfSource', 'tfStatus', 'tfTime',
         'arrivals', 'checkinAt', 'leftAt', 'followups', 'status', 'cancelReason',
-        'autoClosed', 'datangDiasumsikan', 'izinTumpang', 'lunas',
+        'autoClosed', 'datangDiasumsikan', 'izinTumpang', 'lunas', 'tanpaDpAlasan',
         'source', 'picType', 'picName', 'member', 'memberNo', 'notes', 'vip',
         'createdBy', 'createdAt', 'updatedAt', 'log',
     ];
@@ -632,6 +655,9 @@ class ReservasiController
             }
             if (! is_string($value)) {
                 return self::rowTypeError($key, 'a string');
+            }
+            if ($key === 'tanpaDpAlasan' && mb_strlen($value) > 200) {
+                return self::rowTypeError($key, 'at most 200 characters');
             }
             // Seat-until time set in the booking form (owner, Dec 2026): "" or HH:MM.
             if ($key === 'timeEnd' && $value !== '' && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $value) !== 1) {
@@ -710,6 +736,17 @@ class ReservasiController
     /** Module admins of reservasi count as `admin`, as the old SSO did (deploy/reservasi:3683). */
     private function mayDelete(Request $r): bool
     {
+        return $this->mayEdit($r, HapusReservasiGate::ROW);
+    }
+
+    /** The actor when they may set the booking rules and pass a DP-required day, else null. */
+    private function pengatur(Request $r): ?array
+    {
+        return $this->mayEdit($r, ReservasiAturan::PERM_ROW) ? $this->actor($r) : null;
+    }
+
+    private function mayEdit(Request $r, string $row): bool
+    {
         $user = $r->user();
         $id = (string) $user->getKey();
         if ($this->access->isModuleAdmin($id, 'reservasi')) {
@@ -721,7 +758,7 @@ class ReservasiController
             }
         }
 
-        return HapusReservasiGate::allowed($role, ($this->state->readMaster() ?? [])['perms'] ?? null);
+        return HapusReservasiGate::allowed($role, ($this->state->readMaster() ?? [])['perms'] ?? null, $row);
     }
 
     private function danaMasukOnly(Request $r): bool

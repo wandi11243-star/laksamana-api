@@ -36,6 +36,7 @@ Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent|cashier|f
     Route::get('dana-masuk', [C::class, 'danaMasuk']);
     Route::get('guests/summary', [C::class, 'guestSummary']);
     Route::get('ver', [C::class, 'ver']);
+    Route::get('event-closures', [C::class, 'eventClosures']);
     Route::get('reservations', [C::class, 'index']);
     Route::get('reservations/export', [C::class, 'export']);
     Route::get('reservations/{id}', [C::class, 'show']);

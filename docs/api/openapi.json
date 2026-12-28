@@ -1112,6 +1112,84 @@
             "minimum": 1,
             "maximum": 60
           },
+          "rekrutmenTargetHari": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "rekrutmenTargetLevel": {
+            "type": "object",
+            "description": "HR time target in days per job level of a manpower request. Admin Modul HRIS only.",
+            "required": [
+              "CREW",
+              "STAFF",
+              "LEAD",
+              "MANAGER"
+            ],
+            "properties": {
+              "CREW": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "STAFF": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "LEAD": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              "MANAGER": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              }
+            }
+          },
+          "rekrutmenTargetBuffer": {
+            "type": "object",
+            "description": "Buffer stock target: how many ready candidates to keep per position name. A target of 0 removes the position. Admin Modul HRIS only.",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50
+            }
+          },
+          "rekrutmenBatasHari": {
+            "type": "object",
+            "description": "Days a candidate may stay in each active stage before the row is flagged late.",
+            "required": [
+              "BARU",
+              "DISARING",
+              "INTERVIEW",
+              "DITAWARI"
+            ],
+            "properties": {
+              "BARU": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "DISARING": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "INTERVIEW": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              },
+              "DITAWARI": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60
+              }
+            }
+          },
           "rekrutmenAlasanTolak": {
             "type": "array",
             "items": {
@@ -14965,6 +15043,24 @@
                   },
                   "kualifikasi": {
                     "type": "string"
+                  },
+                  "level": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "CREW",
+                      "STAFF",
+                      "LEAD",
+                      "MANAGER",
+                      null
+                    ],
+                    "description": "Job level; sets the HR time target (rekrutmenTargetLevel). Saved only after the level columns exist in the database."
+                  },
+                  "mendesak": {
+                    "type": "boolean",
+                    "description": "Urgent flag."
                   }
                 }
               }
@@ -15070,6 +15166,199 @@
           },
           "403": {
             "description": "Forbidden (module not granted, wrong role, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berubah"
+                ],
+                "properties": {
+                  "berubah": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/permintaan/{id}/tunda": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Pause the HR clock of an approved manpower request",
+        "operationId": "postApiV1HrisPermintaanIdTunda",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, wrong role, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version conflict or wrong pause state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berubah",
+                  "alasan"
+                ],
+                "properties": {
+                  "berubah": {
+                    "type": "integer"
+                  },
+                  "alasan": {
+                    "type": "string",
+                    "maxLength": 255
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/permintaan/{id}/lanjut": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Resume a paused manpower request",
+        "operationId": "postApiV1HrisPermintaanIdLanjut",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, wrong role, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version conflict or wrong pause state",
             "content": {
               "application/json": {
                 "schema": {
@@ -15432,6 +15721,24 @@
                   },
                   "kualifikasi": {
                     "type": "string"
+                  },
+                  "level": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "CREW",
+                      "STAFF",
+                      "LEAD",
+                      "MANAGER",
+                      null
+                    ],
+                    "description": "Job level; sets the HR time target (rekrutmenTargetLevel). Saved only after the level columns exist in the database."
+                  },
+                  "mendesak": {
+                    "type": "boolean",
+                    "description": "Urgent flag."
                   },
                   "biaya_per_orang": {
                     "type": "integer"
@@ -27848,6 +28155,182 @@
                   "berubah",
                   "alasan"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/dasbor": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Recruitment dashboard",
+        "description": "HR or superadmin only; no cost figures. `data.kartu`: orang_dibutuhkan (open seats of approved, unfilled, not closed requests), kandidat_proses (applications in BARU to DITAWARI), buffer_siap (candidates in the buffer, see /hris/rekrutmen/buffer), rata_proses_hr (mean HR days of requests whose last needed offer was accepted in the last rata_bulan months, paused days left out; null with no sample, rata_contoh is the sample size), perlu_ditindak (items needing action). `data.berjalan`: running requests, mendesak first, each with level, jumlah, terisi, tahap counts, proses_hr and target. `data.perlu_ditindak`: items with jenis (PERMINTAAN_BARU, PROSES_LEWAT_TARGET, DRAF_BELUM_TERBIT, LAMARAN_LEWAT_BATAS), ref (request or application id) and teks.",
+        "operationId": "getHrisRekrutmenDasbor",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/buffer": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Recruitment buffer",
+        "description": "HR or superadmin only. Candidates worth calling again, grouped by the position of their latest application. A candidate is in the buffer when no application of theirs is running or accepted, the latest one ended as DITOLAK with alasan \"Kuota sudah penuh\" or as MUNDUR, and no attended interview ended in TIDAK. `data.kelompok[]`: posisi, jenis_kerja, jumlah, kandidat[] (id, nama, hp_samar, domisili, tag, alasan KUOTA or MUNDUR, kesimpulan LANJUT, PERTIMBANGKAN or null, lamaran_id, terakhir_aktif_at, hapus_setelah); LANJUT first, MUNDUR last. `data.stok[]`: posisi, siap (ready candidates), target (from rekrutmenTargetBuffer, 0 when unset), dibutuhkan (an open vacancy exists); lowest fill ratio first. `data.di_bawah_target`: positions with a target and fewer ready candidates. `data.total`, `data.retensi_bulan`. At most 300 candidates are read. Nothing is stored for the buffer.",
+        "operationId": "getHrisRekrutmenBuffer",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/scan-cv": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Scan a CV",
+        "description": "HR or superadmin only. Reads one CV and stores nothing: the file is read on this server and sent nowhere else. Body: `cv` (base64), `cv_nama` (PDF, DOCX or TXT), optional `lowongan_id`. `data`: `teks_terbaca` (false for photos and scanned PDFs, with `catatan` saying why), `kontak` (nama, hp, email, domisili; each may be null and HR must confirm), `cocok` (null when no vacancy is given or it lists no criteria; otherwise `persen`, `ditemukan[]`, `belum[]`, from a keyword check of the vacancy criteria against the CV text). It is not a verdict on the person and never moves a stage.",
+        "operationId": "postHrisRekrutmenScanCv",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cv",
+                  "cv_nama"
+                ],
+                "properties": {
+                  "cv": {
+                    "type": "string"
+                  },
+                  "cv_nama": {
+                    "type": "string"
+                  },
+                  "lowongan_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }

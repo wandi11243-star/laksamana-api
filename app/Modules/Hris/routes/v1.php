@@ -262,6 +262,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::patch('permintaan/{id}', [N::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::post('permintaan/{id}/decision', [N::class, 'decide'])->where('id', '[A-Za-z0-9-]+');
     Route::post('permintaan/{id}/kirim-ulang', [N::class, 'resend'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('permintaan/{id}/tunda', [N::class, 'tunda'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('permintaan/{id}/lanjut', [N::class, 'lanjut'])->where('id', '[A-Za-z0-9-]+');
     Route::delete('permintaan/{id}', [N::class, 'destroy'])->where('id', '[A-Za-z0-9-]+');
 
     Route::get('lowongan', [A::class, 'lowongan']);
@@ -272,6 +274,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
 
     Route::post('lowongan/{id}/lamaran', [LM::class, 'store'])->where('id', '[A-Za-z0-9-]+');
     Route::get('rekrutmen/jadwal', [WW::class, 'jadwal']);
+    Route::get('rekrutmen/dasbor', [N::class, 'dasbor']);
+    Route::get('rekrutmen/buffer', [N::class, 'buffer']);
+    Route::post('rekrutmen/scan-cv', [LM::class, 'pindai']);
     Route::post('lamaran/{id}/wawancara/pratinjau', [WW::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/wawancara', [WW::class, 'store'])->where('id', '[A-Za-z0-9-]+');
     Route::patch('wawancara/{id}', [WW::class, 'update'])->where('id', '[A-Za-z0-9-]+');

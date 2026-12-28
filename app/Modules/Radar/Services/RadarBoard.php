@@ -4,9 +4,11 @@ namespace App\Modules\Radar\Services;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Bd\Services\BdState;
+use App\Modules\Event\Services\EventRecords;
 use App\Modules\Event\Services\EventState;
 use App\Modules\Marketing\Services\MarketingState;
 use App\Modules\Reservasi\Services\ReservasiRecords;
+use App\Modules\Ticketing\Services\BoxOffice;
 use Throwable;
 
 /**
@@ -32,6 +34,8 @@ class RadarBoard
         private readonly EventState $event,
         private readonly ReservasiRecords $reservasi,
         private readonly BdState $bd,
+        private readonly EventRecords $records,
+        private readonly BoxOffice $tickets,
     ) {}
 
     /** radarBolehUang(): Head in the Tim column, or admin of radar / superadmin. */
@@ -72,7 +76,7 @@ class RadarBoard
         $mktEvents = is_array($mkt) ? (is_array($mkt['events'] ?? null) ? $mkt['events'] : []) : [];
         $mktVip = is_array($mkt) ? (is_array($mkt['vip'] ?? null) ? $mkt['vip'] : []) : [];
         $evtEvents = is_array($evt) ? (is_array($evt['events'] ?? null) ? $evt['events'] : []) : [];
-        $agenda = RadarRules::agenda($mktEvents, $mktVip, $evtEvents, $from, $to);
+        $agenda = RadarRules::agenda($mktEvents, $mktVip, array_map($this->realCapacity(...), $evtEvents), $from, $to);
 
         $reservations = [];
         foreach (is_array($rsv) ? $rsv : [] as $r) {
@@ -101,6 +105,20 @@ class RadarBoard
     }
 
     /**
+     * A ticketed event shows the places it really sells, not the number typed on
+     * its form. The typed one stays when there is no plan yet or it cannot be read.
+     */
+    private function realCapacity(mixed $event): mixed
+    {
+        if (! is_array($event) || empty($event['is_ticketed'])) {
+            return $event;
+        }
+        $n = rescue(fn () => array_sum($this->tickets->places((string) ($event['id'] ?? ''))), 0);
+
+        return $n > 0 ? ['capacity' => $n] + $event : $event;
+    }
+
+    /**
      * One agenda item for the detail panel and the Detail Lengkap page, in the
      * narrow shape of its source. null = not found or not on the board (only
      * what will happen is shown, so only that can be opened).
@@ -112,6 +130,7 @@ class RadarBoard
             if (! $e) {
                 return null;
             }
+            $e = $this->realCapacity($e);
             $a = RadarRules::agenda([], [], [$e], '0000-00-00', '9999-12-31')[0] ?? null;
             if (! $a) {
                 return null;
@@ -160,6 +179,7 @@ class RadarBoard
                 'mktPIC' => $picNama, 'hp' => (string) ($row['hp'] ?? ''), 'perusahaan' => (string) ($row['perusahaan'] ?? ''),
                 'catatan' => (string) ($row['catatan'] ?? ''),
                 'dp' => RadarRules::vipDp($row, $money),
+                'lampiran' => RadarRules::vipFiles($row),
             ], 'klien' => $klien];
         }
 
@@ -178,6 +198,50 @@ class RadarBoard
      * Marketing files also hold payment receipts, which a Radar holder must not
      * reach by guessing a key.
      */
+    /**
+     * Ticket sales of a ticketed event on the board, with what each ticket gets:
+     * the categories, packages and menu posters of the event briefing (E.3).
+     */
+    public function tiket(string $eventId): array
+    {
+        $b = $this->briefing($eventId);
+        $text = fn (mixed $v) => is_scalar($v) ? (string) $v : '';
+        $list = fn (string $k) => array_values(array_filter(is_array($b[$k] ?? null) ? $b[$k] : [], 'is_array'));
+
+        return $this->tickets->salesSummary($eventId) + [
+            'paket' => array_map(fn ($k) => [
+                'nama' => $text($k['nama'] ?? ''), 'paket' => $text($k['paket'] ?? ''), 'area' => $text($k['area'] ?? ''),
+                'harga' => (int) ($k['harga'] ?? 0), 'free' => (bool) ($k['free'] ?? false),
+            ], $list('kategori')),
+            'catatanPaket' => $text($b['catatanPaket'] ?? ''),
+            'menu' => array_map(fn ($f) => ['key' => $text($f['key'] ?? ''), 'name' => $text($f['name'] ?? ''), 'ket' => $text($f['ket'] ?? '')], $list('posterMenu')),
+        ];
+    }
+
+    /** Is $key a menu poster of a ticketed event on the board? Nothing else of the briefing opens. */
+    public function menuAllowed(string $key): bool
+    {
+        foreach ($this->event->emsRows('events') as $e) {
+            if (! is_array($e) || empty($e['is_ticketed']) || ! RadarRules::willHappen(['sumber' => 'evt', 'status' => $e['status'] ?? ''])) {
+                continue;
+            }
+            foreach ($this->briefing((string) ($e['id'] ?? ''))['posterMenu'] ?? [] as $f) {
+                if (($f['key'] ?? null) === $key) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function briefing(string $eventId): array
+    {
+        $b = $this->records->detail($eventId)['record']['briefing'] ?? [];
+
+        return is_array($b) ? $b : [];
+    }
+
     public function attachmentAllowed(string $key, bool $money): bool
     {
         foreach ($this->marketing->eventsWithStatus(RadarRules::MKT_JALAN) as $e) {
@@ -186,6 +250,20 @@ class RadarBoard
             }
             $d = RadarRules::detailForBoard(is_array($e['detail'] ?? null) ? $e['detail'] : [], $money);
             if (in_array($key, RadarRules::attachmentKeys($d), true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Is $key a supporting document of a VIP reservation on the board? Its DP proofs never are. */
+    public function vipFileAllowed(string $key): bool
+    {
+        foreach ($this->marketing->vipMentioning($key) as $v) {
+            // agenda() is the same gate the detail uses: a cancelled reservation closes its files too.
+            if (in_array($key, array_column(RadarRules::vipFiles($v), 'key'), true)
+                && RadarRules::agenda([], [$v], [], '0000-00-00', '9999-12-31') !== []) {
                 return true;
             }
         }

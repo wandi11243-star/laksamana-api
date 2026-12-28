@@ -120,6 +120,11 @@ final class HrisSettingsService
                 ['nama' => 'TJ Service Charge', 'teks' => '(Sesuai ketentuan perusahaan)']],
         ],
         'rekrutmenRetensiBulan' => 12,
+        // Days a candidate may sit in each active stage, and days HR may take per request.
+        'rekrutmenBatasHari' => ['BARU' => 1, 'DISARING' => 2, 'INTERVIEW' => 4, 'DITAWARI' => 3],
+        'rekrutmenTargetHari' => 21,
+        'rekrutmenTargetLevel' => ['CREW' => 14, 'STAFF' => 21, 'LEAD' => 30, 'MANAGER' => 45],
+        'rekrutmenTargetBuffer' => [],
         'rekrutmenAlasanTolak' => ['Tidak sesuai kebutuhan', 'Kuota sudah penuh', 'Tidak bisa dihubungi', 'Tidak datang wawancara', 'Gaji/jadwal tidak cocok', 'Lainnya'],
         'rekrutmenTag' => ['Berpengalaman', 'Bisa shift malam', 'Panggil lagi'],
         'rekrutmenTemplatePesan' => [
@@ -231,6 +236,10 @@ final class HrisSettingsService
             'hr' => $this->cleanHr($v),
             'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
+            'rekrutmenTargetHari' => $int($v, 1, 365, $k),
+            'rekrutmenBatasHari' => $this->cleanBatasHari($v),
+            'rekrutmenTargetLevel' => $this->cleanTargetLevel($v),
+            'rekrutmenTargetBuffer' => $this->cleanTargetBuffer($v),
             'rekrutmenAlasanTolak', 'rekrutmenTag' => $this->cleanStringList($v, $k),
             'rekrutmenTemplatePesan' => $this->cleanTemplatePesan($v),
             'rekrutmenSuratPenawaran' => $this->cleanRekrutmenSurat($v),
@@ -251,6 +260,55 @@ final class HrisSettingsService
             'cutiBatasTerbawa' => $this->cleanBatasTerbawa($v),
             'absenDw' => $this->cleanAbsenDw($v),
         };
+    }
+
+    private function cleanBatasHari(mixed $v): array
+    {
+        $tahap = HrisRekrutmenWaktu::TAHAP_BATAS;
+        if (! is_array($v) || array_diff($tahap, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Batas hari wajib diisi untuk semua tahap.', 422);
+        }
+        $out = [];
+        foreach ($tahap as $t) {
+            $out[$t] = $this->cleanInt($v[$t], 1, 60, 'batas hari '.$t);
+        }
+
+        return $out;
+    }
+
+    /** Buffer stock target per position name; a target of 0 drops the position. */
+    private function cleanTargetBuffer(mixed $v): array
+    {
+        if (! is_array($v) || count($v) > 100) {
+            throw new HrisError('validation_failed', 'Target stok buffer tidak valid.', 422);
+        }
+        $out = [];
+        foreach ($v as $posisi => $n) {
+            $nama = trim((string) $posisi);
+            if ($nama === '' || mb_strlen($nama) > 120) {
+                throw new HrisError('validation_failed', 'Nama jabatan target stok tidak valid.', 422);
+            }
+            $angka = $this->cleanInt($n, 0, 50, 'target stok '.$nama);
+            if ($angka > 0) {
+                $out[$nama] = $angka;
+            }
+        }
+
+        return $out;
+    }
+
+    private function cleanTargetLevel(mixed $v): array
+    {
+        $level = HrisRekrutmenWaktu::LEVEL;
+        if (! is_array($v) || array_diff($level, array_keys($v)) !== []) {
+            throw new HrisError('validation_failed', 'Target hari wajib diisi untuk semua level.', 422);
+        }
+        $out = [];
+        foreach ($level as $l) {
+            $out[$l] = $this->cleanInt($v[$l], 1, 365, 'target hari '.$l);
+        }
+
+        return $out;
     }
 
     private function cleanTemplatePesan(mixed $v): array

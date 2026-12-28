@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisLamaran;
@@ -11,6 +12,7 @@ use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPermintaanTenaga;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -26,7 +28,26 @@ final class HrisRekrutmenService
         private readonly HrisSettingsService $settings,
         private readonly HrisDivisiService $divisi,
         private readonly HrisLamaranService $lamaran,
+        private readonly AccountRepository $users,
     ) {}
+
+    /** @var array<string,?string> */
+    private array $namaPemohon = [];
+
+    /** Requester name for the detail panel; null when the account is gone. */
+    private function namaPemohon(string $id): ?string
+    {
+        if (! array_key_exists($id, $this->namaPemohon)) {
+            try {
+                $u = $id === '' ? null : $this->users->userById($id);
+                $this->namaPemohon[$id] = $u ? (string) ($u['name'] ?? '') : null;
+            } catch (\Throwable) {
+                $this->namaPemohon[$id] = null;
+            }
+        }
+
+        return $this->namaPemohon[$id];
+    }
 
     private static function s(mixed $v): string
     {
@@ -79,6 +100,7 @@ final class HrisRekrutmenService
         if ($tgl !== '' && PunchRules::tglValid($tgl) === '') {
             throw new HrisError('validation_failed', 'Tanggal dibutuhkan harus YYYY-MM-DD.', 422);
         }
+        $level = self::level($in['level'] ?? null);
         $row = HrisPermintaanTenaga::query()->create([
             'divisi' => mb_substr($divisi, 0, 64), 'posisi' => mb_substr($posisi, 0, 120),
             'jumlah' => max(1, min(100, (int) ($in['jumlah'] ?? 1))), 'jenis' => $jenis,
@@ -87,7 +109,7 @@ final class HrisRekrutmenService
             'kualifikasi' => mb_substr(self::s($in['kualifikasi'] ?? ''), 0, 2000) ?: null,
             'status' => 'MENUNGGU_HR', 'pemohon_id' => $uid,
             'jenis_kerja' => self::jenisKerja($in['jenis_kerja'] ?? 'KARYAWAN'),
-        ]);
+        ] + (self::kolomLevelAda() ? ['level' => $level, 'mendesak' => self::ya($in['mendesak'] ?? false)] : []));
         $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_dibuat', 'hris_permintaan_tenaga', $row->id, []);
 
         return $row;
@@ -124,6 +146,7 @@ final class HrisRekrutmenService
         $lowonganStatus = array_key_exists('lowongan_status', $attributes)
             ? $r->lowongan_status
             : HrisLowongan::query()->where('permintaan_id', $r->id)->value('status');
+        $low = HrisLowongan::query()->where('permintaan_id', $r->id)->first();
         $out = [
             'id' => $r->id, 'divisi' => $r->divisi, 'divisi_nama' => $divisiNama,
             'lowongan_status' => $lowonganStatus,
@@ -131,19 +154,136 @@ final class HrisRekrutmenService
             'jumlah' => (int) $r->jumlah, 'jenis' => $r->jenis, 'jenis_kerja' => $r->jenis_kerja ?: 'KARYAWAN', 'alasan' => $r->alasan,
             'dibutuhkan_tgl' => $r->dibutuhkan_tgl?->format('Y-m-d'),
             'kualifikasi' => $r->kualifikasi, 'status' => $r->status,
-            'pemohon_id' => $r->pemohon_id,
+            'pemohon_id' => $r->pemohon_id, 'pemohon_nama' => $this->namaPemohon((string) $r->pemohon_id),
+            'dibuat' => $r->created_at?->getTimestampMs(),
             'hr_oleh' => $r->hr_oleh, 'hr_at' => (int) $r->hr_at, 'hr_nota' => $r->hr_nota,
             'penyetuju_oleh' => $r->owner_oleh, 'penyetuju_at' => (int) $r->owner_at, 'penyetuju_nota' => $r->owner_nota,
             'jumlah_final' => $r->jumlah_final ? (int) $r->jumlah_final : null,
             'alasan_ubah' => $r->alasan_ubah,
-            'pemenuhan' => $this->lamaran->pemenuhan(HrisLowongan::query()->where('permintaan_id', $r->id)->first()),
+            'level' => self::level($attributes['level'] ?? null),
+            'mendesak' => (bool) ($attributes['mendesak'] ?? false),
+            'pemenuhan' => $this->lamaran->pemenuhan($low),
             'berubah' => (int) $r->version,
-        ];
+        ] + $this->bentukWaktu($r, $attributes, $low);
         if ($bolehBiaya) {
             $out['biaya_per_orang'] = $r->biaya_per_orang === null ? null : (int) $r->biaya_per_orang;
         }
 
         return $out;
+    }
+
+    /**
+     * Pause state and the three waiting times of a request. The pause columns
+     * arrive with a manual SQL on the server (deploy runs no migrations), so
+     * a missing column reads as "not paused" instead of an error.
+     *
+     * @param  array<string,mixed>  $attributes
+     * @return array<string,mixed>
+     */
+    private function bentukWaktu(HrisPermintaanTenaga $r, array $attributes, ?HrisLowongan $low): array
+    {
+        $sejak = (int) ($attributes['ditunda_sejak'] ?? 0);
+        $jeda = (int) ($attributes['jeda_hari'] ?? 0);
+        $out = ['ditunda' => $sejak > 0, 'ditunda_sejak' => $sejak > 0 ? $sejak : null,
+            'ditunda_alasan' => (string) ($attributes['ditunda_alasan'] ?? ''), 'jeda_hari' => $jeda, 'lama' => null];
+        if (in_array($r->status, ['DITOLAK', 'DIBATALKAN'], true)) {
+            return $out;
+        }
+        $now = PunchRules::ms();
+        $setuju = null;
+        $hrSelesai = null;
+        $selesai = null;
+        if ($r->status === 'DISETUJUI') {
+            $setuju = (int) $r->owner_at > 0 ? (int) $r->owner_at : (int) $r->hr_at;
+            if ($low) {
+                ['hr_selesai' => $hrSelesai, 'mulai_selesai' => $selesai] = $this->lamaran->waktuPemenuhan($low);
+            }
+        }
+        $jedaTotal = $jeda + ($sejak > 0 ? HrisRekrutmenWaktu::hari($sejak, $now) : 0);
+        $target = HrisRekrutmenWaktu::targetUntuk(
+            self::level($attributes['level'] ?? null),
+            $this->settings->get('rekrutmenTargetLevel'),
+            (int) $this->settings->get('rekrutmenTargetHari', HrisRekrutmenWaktu::TARGET_AWAL));
+        $out['lama'] = HrisRekrutmenWaktu::lama(
+            $r->created_at?->getTimestampMs() ?? $now, $setuju > 0 ? $setuju : null, $hrSelesai, $selesai, $now, $jedaTotal, $target);
+
+        return $out;
+    }
+
+    /** Job level of a request; anything unknown reads as "no level". */
+    private static function level(mixed $v): ?string
+    {
+        $l = strtoupper(self::s($v));
+
+        return in_array($l, HrisRekrutmenWaktu::LEVEL, true) ? $l : null;
+    }
+
+    /** The level and urgent columns arrive with a manual SQL, like the pause columns. */
+    private static function kolomLevelAda(): bool
+    {
+        return Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'level')
+            && Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'mendesak');
+    }
+
+    private static function kolomTundaAda(): bool
+    {
+        return Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'ditunda_sejak')
+            && Schema::connection('core')->hasColumn('hris_permintaan_tenaga', 'jeda_hari');
+    }
+
+    /** Stops the HR clock of an approved request (budget freeze, waiting for the owner, and so on). */
+    public function tundaPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        $this->assertHrAtauSuperadmin($me, 'Menunda permintaan tenaga');
+        $alasan = mb_substr(self::s($in['alasan'] ?? ''), 0, 255);
+        if ($alasan === '') {
+            throw new HrisError('validation_failed', 'Tulis alasan menunda.', 422);
+        }
+        if (! self::kolomTundaAda()) {
+            throw new HrisError('belum_siap', 'Fitur tunda belum aktif di server: kolom database belum ditambahkan.', 503);
+        }
+
+        return DB::connection('core')->transaction(function () use ($me, $row, $in, $alasan) {
+            $row = HrisPermintaanTenaga::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            if ($row->status !== 'DISETUJUI') {
+                throw new HrisError('validation_failed', 'Hanya permintaan yang sudah disetujui yang bisa ditunda.', 422);
+            }
+            if ((int) $row->ditunda_sejak > 0) {
+                throw new HrisError('already_decided', 'Permintaan ini sudah ditunda. Muat ulang dulu.', 409);
+            }
+            $low = HrisLowongan::query()->where('permintaan_id', $row->id)->first();
+            if ($low && $this->lamaran->pemenuhan($low)['label'] === 'TERPENUHI') {
+                throw new HrisError('validation_failed', 'Permintaan ini sudah terpenuhi.', 422);
+            }
+            $row->fill(['ditunda_sejak' => PunchRules::ms(), 'ditunda_alasan' => $alasan])->save();
+            $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_ditunda', 'hris_permintaan_tenaga', $row->id, ['alasan' => $alasan]);
+
+            return $row->fresh();
+        });
+    }
+
+    /** Starts the HR clock again; the paused days stay out of the count. */
+    public function lanjutPermintaan(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga
+    {
+        $this->assertHrAtauSuperadmin($me, 'Melanjutkan permintaan tenaga');
+        if (! self::kolomTundaAda()) {
+            throw new HrisError('belum_siap', 'Fitur tunda belum aktif di server: kolom database belum ditambahkan.', 503);
+        }
+
+        return DB::connection('core')->transaction(function () use ($me, $row, $in) {
+            $row = HrisPermintaanTenaga::query()->lockForUpdate()->findOrFail($row->id);
+            HrisDivisiService::assertVersion($row->version, $in);
+            $sejak = (int) $row->ditunda_sejak;
+            if ($sejak <= 0) {
+                throw new HrisError('already_decided', 'Permintaan ini tidak sedang ditunda. Muat ulang dulu.', 409);
+            }
+            $hari = HrisRekrutmenWaktu::hari($sejak, PunchRules::ms());
+            $row->fill(['ditunda_sejak' => null, 'ditunda_alasan' => '', 'jeda_hari' => (int) $row->jeda_hari + $hari])->save();
+            $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_dilanjutkan', 'hris_permintaan_tenaga', $row->id, ['hari_ditunda' => $hari]);
+
+            return $row->fresh();
+        });
     }
 
     private static function jenisKerja(mixed $v): string
@@ -161,13 +301,15 @@ final class HrisRekrutmenService
         HrisDivisiService::assertVersion($row->version, $in);
         $hr = $this->lingkup->isHr($me) || $this->access->isSuperadmin(self::s($me['id'] ?? ''));
         if ($hr) {
-            if (in_array($row->status, ['DISETUJUI', 'DITOLAK', 'DIBATALKAN'], true)) {
+            if (in_array($row->status, ['DITOLAK', 'DIBATALKAN'], true)
+                || ($row->status === 'DISETUJUI' && array_diff(array_keys($in), ['berubah', 'level', 'mendesak']) !== [])) {
                 throw new HrisError('validation_failed', 'Permintaan ini sudah final.', 422);
             }
             if ($row->status === 'MENUNGGU_SETUJU' && (array_key_exists('jumlah', $in) || array_key_exists('biaya_per_orang', $in))) {
                 throw new HrisError('validation_failed', 'Kembalikan permintaan ke HR sebelum mengubah jumlah atau biaya.', 422);
             }
-            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang,
+                'level' => $row->level, 'mendesak' => $row->mendesak];
             $data = [];
             foreach (['posisi' => 120, 'alasan' => 500, 'kualifikasi' => 2000] as $key => $max) {
                 if (array_key_exists($key, $in)) {
@@ -189,12 +331,14 @@ final class HrisRekrutmenService
             if (array_key_exists('jenis_kerja', $in)) {
                 $data['jenis_kerja'] = self::jenisKerja($in['jenis_kerja']);
             }
+            $data += $this->levelMendesak($in);
             if ($data === []) {
                 return $row;
             }
             $row->fill($data)->save();
         } elseif ($row->pemohon_id === self::s($me['id'] ?? '') && $row->status === 'DIKEMBALIKAN') {
-            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang];
+            $nilaiLama = ['jumlah_final' => $row->jumlah_final, 'alasan_ubah' => $row->alasan_ubah, 'biaya_per_orang' => $row->biaya_per_orang,
+                'level' => $row->level, 'mendesak' => $row->mendesak];
             $data = array_intersect_key($in, array_flip(['posisi', 'jumlah', 'jenis', 'alasan', 'dibutuhkan_tgl', 'kualifikasi']));
             if (isset($data['jenis']) && ! in_array(strtoupper(self::s($data['jenis'])), ['TAMBAHAN', 'PENGGANTI'], true)) {
                 throw new HrisError('validation_failed', 'Jenis harus Tambahan atau Pengganti.', 422);
@@ -205,12 +349,13 @@ final class HrisRekrutmenService
             if (array_key_exists('jenis_kerja', $in)) {
                 $data['jenis_kerja'] = self::jenisKerja($in['jenis_kerja']);
             }
+            $data += $this->levelMendesak($in);
             $row->fill($data)->save();
         } else {
             throw new HrisError('forbidden', 'Permintaan hanya bisa diubah HR atau pemohonnya setelah dikembalikan.', 403);
         }
         $perubahanAudit = [];
-        foreach (['jumlah_final', 'alasan_ubah', 'biaya_per_orang'] as $kunci) {
+        foreach (['jumlah_final', 'alasan_ubah', 'biaya_per_orang', 'level', 'mendesak'] as $kunci) {
             if (array_key_exists($kunci, $row->getChanges())) {
                 $perubahanAudit[$kunci] = ['lama' => $nilaiLama[$kunci] ?? null, 'baru' => $row->{$kunci}];
             }
@@ -218,6 +363,23 @@ final class HrisRekrutmenService
         $this->audit->record(self::s($me['name'] ?? ''), 'permintaan_diubah', 'hris_permintaan_tenaga', $row->id, $perubahanAudit);
 
         return $row->fresh();
+    }
+
+    /** @return array<string,mixed> level/mendesak from an edit; empty when the columns are not there yet */
+    private function levelMendesak(array $in): array
+    {
+        if (! self::kolomLevelAda()) {
+            return [];
+        }
+        $out = [];
+        if (array_key_exists('level', $in)) {
+            $out['level'] = self::level($in['level']);
+        }
+        if (array_key_exists('mendesak', $in)) {
+            $out['mendesak'] = self::ya($in['mendesak']);
+        }
+
+        return $out;
     }
 
     public function kirimUlang(array $me, HrisPermintaanTenaga $row, array $in): HrisPermintaanTenaga

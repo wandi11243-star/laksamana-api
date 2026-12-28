@@ -24,10 +24,15 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 |---|---|---|
 | GET | `/hris/permintaan` | Kepala Divisi (Divisi sendiri, tanpa biaya), HR (semua, dengan biaya), atau Penyetuju (yang menunggu persetujuannya, dengan biaya) |
 | GET | `/hris/permintaan/divisi` | `{id: kode, nama}` untuk Divisi aktif; Kepala Divisi hanya menerima Divisi yang dipimpinnya; HR dan Penyetuju Rekrutmen dapat membaca daftar |
-| POST | `/hris/permintaan` | Kepala Divisi atau HR membuat permintaan; menerima `jenis_kerja` (`KARYAWAN`/`PEKERJA_HARIAN`) |
-| PATCH | `/hris/permintaan/{id}` | HR mengubah permintaan belum final; pemohon mengubah permintaan berstatus `DIKEMBALIKAN`; wajib `berubah` |
+| POST | `/hris/permintaan` | Kepala Divisi atau HR membuat permintaan; menerima `jenis_kerja` (`KARYAWAN`/`PEKERJA_HARIAN`), `level` (`CREW`/`STAFF`/`LEAD`/`MANAGER`) dan `mendesak` |
+| PATCH | `/hris/permintaan/{id}` | HR mengubah permintaan belum final (permintaan `DISETUJUI` hanya `level` dan `mendesak`); pemohon mengubah permintaan berstatus `DIKEMBALIKAN`; wajib `berubah` |
 | POST | `/hris/permintaan/{id}/decision` | `{status, nota?, jumlah_final?, alasan_ubah?, biaya_per_orang?, berubah}`. HR memeriksa `MENUNGGU_HR`; jika daftar penyetuju kosong, persetujuan membuat draf. Jika terisi, status menjadi `MENUNGGU_SETUJU`. Penyetuju atau superadmin memutus tahap itu |
 | POST | `/hris/permintaan/{id}/kirim-ulang` | Pemohon atau HR mengirim ulang permintaan yang dikembalikan; wajib `berubah` |
+| POST | `/hris/permintaan/{id}/tunda` | HR atau superadmin menghentikan jam proses HR pada permintaan `DISETUJUI` yang belum terpenuhi; `{alasan, berubah}`, `alasan` wajib (maks 255). Sudah ditunda: `409`; terpenuhi: `422`; kolom belum ada di database: `503 belum_siap`. Audit `permintaan_ditunda` |
+| POST | `/hris/permintaan/{id}/lanjut` | HR atau superadmin melanjutkan; hari tunda ditambahkan ke `jeda_hari`; wajib `berubah`. Tidak sedang ditunda: `409`. Audit `permintaan_dilanjutkan` |
+| GET | `/hris/rekrutmen/dasbor` | HR atau superadmin; angka dasbor rekrutmen tanpa biaya: `kartu` (`orang_dibutuhkan`, `kandidat_proses`, `buffer_siap`, `rata_proses_hr` dalam 6 bulan terakhir tanpa hari tunda, `perlu_ditindak`), `berjalan` (permintaan yang masih dicari, mendesak lebih dulu, dengan jumlah per tahap) dan `perlu_ditindak` (`PERMINTAAN_BARU`, `PROSES_LEWAT_TARGET`, `DRAF_BELUM_TERBIT`, `LAMARAN_LEWAT_BATAS`) |
+| GET | `/hris/rekrutmen/buffer` | HR atau superadmin; kandidat yang layak dipanggil lagi per posisi. Masuk buffer bila tidak punya lamaran berjalan atau diterima, lamaran terakhirnya `DITOLAK` dengan alasan "Kuota sudah penuh" atau `MUNDUR`, dan tidak ada wawancara yang berakhir `TIDAK`. HR juga bisa memasukkan sendiri lewat `POST /hris/lamaran/{id}/tahap` dengan alasan "Disimpan ke buffer" (berlaku apa pun hasil wawancaranya). Tidak ada data baru yang disimpan; daftar dibaca dari riwayat lamaran. Urutan: `LANJUT` dulu, `MUNDUR` terakhir |
+| POST | `/hris/rekrutmen/scan-cv` | HR atau superadmin; membaca satu CV tanpa menyimpannya. Body `cv` (base64), `cv_nama` (PDF, DOCX atau TXT), `lowongan_id` opsional. Hasil: `teks_terbaca` (false untuk foto dan PDF pindaian, dengan `catatan`), `kontak` (nama, hp, email, domisili; tebakan, HR yang memastikan) dan `cocok` (`persen`, `ditemukan`, `belum`; pengecekan kata kunci kriteria lowongan terhadap teks CV, tanpa model AI dan tanpa layanan luar). Daftar lamaran (`GET /hris/lamaran`) memuat `cocok` (persen atau null) per kartu |
 | DELETE | `/hris/permintaan/{id}` | Pemohon atau HR membatalkan sebelum status final; wajib `berubah` |
 | GET | `/hris/lowongan?tutup=1` | HR membaca semua lowongan termasuk draf dan yang ditutup. Tanpa parameter, hanya `BUKA` |
 | POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |
@@ -85,6 +90,28 @@ CV lamaran lama disalin otomatis ke lamaran baru kandidat yang sama. Setelan
 aktif tidak dihapus. `hris:harian` menghapus kandidat kedaluwarsa beserta berkas,
 lamaran, dan riwayat. Admin Modul HRIS mengatur retensi, `rekrutmenAlasanTolak`,
 dan `rekrutmenTag` melalui `/hris/settings`.
+
+### Batas hari dan lama proses
+
+Hari dihitung per tanggal kalender WIB. `rekrutmenBatasHari` (`BARU`, `DISARING`,
+`INTERVIEW`, `DITAWARI`; bawaan 1, 2, 4, 3, rentang 1 sampai 60) adalah batas hari
+kandidat di tiap tahap. `rekrutmenTargetLevel` (`CREW` 14, `STAFF` 21, `LEAD` 30,
+`MANAGER` 45; rentang 1 sampai 365) adalah target proses HR per level jabatan
+permintaan. `rekrutmenTargetHari` (bawaan 21) dipakai untuk permintaan yang belum
+punya level. Ketiganya hanya bisa diubah Admin Modul HRIS.
+
+`GET /hris/lamaran` dan `GET /hris/lamaran/{id}` menambah `hari_di_tahap`,
+`batas_hari`, dan `status_sla` (`ok`, `batas`, `lewat`). Lamaran di tahap akhir
+(`DITERIMA`, `MUNDUR`) mengembalikan ketiganya `null`. Hari di tahap dihitung dari
+riwayat tahap terbaru, atau tanggal dibuat bila riwayat kosong.
+
+Respons permintaan menambah `ditunda`, `ditunda_sejak`, `ditunda_alasan`,
+`jeda_hari`, dan `lama` (`null` untuk `DITOLAK` dan `DIBATALKAN`). `lama` berisi
+`menunggu_persetujuan`, `proses_hr`, `menunggu_mulai`, `total`, `target`, `lewat`,
+`sisa`, dan `selesai`. `proses_hr` berjalan dari persetujuan sampai penerimaan
+terakhir yang dibutuhkan, dikurangi hari tunda. Skema perlu
+`docs/db/sql/tunda-permintaan-tenaga-hris.sql`; sebelum dijalankan, permintaan
+terbaca sebagai tidak ditunda.
 
 Talenta replacement, greenfield module on `core` (no legacy backend, no
 parity). Why it is a v1 module and not v2: [ADR-0009](../adr/0009-hris-greenfield-module-reading-v1.md).
@@ -1523,6 +1550,8 @@ face match, `toleransiTelat`, queue reasons). It is on only when `absenDw.mulai`
 
 A DW who punches on a day with **no approved assignment** is a *dadakan*. The punch is allowed whenever
 `absenDw.mulai <= today`, whatever `absenDw.divisi` says (that list only limits scheduled punches and the ALFA job).
+`absen_dw.aktif` on `me/today` and `me/dw-jadwal` follows the same rule: without an assignment it is `true` once the switch is on.
+Until 06:00 WIB `me/today` keeps last night's work date while its dadakan MASUK has no PULANG, so the DW can still clock out.
 The reason (`alasan`) stays required and the punch is always `MENUNGGU` (`alasan_antrean` `TANPA_SHIFT`, plus `LUAR_AREA`/`WAJAH` as usual),
 even when `tanpaShiftBoleh` is on. The ketukan has `info.dadakan = true` and `info.ajuan_id = null`; its PULANG is dadakan too.
 Membership rule (one place, `HrisDwKehadiranService::adalahDadakan`): a `dw:` punch with `info.dadakan` or with no `info.ajuan_id`.

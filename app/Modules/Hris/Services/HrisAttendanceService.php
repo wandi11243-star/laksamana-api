@@ -41,6 +41,9 @@ use Illuminate\Support\Str;
  */
 final class HrisAttendanceService
 {
+    /** Minute of the day until which last night's dadakan MASUK still counts as open on screen (06:00). */
+    private const DADAKAN_MALAM_SAMPAI = 360;
+
     public function __construct(
         private readonly JadwalService $jadwal,
         private readonly HrisSettingsService $settings,
@@ -350,13 +353,20 @@ final class HrisAttendanceService
      * that started yesterday is still open (its MASUK has no PULANG yet and
      * is under 18 h old), else the work date a MASUK now would get.
      *
+     * A dadakan MASUK (DW, no assignment) has no hours to tell that it crosses
+     * midnight, so it stays open on screen until DADAKAN_MALAM_SAMPAI; later
+     * than that it is a forgotten clock-out and must not hide today's shift.
+     *
      * @return array{0:string,1:array|null|false}
      */
     private function jadwalLayar(string $uid, int $now): array
     {
         $kemarin = date('Y-m-d', strtotime(PunchRules::tglWib($now).' -1 day'));
         $terbuka = HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
-            ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')->where('lintas_hari', true)
+            ->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+            ->when(HrisDwAkun::dwIdDari($uid) !== null && PunchRules::menitWib($now) < self::DADAKAN_MALAM_SAMPAI,
+                fn ($q) => $q->where(fn ($w) => $w->where('lintas_hari', true)->orWhere('shift_sumber', 'NONE')),
+                fn ($q) => $q->where('lintas_hari', true))
             ->where('waktu', '>=', $now - 18 * 3600 * 1000)->orderByDesc('waktu')->first();
         if ($terbuka && ! HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
             ->where('arah', 'PULANG')->where('blok', (int) $terbuka->blok)->exists()) {

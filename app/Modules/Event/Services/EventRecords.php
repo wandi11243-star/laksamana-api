@@ -437,7 +437,8 @@ class EventRecords
             $data['id'] = $id !== '' ? $id : self::newId();
             $data['staff'] = $staff;
             if (empty($data['checked_in_at'])) {
-                $data['checked_in_at'] = gmdate('Y-m-d\TH:i:s.v\Z');
+                // gmdate() always writes .000, and the newest row decides who is inside
+                $data['checked_in_at'] = now('UTC')->format('Y-m-d\TH:i:s.v\Z');
             }
             if (! $this->state->insertCheckin($data)) {
                 throw new EventConflict('exists');

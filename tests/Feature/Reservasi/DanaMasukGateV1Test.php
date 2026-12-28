@@ -126,3 +126,19 @@ it('G-15: DP Event opens to reservasi, cashier and finance, not to anyone', func
     $this->withToken(dmToken(dmUser('u-g15-closed', ['cashier'])))->getJson('/api/v1/marketing/clients')
         ->assertStatus(403);
 });
+
+it('Breakdown Sumber: a kompas holder reads the day of Marketing and Event, and nothing else there', function () {
+    $token = dmToken(dmUser('u-bd-kompas', ['kompas']));
+    $this->withToken($token)->getJson('/api/v1/marketing/events-on/2026-12-27')->assertOk()
+        ->assertJsonStructure(['data' => ['events', 'vip', 'settings']]);
+    $this->withToken($token)->getJson('/api/v1/event/events-on/2026-12-27')->assertOk();
+    foreach (['marketing/state', 'marketing/clients', 'event/state', 'event/events'] as $path) {
+        $this->withToken($token)->getJson("/api/v1/$path")->assertStatus(403)->assertJsonPath('error.code', 'module_not_granted');
+    }
+
+    $none = dmToken(dmUser('u-bd-none', ['hr']));
+    foreach (['marketing', 'event'] as $m) {
+        $this->withToken($none)->getJson("/api/v1/$m/events-on/2026-12-27")
+            ->assertStatus(403)->assertJsonPath('error.code', 'module_not_granted');
+    }
+});

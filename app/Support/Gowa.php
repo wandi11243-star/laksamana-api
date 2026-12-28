@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -21,11 +22,11 @@ class Gowa
         return (string) config('services.gowa.url') !== '' && (string) config('services.gowa.auth') !== '';
     }
 
-    private static function http()
+    private static function http(?string $device = null, int $timeout = 30)
     {
         [$u, $p] = array_pad(explode(':', (string) config('services.gowa.auth'), 2), 2, '');
-        $h = Http::baseUrl(rtrim((string) config('services.gowa.url'), '/'))->withBasicAuth($u, $p)->timeout(30)->acceptJson();
-        $dev = (string) config('services.gowa.device');
+        $h = Http::baseUrl(rtrim((string) config('services.gowa.url'), '/'))->withBasicAuth($u, $p)->timeout($timeout)->acceptJson();
+        $dev = $device ?? (string) config('services.gowa.device');
 
         return $dev !== '' ? $h->withHeaders(['X-Device-Id' => $dev]) : $h;
     }
@@ -101,5 +102,57 @@ class Gowa
         if (! $r->successful()) {
             throw new RuntimeException('Kirim WhatsApp gagal (HTTP '.$r->status().').');
         }
+    }
+
+    /** Every message goes to one test number instead of its real destination. */
+    public static function modeUji(): bool
+    {
+        return self::nomor((string) config('services.gowa.uji')) !== '';
+    }
+
+    /** Is this WhatsApp number (GOWA device) logged in and connected right now? */
+    public static function tersambung(string $device): bool
+    {
+        if (! self::aktif()) {
+            return false;
+        }
+        try {
+            $r = self::http($device, 10)->get('/devices/'.rawurlencode($device).'/status');
+        } catch (ConnectionException) {
+            return false;
+        }
+
+        return $r->successful() && $r->json('results.is_connected') === true && $r->json('results.is_logged_in') === true;
+    }
+
+    /**
+     * Send one message from a given number (GOWA device) and answer the
+     * WhatsApp message id. Unlike kirim() it tells "certainly not sent" from
+     * "maybe sent" (GowaGagal::$ragu), for messages that must not go twice.
+     */
+    public static function kirimDari(string $device, string $ke, string $teks): string
+    {
+        if (! self::aktif()) {
+            throw new GowaGagal('WhatsApp (GOWA) belum disambungkan di server.');
+        }
+        if (self::modeUji()) {
+            $teks = "[UJI — seharusnya ke {$ke}]\n\n".$teks;
+            $ke = self::nomor((string) config('services.gowa.uji'));
+        }
+        try {
+            $r = self::http($device)->post('/send/message', ['phone' => $ke, 'message' => $teks]);
+        } catch (ConnectionException $e) {
+            // cURL 6 / 7 = the server was never reached; anything else may have been sent.
+            $sampai = ! preg_match('/cURL error (6|7)\b/', $e->getMessage());
+            throw new GowaGagal($sampai ? 'WhatsApp tidak menjawab.' : 'Server WhatsApp tidak bisa dihubungi.', $sampai);
+        }
+        if ($r->successful() && $r->json('code') === 'SUCCESS') {
+            return (string) $r->json('results.message_id');
+        }
+        if ($r->status() === 401) {
+            throw new GowaGagal('Sandi WhatsApp di server sudah tidak cocok. Hubungi admin sistem.');
+        }
+        // GOWA's own error answer (JSON with a code) = not sent; a bare proxy error = unknown.
+        throw new GowaGagal('Kirim WhatsApp gagal (HTTP '.$r->status().').', $r->serverError() && ! is_string($r->json('code')) || $r->successful());
     }
 }

@@ -64,6 +64,15 @@ it('reads the VIP guest estimate from its upper bound (paxVipAngka)', function (
         ->and(R::vipPax([]))->toBe(0);
 });
 
+it('lists the supporting documents of a VIP reservation, never its DP proofs', function () {
+    $v = ['bukti' => [['key' => 'rc_bukti.jpg', 'name' => 'tf.jpg', 'nominal' => 1000000]],
+        'lampiran' => [['key' => 'ar_menu.jpg', 'name' => 'menu.jpg', 'size' => 9, 'by' => 'A'], ['key' => 'rc_bukti.jpg', 'name' => 'tf.jpg'], ['name' => 'tanpa key'], 'rusak', ['key' => 'ar_x.pdf']]];
+
+    expect(R::vipFiles($v))->toBe([['key' => 'ar_menu.jpg', 'name' => 'menu.jpg'], ['key' => 'ar_x.pdf', 'name' => 'berkas']])
+        ->and(R::vipFiles([]))->toBe([])
+        ->and(R::vipFiles(['lampiran' => 'rusak', 'bukti' => null]))->toBe([]);
+});
+
 it('narrows a reservation: no proofs or transfer data, DP only for those allowed', function () {
     $r = ['id' => 'r1', 'date' => '2026-10-02', 'name' => 'A', 'pax' => 4, 'phone' => '08', 'dpAmount' => 500000,
         'dpStatus' => 'Sudah', 'dps' => [['proofData' => 'data:x']], 'tfName' => 'A', 'dpProofData' => '@f:x', 'log' => []];
