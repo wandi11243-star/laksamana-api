@@ -191,7 +191,8 @@ class StockOrders
                 $kunci = StockSupport::lower($item);
                 if ($gabung && isset($adaBaris[$kunci]) && $adaBaris[$kunci]['unit'] === $unit) {
                     $lama = $adaBaris[$kunci];
-                    $qtyBaru = (float) $lama['qty'] + $qty;
+                    // 0.1 + 0.2 must read 0.3 on every screen and in the vendor's message.
+                    $qtyBaru = round((float) $lama['qty'] + $qty, 3);
                     $rec = json_decode((string) $lama['data']);
                     if (! is_object($rec)) {
                         $rec = new stdClass;
