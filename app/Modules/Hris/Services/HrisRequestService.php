@@ -270,7 +270,7 @@ final class HrisRequestService
     }
 
     /** @param  array<int,string>|null  $userIds */
-    public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null, ?array $viewer = null): array
+    public function list(?array $userIds, ?string $status, ?string $jenis, ?int $page = null, ?int $perPage = null, ?array $viewer = null, ?string $cari = null): array
     {
         $q = HrisPengajuan::query()->with('tahapan')->orderByDesc('created_at');
         if ($page !== null || $perPage !== null) {
@@ -289,6 +289,23 @@ final class HrisRequestService
         $jenis = Teks::s($jenis ?? '');
         if ($jenis !== '') {
             $q->where('jenis', self::assertJenis($jenis));
+        }
+        if (($cari = mb_strtolower(Teks::s($cari ?? ''))) !== '') {
+            // Names live in the account database, so match them first and
+            // search the request rows by those ids or by the reason text.
+            $ids = (clone $q)->reorder()->distinct()->pluck('user_id')->map(fn ($id) => (string) $id)->all();
+            $cocok = [];
+            try {
+                foreach ($ids === [] ? [] : $this->users->namesByIds($ids) as $id => $nama) {
+                    if (str_contains(mb_strtolower((string) $nama), $cari)) {
+                        $cocok[] = (string) $id;
+                    }
+                }
+            } catch (\Throwable) {
+                // Account database unreadable: the reason text still searches.
+            }
+            $q->where(fn ($w) => $w->whereIn('user_id', $cocok === [] ? ['__tidak_ada__'] : $cocok)
+                ->orWhere('alasan', 'like', '%'.addcslashes($cari, '%_\\').'%'));
         }
         if ($page === null && $perPage === null) {
             $out = [];

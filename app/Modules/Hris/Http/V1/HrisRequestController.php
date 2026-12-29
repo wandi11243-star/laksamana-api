@@ -34,6 +34,7 @@ final class HrisRequestController extends HrisBaseController
             'user' => ['nullable', 'string', 'max:64'],
             'status' => ['nullable', 'string', 'max:16'],
             'jenis' => ['nullable', 'string', 'max:8'],
+            'q' => ['nullable', 'string', 'max:120'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
@@ -43,10 +44,10 @@ final class HrisRequestController extends HrisBaseController
             $req = self::s($d['user'] ?? '');
             $scope = $this->lingkup->scopeUsers($me, $req === '' ? null : $req);
             if (! isset($d['page']) && ! isset($d['per_page'])) {
-                return ApiResponse::ok($this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null, null, null, $me));
+                return ApiResponse::ok($this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null, null, null, $me, $d['q'] ?? null));
             }
             $hasil = $this->pengajuan->list($scope, $d['status'] ?? null, $d['jenis'] ?? null,
-                (int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 500), $me);
+                (int) ($d['page'] ?? 1), (int) ($d['per_page'] ?? 500), $me, $d['q'] ?? null);
 
             return ApiResponse::ok($hasil['data'], $hasil['meta']);
         } catch (\Throwable $e) {

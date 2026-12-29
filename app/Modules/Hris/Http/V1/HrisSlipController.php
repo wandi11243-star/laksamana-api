@@ -6,7 +6,9 @@ namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisGajiTalentaService;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisSlipService;
+use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -65,10 +67,24 @@ final class HrisSlipController extends HrisBaseController
         $d = $r->validate([
             'bulan' => ['required', 'date_format:Y-m'],
             'divisi' => ['nullable', 'string', 'max:64'],
-        ]);
+        ] + HrisHalaman::ATURAN);
         $me = $this->me($r);
 
-        return $this->run(fn () => $this->slip->laporan($me, $d['bulan'], $d['divisi'] ?? null));
+        try {
+            $laporan = $this->slip->laporan($me, $d['bulan'], $d['divisi'] ?? null);
+            if (! HrisHalaman::diminta($d)) {
+                return ApiResponse::ok($laporan);
+            }
+            // Paged reads are for the screen, so they list by name; the totals
+            // above already cover every row.
+            usort($laporan['baris'], fn ($a, $b) => strcmp(mb_strtolower($a['nama']), mb_strtolower($b['nama']))
+                ?: strcmp((string) $a['user_id'], (string) $b['user_id']));
+            $hasil = HrisHalaman::potong($laporan['baris'], $d);
+
+            return ApiResponse::ok(['baris' => $hasil['data']] + $laporan, $hasil['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function imporTalenta(Request $r): JsonResponse
