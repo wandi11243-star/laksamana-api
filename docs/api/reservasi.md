@@ -224,3 +224,14 @@ A ticketed event (`is_ticketed`, not Planning / Cancelled) with a seat plan clos
 
 `GET /reservasi/event-closures?date=YYYY-MM-DD` → `[{event_id, title, date, from, floors}]`.
 
+## Members
+
+Reservation guests the crew registered. Kept in the `members` settings row; no table of its own, not part of `master`.
+
+| Method | Path | Note |
+|---|---|---|
+| GET | `members` | `[{kode, phone, nama, sejak, oleh, reservasi, datang, noshow, terakhir}]`, newest first; `module:reservasi\|service_excellent` |
+| GET | `member-codes` | `{"k62…": "MB-00001"}`, codes by phone only; also open to `module:marketing` (Database Klien) |
+| POST | `members` | `{phone, nama}`; 201 with the new code `MB-00001…`, 200 when the number is already a member |
+| DELETE | `members/{phone}` | Modul admin only; the code is not given out again |
+

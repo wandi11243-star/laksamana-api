@@ -344,6 +344,23 @@ class ReservasiState
         return is_array($d) ? $d : null;
     }
 
+    /**
+     * The member register: its own `settings` row (`members`), so neither the master blob nor a
+     * legacy saveAll ever rewrites it.
+     */
+    public function readMembers(): array
+    {
+        $m = $this->db()->selectOne('SELECT v FROM '.self::t('settings')." WHERE k='members' LIMIT 1");
+        $d = $m && isset($m->v) ? json_decode((string) $m->v, true) : null;
+
+        return is_array($d) ? $d : [];
+    }
+
+    public function writeMembers(array $d): void
+    {
+        $this->putSetting('members', self::enc($d));
+    }
+
     /** The newest 500 audit rows, without reading the reservation list. */
     public function readAudit(): array
     {

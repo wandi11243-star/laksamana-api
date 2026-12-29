@@ -2,6 +2,7 @@
 
 use App\Modules\Reservasi\Http\V1\GoogleClaimController;
 use App\Modules\Reservasi\Http\V1\ReservasiController as C;
+use App\Modules\Reservasi\Http\V1\ReservasiMemberController as Member;
 use App\Modules\Reservasi\Http\V1\ReservasiRecapController as Recap;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +23,16 @@ Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent'])->prefi
     Route::get('audit', [C::class, 'audit']);
     Route::put('files/{key}', [C::class, 'putFile'])->where('key', '.+');
 });
+
+// Members: reservation guests the crew registered (MB-…). Removing one is for the Modul's admin.
+Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent'])->prefix('reservasi')->group(function () {
+    Route::get('members', [Member::class, 'index']);
+    Route::post('members', [Member::class, 'store']);
+});
+Route::middleware(['auth:sanctum', 'module:reservasi,admin'])->delete('reservasi/members/{phone}', [Member::class, 'destroy']);
+
+// Database Klien marks a client who is also a member: codes by phone only, no guest history.
+Route::middleware(['auth:sanctum', 'module:reservasi|service_excellent|marketing'])->get('reservasi/member-codes', [Member::class, 'codes']);
 
 // Dana Masuk (G-14): the old Office opened this one page to `cashier` and
 // `finance` too (deploy/reservasi/?embed=finance), with verify/reject rights.
