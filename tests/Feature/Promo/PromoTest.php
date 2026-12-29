@@ -217,7 +217,7 @@ it('gives a member-only program to registered numbers only', function () use ($b
     sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'M1', ['hp' => '081277700002']))
         ->assertStatus(422)->assertJsonPath('error.details.tolak.0', 'Khusus member. Nomor HP ini belum terdaftar.');
     $cek = sebagai('bos')->postJson('/api/v1/promo/cek', $bill($id, 'M1', ['hp' => '+62 812 7770 0001']))->assertOk()->json('data');
-    expect($cek['ok'])->toBeTrue()->and(array_column($cek['cek'], 't'))->toContain('Member '.$anggota['kode']);
+    expect($cek['ok'])->toBeTrue()->and(array_column($cek['cek'], 't'))->toContain('Member '.$anggota['kode'].' · Uji, cocokkan namanya');
     sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'M1', ['hp' => '081277700001']))->assertCreated();
 });
 

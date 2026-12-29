@@ -113,7 +113,7 @@ final class PromoKasir
             'voucher' => $voucher,
             'billLain' => $billLain,
             // the register is read only for a program that needs it
-            'member' => empty($p['syarat']['member']) ? null : $this->members->kode($c['hp']),
+            'member' => empty($p['syarat']['member']) ? null : $this->members->label($c['hp']),
         ]);
     }
 

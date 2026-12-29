@@ -46,10 +46,12 @@ final class ReservasiMembers
         return $out;
     }
 
-    /** The member code of one number, however it is written; null when not a member. */
-    public function kode(string $phone): ?string
+    /** "MB-00001 · name" of one number, however it is written; null when not a member. */
+    public function label(string $phone): ?string
     {
-        return $this->codes()['k'.ReservasiGuests::normPhone($phone)] ?? null;
+        $a = $this->state->readMembers()['anggota']['k'.ReservasiGuests::normPhone($phone)] ?? null;
+
+        return $a ? $a['kode'].' · '.$a['nama'] : null;
     }
 
     /**

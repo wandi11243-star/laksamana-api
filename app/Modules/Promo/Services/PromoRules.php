@@ -303,8 +303,9 @@ final class PromoRules
             if (strlen(self::hp($c['hp'])) < 10) {
                 $add(false, 'Isi nomor HP tamu untuk cek member', true);
             } else {
-                $kode = $f['member'] ?? null;
-                $add($kode !== null, $kode !== null ? 'Member '.$kode : 'Khusus member. Nomor HP ini belum terdaftar.');
+                $siapa = $f['member'] ?? null;
+                // the name is shown so the counter can match it with the guest, not just the number
+                $add($siapa !== null, $siapa !== null ? 'Member '.$siapa.', cocokkan namanya' : 'Khusus member. Nomor HP ini belum terdaftar.');
             }
         }
 
