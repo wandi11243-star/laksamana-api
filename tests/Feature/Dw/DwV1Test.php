@@ -359,3 +359,16 @@ it('defaults the overview range to the current month', function () {
     $hariIni = gmdate('Y-m-d', time() + 7 * 3600);
     expect($r['meta'])->toMatchArray(['from' => substr($hariIni, 0, 7).'-01', 'to' => $hariIni]);
 });
+
+it('pages workers, requests and assignments when asked', function () {
+    $hrd = loginAs(officeUser('u-rizkiarfan'));
+    foreach (['Halaman Satu', 'Halaman Dua', 'Halaman Tiga'] as $i => $nama) {
+        $this->withToken($hrd)->postJson('/api/v1/dw/workers', ['nama' => $nama, 'hp' => '08000000004'.$i, 'divisi' => 'bar', 'posisi' => 'Bar Helper'])->assertCreated();
+    }
+    $r = $this->withToken($hrd)->getJson('/api/v1/dw/workers?q=halaman&per_page=2')->assertOk();
+    expect($r->json('data'))->toHaveCount(2)->and($r->json('meta.total'))->toBe(3);
+    $this->withToken($hrd)->getJson('/api/v1/dw/workers?q=halaman&per_page=2&page=2')->assertOk()->assertJsonCount(1, 'data');
+    $this->withToken($hrd)->getJson('/api/v1/dw/requests?page=1')->assertOk()->assertJsonStructure(['data', 'meta' => ['total', 'page', 'per_page']]);
+    $this->withToken($hrd)->getJson('/api/v1/dw/assignments?page=1&q=halaman')->assertOk()->assertJsonPath('meta.total', 0);
+    $this->withToken($hrd)->getJson('/api/v1/dw/workers?per_page=101')->assertStatus(422);
+});

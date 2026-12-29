@@ -136,3 +136,10 @@ it('pages the Karyawan directory and counts follow-ups over every row', function
     app('auth')->forgetGuards();
     test()->getJson('/api/v1/hris/kelola/direktori', ['Authorization' => 'Bearer '.hrisToken('u-arif')])->assertForbidden();
 });
+
+it('pages the team-from-position preview and lists safe picks across pages', function () {
+    $h = paginasiHr();
+    $r = test()->getJson('/api/v1/hris/kelola/tim-otomatis?per_page=1', $h)->assertOk();
+    expect(count($r->json('data.baris')))->toBeLessThanOrEqual(1)
+        ->and($r->json('meta'))->toHaveKeys(['total', 'semua', 'berbeda', 'aman']);
+});
