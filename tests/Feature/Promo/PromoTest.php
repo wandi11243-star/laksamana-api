@@ -172,3 +172,35 @@ it('shows guests only public running programs, without costs', function () {
     $t = sebagai('bos')->getJson('/api/v1/promo/tamu')->assertOk()->json('data');
     expect(array_column($t, 'nama'))->toBe(['Terlihat'])->and($t[0])->not->toHaveKeys(['hpp', 'instr', 'div']);
 });
+
+it('kills old voucher codes when a program stops using unique codes', function () use ($bill) {
+    $id = buat(['kodeMode' => 'unik', 'kuota' => ['total' => 2]])['id'];
+    $kode = sebagai('bos')->getJson("/api/v1/promo/program/{$id}")->json('data.voucher.0.kode');
+    $p = diState($id);
+    sebagai('bos')->putJson("/api/v1/promo/program/{$id}", ['program' => ['kodeMode' => 'tanpa'] + $p], ['If-Match' => (string) $p['version']])->assertOk();
+
+    sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'B1', ['kode' => $kode]))->assertStatus(422);
+});
+
+it('refuses to change the code mode once vouchers are handed out', function () {
+    $id = buat(['kodeMode' => 'unik', 'kuota' => ['total' => 2]])['id'];
+    sebagai('bos')->postJson("/api/v1/promo/program/{$id}/voucher/bagikan", ['jumlah' => 1])->assertOk();
+    $p = diState($id);
+    sebagai('bos')->putJson("/api/v1/promo/program/{$id}", ['program' => ['kodeMode' => 'tanpa'] + $p], ['If-Match' => (string) $p['version']])
+        ->assertStatus(422)->assertJsonPath('error.details.fields.0.0', 'kodeMode');
+});
+
+it('keeps a phone number history and partner contacts from crew', function () {
+    atur('bar', 'kru', ['bar']);
+    sebagai('bos')->postJson('/api/v1/promo/mitra', ['nama' => 'KBI', 'pic' => 'Sari', 'hp' => '0812000'])->assertCreated();
+
+    sebagai('bar')->getJson('/api/v1/promo/riwayat-klien?hp=081200001001')->assertStatus(403);
+    sebagai('bar')->getJson('/api/v1/promo/state')->assertJsonPath('data.mitra.0.hp', '')->assertJsonPath('data.mitra.0.pic', '');
+});
+
+it('answers odd input without failing', function () use ($bill) {
+    $id = buat()['id'];
+    sebagai('bos')->postJson('/api/v1/promo/cek', ['kode' => ['a']])->assertStatus(422);
+    sebagai('bos')->postJson('/api/v1/promo/cek', $bill($id, 'B1', ['hp' => ['a' => 1], 'sub' => 1e30]))->assertOk();
+    sebagai('bos')->postJson('/api/v1/promo/mitra', ['nama' => ['a']])->assertStatus(422);
+});

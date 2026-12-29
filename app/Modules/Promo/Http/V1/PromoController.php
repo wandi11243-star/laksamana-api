@@ -44,6 +44,12 @@ final class PromoController
         return is_scalar($v) ? (string) $v : '';
     }
 
+    /** The body's plain values: a list or object where a word belongs is dropped, not an error. */
+    private function isian(Request $r): array
+    {
+        return array_filter($r->all(), 'is_scalar');
+    }
+
     // ── reads ──
 
     public function state(Request $r): JsonResponse
@@ -72,12 +78,18 @@ final class PromoController
     {
         PromoAccess::wajib($this->saya($r), 'cek');
 
-        return ApiResponse::ok($this->view->klien((string) $r->query('hp')));
+        return ApiResponse::ok($this->view->klien($this->text($r, 'hp')));
     }
 
     public function riwayatKlien(Request $r): JsonResponse
     {
-        return ApiResponse::ok($this->view->riwayatKlien((string) $r->query('hp')));
+        // a phone number's history: Marketing (Database Klien) or the roles that handle guests and reports
+        $saya = $this->saya($r);
+        if (! $this->access->bolehMarketing($saya['key'])) {
+            PromoAccess::wajib($saya, 'cek', 'laporan');
+        }
+
+        return ApiResponse::ok($this->view->riwayatKlien($this->text($r, 'hp')));
     }
 
     // ── programs ──
@@ -154,12 +166,12 @@ final class PromoController
 
     public function cek(Request $r): JsonResponse
     {
-        return ApiResponse::ok($this->kasir->cek($r->all(), $this->saya($r)));
+        return ApiResponse::ok($this->kasir->cek($this->isian($r), $this->saya($r)));
     }
 
     public function pakai(Request $r): JsonResponse
     {
-        return ApiResponse::created($this->kasir->pakai($r->all(), $this->saya($r)));
+        return ApiResponse::created($this->kasir->pakai($this->isian($r), $this->saya($r)));
     }
 
     public function batal(Request $r, string $id): JsonResponse
@@ -173,7 +185,7 @@ final class PromoController
 
     public function pengaturan(Request $r): JsonResponse
     {
-        $this->atur->pengaturan($r->all(), $this->saya($r));
+        $this->atur->pengaturan($this->isian($r), $this->saya($r));
 
         return ApiResponse::ok(['ok' => true]);
     }
@@ -185,7 +197,7 @@ final class PromoController
 
     public function anggota(Request $r, string $key): JsonResponse
     {
-        $this->atur->anggota($key, $r->all(), $this->saya($r));
+        $this->atur->anggota($key, $this->isian($r) + ['div' => (array) $r->input('div')], $this->saya($r));
 
         return ApiResponse::ok(['ok' => true]);
     }
@@ -199,17 +211,17 @@ final class PromoController
 
     public function mitraBaru(Request $r): JsonResponse
     {
-        return ApiResponse::created(['id' => $this->atur->mitra(null, $r->all(), $this->saya($r))]);
+        return ApiResponse::created(['id' => $this->atur->mitra(null, $this->isian($r), $this->saya($r))]);
     }
 
     public function mitraUbah(Request $r, string $id): JsonResponse
     {
-        return ApiResponse::ok(['id' => $this->atur->mitra($id, $r->all(), $this->saya($r))]);
+        return ApiResponse::ok(['id' => $this->atur->mitra($id, $this->isian($r), $this->saya($r))]);
     }
 
     public function hari(Request $r): JsonResponse
     {
-        $this->atur->hari($r->all(), $this->saya($r));
+        $this->atur->hari($this->isian($r), $this->saya($r));
 
         return ApiResponse::created(['ok' => true]);
     }

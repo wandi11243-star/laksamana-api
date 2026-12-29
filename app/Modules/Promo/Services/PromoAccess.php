@@ -51,6 +51,11 @@ final class PromoAccess
         return ['key' => $key, 'nama' => $this->nama($key), 'peran' => $peran, 'div' => $div];
     }
 
+    public function bolehMarketing(string $key): bool
+    {
+        return $this->office->hasModule($key, 'marketing');
+    }
+
     public static function bisa(array $saya, string $aksi): bool
     {
         return in_array($saya['peran'], self::BISA[$aksi], true);

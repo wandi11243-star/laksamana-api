@@ -225,6 +225,9 @@ final class PromoRules
             $add($w['ok'], $w['ok'] ? 'Periode, hari, dan jam cocok' : $w['m']);
         }
 
+        if ($p['kodeMode'] !== 'unik' && $f['voucher']) {
+            $add(false, 'Voucher '.$f['voucher']['kode'].' sudah tidak berlaku.');
+        }
         if ($p['kodeMode'] === 'unik') {
             $v = $f['voucher'];
             if (! $v) {
@@ -458,6 +461,9 @@ final class PromoRules
             } elseif ($q['total'] < $voucherTerbagi) {
                 $e[] = ['kuota.total', 'Kuota lebih kecil dari voucher yang sudah dibagikan'];
             }
+        }
+        if ($p['kodeMode'] !== 'unik' && $voucherTerbagi > 0) {
+            $e[] = ['kodeMode', 'Voucher sudah dibagikan, cara kodenya tidak bisa diganti'];
         }
         if ($p['kodeMode'] === 'umum') {
             if (strlen(self::kodeNorm($p['kodeUmum'])) < 3) {

@@ -75,11 +75,11 @@ Times are WIB `YYYY-MM-DDTHH:MM`; the operating day ends at 04.00.
 | GET | `pemakaian?dari&sampai` | rows for reports |
 | GET | `tamu` | public running and coming programs, no costs or crew text |
 | GET | `klien?hp=` | the Database Klien record (`nama, perusahaan, lahir`) or `null` |
-| GET | `riwayat-klien?hp=` | last 20 uses of this number; `module:promo|marketing` |
+| GET | `riwayat-klien?hp=` | last 20 uses of this number; holders of the `marketing` module, or a promo role that may `cek` or `laporan` |
 | PUT | `pengaturan` | `{batasPersen, batasBiaya, sponsorSetuju, ingatHari, ingatKuota, rataBill}` |
 | GET | `akun` | active Office accounts to add to the team |
 | PUT/DELETE | `anggota/{userKey}` | `{peran, div[], jabatan}` |
-| POST, PUT | `mitra`, `mitra/{id}` | `{nama, tipe, pic, hp, catatan}` |
+| POST, PUT | `mitra`, `mitra/{id}` | `{nama, tipe, pic, hp, catatan}`. `state` leaves `pic`, `hp` and `catatan` empty for host and kru |
 | POST | `hari` | `{nama, tanggal, tahunan}` |
 
 ## Rules worth knowing
@@ -101,3 +101,6 @@ People are stored as the Office user key (`*_user`) without a foreign key to
 `user`: identity is not on `core` in every environment, and a use record must
 always say who did it. The operating day uses the 04.00 cut-off directly; it is
 not yet tied to a Lokasi's Hari Operasional.
+
+Once vouchers have been handed out a program cannot leave `kodeMode: unik` (422 on `kodeMode`,
+also when approving a revision). A voucher code is refused when its program no longer uses unique codes.

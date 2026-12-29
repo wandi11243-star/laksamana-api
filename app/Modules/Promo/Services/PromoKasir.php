@@ -71,12 +71,18 @@ final class PromoKasir
         return [$this->store->cari($id), $voucher];
     }
 
+    /** Whole rupiah within what the column holds. */
+    private static function uang(mixed $v): int
+    {
+        return is_numeric($v) ? (int) max(0, min((float) $v, 999_999_999_999)) : 0;
+    }
+
     private function masukan(array $in): array
     {
         return [
             'now' => PromoRules::now(),
-            'sub' => max(0, (int) ($in['sub'] ?? 0)),
-            'hargaItem' => max(0, (int) ($in['hargaItem'] ?? 0)),
+            'sub' => self::uang($in['sub'] ?? 0),
+            'hargaItem' => self::uang($in['hargaItem'] ?? 0),
             'hp' => Str::substr((string) ($in['hp'] ?? ''), 0, 24),
             'lahir' => (string) ($in['lahir'] ?? ''),
             'kanal' => (string) ($in['kanal'] ?? ''),

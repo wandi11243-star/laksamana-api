@@ -72,7 +72,10 @@ final class PromoView
             'hariOps' => $ops,
             'set' => $this->store->pengaturan(),
             'program' => $program,
-            'mitra' => $this->mitra(),
+            // partner contacts only for those who work with partners
+            'mitra' => PromoAccess::bisa($saya, 'baca') || $saya['peran'] === 'finance'
+                ? $this->mitra()
+                : array_map(fn (array $m) => ['pic' => '', 'hp' => '', 'catatan' => ''] + $m, $this->mitra()),
             'hari' => $db->table('promo_hari_spesial')->orderBy('tanggal')->get()->map(fn (object $r) => [
                 'id' => $r->id, 'n' => $r->nama,
                 't' => $r->tahunan ? substr((string) $r->tanggal, 5) : (string) $r->tanggal,
