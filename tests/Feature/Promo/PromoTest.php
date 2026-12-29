@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Reservasi\Services\ReservasiMembers;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -203,4 +204,25 @@ it('answers odd input without failing', function () use ($bill) {
     sebagai('bos')->postJson('/api/v1/promo/cek', ['kode' => ['a']])->assertStatus(422);
     sebagai('bos')->postJson('/api/v1/promo/cek', $bill($id, 'B1', ['hp' => ['a' => 1], 'sub' => 1e30]))->assertOk();
     sebagai('bos')->postJson('/api/v1/promo/mitra', ['nama' => ['a']])->assertStatus(422);
+});
+
+it('gives a member-only program to registered numbers only', function () use ($bill) {
+    // the register lives with Reservasi, on core
+    config(['laksamana.modules.reservasi.connection' => 'core']);
+    $id = buat(['nama' => 'Diskon Member', 'syarat' => ['member' => true]])['id'];
+    expect(diState($id)['syarat']['member'])->toBeTrue();
+    [$anggota] = app(ReservasiMembers::class)->register('081277700001', 'Uji', 'Uji');
+
+    sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'M1'))->assertStatus(422);
+    sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'M1', ['hp' => '081277700002']))
+        ->assertStatus(422)->assertJsonPath('error.details.tolak.0', 'Khusus member. Nomor HP ini belum terdaftar.');
+    $cek = sebagai('bos')->postJson('/api/v1/promo/cek', $bill($id, 'M1', ['hp' => '+62 812 7770 0001']))->assertOk()->json('data');
+    expect($cek['ok'])->toBeTrue()->and(array_column($cek['cek'], 't'))->toContain('Member '.$anggota['kode']);
+    sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'M1', ['hp' => '081277700001']))->assertCreated();
+});
+
+it('leaves a program open to everyone unless it says members only', function () use ($bill) {
+    $id = buat()['id'];
+    expect(diState($id)['syarat']['member'])->toBeFalse();
+    sebagai('bos')->postJson('/api/v1/promo/pemakaian', $bill($id, 'N1'))->assertCreated();
 });

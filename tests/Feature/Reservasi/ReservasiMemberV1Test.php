@@ -5,6 +5,7 @@ use App\Modules\Reservasi\Services\ReservasiMembers;
 /* Members: reservation guests registered by the crew, numbered by the server. */
 
 it('gives each phone one number and never reuses it', function () {
+    config(['laksamana.modules.reservasi.connection' => 'core']);
     $members = app(ReservasiMembers::class);
 
     [$satu, $baru] = $members->register('0812-9999-0001', 'Budi', 'Uji');

@@ -104,3 +104,7 @@ not yet tied to a Lokasi's Hari Operasional.
 
 Once vouchers have been handed out a program cannot leave `kodeMode: unik` (422 on `kodeMode`,
 also when approving a revision). A voucher code is refused when its program no longer uses unique codes.
+
+`syarat.member: true` limits a program to reservation members: `cek` and `pemakaian` need the guest's `hp`,
+and a number that is not in the Reservasi member register is refused.
+

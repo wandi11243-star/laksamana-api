@@ -70,6 +70,7 @@ final class PromoForm
                 'ultah' => $jenis === 'ultah' ? (self::angka($s['ultah'] ?? null) ?? 0) : null,
                 'bukti' => self::teks($s['bukti'] ?? '', 190),
                 'gabung' => (bool) ($s['gabung'] ?? false),
+                'member' => (bool) ($s['member'] ?? false),
                 'catatan' => self::teks($s['catatan'] ?? '', 2000),
             ],
             'mulai' => self::tanggal($in['mulai'] ?? ''),

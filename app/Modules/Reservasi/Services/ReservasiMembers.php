@@ -46,6 +46,12 @@ final class ReservasiMembers
         return $out;
     }
 
+    /** The member code of one number, however it is written; null when not a member. */
+    public function kode(string $phone): ?string
+    {
+        return $this->codes()['k'.ReservasiGuests::normPhone($phone)] ?? null;
+    }
+
     /**
      * Registers a number; a number that is already a member keeps its code.
      *

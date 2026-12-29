@@ -13,7 +13,7 @@ use Carbon\CarbonImmutable;
  *
  * A program is the same array the API sends:
  * {nama, jenis, manfaat{t,n,max,item,beli,dapat,qty,normal}, syarat{min,hari,jam,
- *  kanal,kecuali,ultah,bukti,gabung,catatan}, mulai, selesai, kuota{total,hari,
+ *  kanal,kecuali,ultah,bukti,gabung,member,catatan}, mulai, selesai, kuota{total,hari,
  *  orang}, kodeMode, kodeUmum, mitra, hpp, div, status}.
  *
  * Every time here is WIB. The operating day ends at 04.00.
@@ -194,8 +194,8 @@ final class PromoRules
      * The cashier's decision.
      *
      * @param  array{now:CarbonImmutable,sub:int,hargaItem:int,hp:string,lahir:string,kanal:string,bukti:bool,bill:string}  $c
-     * @param  array{sisa:?int,hariIni:int,pakaiHp:int,voucher:?array,billLain:list<array{sama:bool,nama:string,gabung:bool}>}  $f
-     *                                                                                                                              facts read from the database: what is used already, the voucher typed, and the other uses of this bill
+     * @param  array{sisa:?int,hariIni:int,pakaiHp:int,member:?string,voucher:?array,billLain:list<array{sama:bool,nama:string,gabung:bool}>}  $f
+     *                                                                                                                                             facts read from the database: what is used already, the voucher typed, and the other uses of this bill
      * @return array{ok:bool,tolak:list<array>,kurang:list<array>,cek:list<array>,potong:int,hpp:int,bayar:int}
      */
     public static function cek(array $p, array $c, array $f): array
@@ -296,6 +296,15 @@ final class PromoRules
                 $ok = abs($j) <= $s['ultah'];
                 $teks = $j === 0 ? 'Hari ini ulang tahunnya' : ($j > 0 ? "Ulang tahun {$j} hari lagi" : 'Ulang tahun '.(-$j).' hari lalu');
                 $add($ok, $ok ? $teks : 'Di luar masa ulang tahun, selisih '.abs($j).' hari.');
+            }
+        }
+
+        if (! empty($s['member'])) {
+            if (strlen(self::hp($c['hp'])) < 10) {
+                $add(false, 'Isi nomor HP tamu untuk cek member', true);
+            } else {
+                $kode = $f['member'] ?? null;
+                $add($kode !== null, $kode !== null ? 'Member '.$kode : 'Khusus member. Nomor HP ini belum terdaftar.');
             }
         }
 

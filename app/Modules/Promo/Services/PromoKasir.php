@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Promo\Services;
 
+use App\Modules\Reservasi\Services\ReservasiMembers;
 use App\Support\NamedLock;
 use Illuminate\Support\Str;
 
@@ -14,7 +15,10 @@ use Illuminate\Support\Str;
  */
 final class PromoKasir
 {
-    public function __construct(private readonly PromoStore $store) {}
+    public function __construct(
+        private readonly PromoStore $store,
+        private readonly ReservasiMembers $members,
+    ) {}
 
     /** @return array<string,mixed>|null the voucher row in the shape the rules read */
     private function voucherDariKode(string $kode): ?array
@@ -108,6 +112,8 @@ final class PromoKasir
             'pakaiHp' => $hp === '' ? 0 : $pakai()->where('hp', $hp)->count(),
             'voucher' => $voucher,
             'billLain' => $billLain,
+            // the register is read only for a program that needs it
+            'member' => empty($p['syarat']['member']) ? null : $this->members->kode($c['hp']),
         ]);
     }
 
