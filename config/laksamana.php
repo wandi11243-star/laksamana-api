@@ -54,6 +54,9 @@ $modules = [
     // `homepage_event` switch (which EMS event is on the public website). The
     // event data itself stays in EMS and is read through EventState.
     'homepage' => ['env' => 'HOMEPAGE', 'database' => 'lakk5493_db_homepage', 'connection' => 'core'],
+    // promo is greenfield on `core` like menu/news/homepage: the Office module
+    // Promo & Voucher (docs/api/promo.md). No legacy backend, no importer.
+    'promo' => ['env' => 'PROMO', 'database' => 'lakk5493_db_promo', 'connection' => 'core'],
     // hris is greenfield on `core` like menu/news/homepage (ADR-0009): no
     // legacy backend, no importer; `database` is unused.
     'hris' => ['env' => 'HRIS', 'database' => 'lakk5493_db_hris', 'connection' => 'core'],
