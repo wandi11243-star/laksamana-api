@@ -413,6 +413,7 @@ class DwController
         $d = $r->validate([
             'q' => ['nullable', 'string', 'max:100'],
             'chip' => ['nullable', 'in:MENUNGGU,DISETUJUI,HADIR,ALFA'],
+            'tgl' => ['nullable', 'date_format:Y-m-d'],
             'dwId' => ['nullable', 'string', 'max:32'],
             'divisi' => ['nullable', 'string', 'max:16'],
             'status' => ['nullable', 'string', 'max:120'],
@@ -439,6 +440,10 @@ class DwController
             return ApiResponse::ok($this->absen->perkaya($this->dw->listAssignments($f)));
         }
         $rows = $this->milikDivisi($this->dw->listAssignments($f), $this->me($r));
+        // One day only: the date range above also lets every waiting row through.
+        if (! empty($d['tgl'])) {
+            $rows = array_values(array_filter($rows, fn ($x) => $x['tgl'] === $d['tgl']));
+        }
         $chip = (string) ($d['chip'] ?? '');
         if ($chip !== '') {
             $rows = array_values(array_filter($rows, fn ($x) => match ($chip) {
