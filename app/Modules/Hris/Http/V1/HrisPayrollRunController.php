@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisJejakAkses;
 use App\Modules\Hris\Services\HrisPayrollRunService;
+use App\Modules\Hris\Services\HrisRunHalaman;
+use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -32,8 +35,18 @@ final class HrisPayrollRunController extends HrisBaseController
     public function baca(Request $r, string $bulan): JsonResponse
     {
         $me = $this->me($r);
+        $d = $r->validate(HrisHalaman::ATURAN);
+        if (! HrisHalaman::diminta($d)) {
+            return $this->run(fn () => $this->payroll->baca($me, $bulan));
+        }
 
-        return $this->run(fn () => $this->payroll->baca($me, $bulan));
+        try {
+            $hasil = HrisRunHalaman::buat($this->payroll->baca($me, $bulan), $d);
+
+            return ApiResponse::ok($hasil['data'], $hasil['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function tahun(Request $r, string $tahun): JsonResponse
