@@ -12954,6 +12954,73 @@
         ]
       }
     },
+    "/api/v1/hris/payroll/tahun/{tahun}": {
+        "get": {
+            "tags": [
+                "hris"
+            ],
+            "summary": "Twelve month statuses and locked totals of one year (HR or Finance)",
+            "operationId": "getApiV1HrisPayrollTahunTahun",
+            "security": [
+                {
+                    "bearerAuth": []
+                }
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Success"
+                            }
+                        }
+                    }
+                },
+                "401": {
+                    "description": "Unauthorized (missing/invalid Bearer token)",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Error"
+                            }
+                        }
+                    }
+                },
+                "403": {
+                    "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Error"
+                            }
+                        }
+                    }
+                },
+                "422": {
+                    "description": "Validation failed",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Error"
+                            }
+                        }
+                    }
+                }
+            },
+            "parameters": [
+                {
+                    "in": "path",
+                    "name": "tahun",
+                    "required": true,
+                    "schema": {
+                        "type": "string",
+                        "pattern": "^20\\d{2}$"
+                    }
+                }
+            ]
+        }
+    },
     "/api/v1/hris/payroll/run/{bulan}": {
       "get": {
         "tags": [

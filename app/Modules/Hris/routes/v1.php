@@ -243,6 +243,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     // bound to sidik_draf (any order), the third approval locks the run with an
     // immutable snapshot; bank + export read the freeze.
     $runBulan = '\\d{4}-(0[1-9]|1[0-2])';
+    Route::get('payroll/tahun/{tahun}', [PR::class, 'tahun'])->where('tahun', '20\\d{2}');
     Route::get('payroll/run/{bulan}', [PR::class, 'baca'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);

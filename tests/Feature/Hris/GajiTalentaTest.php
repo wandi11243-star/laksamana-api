@@ -3,6 +3,7 @@
 use App\Modules\Hris\Models\HrisAudit;
 use App\Modules\Hris\Models\HrisPayrollRun;
 use App\Modules\Hris\Models\HrisPayrollSlip;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisGajiTalentaService;
 use App\Modules\Hris\Services\HrisPayrollRunService;
 use App\Modules\Hris\Services\HrisSlipService;
@@ -134,4 +135,23 @@ it('accepts Rp0 for someone whose deductions exceed their pay', function () {
 it('refuses someone who is not HR', function () {
     $e = hrisError(fn () => app(HrisGajiTalentaService::class)->pratinjau(hrisMe('u-arif'), gajiTalentaBerkas(gajiTalentaDuaOrang()), null));
     expect($e->errorCode)->toBe('forbidden');
+});
+
+it('lists the twelve months of a year with totals from locked months only', function () {
+    hrisMakeHr('u-admin');
+    $me = hrisMe('u-admin');
+    app(HrisGajiTalentaService::class)->simpan($me, gajiTalentaBerkas(gajiTalentaDuaOrang()), '2025-12');
+    HrisPayrollRun::query()->create(['bulan' => '2025-11', 'status' => 'DRAF']);
+
+    $hasil = app(HrisPayrollRunService::class)->tahun($me, 2025);
+    expect($hasil['bulan'])->toHaveCount(12)->and($hasil['total_thp'])->toBe(4680000)
+        ->and($hasil['bulan'][11])->toMatchArray(['bulan' => '2025-12', 'status' => 'TERKUNCI', 'jumlah_orang' => 2,
+            'total_thp' => 4680000, 'dari_talenta' => true])
+        ->and($hasil['bulan'][10])->toMatchArray(['status' => 'DRAF', 'total_thp' => null, 'dari_talenta' => false])
+        ->and($hasil['bulan'][0]['status'])->toBe('BELUM')
+        ->and(app(HrisPayrollRunService::class)->tahun($me, 2024)['total_thp'])->toBe(0);
+});
+
+it('refuses the year summary to someone outside HR and Finance', function () {
+    expect(fn () => app(HrisPayrollRunService::class)->tahun(hrisMe('u-arif'), 2025))->toThrow(HrisError::class);
 });
