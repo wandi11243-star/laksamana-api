@@ -12,12 +12,15 @@ use App\Support\JsonDoc;
  * Master shift (J1–J4, ADR-0012), edited from /kelola/shift and stored where
  * Jadwal and the old panels read it: the `shifts` map of the Jadwal setting
  * blob. Each definition keeps the legacy keys (n, m, s, w, libur, urut) and
- * gains three that the old screens ignore:
+ * gains five that the old screens ignore:
  *
  *   blok   [{m, s}, …]  two or more blocks; m/s then span the first start
  *                      to the last end, so Jadwal v1 still reads one window
  *   divisi [kode, …]    the shift Divisi it is for; absent = every Divisi
  *   aktif  0|1          0 hides it from new roster cells (absent = 1)
+ *   toleransi 0-120     late tolerance in minutes; absent = toleransiTelat
+ *   fleksibel_menit     work minutes counted from a MASUK outside the hours;
+ *                      absent = fixed hours
  *
  * Codes are generated from the name and never change. A code ever used in a
  * roster cell is deactivated, never deleted. OFF/IZIN/CUTI/LAIN are locked:
@@ -97,7 +100,8 @@ final class HrisShiftService
         }
         $kunci = in_array($kode, self::TERKUNCI, true);
         if ($kunci && (array_key_exists('aktif', $in) || array_key_exists('libur', $in)
-            || array_key_exists('blok', $in) || array_key_exists('divisi', $in))) {
+            || array_key_exists('blok', $in) || array_key_exists('divisi', $in)
+            || array_key_exists('toleransi', $in) || array_key_exists('fleksibel_menit', $in))) {
             throw new HrisError('shift_terkunci', 'OFF, IZIN, CUTI dan LAIN hanya bisa diganti nama, warna dan urutannya.', 409);
         }
         $def = $defs[$kode];
@@ -138,7 +142,7 @@ final class HrisShiftService
         $this->simpan($blob, $defs, $by, 'shift_dihapus', $kode);
     }
 
-    /** Hours, blocks, Divisi, libur and aktif from input onto a definition. */
+    /** Hours, blocks, Divisi, libur, aktif and punch rules from input onto a definition. */
     private function terapkan(array $def, array $in, bool $ubah): array
     {
         if (array_key_exists('libur', $in)) {
@@ -168,6 +172,21 @@ final class HrisShiftService
             } else {
                 $def['divisi'] = $divisi;
             }
+        }
+        foreach (['toleransi', 'fleksibel_menit'] as $k) {
+            if (array_key_exists($k, $in)) {
+                if ($in[$k] === null) {
+                    unset($def[$k]);
+                } else {
+                    $def[$k] = (int) $in[$k];
+                }
+            }
+        }
+        if (! empty($def['libur'])) {
+            unset($def['toleransi'], $def['fleksibel_menit']);
+        }
+        if (isset($def['fleksibel_menit']) && isset($def['blok'])) {
+            throw new HrisError('validation_failed', 'Jam fleksibel hanya untuk shift satu rentang.', 422);
         }
 
         return $def;
@@ -276,6 +295,6 @@ final class HrisShiftService
             'divisi' => is_array($d['divisi'] ?? null) ? array_values($d['divisi']) : [],
             'aktif' => ! array_key_exists('aktif', $d) || ! empty($d['aktif']),
             'urutan' => (int) ($d['urut'] ?? 0), 'terkunci' => in_array($kode, self::TERKUNCI, true),
-        ];
+        ] + PunchRules::aturanShift($d);
     }
 }
