@@ -1023,8 +1023,8 @@ final class HrisAttendanceService
             // never a lock, or one forgotten tap would block the next shift.
             $buka = $this->masukTerbuka($uid, $tgl, $now);
             if ($buka !== null) {
-                throw new HrisError('belum_pulang', 'Kamu belum clock out untuk '.self::tglIndo($buka['tanggal_kerja'])
-                    .' (masuk '.$buka['masuk_jam'].'). Clock out dulu sebelum clock in.', 409, $buka);
+                throw new HrisError('belum_pulang', 'Kamu belum absen pulang untuk '.self::tglIndo($buka['tanggal_kerja'])
+                    .' (masuk '.$buka['masuk_jam'].'). Absen pulang dulu sebelum absen masuk.', 409, $buka);
             }
         }
         $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];

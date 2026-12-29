@@ -68,6 +68,29 @@ it('warns belum_masuk after the threshold, not before or after punching', functi
     expect(hrisKode($me, hrisMs(2026, 10, 20, 9, 0)))->not->toContain('belum_masuk');
 });
 
+it('offers a correction for yesterday until a punch exists', function () {
+    hrisSettings();
+    $tgl = hrisDate(2026, 10, 20);
+    hrisPlantShift('u-dwipa', $tgl, 'PAGI', '08:00', '17:00');
+    $me = hrisMe('u-dwipa');
+    $now = hrisMs(2026, 10, 21, 8, 0);
+
+    $items = array_column(app(HrisPerhatianService::class)->untuk($me, $now), null, 'kode');
+    expect($items['kemarin_tanpa_absen']['layar'])->toBe('/pengajuan/koreksi?tanggal='.$tgl.'&arah=MASUK&blok=1');
+
+    hrisPunchJam('u-dwipa', 'MASUK', 8, 0);
+    expect(hrisKode($me, $now))->not->toContain('kemarin_tanpa_absen');
+});
+
+it('waits until an overnight shift has ended before offering correction', function () {
+    hrisSettings();
+    hrisPlantShift('u-dwipa', hrisDate(2026, 10, 20), 'PAGI', '22:00', '05:00');
+    $me = hrisMe('u-dwipa');
+
+    expect(hrisKode($me, hrisMs(2026, 10, 21, 4, 59)))->not->toContain('kemarin_tanpa_absen');
+    expect(hrisKode($me, hrisMs(2026, 10, 21, 5, 1)))->toContain('kemarin_tanpa_absen');
+});
+
 it('warns belum_pulang after shift end, not before or after punching out', function () {
     hrisSettings();
     $tgl = hrisDate(2026, 10, 20);

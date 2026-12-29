@@ -59,8 +59,8 @@ it('blocks MASUK with belum_pulang while an earlier date has no PULANG', functio
     $e = hrisError(fn () => lpPunch('MASUK', lpMs(0, 9)));
 
     expect($e->errorCode)->toBe('belum_pulang')->and($e->status)->toBe(409)
-        ->and($e->getMessage())->toStartWith('Kamu belum clock out untuk ')
-        ->and($e->getMessage())->toEndWith('(masuk 09:00). Clock out dulu sebelum clock in.')
+        ->and($e->getMessage())->toStartWith('Kamu belum absen pulang untuk ')
+        ->and($e->getMessage())->toEndWith('(masuk 09:00). Absen pulang dulu sebelum absen masuk.')
         ->and($e->details)->toMatchArray(['tanggal_kerja' => lpTgl(-1), 'blok' => 1,
             'masuk_jam' => '09:00', 'masuk_waktu' => lpMs(-1, 9), 'perlu_koreksi' => true])
         ->and(HrisKetukan::query()->where('user_id', 'u-yuzaalfarel')->where('arah', 'MASUK')->count())->toBe(1);

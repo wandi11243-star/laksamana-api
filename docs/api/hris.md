@@ -434,6 +434,12 @@ fallback duration (`CADANGAN`).
 `aturan.koreksiMaksHari` tells the correction form how far back it may go. `aturan` carries the punch-screen thresholds so the
 PWA can warn before sending (missing fields on an old server = defaults).
 
+The `kemarin_tanpa_absen` item links staff to a MASUK correction when
+yesterday's scheduled shift has ended and there are no punches. It is
+suppressed on days off, approved leave, locked dates, dates outside employment,
+and when a correction is already pending or approved. It does not block
+today's punches.
+
 `perhatian[]` is computed on request (no push, no scheduler). Each item
 carries `{kode, judul, pesan, layar, tingkat: 'info'|'penting'}`:
 
