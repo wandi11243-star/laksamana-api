@@ -6,10 +6,13 @@ namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisJejakAkses;
+use App\Modules\Hris\Services\HrisKaryawanService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisMealService;
 use App\Modules\Hris\Services\HrisPayrollStrukturService;
+use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -157,6 +160,53 @@ final class HrisPayrollStrukturController extends HrisBaseController
 
             return $out;
         });
+    }
+
+    /** The bulk form: active employees with their structure, one page per request. */
+    public function massal(Request $r, HrisKaryawanService $karyawan): JsonResponse
+    {
+        $me = $this->me($r);
+        $d = $r->validate(['q' => ['nullable', 'string', 'max:120'], 'belum' => ['nullable', 'boolean']] + HrisHalaman::ATURAN);
+
+        try {
+            $this->lingkup->assertHr($me, 'Melihat struktur gaji');
+            $struktur = array_column($this->struktur->strukturSemua(), null, 'user_id');
+            $semua = array_map(fn (array $k) => [
+                'karyawan' => ['user_id' => $k['user_id'], 'nama' => $k['nama'], 'divisi' => $k['divisi'], 'jabatan' => $k['jabatan']],
+                'struktur' => $struktur[$k['user_id']] ?? null,
+            ], $karyawan->list(null, false, ['status' => 'aktif']));
+            $kosong = array_values(array_filter($semua, fn ($b) => ! self::gajiTerisi($b['struktur'])));
+            $q = mb_strtolower(trim((string) ($d['q'] ?? '')));
+            $rows = ! empty($d['belum']) ? $kosong : $semua;
+            if ($q !== '') {
+                $rows = array_values(array_filter($rows, fn ($b) => str_contains(mb_strtolower($b['karyawan']['nama']), $q)));
+            }
+            $hal = HrisHalaman::potong($rows, $d);
+            $this->jejak->catat($me, 'struktur_gaji_semua', '', ['jumlah' => count($hal['data'])]);
+
+            return ApiResponse::ok($hal['data'], $hal['meta'] + ['semua' => count($semua), 'belum' => count($kosong)]);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+    }
+
+    /** @param array<string,mixed>|null $s */
+    private static function gajiTerisi(?array $s): bool
+    {
+        if ($s === null) {
+            return false;
+        }
+        if (($s['pokok'] ?? 0) > 0) {
+            return true;
+        }
+        foreach ((array) ($s['tunjangan'] ?? []) as $t) {
+            $t = (array) $t;
+            if (($t['nominal'] ?? 0) > 0 || ($t['tarif_harian'] ?? 0) > 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function simpanMassal(Request $r): JsonResponse

@@ -143,3 +143,15 @@ it('pages the team-from-position preview and lists safe picks across pages', fun
     expect(count($r->json('data.baris')))->toBeLessThanOrEqual(1)
         ->and($r->json('meta'))->toHaveKeys(['total', 'semua', 'berbeda', 'aman']);
 });
+
+it('pages the bulk salary form and counts who has no salary yet', function () {
+    $h = paginasiHr();
+    app(App\Modules\Hris\Services\HrisKaryawanService::class)->create(['nama' => 'Zulu Massal', 'pin' => '4321', 'tim' => 'Bar', 'no_hp' => '081299991200'], 'test');
+
+    $r = test()->getJson('/api/v1/hris/payroll/struktur/massal?q=zulu+massal&per_page=1', $h)->assertOk();
+    expect($r->json('data.0.karyawan.nama'))->toBe('Zulu Massal')
+        ->and($r->json('data.0.struktur'))->toBeNull()
+        ->and($r->json('meta.total'))->toBe(1)
+        ->and($r->json('meta.belum'))->toBeGreaterThanOrEqual(1);
+    test()->getJson('/api/v1/hris/payroll/struktur/massal?per_page=101', $h)->assertStatus(422);
+});
