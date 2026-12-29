@@ -36,6 +36,13 @@ final class HrisPayrollRunController extends HrisBaseController
         return $this->run(fn () => $this->payroll->baca($me, $bulan));
     }
 
+    public function tahun(Request $r, string $tahun): JsonResponse
+    {
+        $me = $this->me($r);
+
+        return $this->run(fn () => $this->payroll->tahun($me, (int) $tahun));
+    }
+
     public function susun(Request $r, string $bulan): JsonResponse
     {
         $d = $r->validate([
