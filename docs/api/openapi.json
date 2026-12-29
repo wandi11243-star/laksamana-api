@@ -9444,6 +9444,78 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "divisi",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "hangus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "urut",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nama",
+                "cuti",
+                "ph",
+                "hangus"
+              ]
+            }
+          },
+          {
+            "name": "arah",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Opt-in paging; `meta` then carries total, page and per_page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
           }
         ],
         "security": [
@@ -9778,7 +9850,38 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Name or reason.",
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -10882,6 +10985,66 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "urut",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nama",
+                "hadir",
+                "telat",
+                "tidak_lengkap",
+                "alfa",
+                "cuti",
+                "ph",
+                "izin",
+                "belum_dijadwalkan"
+              ]
+            }
+          },
+          {
+            "name": "arah",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Opt-in paging; `meta` then carries total, page and per_page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ]
@@ -12955,71 +13118,71 @@
       }
     },
     "/api/v1/hris/payroll/tahun/{tahun}": {
-        "get": {
-            "tags": [
-                "hris"
-            ],
-            "summary": "Twelve month statuses and locked totals of one year (HR or Finance)",
-            "operationId": "getApiV1HrisPayrollTahunTahun",
-            "security": [
-                {
-                    "bearerAuth": []
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Twelve month statuses and locked totals of one year (HR or Finance)",
+        "operationId": "getApiV1HrisPayrollTahunTahun",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
                 }
-            ],
-            "responses": {
-                "200": {
-                    "description": "OK",
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/Success"
-                            }
-                        }
-                    }
-                },
-                "401": {
-                    "description": "Unauthorized (missing/invalid Bearer token)",
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/Error"
-                            }
-                        }
-                    }
-                },
-                "403": {
-                    "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/Error"
-                            }
-                        }
-                    }
-                },
-                "422": {
-                    "description": "Validation failed",
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/Error"
-                            }
-                        }
-                    }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
-            },
-            "parameters": [
-                {
-                    "in": "path",
-                    "name": "tahun",
-                    "required": true,
-                    "schema": {
-                        "type": "string",
-                        "pattern": "^20\\d{2}$"
-                    }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
-            ]
-        }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tahun",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^20\\d{2}$"
+            }
+          }
+        ]
+      }
     },
     "/api/v1/hris/payroll/run/{bulan}": {
       "get": {
@@ -14307,6 +14470,26 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Opt-in paging; `meta` then carries total, page and per_page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ]
@@ -32421,28 +32604,6 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Created (also for a silently dropped bot)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Success"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "$ref": "#/components/schemas/KarirBukti"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
           "200": {
             "description": "Repeated `kunci`: the same receipt",
             "content": {
@@ -32465,6 +32626,38 @@
               }
             }
           },
+          "201": {
+            "description": "Created (also for a silently dropped bot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or unpublished vacancy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`lowongan_tutup`, `persetujuan_berubah`, or `lamaran_sudah_ada`",
             "content": {
@@ -32477,16 +32670,6 @@
           },
           "422": {
             "description": "`validation_failed`; `error.details.fields` maps each field to one Indonesian message",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown or unpublished vacancy",
             "content": {
               "application/json": {
                 "schema": {
@@ -32688,28 +32871,6 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Created (also for a silently dropped bot)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Success"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "$ref": "#/components/schemas/KarirBukti"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
           "200": {
             "description": "Repeated `kunci`: the same receipt",
             "content": {
@@ -32732,6 +32893,38 @@
               }
             }
           },
+          "201": {
+            "description": "Created (also for a silently dropped bot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`undangan_tidak_berlaku`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`lowongan_tutup`, `persetujuan_berubah`, or `lamaran_sudah_ada`",
             "content": {
@@ -32744,16 +32937,6 @@
           },
           "422": {
             "description": "`validation_failed`; `error.details.fields` maps each field to one Indonesian message",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`undangan_tidak_berlaku`",
             "content": {
               "application/json": {
                 "schema": {
