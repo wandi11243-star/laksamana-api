@@ -146,7 +146,7 @@ it('pages the team-from-position preview and lists safe picks across pages', fun
 
 it('pages the bulk salary form and counts who has no salary yet', function () {
     $h = paginasiHr();
-    app(App\Modules\Hris\Services\HrisKaryawanService::class)->create(['nama' => 'Zulu Massal', 'pin' => '4321', 'tim' => 'Bar', 'no_hp' => '081299991200'], 'test');
+    app(HrisKaryawanService::class)->create(['nama' => 'Zulu Massal', 'pin' => '4321', 'tim' => 'Bar', 'no_hp' => '081299991200'], 'test');
 
     $r = test()->getJson('/api/v1/hris/payroll/struktur/massal?q=zulu+massal&per_page=1', $h)->assertOk();
     expect($r->json('data.0.karyawan.nama'))->toBe('Zulu Massal')
@@ -154,6 +154,15 @@ it('pages the bulk salary form and counts who has no salary yet', function () {
         ->and($r->json('meta.total'))->toBe(1)
         ->and($r->json('meta.belum'))->toBeGreaterThanOrEqual(1);
     test()->getJson('/api/v1/hris/payroll/struktur/massal?per_page=101', $h)->assertStatus(422);
+});
+
+it('pages the roster summary and filters one division', function () {
+    $h = paginasiHr();
+    $r = test()->getJson('/api/v1/hris/kelola/roster/ringkasan?bulan=2026-12&per_page=1', $h)->assertOk();
+    expect(count($r->json('data.divisi')))->toBe(1)->and($r->json('meta.total'))->toBeGreaterThan(1)->and($r->json('meta.belum'))->toBeInt();
+    $kode = $r->json('data.divisi.0.kode');
+    $satu = test()->getJson('/api/v1/hris/kelola/roster/ringkasan?bulan=2026-12&per_page=1&divisi='.$kode, $h)->assertOk();
+    expect($satu->json('meta.total'))->toBe(1)->and($satu->json('data.divisi.0.kode'))->toBe($kode);
 });
 
 it('pages the roster recap', function () {

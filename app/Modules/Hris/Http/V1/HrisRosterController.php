@@ -38,16 +38,32 @@ final class HrisRosterController extends HrisBaseController
     public function ringkasan(Request $r): JsonResponse
     {
         $me = $this->me($r);
-        $d = $r->validate(['bulan' => ['required', 'string', 'size:7']]);
-
-        return $this->run(function () use ($me, $d) {
+        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi' => ['nullable', 'string', 'max:32']] + HrisHalaman::ATURAN);
+        $ringkas = function () use ($me, $d) {
             $allowed = $this->lingkup->isHr($me) ? null : $this->lingkup->headDivisi($me);
             if ($allowed === []) {
                 throw new HrisError('forbidden', 'Ringkasan roster hanya untuk HR dan Kepala Divisi.', 403);
             }
+            $hasil = $this->kelengkapan->ringkasan($d['bulan'], $allowed);
+            if (($d['divisi'] ?? '') !== '') {
+                $hasil['divisi'] = array_values(array_filter($hasil['divisi'], fn ($x) => $x['kode'] === $d['divisi']));
+            }
 
-            return $this->kelengkapan->ringkasan($d['bulan'], $allowed);
-        });
+            return $hasil;
+        };
+        if (! HrisHalaman::diminta($d)) {
+            return $this->run($ringkas);
+        }
+
+        try {
+            $hasil = $ringkas();
+            $belum = count(array_filter($hasil['divisi'], fn ($x) => ! $x['selesai'] && $x['sel_wajib'] > 0));
+            $hal = HrisHalaman::potong($hasil['divisi'], $d);
+
+            return ApiResponse::ok(array_merge($hasil, ['divisi' => $hal['data']]), $hal['meta'] + ['belum' => $belum]);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function selesai(Request $r): JsonResponse
