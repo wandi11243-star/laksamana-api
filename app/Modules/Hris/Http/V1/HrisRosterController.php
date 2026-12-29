@@ -110,14 +110,39 @@ final class HrisRosterController extends HrisBaseController
     public function index(Request $r): JsonResponse
     {
         $me = $this->me($r);
-        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi' => ['required', 'string', 'max:32']]);
-
-        return $this->run(function () use ($me, $d) {
+        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi' => ['required', 'string', 'max:32']] + HrisHalaman::ATURAN);
+        $grid = function () use ($me, $d) {
             $boleh = $this->bolehDivisi($me);
             $this->assertDivisi($boleh, $d['divisi']);
 
             return $this->roster->bulan($d['bulan'], $d['divisi']) + ['bolehDivisi' => $boleh];
-        });
+        };
+        if (! HrisHalaman::diminta($d)) {
+            return $this->run($grid);
+        }
+
+        try {
+            $hasil = $grid();
+            $hal = HrisHalaman::potong(array_values($hasil['kru']), $d);
+            $ids = array_flip(array_column($hal['data'], 'user_id'));
+            // Coverage per day and shift over every crew member, for the header
+            // of a grid that only holds one page of rows.
+            $cakupan = [];
+            foreach ($hasil['sel'] as $c) {
+                $hari = (string) $c['d'];
+                $kode = (string) $c['t'];
+                $cakupan[$hari][$kode] = ($cakupan[$hari][$kode] ?? 0) + 1;
+            }
+
+            return ApiResponse::ok(array_merge($hasil, [
+                'kru' => $hal['data'],
+                'sel' => array_values(array_filter($hasil['sel'], fn ($c) => isset($ids[(string) $c['u']]))),
+                'urutan' => array_map(fn ($k) => (string) $k['user_id'], array_values($hasil['kru'])),
+                'cakupan' => (object) $cakupan,
+            ]), $hal['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function simpan(Request $r): JsonResponse

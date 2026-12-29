@@ -165,6 +165,14 @@ it('pages the roster summary and filters one division', function () {
     expect($satu->json('meta.total'))->toBe(1)->and($satu->json('data.divisi.0.kode'))->toBe($kode);
 });
 
+it('pages the roster grid and keeps coverage over everyone', function () {
+    $h = paginasiHr();
+    $semua = test()->getJson('/api/v1/hris/roster?bulan=2026-12&divisi=bar', $h)->assertOk()->json('data');
+    $r = test()->getJson('/api/v1/hris/roster?bulan=2026-12&divisi=bar&per_page=1', $h)->assertOk();
+    expect(count($r->json('data.kru')))->toBeLessThanOrEqual(1)->and($r->json('meta.total'))->toBe(count($semua['kru']))
+        ->and($r->json('data.urutan'))->toBe(array_column($semua['kru'], 'user_id'));
+});
+
 it('pages the roster recap', function () {
     $h = paginasiHr();
     $r = test()->getJson('/api/v1/hris/roster/rekap?bulan=2026-12&divisi=bar&per_page=1', $h)->assertOk();
