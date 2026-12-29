@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisGajiTalentaService;
 
 require_once __DIR__.'/helpers.php';
@@ -96,3 +97,17 @@ function gajiPaginasiImpor(): bool
 
     return true;
 }
+
+it('keeps only people whose PH expires soon when asked', function () {
+    $h = paginasiHr();
+    $hari = now('Asia/Jakarta');
+    app(HrisBalanceService::class)
+        ->earn('u-arif', 'PH', 1, 'JATAH', 'uji-dekat', $hari->toDateString(), $hari->copy()->addDays(5)->toDateString(), 'uji');
+    app(HrisBalanceService::class)
+        ->earn('u-novi', 'PH', 1, 'JATAH', 'uji-jauh', $hari->toDateString(), $hari->copy()->addDays(60)->toDateString(), 'uji');
+
+    $r = test()->getJson('/api/v1/hris/balances?semua=1&page=1&hangus=1', $h)->assertOk();
+    expect($r->json('meta.total'))->toBe(1)
+        ->and($r->json('data.0.user_id'))->toBe('u-arif')
+        ->and($r->json('meta.ringkasan.hangus'))->toBe(1);
+});
