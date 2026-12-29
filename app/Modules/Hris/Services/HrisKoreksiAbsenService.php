@@ -425,8 +425,20 @@ final class HrisKoreksiAbsenService
         $dalamShift = $arah === 'MASUK' && $def !== null && empty($def['libur'])
             ? PunchRules::masukDalamJendela($menit, $shiftMulai, $shiftSelesai,
                 (int) $this->settings->get('awalMenit', 180)) : false;
-        $telat = $arah === 'MASUK' && $def !== null && empty($def['libur'])
-            ? PunchRules::telatMenit($menit, $shiftMulai, (int) $this->settings->get('toleransiTelat', 5)) : null;
+        $aturan = [];
+        $telat = null;
+        if ($arah === 'MASUK' && $def !== null && empty($def['libur'])) {
+            $toleransi = (int) ($def['toleransi'] ?? $this->settings->get('toleransiTelat', 5));
+            $telat = PunchRules::telatMenit($menit, $shiftMulai, $toleransi);
+            $aturan['toleransi_menit'] = $toleransi;
+            // The approved correction carries its own reason, which is the note flexible hours ask for.
+            $fleks = (int) ($def['fleksibel_menit'] ?? 0);
+            if ($fleks > 0 && PunchRules::diLuarJamMasuk($menit, $shiftMulai, $toleransi)) {
+                $aturan += ['fleksibel_menit' => $fleks, 'telat_jadwal' => $telat];
+                $telat = 0;
+                $dalamShift = true;
+            }
+        }
         $pulangAwal = false;
         $kurangMenit = 0;
         $targetMenit = null;
@@ -437,6 +449,7 @@ final class HrisKoreksiAbsenService
                     'shift_sumber' => (string) $masuk->shift_sumber,
                     'shift_mulai' => (string) $masuk->shift_mulai,
                     'shift_selesai' => (string) $masuk->shift_selesai,
+                    'fleksibel_menit' => HrisAttendanceService::fleksibelDari($masuk),
                 ], $this->settings->get('durasiKerja', ['default' => 540, 'orang' => []]), $r->user_id);
                 $nilai = PunchRules::nilaiPulangPada($waktu, $tujuan['boleh_pulang_ms'],
                     (int) $this->settings->get('pulangLewatMenit', 180));
@@ -444,6 +457,7 @@ final class HrisKoreksiAbsenService
                 $pulangAwal = $nilai['pulang_awal'];
                 $kurangMenit = $nilai['kurang_menit'];
                 $targetMenit = $tujuan['target_menit'];
+                HrisAttendanceService::nilaiMasukFleksibel($masuk, $pulangAwal);
             }
         }
         HrisKetukan::query()->create([
@@ -458,7 +472,7 @@ final class HrisKoreksiAbsenService
             'shift_sumber' => $def === null ? 'NONE' : (string) ($def['sumber'] ?? 'JADWAL'),
             'dalam_shift' => $dalamShift,
             'info' => ['telat_menit' => $telat, 'pulang_awal' => $pulangAwal,
-                'kurang_menit' => $kurangMenit, 'target_menit' => $targetMenit],
+                'kurang_menit' => $kurangMenit, 'target_menit' => $targetMenit] + $aturan,
             // VALID like a queued punch HR approved: every recap (meal
             // allowance, Kehadiran, PH) counts VALID punches only.
             'status' => 'VALID',

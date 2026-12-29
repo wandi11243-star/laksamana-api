@@ -468,6 +468,8 @@ final class HrisKelolaController extends HrisBaseController
             'blok.*.selesai' => ['required_with:blok', 'string', 'max:5'],
             'divisi' => ['sometimes', 'array'],
             'divisi.*' => ['string', 'max:32'],
+            'toleransi' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:120'],
+            'fleksibel_menit' => ['sometimes', 'nullable', 'integer', 'min:60', 'max:900'],
         ];
     }
 }

@@ -20807,7 +20807,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Create a shift: nama, warna, blok[{mulai,selesai}], divisi[], libur (HR)",
+        "summary": "Create a shift: nama, warna, blok[{mulai,selesai}], divisi[], libur, toleransi, fleksibel_menit (HR)",
         "operationId": "postApiV1HrisKelolaShift",
         "security": [
           {

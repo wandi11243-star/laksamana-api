@@ -373,10 +373,10 @@ final class HrisPerhatianService
     private function belumPulang(string $uid, string $tgl, int $menit): ?array
     {
         // No MASUK at all means there is nothing to close, plain or block.
-        $adaMasuk = HrisKetukan::query()->where('user_id', $uid)
+        $masuk = HrisKetukan::query()->where('user_id', $uid)
             ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')
-            ->where('status', '!=', 'DITOLAK')->exists();
-        if (! $adaMasuk) {
+            ->where('status', '!=', 'DITOLAK')->orderByDesc('waktu')->first();
+        if ($masuk === null) {
             return null;
         }
         try {
@@ -429,12 +429,20 @@ final class HrisPerhatianService
         if (! empty($shift['lintas_hari'])) {
             return null;
         }
-        $selesai = PunchRules::jamKeMenit($shift['selesai'] ?? '');
+        // Flexible hours: the day ends when the work counted from the MASUK is done.
+        $fleksibel = HrisAttendanceService::fleksibelDari($masuk);
+        $selesai = $fleksibel === null ? PunchRules::jamKeMenit($shift['selesai'] ?? '')
+            : PunchRules::menitWib((int) $masuk->waktu) + $fleksibel;
         if ($selesai < 0) {
             return null;
         }
         if ($menit < $selesai + $batas) {
             return null;
+        }
+        if ($fleksibel !== null) {
+            return ['kode' => 'belum_pulang', 'judul' => 'Belum absen pulang',
+                'pesan' => 'Jam kerjamu selesai '.PunchRules::jamWib((int) $masuk->waktu + $fleksibel * 60000).'. Absen pulang sekarang.',
+                'layar' => '/absen', 'tingkat' => 'penting'];
         }
 
         return ['kode' => 'belum_pulang', 'judul' => 'Belum absen pulang',

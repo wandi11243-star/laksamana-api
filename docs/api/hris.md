@@ -305,7 +305,17 @@ Transition rules:
   no `jarak - akurasi` slack. No locations registered = inside (setup).
 - `dalam_shift`: MASUK inside `[mulai - awalMenit, selesai]`; PULANG no later
   than the clock-out goal + `pulangLewatMenit`.
-- `telat_menit` (MASUK): past `mulai + toleransiTelat`, else 0. `durasi_menit`
+- `telat_menit` (MASUK): past `mulai +` the shift's own `toleransi`, or
+  `toleransiTelat` when the shift has none, else 0. The tolerance used is kept in
+  `info.toleransi_menit`, so changing it later never rewrites an old day.
+- **Flexible shift** (`fleksibel_menit`, Office): a MASUK before the start or
+  past the tolerance is VALID without approval for the hours, returns `fleksibel_menit`, and moves the goal to MASUK + that many
+  minutes (`targetAsal: FLEKSIBEL`). A late MASUK, or one outside
+  `[mulai - awalMenit, selesai]`, without `alasan` answers `422`; an early one
+  inside that window needs none. `telat_menit` is
+  0 while the hours are fulfilled; a PULANG before the goal brings the real
+  lateness (`info.telat_jadwal`) back. Area and face rules still queue.
+- `durasi_menit`
   (PULANG): minutes from the actual MASUK. `target_menit`: JADWAL snapshot
   duration, else `durasiKerja.orang[userId]`, else BAWAAN snapshot, else
   `durasiKerja.default`. The clock-out goal (2026-10-24) is the **scheduled
@@ -416,7 +426,8 @@ PWA can show "Lengkapi wajah" below 3.
 `targetMenit` is the clock-out goal in minutes from the latest non-DITOLAK
 MASUK (`null` without one); `targetAsal` identifies whether that goal came
 from the roster snapshot (`ROSTER`), a per-person duration (`PER_ORANG`), the
-default-shift snapshot (`SHIFT_BAWAAN`), or the fallback duration (`CADANGAN`).
+default-shift snapshot (`SHIFT_BAWAAN`), flexible hours (`FLEKSIBEL`), or the
+fallback duration (`CADANGAN`).
 `bolehPulang` is `"HH:MM"` WIB of the clock-out goal: the scheduled end for
 `ROSTER`/`SHIFT_BAWAAN`, MASUK + target otherwise (`null` without a MASUK).
 `tgl` is yesterday while a night shift that started yesterday is still open.
@@ -1149,8 +1160,8 @@ The shift definitions stay in the Jadwal setting (`shifts`), so the old panels k
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| GET | `/hris/kelola/shift` | — | Any HRIS user. Item: `kode, nama, warna, mulai, selesai, blok[{mulai,selesai}], libur, divisi[], aktif, urutan, terkunci` |
-| POST | `/hris/kelola/shift` | `nama`, `warna` (#RRGGBB), `blok[{mulai,selesai}]` (1–3, in order, only the last may pass midnight), `divisi[]?`, `libur?` | HR. `kode` = the name in upper case without spaces (`Split Malam` → `SPLITMALAM`), suffixed on a clash |
+| GET | `/hris/kelola/shift` | — | Any HRIS user. Item: `kode, nama, warna, mulai, selesai, blok[{mulai,selesai}], libur, divisi[], aktif, urutan, terkunci, toleransi, fleksibel_menit` (the last two may be `null`) |
+| POST | `/hris/kelola/shift` | `nama`, `warna` (#RRGGBB), `blok[{mulai,selesai}]` (1–3, in order, only the last may pass midnight), `divisi[]?`, `libur?`, `toleransi?` (0–120 minutes, `null` = `toleransiTelat`), `fleksibel_menit?` (60–900, `null` = fixed hours, one block only) | HR. `kode` = the name in upper case without spaces (`Split Malam` → `SPLITMALAM`), suffixed on a clash |
 | PATCH | `/hris/kelola/shift/{kode}` | same keys, plus `urutan?` and `aktif?` | HR. OFF/IZIN/CUTI/LAIN: only name, colour and order (`409 shift_terkunci`) |
 | DELETE | `/hris/kelola/shift/{kode}` | — | HR. Refused for locked shifts and for any code a roster cell ever used (`409 shift_dipakai`: deactivate it instead) |
 

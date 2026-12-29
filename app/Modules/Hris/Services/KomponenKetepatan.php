@@ -8,8 +8,9 @@ use App\Modules\Hris\Models\HrisKetukan;
 
 /**
  * Ketepatan: on-time arrivals over MASUK VALID punches that carry a shift
- * snapshot. Late = arrival past mulai + toleransiTelat (overnight-aware,
- * like AbsensiService::hitungHari). Late still earns the meal day — this
+ * snapshot. Late = the minutes stored on the punch with the tolerance used
+ * then; older rows without that snapshot compare the arrival with mulai +
+ * toleransiTelat (overnight-aware, like AbsensiService::hitungHari). Late still earns the meal day — this
  * component is where punctuality shows instead. A day whose VALID PULANG
  * left early (pulang_awal) is not on time either (A23).
  */
@@ -47,7 +48,10 @@ final class KomponenKetepatan implements SkorKomponen
                 $datang += 1440;
             }
             $dinilai++;
-            if (max(0, $datang - ($mulai + $tol)) <= 0 && empty($pulangAwal[$r->tanggal_kerja])) {
+            $info = is_array($r->info) ? $r->info : [];
+            $telat = isset($info['toleransi_menit'])
+                ? (int) ($info['telat_menit'] ?? 0) : max(0, $datang - ($mulai + $tol));
+            if ($telat <= 0 && empty($pulangAwal[$r->tanggal_kerja])) {
                 $tepat++;
             }
         }
@@ -81,7 +85,8 @@ final class KomponenKetepatan implements SkorKomponen
         $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $masuk->waktu,
             'tanggal_kerja' => $tgl instanceof \DateTimeInterface ? $tgl->format('Y-m-d') : substr((string) $tgl, 0, 10),
             'shift_sumber' => (string) $masuk->shift_sumber, 'shift_mulai' => (string) $masuk->shift_mulai,
-            'shift_selesai' => (string) $masuk->shift_selesai],
+            'shift_selesai' => (string) $masuk->shift_selesai,
+            'fleksibel_menit' => HrisAttendanceService::fleksibelDari($masuk)],
             $this->settings->get('durasiKerja', ['default' => 540, 'orang' => []]), (string) $p->user_id);
 
         return intdiv((int) $p->waktu, 60000) < intdiv($tujuan['boleh_pulang_ms'], 60000);
