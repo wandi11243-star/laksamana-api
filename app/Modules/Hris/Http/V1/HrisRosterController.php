@@ -7,6 +7,7 @@ namespace App\Modules\Hris\Http\V1;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisRosterEventService;
 use App\Modules\Hris\Services\HrisRosterKelengkapanService;
@@ -116,13 +117,24 @@ final class HrisRosterController extends HrisBaseController
     public function rekap(Request $r): JsonResponse
     {
         $me = $this->me($r);
-        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi' => ['required', 'string', 'max:32']]);
+        $d = $r->validate(['bulan' => ['required', 'string', 'size:7'], 'divisi' => ['required', 'string', 'max:32']] + HrisHalaman::ATURAN);
+        if (! HrisHalaman::diminta($d)) {
+            return $this->run(function () use ($me, $d) {
+                $this->assertDivisi($this->bolehDivisi($me), $d['divisi']);
 
-        return $this->run(function () use ($me, $d) {
+                return $this->roster->rekap($d['bulan'], $d['divisi']);
+            });
+        }
+
+        try {
             $this->assertDivisi($this->bolehDivisi($me), $d['divisi']);
+            $rekap = $this->roster->rekap($d['bulan'], $d['divisi']);
+            $hal = HrisHalaman::potong(array_values($rekap['kru']), $d);
 
-            return $this->roster->rekap($d['bulan'], $d['divisi']);
-        });
+            return ApiResponse::ok(array_merge($rekap, ['kru' => $hal['data']]), $hal['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     /** HR-only cleanup report: leave cells with no approved request behind them. */

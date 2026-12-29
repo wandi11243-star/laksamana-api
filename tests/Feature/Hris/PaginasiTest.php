@@ -155,3 +155,10 @@ it('pages the bulk salary form and counts who has no salary yet', function () {
         ->and($r->json('meta.belum'))->toBeGreaterThanOrEqual(1);
     test()->getJson('/api/v1/hris/payroll/struktur/massal?per_page=101', $h)->assertStatus(422);
 });
+
+it('pages the roster recap', function () {
+    $h = paginasiHr();
+    $r = test()->getJson('/api/v1/hris/roster/rekap?bulan=2026-12&divisi=bar&per_page=1', $h)->assertOk();
+    expect(count($r->json('data.kru')))->toBeLessThanOrEqual(1)->and($r->json('meta.per_page'))->toBe(1);
+    test()->getJson('/api/v1/hris/roster/rekap?bulan=2026-12&divisi=bar&per_page=101', $h)->assertStatus(422);
+});
