@@ -49,7 +49,17 @@ final class HrisDirektoriService
         $per = $this->tindakLanjut($rows, $today, $hak['wajah']);
         $baris = $cepat === '' ? $rows : ($per[$cepat] ?? []);
 
-        $pekerja = $hak['dw'] ? $this->pekerja($today, $hak) : [];
+        $pekerja = [];
+        $dwGagal = false;
+        if ($hak['dw']) {
+            // The DW module has its own database: employees still list when it is down.
+            try {
+                $pekerja = $this->pekerja($today, $hak);
+            } catch (\Throwable $e) {
+                report($e);
+                $dwGagal = true;
+            }
+        }
         // The follow-up cards, "saring" and status kerja are about employees only.
         $dwTampil = $hak['dw'] && $jenis !== 'karyawan' && $cepat === '' && $saring === '' && $statusKerja === '';
         $barisDw = $dwTampil ? $this->saringDw($pekerja, $status, $divisiId, $q) : [];
@@ -62,6 +72,7 @@ final class HrisDirektoriService
         $hasil['meta'] += [
             'total_karyawan' => $jenis === 'dw' ? 0 : count($baris),
             'total_dw' => count($barisDw),
+            'dw_gagal' => $dwGagal,
             'ringkasan' => [
                 'karyawan_aktif' => count($this->karyawan->list($scope, false, ['status' => 'aktif'])),
                 'dw_aktif' => $hak['dw'] ? count(array_filter($pekerja, fn ($p) => $p['status'] === 'AKTIF')) : null,
