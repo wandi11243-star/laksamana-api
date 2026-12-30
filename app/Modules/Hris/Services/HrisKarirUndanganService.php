@@ -97,7 +97,7 @@ final class HrisKarirUndanganService
             }
             $lamaranId = $lam->id;
             $lowonganId = $lam->lowongan_id;
-            $kalimat = 'melengkapi CV dan persetujuan lamaran '.(string) HrisLowongan::query()->whereKey($lam->lowongan_id)->value('posisi');
+            $kalimat = rtrim('melengkapi CV dan persetujuan lamaran '.(string) HrisLowongan::query()->whereKey($lam->lowongan_id)->value('posisi'));
         }
 
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');

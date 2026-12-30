@@ -281,6 +281,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('rekrutmen/jadwal', [WW::class, 'jadwal']);
     Route::get('rekrutmen/dasbor', [N::class, 'dasbor']);
     Route::get('rekrutmen/buffer', [N::class, 'buffer']);
+    Route::post('rekrutmen/calon', [LM::class, 'storeCalon']);
     Route::post('rekrutmen/scan-cv', [LM::class, 'pindai']);
     Route::get('rekrutmen/analisa-cv', [AC::class, 'index']);
     Route::post('rekrutmen/analisa-cv', [AC::class, 'berkas']);

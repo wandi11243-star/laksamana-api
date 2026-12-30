@@ -133,8 +133,13 @@ final class HrisLamaranService
 
     // ---------------------------------------------------------------- create
 
-    /** @param  array{id:string,name:string}  $me */
-    public function buatLamaran(array $me, HrisLowongan $low, array $in): HrisLamaran
+    /**
+     * Without a vacancy the CV is kept on the applicant list, to be compared
+     * with vacancies that open later.
+     *
+     * @param  array{id:string,name:string}  $me
+     */
+    public function buatLamaran(array $me, ?HrisLowongan $low, array $in): HrisLamaran
     {
         $sumber = strtoupper(self::s($in['sumber'] ?? ''));
         if (! in_array($sumber, self::SUMBER, true)) {
@@ -147,8 +152,8 @@ final class HrisLamaranService
 
         try {
             return DB::connection('core')->transaction(function () use ($me, $low, $in, $sumber, $catatan, $cvBaru) {
-                $low = HrisLowongan::query()->lockForUpdate()->findOrFail($low->id);
-                if ($low->status === 'TUTUP') {
+                $low = $low === null ? null : HrisLowongan::query()->lockForUpdate()->findOrFail($low->id);
+                if ($low?->status === 'TUTUP') {
                     throw new HrisError('lowongan_tutup', 'Lowongan ini sudah ditutup. Lamaran baru tidak bisa dicatat.', 409);
                 }
                 $kandidatId = self::s($in['kandidat_id'] ?? '');
@@ -162,15 +167,15 @@ final class HrisLamaranService
                 }
                 $sekarang = PunchRules::ms();
                 $lamaran = HrisLamaran::query()->create([
-                    'kandidat_id' => $kandidat->id, 'lowongan_id' => $low->id,
-                    'tahap' => self::ya($in['ke_daftar_calon'] ?? false) ? self::PRASELEKSI : 'BARU',
+                    'kandidat_id' => $kandidat->id, 'lowongan_id' => $low?->id,
+                    'tahap' => $low === null || self::ya($in['ke_daftar_calon'] ?? false) ? self::PRASELEKSI : 'BARU',
                     'sumber' => $sumber, 'catatan' => $catatan,
                     'cv_path' => $cv['path'] ?? null, 'cv_nama' => $cv['nama'] ?? null, 'teks_cv' => $cv['teks'] ?? null,
                 ]);
                 $this->riwayat($me, $lamaran, '', $lamaran->tahap, '', '');
                 $kandidat->fill(['terakhir_aktif_at' => $sekarang, 'hapus_setelah' => null])->save();
                 $this->audit->record(self::nama($me), 'lamaran_dibuat', 'hris_lamaran', $lamaran->id,
-                    ['lowongan_id' => $low->id, 'kandidat_id' => $kandidat->id, 'kandidat_baru' => $kandidatId === '',
+                    ['lowongan_id' => $low?->id, 'kandidat_id' => $kandidat->id, 'kandidat_baru' => $kandidatId === '',
                         'ada_cv' => $cv !== null]);
                 $this->analisa->tempel($lamaran);
 
@@ -183,15 +188,18 @@ final class HrisLamaranService
         }
     }
 
-    private function kandidatLama(string $id, HrisLowongan $low): HrisKandidat
+    private function kandidatLama(string $id, ?HrisLowongan $low): HrisKandidat
     {
         $k = HrisKandidat::query()->lockForUpdate()->find($id);
         if (! $k) {
             throw new HrisError('not_found', 'Kandidat tidak ada.', 404);
         }
-        $ada = HrisLamaran::query()->where('kandidat_id', $k->id)->where('lowongan_id', $low->id)->value('id');
+        // The unique key does not cover rows without a vacancy, so one waiting row per person is kept here.
+        $ada = HrisLamaran::query()->where('kandidat_id', $k->id)
+            ->when($low === null, fn ($q) => $q->whereNull('lowongan_id')->where('tahap', self::PRASELEKSI),
+                fn ($q) => $q->where('lowongan_id', $low->id))->value('id');
         if ($ada) {
-            throw new HrisError('lamaran_sudah_ada', $k->nama.' sudah tercatat di lowongan ini.', 409, ['lamaran_id' => $ada]);
+            throw new HrisError('lamaran_sudah_ada', $k->nama.($low === null ? ' sudah ada di daftar calon.' : ' sudah tercatat di lowongan ini.'), 409, ['lamaran_id' => $ada]);
         }
 
         return $k;
