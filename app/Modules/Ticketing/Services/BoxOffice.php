@@ -212,6 +212,9 @@ class BoxOffice
                 'meja' => (string) ($s['meja'] ?? ''), 'area' => (string) ($s['zone'] ?? ''), 'floor' => (string) ($s['floor'] ?? '1'),
                 'x' => (float) ($s['x'] ?? 0), 'y' => (float) ($s['y'] ?? 0), 'w' => (float) ($s['w'] ?? 44), 'h' => (float) ($s['h'] ?? 44),
             ];
+            if ($kind === 'table') {
+                $o += ['jenis_meja' => (string) ($s['jenis_meja'] ?? ''), 'jenis_kursi' => (string) ($s['jenis_kursi'] ?? '')];
+            }
             if (! in_array($kind, ['area', 'table'], true)) {
                 [$status, $orderId] = $sold[$s['id']] ?? match (true) {
                     ($s['status'] ?? '') === 'Sold' => ['paid', ''],
