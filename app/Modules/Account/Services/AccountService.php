@@ -7,6 +7,7 @@ use App\Auth\CoreAccountRepository;
 use App\Auth\LegacySessions;
 use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
+use App\Modules\Hris\Models\HrisKaryawanArsip;
 use App\Support\Modules;
 
 /**
@@ -565,6 +566,7 @@ class AccountService
         }
         // First: ids are built from the name, so a new account can reuse this one
         // (unless HRIS archived it; see saveUserCore).
+        HrisKaryawanArsip::catat($id, self::s($u['name'] ?? ''), self::s($this->access->userById($callerId)['name'] ?? $callerId));
         $this->logins->revoke($id);
         $this->users->deleteUserCascade($id);
         $this->access->forgetUser($id);

@@ -9,7 +9,6 @@ use App\Modules\Account\Services\AccountService;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDivisi;
 use App\Modules\Hris\Models\HrisDokumen;
-use App\Modules\Hris\Models\HrisGajiPerubahan;
 use App\Modules\Hris\Models\HrisGajiStruktur;
 use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisKaryawan;
@@ -491,7 +490,7 @@ final class HrisKaryawanService
         }
         $nama = mb_substr((string) ($u['name'] ?? $this->users->archivedName($uid) ?? $uid), 0, 120);
 
-        $foto = HrisKaryawan::query()->getConnection()->transaction(function () use ($k, $uid, $u, $nama, $callerId, $by): array {
+        [$foto, $dokumen] = HrisKaryawan::query()->getConnection()->transaction(function () use ($k, $uid, $u, $nama, $callerId, $by): array {
             HrisKaryawanArsip::query()->updateOrCreate(['user_id' => $uid], [
                 'nama' => $nama,
                 'divisi' => $k->divisi?->nama,
@@ -503,11 +502,11 @@ final class HrisKaryawanService
             // Former colleagues who still name this person as their manager fall back to their Kepala Divisi.
             HrisKaryawan::query()->where('atasan_user_id', $uid)->update(['atasan_user_id' => null]);
             HrisGajiStruktur::query()->where('user_id', $uid)->delete();
-            HrisGajiPerubahan::query()->where('user_id', $uid)->delete();
             $foto = HrisWajah::query()->where('user_id', $uid)->pluck('foto_path')->all();
             HrisWajah::query()->where('user_id', $uid)->delete();
-            HrisDokumen::query()->where('user_id', $uid)->whereNull('dihapus_at')
-                ->update(['dihapus_at' => now(), 'dihapus_oleh' => mb_substr($by, 0, 120)]);
+            // Removed ones included: their files are still on the disk.
+            $dokumen = HrisDokumen::query()->where('user_id', $uid)->pluck('berkas_path')->all();
+            HrisDokumen::query()->where('user_id', $uid)->delete();
 
             $kosong = [];
             foreach (self::PRIBADI as $kolom) {
@@ -528,12 +527,19 @@ final class HrisKaryawanService
                 }
             }
 
-            return $foto;
+            return [$foto, $dokumen];
         });
         // Only now: files cannot be rolled back. A leftover file is logged, not a failed delete.
         foreach ($foto as $path) {
             try {
                 HrisAttendanceService::deletePhoto($path);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+        foreach ($dokumen as $path) {
+            try {
+                HrisBerkas::hapus(HrisDokumenService::FOLDER, $path);
             } catch (\Throwable $e) {
                 report($e);
             }

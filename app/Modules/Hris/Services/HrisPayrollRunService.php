@@ -1488,7 +1488,9 @@ final class HrisPayrollRunService
                 $bulan[] = (string) $run->bulan;
             }
         }
-        $sisa = array_filter($bulan, fn (string $b) => $b >= $akhir && ! in_array($b, $terkunci, true));
+        // Months before HRIS took over payroll were paid outside it and never get a run here.
+        $mulai = max($akhir, HrisGajiTalentaService::BULAN_AWAL_SISTEM);
+        $sisa = array_filter($bulan, fn (string $b) => $b >= $mulai && ! in_array($b, $terkunci, true));
 
         return $sisa === [] ? null : min($sisa);
     }

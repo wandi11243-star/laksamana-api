@@ -40,6 +40,27 @@ final class HrisKaryawanArsip extends CoreRecord
     }
 
     /**
+     * Keeps the name of an employee's account about to be deleted, so reports
+     * that carry its id can still show who it was. An account that was never an
+     * employee leaves no HRIS history, so its id stays free. A record the HRIS delete already wrote
+     * has more detail and is left as it is. A missing table does not block.
+     */
+    public static function catat(string $id, string $nama, string $by): void
+    {
+        try {
+            if (! HrisKaryawan::query()->where('user_id', trim($id))->exists()) {
+                return;
+            }
+            self::query()->firstOrCreate(['user_id' => trim($id)],
+                ['nama' => mb_substr($nama !== '' ? $nama : trim($id), 0, 120), 'dihapus_oleh' => mb_substr($by, 0, 120)]);
+        } catch (QueryException $e) {
+            if ((string) $e->getCode() !== '42S02') {
+                throw $e;
+            }
+        }
+    }
+
+    /**
      * Archived names for ids that have no Office User any more.
      *
      * @param  array<int,string>  $ids

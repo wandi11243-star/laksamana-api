@@ -26,7 +26,7 @@ final class HrisGajiTalentaService
     public const SUMBER = 'talenta';
 
     /** First month HRIS computes itself; an import may not take its place. */
-    private const BULAN_AWAL_SISTEM = '2027-01';
+    public const BULAN_AWAL_SISTEM = '2027-01';
 
     /** Talenta's organization names that differ from the HRIS Divisi. */
     private const DIVISI = ['FOH' => 'Floor'];
