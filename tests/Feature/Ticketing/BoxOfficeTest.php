@@ -610,7 +610,7 @@ it('lays the house plan on an empty event once', function () {
     $token = loginAs(officeUser('u-planner'));
     $url = "/api/v1/event/events/{$event['id']}/seat-map/template";
 
-    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 383);
+    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 395);
     $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('error.code', 'layout_exists');
 });
 
@@ -1274,4 +1274,42 @@ it('keeps the furniture picked for a table, and clears it only when sent empty',
 
     $save(['id' => $id, 'jenis_meja' => '', 'jenis_kursi' => 'santai'] + $table);
     expect($read())->toMatchArray(['jenis_meja' => '', 'jenis_kursi' => 'santai']);
+});
+
+it('takes a table out of use: not counted, shown or sold, kept by an older screen, and given back', function () {
+    $ev = boxEvent();
+    boxUser('u-nonaktif', 'Event');
+    $token = loginAs(officeUser('u-nonaktif'));
+    $url = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $bookings = "/api/v1/event/events/{$ev['id']}/bookings";
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $objects[] = ['kind' => 'table', 'shape' => 'rect', 'label' => '31', 'meja' => '', 'area' => '', 'floor' => '1', 'x' => 200, 'y' => 200, 'w' => 92, 'h' => 92];
+    $this->withToken($token)->putJson($url, ['version' => $version, 'objects' => $objects])->assertOk();
+
+    // null = a screen that does not know the switch and leaves it out
+    $switch = function (?bool $off) use ($token, $url, $ev) {
+        [$version, $objects] = editable($this, $token, $ev['id']);
+        $objects = array_map(function ($o) use ($off) {
+            unset($o['nonaktif']);
+
+            return $o + ($o['kind'] === 'table' && $off !== null ? ['nonaktif' => $off] : []);
+        }, $objects);
+
+        return $this->withToken($token)->putJson($url, ['version' => $version, 'objects' => $objects]);
+    };
+    $plan = fn () => $this->withToken($token)->getJson($url)->assertOk()->json('data');
+    $vip = fn () => collect($plan()['classes'])->firstWhere('id', $ev['vip']);
+
+    $switch(true)->assertOk();
+    expect($vip()['total'] ?? 0)->toBe(0)
+        ->and(collect(app(TicketShop::class)->seatMap($ev['id']))->whereIn('id', $ev['seats']))->toBeEmpty();
+    $this->withToken($token)->postJson($bookings, booking([$ev['seats'][0]]))->assertStatus(409);
+
+    $switch(null)->assertOk();
+    expect(collect($plan()['objects'])->firstWhere('kind', 'table')['nonaktif'])->toBeTrue();
+
+    $switch(false)->assertOk();
+    expect($vip())->toMatchArray(['total' => 3, 'free' => 3]);
+    $this->withToken($token)->postJson($bookings, booking([$ev['seats'][0]]))->assertCreated();
+    $switch(true)->assertStatus(409)->assertJsonPath('error.code', 'seat_in_use');
 });
