@@ -46,6 +46,9 @@ class SeatLayout
 
     public const OFF_REASON = 'Meja nonaktif';
 
+    /** The Lantai 2 tables of the screen's "Pasang meja Reguler", which take the place of the chairs only drawn there. */
+    private const REGULAR_TABLE = '/^(5[1-5]|6[1-9]|7[1-5]|8[1-7])$/';
+
     /** Is this seat row hidden because its table is switched off? */
     public static function off(array $seat): bool
     {
@@ -269,8 +272,22 @@ class SeatLayout
             $key = fn (string $floor, string $kind, array $o, string $label) => $kind === 'area'
                 ? implode('|', [$floor, $kind, $o['shape'] ?? 'rect', $label, (int) ($o['x'] ?? 0), (int) ($o['y'] ?? 0), (int) ($o['w'] ?? 0), (int) ($o['h'] ?? 0)])
                 : $floor.'|'.$kind.'|'.mb_strtolower(trim($label));
+            // real Regular tables on Lantai 2: the chairs and strips drawn for them do not come back
+            $regular = false;
+            $off = [];
+            foreach ($seats as $s) {
+                if (($s['kind'] ?? '') === 'table') {
+                    $regular = $regular || self::isRegular((string) ($s['floor'] ?? '1'), (string) ($s['table_no'] ?? ''));
+                    if (($s[self::OFF] ?? '') === '1') {
+                        $off[($s['floor'] ?? '1').'|'.($s['table_no'] ?? '')] = true;
+                    }
+                }
+            }
             $house = [];
             foreach ($this->house()['objects'] as $o) {
+                if ($regular && $o['floor'] === '2' && self::drawnOnly($o)) {
+                    continue;
+                }
                 $house[$key((string) $o['floor'], $o['kind'], $o, (string) $o['label'])][] = $o;
             }
 
@@ -283,6 +300,12 @@ class SeatLayout
                 $k = $key($floor, $kind, $s, $label);
                 $o = empty($house[$k]) ? null : array_shift($house[$k]);
                 $meja = (string) ($s['meja'] ?? '');
+                if ($kind === 'seat' && $o === null && self::isRegular($floor, $meja)) {
+                    // not of the house plan, so it says nothing about where this plan came from
+                    $seated[$floor.'|'.$meja] = true;
+
+                    continue;
+                }
                 if ($kind === 'seat') {
                     $numbered++;
                     $classes[$floor][] = (string) ($s['ticket_class_id'] ?? '');
@@ -336,9 +359,10 @@ class SeatLayout
                     $this->records->deleteUnlocked('seats', $id, $this->records->find('seats', $id)['version']);
                 }
                 $byId = array_column($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]), null, 'id');
+                $off += self::offTables($adds);
                 foreach ($adds as $o) {
                     $classId = $o['kind'] === 'area' ? '' : $classOf[$o['floor']];
-                    $this->records->createUnlocked('seats', self::row($eventId, $o, $classId, (string) ($byId[$classId]['name'] ?? '')), $by);
+                    $this->records->createUnlocked('seats', self::row($eventId, $o, $classId, (string) ($byId[$classId]['name'] ?? ''), $off), $by);
                 }
                 $this->syncQuota($eventId, array_keys($byId), $by);
                 $current = self::version($this->ems->emsRows('seats', ['event_id' => $eventId]));
@@ -393,7 +417,7 @@ class SeatLayout
                     'area' => $s['zone'] ?? '', 'floor' => (string) ($s['floor'] ?? '1'),
                     'x' => $s['x'] ?? 0, 'y' => $s['y'] ?? 0, 'w' => $s['w'] ?? 44, 'h' => $s['h'] ?? 44,
                     'capacity' => $s['capacity'] ?? 0,
-                    ...array_filter(array_intersect_key($s, array_flip(self::FURNITURE))),
+                    ...array_filter(array_intersect_key($s, array_flip([...self::FURNITURE, self::OFF]))),
                     'kelas' => $classes[$s['ticket_class_id'] ?? '']['name'] ?? (string) ($s['tier'] ?? ''),
                 ], $seats),
                 'standing' => array_values(array_map(
@@ -441,7 +465,9 @@ class SeatLayout
             if ($old && ! $replace) {
                 throw new BoxOfficeError('Event ini sudah punya denah.', 'layout_exists', 409);
             }
-            if ($this->taken($eventId, $old)) {
+            // a seat locked only because its table is switched off holds nobody
+            $free = array_map(fn ($s) => ($s[self::OFF_SEAT] ?? '') === '1' ? ['status' => 'Available'] + $s : $s, $old);
+            if ($this->taken($eventId, $free)) {
                 throw new BoxOfficeError('Sudah ada kursi yang dipesan atau dikunci. Denah tidak bisa diganti, ubah saja yang perlu.', 'seat_in_use', 409);
             }
             foreach (array_keys($old) as $id) {
@@ -474,8 +500,9 @@ class SeatLayout
             }
 
             $n = 0;
+            $off = self::offTables($template['objects']);
             foreach ($template['objects'] as $o) {
-                $this->records->createUnlocked('seats', self::row($eventId, $o, $have[$o['kelas']] ?? '', $o['kelas']), $by);
+                $this->records->createUnlocked('seats', self::row($eventId, $o, $have[$o['kelas']] ?? '', $o['kelas'], $off), $by);
                 $n += $o['kind'] === 'seat' ? 1 : 0;
             }
             $used = array_values(array_intersect_key($have, array_flip(array_column($wanted, 0))));
@@ -490,9 +517,39 @@ class SeatLayout
 
     // ───────────────────────────── internals ──
 
-    /** A template object as a new seat row of one event. */
-    private static function row(string $eventId, array $o, string $classId, string $tier): array
+    private static function isRegular(string $floor, string $table): bool
     {
+        return $floor === '2' && preg_match(self::REGULAR_TABLE, trim($table)) === 1;
+    }
+
+    /** A chair, or the strip for its tables, that the house plan only draws. */
+    private static function drawnOnly(array $o): bool
+    {
+        return $o['kind'] === 'area' && (($o['shape'] ?? '') === 'chair' || mb_strtoupper(trim((string) $o['label'])) === 'REGULER');
+    }
+
+    /** @return array<string,true> the tables of a template that start switched off, by floor and name */
+    private static function offTables(array $objects): array
+    {
+        $off = [];
+        foreach ($objects as $o) {
+            if ($o['kind'] === 'table' && ! empty($o[self::OFF])) {
+                $off[$o['floor'].'|'.$o['label']] = true;
+            }
+        }
+
+        return $off;
+    }
+
+    /**
+     * A template object as a new seat row of one event; $off = the tables switched off.
+     *
+     * @param  array<string,true>  $off
+     */
+    private static function row(string $eventId, array $o, string $classId, string $tier, array $off = []): array
+    {
+        $seatOff = $o['kind'] === 'seat' && isset($off[$o['floor'].'|'.$o['meja']]);
+
         return [
             'event_id' => $eventId, 'ticket_class_id' => $classId, 'tier' => $tier,
             'floor' => $o['floor'], 'zone' => $o['area'], 'kind' => $o['kind'], 'shape' => $o['shape'],
@@ -500,6 +557,8 @@ class SeatLayout
             // the old office and the shop label an object by table_no
             'table_no' => $o['label'], 'seat_no' => $o['label'], 'meja' => $o['meja'], 'status' => 'Available',
             ...array_filter(array_intersect_key($o, array_flip(self::FURNITURE))),
+            ...($o['kind'] === 'table' && ! empty($o[self::OFF]) ? [self::OFF => '1'] : []),
+            ...($seatOff ? ['status' => 'Locked', 'lock_reason' => self::OFF_REASON, self::OFF_SEAT => '1'] : []),
         ];
     }
 
@@ -519,7 +578,7 @@ class SeatLayout
         }
     }
 
-    /** The house plan of resources/ticketing/denah.json in template form. */
+    /** The house plan of resources/ticketing/denah.json in template form. VIP 1–3 in the glass room start switched off (owner, 30 Dec 2026). */
     private function house(): array
     {
         $floors = json_decode((string) file_get_contents(resource_path('ticketing/denah.json')), true);
