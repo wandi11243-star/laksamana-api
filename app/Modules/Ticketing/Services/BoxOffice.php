@@ -82,7 +82,7 @@ class BoxOffice
     {
         $chairs = [];
         foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
-            if (! in_array($s['kind'] ?? 'seat', ['area', 'table'], true)) {
+            if (! in_array($s['kind'] ?? 'seat', ['area', 'table'], true) && ! SeatLayout::off($s)) {
                 $cid = (string) ($s['ticket_class_id'] ?? '');
                 $chairs[$cid] = ($chairs[$cid] ?? 0) + 1;
             }
@@ -213,7 +213,7 @@ class BoxOffice
                 'x' => (float) ($s['x'] ?? 0), 'y' => (float) ($s['y'] ?? 0), 'w' => (float) ($s['w'] ?? 44), 'h' => (float) ($s['h'] ?? 44),
             ];
             if ($kind === 'table') {
-                $o += ['jenis_meja' => (string) ($s['jenis_meja'] ?? ''), 'jenis_kursi' => (string) ($s['jenis_kursi'] ?? '')];
+                $o += ['jenis_meja' => (string) ($s['jenis_meja'] ?? ''), 'jenis_kursi' => (string) ($s['jenis_kursi'] ?? ''), 'nonaktif' => ($s[SeatLayout::OFF] ?? '') === '1'];
             }
             if (! in_array($kind, ['area', 'table'], true)) {
                 [$status, $orderId] = $sold[$s['id']] ?? match (true) {
@@ -223,6 +223,12 @@ class BoxOffice
                 };
                 $cid = (string) ($s['ticket_class_id'] ?? '');
                 $o += ['class_id' => $cid, 'status' => $status, 'order_id' => $orderId, 'lock_reason' => (string) ($s['lock_reason'] ?? '')];
+                // a seat of a table switched off keeps its number on the plan, but is not counted or sold
+                if (SeatLayout::off($s)) {
+                    $objects[] = $o + ['nonaktif' => true];
+
+                    continue;
+                }
                 $count[$cid] ??= ['total' => 0, 'free' => 0];
                 $count[$cid]['total']++;
                 $count[$cid]['free'] += $status === 'free' ? 1 : 0;
@@ -2011,6 +2017,10 @@ class BoxOffice
                     if (($seat['status'] ?? '') !== 'Locked') {
                         continue;
                     }
+                    if (SeatLayout::off($seat)) {
+                        $label = $seat['table_no'] ?? $seat['seat_no'] ?? '';
+                        throw new BoxOfficeError("Kursi $label ada di meja yang dinonaktifkan. Aktifkan mejanya lewat Ubah denah.", 'table_off', 409);
+                    }
                     $seat['status'] = 'Available';
                     unset($seat['lock_reason'], $seat['locked_by']);
                     $seat['unlocked_by'] = $by['name'];
@@ -2155,7 +2165,13 @@ class BoxOffice
     /** @return array{meja:string,floor:string} a table drawn on this event's plan */
     private function table(string $eventId, string $name, string $floor): array
     {
-        foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
+        $rows = $this->ems->emsRows('seats', ['event_id' => $eventId]);
+        foreach ($rows as $s) {
+            if (($s['kind'] ?? '') === 'table' && (string) ($s['table_no'] ?? '') === $name && (string) ($s['floor'] ?? '1') === $floor && ($s[SeatLayout::OFF] ?? '') === '1') {
+                throw new BoxOfficeError(self::tableName($name).' sedang nonaktif.', 'table_off', 409);
+            }
+        }
+        foreach ($rows as $s) {
             if ((string) ($s['meja'] ?? '') === $name && (string) ($s['floor'] ?? '1') === $floor) {
                 return ['meja' => $name, 'floor' => $floor];
             }

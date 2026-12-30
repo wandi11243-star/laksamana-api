@@ -32,6 +32,32 @@ class SeatLayout
     /** A table's furniture in the 3D view, picked by the crew; '' = the screen decides from the name. */
     private const FURNITURE = ['jenis_meja', 'jenis_kursi'];
 
+    /**
+     * A table taken out of use for a while: '1' on the table. Its seats stay in
+     * the plan with their numbers, so no new seat takes one of them, but they are
+     * locked and marked, and nobody sees or sells them until the table is
+     * switched on again. The mark says how to give a seat back: '1' was locked
+     * by the switch and comes back free, 'kunci' was already locked by the crew
+     * and stays locked.
+     */
+    public const OFF = 'nonaktif';
+
+    public const OFF_SEAT = 'nonaktif_meja';
+
+    public const OFF_REASON = 'Meja nonaktif';
+
+    /** Is this seat row hidden because its table is switched off? */
+    public static function off(array $seat): bool
+    {
+        return in_array($seat[self::OFF_SEAT] ?? '', ['1', 'kunci'], true);
+    }
+
+    /** A table sent with `nonaktif` takes it; one sent without (an older screen) keeps what it had. */
+    private static function switchedOff(array $o, ?array $was): bool
+    {
+        return array_key_exists(self::OFF, $o) ? (bool) $o[self::OFF] : ($was[self::OFF] ?? '') === '1';
+    }
+
     public function __construct(
         private readonly EventState $ems,
         private readonly EventRecords $records,
@@ -48,7 +74,7 @@ class SeatLayout
         ], $seats);
         // added only when picked, so the version of a plan without furniture does not change
         foreach (array_values($seats) as $i => $s) {
-            foreach (self::FURNITURE as $k) {
+            foreach ([...self::FURNITURE, self::OFF] as $k) {
                 if (($s[$k] ?? '') !== '') {
                     $rows[$i][] = "$k:{$s[$k]}";
                 }
@@ -108,6 +134,30 @@ class SeatLayout
             }
             $this->checkNumbers($objects, $old);
 
+            // tables switched off in this plan, by floor and name; one with a guest on it stays on
+            $off = [];
+            foreach ($objects as $o) {
+                if ($o['kind'] === 'table' && self::switchedOff($o, $old[(string) ($o['id'] ?? '')] ?? null)) {
+                    $off[$o['floor'].'|'.trim($o['label'])] = trim($o['label']);
+                }
+            }
+            $busy = [];
+            foreach ($objects as $o) {
+                $id = (string) ($o['id'] ?? '');
+                $table = $o['floor'].'|'.trim($o['meja'] ?? '');
+                // a seat the crew locked by hand is not an order: it may be switched off with its table
+                if ($o['kind'] === 'seat' && isset($off[$table], $taken[$id]) && ! self::off($old[$id]) && ($old[$id]['status'] ?? '') !== 'Locked') {
+                    $busy[$off[$table]] = true;
+                }
+            }
+            foreach (array_intersect_key($this->box->extraTables($eventId, array_values($old)), $off) as $k => $e) {
+                $busy[$off[$k]] = true;
+            }
+            if ($busy) {
+                $names = implode(', ', array_slice(array_keys($busy), 0, 5));
+                throw new BoxOfficeError("Meja $names masih ada pesanan, tidak bisa dinonaktifkan.", 'seat_in_use', 409);
+            }
+
             $writes = [];
             foreach ($objects as $o) {
                 $id = (string) ($o['id'] ?? '');
@@ -146,6 +196,21 @@ class SeatLayout
                 // sent empty it is cleared (and arrives as null); not sent at all it is kept
                 foreach ($o['kind'] === 'table' ? self::FURNITURE : [] as $k) {
                     $next[$k] = (string) (array_key_exists($k, $o) ? $o[$k] : ($was[$k] ?? ''));
+                }
+                if ($o['kind'] === 'table') {
+                    $next[self::OFF] = isset($off[$o['floor'].'|'.$label]) ? '1' : '';
+                }
+                if ($isSeat) {
+                    $tableOff = isset($off[$o['floor'].'|'.$next['meja']]);
+                    if ($tableOff && ! ($was && self::off($was))) {
+                        $next += ($was && ($was['status'] ?? '') === 'Locked')
+                            ? [self::OFF_SEAT => 'kunci']
+                            : ['status' => 'Locked', 'lock_reason' => self::OFF_REASON, self::OFF_SEAT => '1'];
+                    } elseif (! $tableOff && $was && self::off($was)) {
+                        $next += $was[self::OFF_SEAT] === '1'
+                            ? ['status' => 'Available', 'lock_reason' => '', self::OFF_SEAT => '']
+                            : [self::OFF_SEAT => ''];
+                    }
                 }
                 if ($was === null) {
                     $writes[] = [null, $next + ['status' => 'Available', 'tier' => '']];
@@ -525,7 +590,7 @@ class SeatLayout
         foreach ($next as $k => $v) {
             $a = $was[$k] ?? match ($k) {
                 // the same defaults the plan is read with, so an untouched object stays untouched
-                'kind' => 'seat', 'floor' => '1', 'shape' => 'rect', 'w', 'h' => 44, 'x', 'y' => 0, 'meja', 'zone', 'ticket_class_id', 'tier', 'jenis_meja', 'jenis_kursi' => '', default => null,
+                'kind' => 'seat', 'floor' => '1', 'shape' => 'rect', 'w', 'h' => 44, 'x', 'y' => 0, 'meja', 'zone', 'ticket_class_id', 'tier', 'jenis_meja', 'jenis_kursi', self::OFF, self::OFF_SEAT, 'lock_reason' => '', default => null,
             };
             if (in_array($k, self::GEOMETRY, true) ? (float) ($a ?? 0) !== (float) $v : (string) $a !== (string) $v) {
                 // a capacity or a seat_no the old office never wrote is not a change
@@ -543,7 +608,8 @@ class SeatLayout
     {
         $count = [];
         foreach ($this->ems->emsRows('seats', ['event_id' => $eventId]) as $s) {
-            if (($s['kind'] ?? 'seat') === 'seat') {
+            // the seats of a table switched off are not for sale
+            if (($s['kind'] ?? 'seat') === 'seat' && ! self::off($s)) {
                 $count[$s['ticket_class_id'] ?? ''] = ($count[$s['ticket_class_id'] ?? ''] ?? 0) + 1;
             }
         }

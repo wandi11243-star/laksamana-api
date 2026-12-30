@@ -493,6 +493,10 @@ class TicketShop
 
         $out = [];
         foreach ($seats as $s) {
+            // a table switched off, and its seats, are not shown to guests at all
+            if (SeatLayout::off($s) || ($s[SeatLayout::OFF] ?? '') === '1') {
+                continue;
+            }
             $id = $s['id'];
             $kind = $s['kind'] ?? 'seat';
             $tier = $s['tier'] ?? ($s['zone'] ?? '');
