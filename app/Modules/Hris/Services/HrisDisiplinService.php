@@ -34,7 +34,7 @@ final class HrisDisiplinService
         if (! isset($this->namaCache[$userId])) {
             try {
                 $u = $this->users->userById($userId);
-                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : $userId;
+                $this->namaCache[$userId] = $u ? (string) ($u['name'] ?? $userId) : ($this->users->archivedName($userId) ?? $userId);
             } catch (\Throwable) {
                 $this->namaCache[$userId] = $userId;
             }

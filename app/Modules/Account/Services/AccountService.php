@@ -7,6 +7,7 @@ use App\Auth\CoreAccountRepository;
 use App\Auth\LegacySessions;
 use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
+use App\Modules\Hris\Models\HrisKaryawanArsip;
 use App\Support\Modules;
 
 /**
@@ -461,7 +462,8 @@ class AccountService
         }
         $id = $base;
         $n = 2;
-        while ($this->access->userById($id)) {
+        // A deleted employee's id still opens their pay slips, so it stays taken.
+        while ($this->access->userById($id) || $this->users->idDiarsipkan($id)) {
             $this->access->forgetUser($id);
             $id = $base.$n++;
         }
@@ -562,7 +564,9 @@ class AccountService
         if ($this->users instanceof CoreAccountRepository && ($div = $this->users->kepalaDivisiOf($id))) {
             return ['ok' => false, 'error' => 'is_kepala_divisi', 'divisi' => $div];
         }
-        // First: ids are built from the name, so a new account can reuse this one.
+        // First: ids are built from the name, so a new account can reuse this one
+        // (unless HRIS archived it; see saveUserCore).
+        HrisKaryawanArsip::catat($id, self::s($u['name'] ?? ''), self::s($this->access->userById($callerId)['name'] ?? $callerId));
         $this->logins->revoke($id);
         $this->users->deleteUserCascade($id);
         $this->access->forgetUser($id);
@@ -1081,6 +1085,9 @@ class AccountService
             $active = $bool($u['active'] ?? null);
             $this->access->forgetUser($id);
             $before = $this->access->userById($id);
+            if (! $before && $this->users->idDiarsipkan($id)) {
+                continue; // deleted employee: an import must not bring the id back
+            }
             $this->users->upsertImportUser($id, $nm, $pin, $active,
                 self::s($u['keterangan'] ?? ''), self::s($u['talentaId'] ?? ''));
             $this->access->forgetUser($id);

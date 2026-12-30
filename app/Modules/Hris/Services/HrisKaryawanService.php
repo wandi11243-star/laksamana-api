@@ -8,13 +8,19 @@ use App\Auth\AccountRepository;
 use App\Modules\Account\Services\AccountService;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDivisi;
+use App\Modules\Hris\Models\HrisDokumen;
+use App\Modules\Hris\Models\HrisGajiStruktur;
 use App\Modules\Hris\Models\HrisJabatan;
 use App\Modules\Hris\Models\HrisKaryawan;
+use App\Modules\Hris\Models\HrisKaryawanArsip;
 use App\Modules\Hris\Models\HrisKaryawanRiwayat;
 use App\Modules\Hris\Models\HrisKontrak;
+use App\Modules\Hris\Models\HrisWajah;
 use App\Support\DataRahasia;
 use App\Support\JsonDoc;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Karyawan records (E1–E9, ADR-0012). The login (name, PIN, phone, email,
@@ -422,6 +428,128 @@ final class HrisKaryawanService
         $this->bukaKontrak($k, $by);
 
         return $this->detail($k->user_id, true);
+    }
+
+    /** Personal columns cleared on a deleted record; the ones this database lacks are skipped. */
+    private const PRIBADI = ['nik', 'nik_hash', 'jenis_kelamin', 'tanggal_lahir', 'tempat_lahir', 'agama',
+        'status_nikah', 'golongan_darah', 'alamat', 'alamat_ktp', 'kontak_darurat_nama', 'kontak_darurat_hp',
+        'bpjs_tk', 'bpjs_kes'];
+
+    /** Office User errors from AccountService::deleteUserCore, in words HR can act on. */
+    private const GAGAL_HAPUS_AKUN = [
+        'is_kepala_divisi' => 'Akun ini masih tercatat sebagai Kepala Divisi. Ganti kepalanya dulu.',
+        'cannot_delete_admin' => 'Akun superadmin tidak bisa dihapus dari HRIS.',
+        'cannot_delete_self' => 'Anda tidak bisa menghapus akun Anda sendiri.',
+        'must_deactivate_first' => 'Akun login masih aktif. Catat karyawan keluar dulu.',
+    ];
+
+    /**
+     * Delete an employee who has already left, together with their Office
+     * login (the same account the team app uses). Pay slips, attendance and
+     * requests stay for audit and tax: they keep the user id, and the name
+     * moves to hris_karyawan_arsip so those screens still show a person.
+     *
+     * The HR record is soft-deleted (its position history keeps pointing at
+     * it) and its personal data is cleared. The archived id is never given to
+     * a new account (AccountService::saveUserCore). Salary structure, scheduled
+     * raises, enrolled faces and documents go with it, so the last pay must be
+     * locked first.
+     *
+     * @return array{dihapus:bool,nama:string,akun_dihapus:bool}
+     */
+    public function hapus(string $userId, string $callerId, string $by): array
+    {
+        $k = $this->find($userId);
+        $uid = $k->user_id;
+        if ($uid === self::s($callerId)) {
+            throw new HrisError('tidak_boleh_diri_sendiri', 'Anda tidak bisa menghapus data Anda sendiri.', 409);
+        }
+        $u = $this->users->userById($uid);
+        if ($u !== null && (int) ($u['active'] ?? 0) === 1) {
+            throw new HrisError('masih_aktif',
+                'Karyawan ini masih aktif. Catat keluar (resign) dulu; yang bisa dihapus hanya karyawan nonaktif.', 409);
+        }
+        $bawahan = HrisKaryawan::query()->where('atasan_user_id', $uid)->whereNull('tanggal_keluar')->pluck('user_id')->all();
+        if ($bawahan !== []) {
+            throw new HrisError('masih_punya_bawahan', 'Pindahkan dulu bawahannya ke atasan lain.', 409,
+                ['bawahan' => array_map(fn ($b) => ['user_id' => $b, 'nama' => $this->nama($b)], $bawahan)]);
+        }
+        if ($this->isKepala($uid)) {
+            throw new HrisError('masih_kepala_divisi', 'Ganti dulu Kepala Divisi yang dipegang orang ini.', 409);
+        }
+        // The draft of an open month lists people from their salary structure, which goes with this delete.
+        if ($k->tanggal_keluar === null) {
+            throw new HrisError('belum_catat_keluar',
+                'Tanggal keluar belum dicatat. Catat lewat Proses keluar dulu supaya gaji terakhirnya bisa dipastikan.', 409);
+        }
+        $belum = app(HrisPayrollRunService::class)->bulanGajiBelumTerkunci($uid, $k->tanggal_keluar->format('Y-m-d'));
+        if ($belum !== null) {
+            throw new HrisError('gaji_belum_terkunci',
+                'Gaji '.CarbonImmutable::parse($belum.'-01')->locale('id')->translatedFormat('F Y')
+                .' orang ini belum dikunci. Kunci dulu di Gaji Bulanan, baru hapus.', 409, ['bulan' => $belum]);
+        }
+        $nama = mb_substr((string) ($u['name'] ?? $this->users->archivedName($uid) ?? $uid), 0, 120);
+
+        [$foto, $dokumen] = HrisKaryawan::query()->getConnection()->transaction(function () use ($k, $uid, $u, $nama, $callerId, $by): array {
+            HrisKaryawanArsip::query()->updateOrCreate(['user_id' => $uid], [
+                'nama' => $nama,
+                'divisi' => $k->divisi?->nama,
+                'jabatan' => $k->jabatan?->nama,
+                'tanggal_keluar' => $k->tanggal_keluar?->format('Y-m-d'),
+                'alasan_keluar' => $k->alasan_keluar,
+                'dihapus_oleh' => mb_substr($by, 0, 120),
+            ]);
+            // Former colleagues who still name this person as their manager fall back to their Kepala Divisi.
+            HrisKaryawan::query()->where('atasan_user_id', $uid)->update(['atasan_user_id' => null]);
+            HrisGajiStruktur::query()->where('user_id', $uid)->delete();
+            $foto = HrisWajah::query()->where('user_id', $uid)->pluck('foto_path')->all();
+            HrisWajah::query()->where('user_id', $uid)->delete();
+            // Removed ones included: their files are still on the disk.
+            $dokumen = HrisDokumen::query()->where('user_id', $uid)->pluck('berkas_path')->all();
+            HrisDokumen::query()->where('user_id', $uid)->delete();
+
+            $kosong = [];
+            foreach (self::PRIBADI as $kolom) {
+                if (array_key_exists($kolom, $k->getAttributes())) {
+                    $kosong[$kolom] = null;
+                }
+            }
+            // user_id holds 64 characters: 31 of the old id + 7 + a 26-character ULID.
+            $k->fill($kosong + ['user_id' => mb_substr($uid, 0, 31).'~hapus-'.strtolower((string) Str::ulid())])->save();
+            $k->delete();
+
+            if ($u !== null) {
+                $r = $this->account->deleteUserCore($uid, self::s($callerId), true);
+                if (! ($r['ok'] ?? false)) {
+                    $kode = (string) ($r['error'] ?? 'gagal');
+                    throw new HrisError('akun_gagal_dihapus',
+                        self::GAGAL_HAPUS_AKUN[$kode] ?? "Akun login tidak bisa dihapus ({$kode}). Tidak ada yang dihapus.", 409);
+                }
+            }
+
+            return [$foto, $dokumen];
+        });
+        // Only now: files cannot be rolled back. A leftover file is logged, not a failed delete.
+        foreach ($foto as $path) {
+            try {
+                HrisAttendanceService::deletePhoto($path);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+        foreach ($dokumen as $path) {
+            try {
+                HrisBerkas::hapus(HrisDokumenService::FOLDER, $path);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
+        $this->audit->record($by, 'karyawan_dihapus', 'hris_karyawan', $k->id,
+            ['user_id' => $uid, 'nama' => $nama, 'akun_dihapus' => $u !== null]);
+        $this->userMap = null;
+
+        return ['dihapus' => true, 'nama' => $nama, 'akun_dihapus' => $u !== null];
     }
 
     /** hris:harian — exits whose date has come: deactivate and clear the roster. */
@@ -854,7 +982,7 @@ final class HrisKaryawanService
 
     public function nama(string $uid): string
     {
-        return (string) ($this->userMap()[$uid]['name'] ?? $uid);
+        return (string) ($this->userMap()[$uid]['name'] ?? $this->users->archivedName($uid) ?? $uid);
     }
 
     /** @return array<string,array<string,mixed>> */

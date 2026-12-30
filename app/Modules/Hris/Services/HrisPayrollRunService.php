@@ -1461,6 +1461,40 @@ final class HrisPayrollRunService
         return $nominal;
     }
 
+    /**
+     * First month whose pay for a former employee is not locked yet, or null
+     * when everything is settled: the month of the last working day, then any
+     * later month that still owes them overtime, a claim, a correction or a
+     * line HR typed. An open month reads the live salary structure
+     * (hitungDraf), so the structure may only go once this returns null.
+     */
+    public function bulanGajiBelumTerkunci(string $uid, string $tanggalKeluar): ?string
+    {
+        $akhir = HrisPayrollHitung::bulanRun($tanggalKeluar);
+        $bulan = [$akhir];
+        foreach ([HrisLembur::class, HrisKlaim::class] as $model) {
+            foreach ($model::query()->where('user_id', $uid)->where('status', 'DISETUJUI')->get(['tanggal']) as $r) {
+                $bulan[] = HrisPayrollHitung::bulanRun((string) $r->tanggal->format('Y-m-d'));
+            }
+        }
+        foreach (HrisPayrollRapel::query()->where('user_id', $uid)->pluck('bulan') as $b) {
+            $bulan[] = (string) $b;
+        }
+        $terkunci = [];
+        foreach (HrisPayrollRun::query()->where('bulan', '>=', $akhir)->get(['bulan', 'status', 'masukan']) as $run) {
+            if (strtoupper((string) $run->status) === 'TERKUNCI') {
+                $terkunci[] = (string) $run->bulan;
+            } elseif (isset($run->masukan['baris'][$uid])) {
+                $bulan[] = (string) $run->bulan;
+            }
+        }
+        // Months before HRIS took over payroll were paid outside it and never get a run here.
+        $mulai = max($akhir, HrisGajiTalentaService::BULAN_AWAL_SISTEM);
+        $sisa = array_filter($bulan, fn (string $b) => $b >= $mulai && ! in_array($b, $terkunci, true));
+
+        return $sisa === [] ? null : min($sisa);
+    }
+
     private function rapelBulan(string $uid, string $bulan): int
     {
         return (int) (HrisPayrollRapel::query()->where('bulan', $bulan)->where('user_id', $uid)->sum('selisih') ?? 0);

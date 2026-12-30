@@ -410,7 +410,7 @@ final class HrisMealService
     {
         if (! isset($this->namaCache[$userId])) {
             $u = $this->barisUser($userId);
-            $this->namaCache[$userId] = $u ? trim((string) ($u['name'] ?? $userId)) : $userId;
+            $this->namaCache[$userId] = $u ? trim((string) ($u['name'] ?? $userId)) : ($this->users->archivedName($userId) ?? $userId);
         }
 
         return $this->namaCache[$userId];

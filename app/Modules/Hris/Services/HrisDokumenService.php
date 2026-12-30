@@ -14,7 +14,7 @@ use App\Modules\Hris\Models\HrisKaryawan;
  */
 final class HrisDokumenService
 {
-    private const FOLDER = 'hris-dokumen';
+    public const FOLDER = 'hris-dokumen';
 
     public function __construct(
         private readonly HrisKaryawanService $karyawan,

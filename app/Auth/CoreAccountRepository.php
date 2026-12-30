@@ -2,6 +2,7 @@
 
 namespace App\Auth;
 
+use App\Modules\Hris\Models\HrisKaryawanArsip;
 use App\Support\RowSync;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -89,6 +90,26 @@ class CoreAccountRepository extends AccountRepository
         $r = $this->db()->selectOne('SELECT '.self::USER.' FROM `user` u WHERE u.legacy_id = ? LIMIT 1', [self::s($id)]);
 
         return $r ? (array) $r : null;
+    }
+
+    /** Core names; an id whose User was deleted falls back to the HRIS archive. */
+    public function namesByIds(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(
+            fn ($v) => self::s($v), $ids), fn ($v) => $v !== '')));
+        if ($ids === []) {
+            return [];
+        }
+        $rows = $this->db()->select(
+            'SELECT legacy_id, nama FROM `user` WHERE legacy_id IN ('.implode(',', array_fill(0, count($ids), '?')).')',
+            $ids);
+        $out = [];
+        foreach ($rows as $r) {
+            $out[(string) $r->legacy_id] = (string) $r->nama;
+        }
+        $hilang = array_values(array_diff($ids, array_keys($out)));
+
+        return $hilang === [] ? $out : $out + HrisKaryawanArsip::namaUntuk($hilang);
     }
 
     public function userByCredentials(string $login, string $pin): ?array
