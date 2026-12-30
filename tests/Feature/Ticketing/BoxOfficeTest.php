@@ -1313,3 +1313,76 @@ it('takes a table out of use: not counted, shown or sold, kept by an older scree
     $this->withToken($token)->postJson($bookings, booking([$ev['seats'][0]]))->assertCreated();
     $switch(true)->assertStatus(409)->assertJsonPath('error.code', 'seat_in_use');
 });
+
+it('lays VIP 1–3 switched off, keeps that in a template and a refresh, and lets the crew sell them', function () {
+    $ev = boxEvent();
+    foreach ($ev['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-kaca', 'Event');
+    $token = loginAs(officeUser('u-kaca'));
+    $base = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $this->withToken($token)->postJson("$base/template")->assertCreated();
+    $plan = fn () => $this->withToken($token)->getJson($base)->assertOk()->json('data');
+    $off = fn () => collect($plan()['objects'])->where('kind', 'table')->where('nonaktif', true)->pluck('label')->sort()->values()->all();
+    $vip = fn () => collect($plan()['classes'])->firstWhere('id', $ev['vip'])['total'];
+    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(294);
+
+    // seats locked only by the switch do not stop another plan
+    $id = $this->withToken($token)->postJson('/api/v1/event/seat-templates', ['name' => 'Kaca', 'event_id' => $ev['id']])->assertCreated()->json('data.id');
+    $this->withToken($token)->postJson("$base/template", ['template_id' => $id, 'replace' => true])->assertCreated();
+    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(294);
+
+    // an older plan without the room gets it switched off
+    $records = app(EventRecords::class);
+    foreach ($plan()['objects'] as $o) {
+        if (in_array('VIP 1', [$o['meja'], $o['label']], true)) {
+            $records->delete('seats', $o['id'], $records->find('seats', $o['id'])['version']);
+        }
+    }
+    $look = $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.added', 7);
+    $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk();
+    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(294);
+
+    // switched on, it is sold, and a refresh leaves it on
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $objects = array_map(fn ($o) => ($o['label'] === 'VIP 1' ? ['nonaktif' => false] : []) + $o, $objects);
+    $this->withToken($token)->putJson($base, ['version' => $version, 'objects' => $objects])->assertOk();
+    $version = $this->withToken($token)->postJson("$base/refresh")->assertOk()->json('data.version');
+    $this->withToken($token)->postJson("$base/refresh", ['version' => $version])->assertOk();
+    expect($off())->toBe(['VIP 2', 'VIP 3'])->and($vip())->toBe(300);
+});
+
+it('does not draw the loose Regular chairs again under real Regular tables', function () {
+    $ev = boxEvent();
+    foreach ($ev['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-reguler', 'Event');
+    $token = loginAs(officeUser('u-reguler'));
+    $base = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $this->withToken($token)->postJson("$base/template")->assertCreated();
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $class = collect($objects)->first(fn ($o) => $o['kind'] === 'seat' && $o['floor'] === '2')['class_id'];
+    $at = ['area' => 'Reguler kiri', 'floor' => '2', 'class_id' => $class];
+    $real = [
+        ['kind' => 'table', 'shape' => 'rect', 'label' => '51', 'meja' => '', 'x' => 33, 'y' => 120, 'w' => 110, 'h' => 60] + $at,
+        ['kind' => 'seat', 'shape' => 'circle', 'label' => '84', 'meja' => '51', 'x' => 40, 'y' => 60, 'w' => 44, 'h' => 44] + $at,
+    ];
+    $refresh = function () use ($token, $base) {
+        $look = $this->withToken($token)->postJson("$base/refresh")->assertOk();
+        $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk();
+
+        return $look->json('data');
+    };
+    $drawn = fn () => collect($this->withToken($token)->getJson($base)->json('data.objects'))
+        ->filter(fn ($o) => $o['kind'] === 'area' && ($o['shape'] === 'chair' || $o['label'] === 'REGULER'))->count();
+    $before = $drawn();
+
+    // a plan that already got them back loses them again
+    $this->withToken($token)->putJson($base, ['version' => $version, 'objects' => [...$objects, ...$real]])->assertOk();
+    expect($before)->toBeGreaterThan(100)->and($refresh()['removed'])->toBe($before)->and($drawn())->toBe(0);
+
+    expect($refresh())->toMatchArray(['moved' => 0, 'added' => 0, 'removed' => 0]);
+    expect(collect($this->withToken($token)->getJson($base)->json('data.objects'))->where('meja', '51')->count())->toBe(1);
+});
