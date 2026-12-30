@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Hris\Http\V1\HrisAksesHalamanController as AH;
+use App\Modules\Hris\Http\V1\HrisAnalisaCvController as AC;
 use App\Modules\Hris\Http\V1\HrisBalanceController as B;
 use App\Modules\Hris\Http\V1\HrisCalendarController as K;
 use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
@@ -281,6 +282,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('rekrutmen/dasbor', [N::class, 'dasbor']);
     Route::get('rekrutmen/buffer', [N::class, 'buffer']);
     Route::post('rekrutmen/scan-cv', [LM::class, 'pindai']);
+    Route::get('rekrutmen/analisa-cv', [AC::class, 'index']);
+    Route::post('rekrutmen/analisa-cv', [AC::class, 'berkas']);
+    Route::post('rekrutmen/analisa-cv/arsip', [AC::class, 'arsip']);
     Route::post('lamaran/{id}/wawancara/pratinjau', [WW::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/wawancara', [WW::class, 'store'])->where('id', '[A-Za-z0-9-]+');
     Route::patch('wawancara/{id}', [WW::class, 'update'])->where('id', '[A-Za-z0-9-]+');
@@ -298,6 +302,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::patch('lamaran/{id}', [LM::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/tahap', [LM::class, 'tahap'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/batalkan', [LM::class, 'batalkan'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/analisa', [AC::class, 'lamaran'])->where('id', '[A-Za-z0-9-]+');
     Route::get('lamaran/{id}/cv', [LM::class, 'cv'])->where('id', '[A-Za-z0-9-]+');
     Route::get('kandidat/cari', [LM::class, 'cari']);
     Route::get('kandidat', [LM::class, 'kandidat']);

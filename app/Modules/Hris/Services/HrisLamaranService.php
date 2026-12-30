@@ -27,7 +27,13 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  */
 final class HrisLamaranService
 {
+    public const PRASELEKSI = 'PRASELEKSI';
+
+    public const ARSIP = 'ARSIP';
+
     public const AKTIF = ['BARU', 'DISARING', 'INTERVIEW', 'DITAWARI'];
+
+    public const BELUM_SELESAI = [self::PRASELEKSI, ...self::AKTIF];
 
     public const AKHIR = ['DITERIMA', 'DITOLAK', 'MUNDUR'];
 
@@ -40,6 +46,9 @@ final class HrisLamaranService
     /** HR keeps a good candidate for later: ends the application, stays in the buffer. */
     public const ALASAN_BUFFER = 'Disimpan ke buffer';
 
+    /** The CV fails a must-have requirement; set by HrisCvArsip on HR's press. */
+    public const ALASAN_SYARAT = 'Tidak memenuhi syarat wajib';
+
     public const ALASAN_LAINNYA = 'Lainnya';
 
     private const PER_HALAMAN = 30;
@@ -48,6 +57,7 @@ final class HrisLamaranService
         private readonly HrisAuditService $audit,
         private readonly HrisSettingsService $settings,
         private readonly CvBerkas $cv,
+        private readonly HrisCvAnalisa $analisa,
     ) {}
 
     private static function s(mixed $v): string
@@ -152,15 +162,17 @@ final class HrisLamaranService
                 }
                 $sekarang = PunchRules::ms();
                 $lamaran = HrisLamaran::query()->create([
-                    'kandidat_id' => $kandidat->id, 'lowongan_id' => $low->id, 'tahap' => 'BARU',
+                    'kandidat_id' => $kandidat->id, 'lowongan_id' => $low->id,
+                    'tahap' => self::ya($in['ke_daftar_calon'] ?? false) ? self::PRASELEKSI : 'BARU',
                     'sumber' => $sumber, 'catatan' => $catatan,
                     'cv_path' => $cv['path'] ?? null, 'cv_nama' => $cv['nama'] ?? null, 'teks_cv' => $cv['teks'] ?? null,
                 ]);
-                $this->riwayat($me, $lamaran, '', 'BARU', '', '');
+                $this->riwayat($me, $lamaran, '', $lamaran->tahap, '', '');
                 $kandidat->fill(['terakhir_aktif_at' => $sekarang, 'hapus_setelah' => null])->save();
                 $this->audit->record(self::nama($me), 'lamaran_dibuat', 'hris_lamaran', $lamaran->id,
                     ['lowongan_id' => $low->id, 'kandidat_id' => $kandidat->id, 'kandidat_baru' => $kandidatId === '',
                         'ada_cv' => $cv !== null]);
+                $this->analisa->tempel($lamaran);
 
                 return $lamaran;
             });
@@ -237,6 +249,7 @@ final class HrisLamaranService
             throw new HrisError('validation_failed', 'Tahap tidak dikenal.', 422);
         }
         $dasar = HrisLamaran::query()
+            ->whereIn('hris_lamaran.tahap', self::SEMUA)
             ->join('hris_lowongan', 'hris_lowongan.id', '=', 'hris_lamaran.lowongan_id');
         $low = null;
         if ($lowonganId !== '') {
@@ -289,6 +302,7 @@ final class HrisLamaranService
         $now = PunchRules::ms();
         $batas = HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari'));
         $masuk = $this->masukTahapMs($rows->all());
+        $analisa = $this->analisa->ringkas($lamaranIds);
 
         $out = [];
         foreach ($rows as $r) {
@@ -298,6 +312,7 @@ final class HrisLamaranService
                 'jenis_kerja' => $r->low_jenis_kerja, 'tahap' => $r->tahap, 'sumber' => $r->sumber,
                 'asal' => $r->asal, 'nomor_sama' => (bool) $r->nomor_sama,
                 'ada_cv' => $r->cv_path !== null, 'cocok' => $this->persenCocok($r->teks_cv, $r->low_kriteria, $r->low_posisi),
+                'analisa' => $analisa[$r->id] ?? null,
                 'dibuat' => $r->created_at?->getTimestampMs(),
                 'berubah' => (int) $r->version, 'jadwal_berikut' => $jadwalByLamaran[$r->id] ?? null,
                 'konversi' => $r->konversi, 'aksi' => self::aksi((string) $r->tahap, (string) $r->low_jenis_kerja,
@@ -383,6 +398,8 @@ final class HrisLamaranService
             + ['divisi_nama' => $this->namaDivisi([$low?->divisi])[(string) $low?->divisi] ?? null,
                 'cocok' => trim($teks) === '' ? null : HrisCvPemindai::cocok($teks, $low?->kriteria, $low?->posisi),
                 'profil_cv' => trim($teks) === '' ? null : HrisCvPemindai::profil($teks),
+                'cv_terbaca' => trim($teks) !== '',
+                'analisa' => $this->analisa->untuk([$l])[$l->id] ?? null,
                 'permintaan_id' => $low?->permintaan_id]
             + self::sla((string) $l->tahap, $masuk[$l->id] ?? $now, $now, HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari')))
             + [
@@ -504,7 +521,7 @@ final class HrisLamaranService
         $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 500);
         if ($ke === 'DITOLAK') {
             $daftar = (array) $this->settings->get('rekrutmenAlasanTolak', []);
-            if ($alasan !== self::ALASAN_BUFFER && ($alasan === '' || ! in_array($alasan, $daftar, true))) {
+            if (! in_array($alasan, [self::ALASAN_BUFFER, self::ALASAN_SYARAT], true) && ($alasan === '' || ! in_array($alasan, $daftar, true))) {
                 throw new HrisError('validation_failed', 'Pilih alasan penolakan.', 422);
             }
             if ($alasan === self::ALASAN_LAINNYA && $catatan === '') {
@@ -513,13 +530,36 @@ final class HrisLamaranService
         }
 
         return DB::connection('core')->transaction(function () use ($me, $l, $in, $ke, $alasan, $catatan) {
+            $tujuan = self::s($in['lowongan_id'] ?? '');
+            $low = $ke === 'BARU' ? HrisLowongan::query()->lockForUpdate()->find($tujuan === '' ? $l->lowongan_id : $tujuan) : null;
             $l = HrisLamaran::query()->lockForUpdate()->findOrFail($l->id);
             HrisDivisiService::assertVersion($l->version, $in);
             $dari = $l->tahap;
-            if (in_array($dari, self::AKHIR, true)) {
+            if (in_array($dari, [...self::AKHIR, self::ARSIP], true)) {
                 throw new HrisError('validation_failed', 'Lamaran ini sudah selesai. Pakai "Batalkan keputusan" bila salah.', 422);
             }
-            if (in_array($ke, self::AKTIF, true)
+            $asalLowongan = (string) $l->lowongan_id;
+            if ($dari === self::PRASELEKSI) {
+                if (! in_array($ke, ['BARU', 'DITOLAK'], true)) {
+                    throw new HrisError('validation_failed', 'Masukkan calon ke Pipeline sebelum melanjutkan proses seleksi.', 422);
+                }
+                if ($ke === 'BARU') {
+                    if (! $low || $low->status !== 'BUKA') {
+                        throw new HrisError('lowongan_tutup', 'Pilih lowongan aktif untuk memasukkan calon ke Pipeline.', 409);
+                    }
+                    if ($asalLowongan !== (string) $low->id) {
+                        $this->kandidatLama($l->kandidat_id, $low);
+                        $l->lowongan_id = $low->id;
+                        if ($l->sumber === 'WEBSITE') {
+                            $l->formulir = ($l->formulir ?? []) + ['lowongan_asal_id' => $asalLowongan];
+                        }
+                    }
+                } else {
+                    $ke = self::ARSIP;
+                }
+            } elseif ($tujuan !== '') {
+                throw new HrisError('validation_failed', 'Lowongan hanya dapat dipilih saat calon masuk Pipeline.', 422);
+            } elseif (in_array($ke, self::AKTIF, true)
                 && array_search($ke, self::AKTIF, true) <= array_search($dari, self::AKTIF, true)) {
                 throw new HrisError('validation_failed', 'Tahap lamaran hanya bisa maju.', 422);
             }
@@ -535,21 +575,23 @@ final class HrisLamaranService
                     $lewatKuota = true;
                 }
             }
-            $akhir = in_array($ke, self::AKHIR, true);
+            $ditolak = in_array($ke, ['DITOLAK', self::ARSIP], true);
+            $akhir = in_array($ke, self::AKHIR, true) || $ke === self::ARSIP;
             $l->fill([
                 'tahap' => $ke,
-                'alasan_tolak' => $ke === 'DITOLAK' ? $alasan : null,
+                'alasan_tolak' => $ditolak ? $alasan : null,
                 'alasan_catatan' => $akhir ? $catatan : '',
                 'diputus_at' => $akhir ? PunchRules::ms() : null,
             ])->save();
-            $this->riwayat($me, $l, $dari, $ke, $ke === 'DITOLAK' ? $alasan : '', $catatan);
+            $this->riwayat($me, $l, $dari, $ke, $ditolak ? $alasan : '', $catatan);
             $this->audit->record(self::nama($me), 'lamaran_pindah', 'hris_lamaran', $l->id,
-                ['dari' => $dari, 'ke' => $ke] + ($ke === 'DITOLAK' ? ['alasan' => $alasan] : [])
+                ['dari' => $dari, 'ke' => $ke] + ($ditolak ? ['alasan' => $alasan] : [])
+                + ($asalLowongan !== (string) $l->lowongan_id ? ['lowongan_asal' => $asalLowongan, 'lowongan_tujuan' => $l->lowongan_id] : [])
                 + ($lewatKuota ? ['lewat_kuota' => true] : []));
             $this->sentuhKandidat($l->kandidat_id);
 
             return $l->fresh();
-        });
+        }, 3);
     }
 
     /** Undo a final decision: back to the stage it came from, with a reason. */
@@ -566,12 +608,12 @@ final class HrisLamaranService
             if ($l->konversi !== 'BELUM') {
                 throw new HrisError('sudah_bergabung', 'Lamaran ini sudah dikonversi menjadi karyawan atau Pekerja Harian.', 409);
             }
-            if (! in_array($l->tahap, self::AKHIR, true)) {
+            if (! in_array($l->tahap, [...self::AKHIR, self::ARSIP], true)) {
                 throw new HrisError('validation_failed', 'Hanya keputusan akhir yang bisa dibatalkan.', 422);
             }
             $asal = HrisLamaranRiwayat::query()->where('lamaran_id', $l->id)->where('ke', $l->tahap)
                 ->orderByDesc('waktu')->orderByDesc('id')->value('dari');
-            $ke = in_array($asal, self::AKTIF, true) ? $asal : 'BARU';
+            $ke = in_array($asal, self::BELUM_SELESAI, true) ? $asal : 'BARU';
             $dari = $l->tahap;
             $l->fill(['tahap' => $ke, 'alasan_tolak' => null, 'alasan_catatan' => '', 'diputus_at' => null])->save();
             $this->riwayat($me, $l, $dari, $ke, 'Batalkan keputusan', $alasan);
@@ -619,6 +661,38 @@ final class HrisLamaranService
         return $hasil;
     }
 
+    /**
+     * Reads the stored PDF and Word CVs again after the reader improved. Text that is
+     * already there stays when the new read finds nothing. Version and
+     * updated_at are left alone: HR changed nothing.
+     *
+     * @return array{diperiksa:int,diperbarui:int,tanpa_teks:int}
+     */
+    public function bacaUlangCv(bool $jalan): array
+    {
+        $hasil = ['diperiksa' => 0, 'diperbarui' => 0, 'tanpa_teks' => 0];
+        $kueri = HrisLamaran::query()->toBase()->whereNotNull('cv_path')->select(['id', 'cv_path', 'teks_cv']);
+        foreach ($kueri->lazyById(20, 'id') as $r) {
+            $hasil['diperiksa']++;
+            $teks = $this->cv->bacaUlang((string) $r->cv_path);
+            if ($teks === null) {
+                $hasil['tanpa_teks'] += trim((string) $r->teks_cv) === '' ? 1 : 0;
+
+                continue;
+            }
+            if ($teks === $r->teks_cv) {
+                continue;
+            }
+            $hasil['diperbarui']++;
+            if ($jalan) {
+                // Same file as the one just read: HR may have replaced the CV meanwhile.
+                HrisLamaran::query()->toBase()->where('id', $r->id)->where('cv_path', $r->cv_path)->update(['teks_cv' => $teks]);
+            }
+        }
+
+        return $hasil;
+    }
+
     public function unduhCv(HrisLamaran $l): BinaryFileResponse
     {
         if ($l->cv_path === null) {
@@ -643,6 +717,10 @@ final class HrisLamaranService
     public function daftarKandidat(array $f): array
     {
         $q = HrisKandidat::query();
+        if (self::ya($f['arsip'] ?? false)) {
+            $q->whereHas('lamaran', fn ($l) => $l->whereIn('tahap', [self::ARSIP, 'DITOLAK', 'MUNDUR']))
+                ->whereDoesntHave('lamaran', fn ($l) => $l->whereIn('tahap', [...self::BELUM_SELESAI, 'DITERIMA']));
+        }
         $teks = self::s($f['q'] ?? '');
         if ($teks !== '') {
             $digit = preg_replace('/\D/', '', $teks) ?? '';
@@ -807,7 +885,7 @@ final class HrisLamaranService
 
             return;
         }
-        $aktif = HrisLamaran::query()->where('kandidat_id', $k->id)->whereIn('tahap', self::AKTIF)->exists();
+        $aktif = HrisLamaran::query()->where('kandidat_id', $k->id)->whereIn('tahap', self::BELUM_SELESAI)->exists();
         if ($aktif) {
             if ($k->hapus_setelah !== null) {
                 $k->fill(['hapus_setelah' => null])->save();
@@ -842,7 +920,7 @@ final class HrisLamaranService
         $n = 0;
         $calon = HrisKandidat::query()->whereNotNull('hapus_setelah')->where('hapus_setelah', '<', $today)->get();
         foreach ($calon as $k) {
-            if (HrisLamaran::query()->where('kandidat_id', $k->id)->where(fn ($q) => $q->whereIn('tahap', self::AKTIF)->orWhere('konversi', '!=', 'BELUM'))->exists()) {
+            if (HrisLamaran::query()->where('kandidat_id', $k->id)->where(fn ($q) => $q->whereIn('tahap', self::BELUM_SELESAI)->orWhere('konversi', '!=', 'BELUM'))->exists()) {
                 continue;
             }
             $this->hapusTuntas($k);
@@ -859,11 +937,12 @@ final class HrisLamaranService
     public function tolakSisa(array $me, HrisLowongan $low): int
     {
         $n = 0;
-        foreach (HrisLamaran::query()->where('lowongan_id', $low->id)->whereIn('tahap', self::AKTIF)->lockForUpdate()->get() as $l) {
+        foreach (HrisLamaran::query()->where('lowongan_id', $low->id)->whereIn('tahap', self::BELUM_SELESAI)->lockForUpdate()->get() as $l) {
             $dari = $l->tahap;
-            $l->fill(['tahap' => 'DITOLAK', 'alasan_tolak' => self::ALASAN_KUOTA, 'alasan_catatan' => '',
+            $ke = $dari === self::PRASELEKSI ? self::ARSIP : 'DITOLAK';
+            $l->fill(['tahap' => $ke, 'alasan_tolak' => self::ALASAN_KUOTA, 'alasan_catatan' => '',
                 'diputus_at' => PunchRules::ms()])->save();
-            $this->riwayat($me, $l, $dari, 'DITOLAK', self::ALASAN_KUOTA, 'Lowongan ditutup');
+            $this->riwayat($me, $l, $dari, $ke, self::ALASAN_KUOTA, 'Lowongan ditutup');
             $this->sentuhKandidat($l->kandidat_id);
             $n++;
         }
@@ -874,17 +953,17 @@ final class HrisLamaranService
         return $n;
     }
 
-    /** Applications from the career website that HR has not looked at yet (stage BARU). */
+    /** Website applicants waiting for HR to select them for the pipeline. */
     public static function jumlahWebsiteBaru(): int
     {
-        return HrisLamaran::query()->where('sumber', 'WEBSITE')->where('tahap', 'BARU')->count();
+        return HrisLamaran::query()->where('sumber', 'WEBSITE')->where('tahap', self::PRASELEKSI)->count();
     }
 
     /** @return array<string,int> count per stage for one vacancy */
     public function hitungPerTahap(string $lowonganId): array
     {
         $out = array_fill_keys(self::SEMUA, 0);
-        foreach (HrisLamaran::query()->where('lowongan_id', $lowonganId)
+        foreach (HrisLamaran::query()->where('lowongan_id', $lowonganId)->whereIn('tahap', self::SEMUA)
             ->selectRaw('tahap, count(*) as n')->groupBy('tahap')->get() as $r) {
             $out[(string) $r->tahap] = (int) $r->n;
         }

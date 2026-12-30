@@ -243,11 +243,24 @@ Recruitment Phase 2 tables (migration `2026_11_09_120000_create_hris_recruitment
   nullable `alasan_tolak` varchar(120), `alasan_catatan` varchar(500), nullable
   `cv_path`/`cv_nama` varchar(190), nullable `teks_cv` long text,
   nullable `diputus_at` bigint. Unique `(kandidat_id, lowongan_id)`; index
-  `(lowongan_id, tahap)`. Standard CoreRecord columns apply.
+  `(lowongan_id, tahap)`. Standard CoreRecord columns apply. `tahap` also takes
+  `PRASELEKSI` (on the applicant list, not yet in the pipeline) and `ARSIP`
+  (set aside from that list).
 - `hris_lamaran_riwayat`: `id` ULID PK; `lamaran_id` ULID FK to
   `hris_lamaran.id` (CASCADE); `dari` varchar(16), `ke` varchar(16),
   `alasan` varchar(120), `catatan` varchar(500), `oleh` varchar(120),
   `waktu` bigint. Index `(lamaran_id, waktu)`. Standard CoreRecord columns apply.
+- `hris_lamaran_analisa` (`2026_12_29_100000`): the latest AI reading of a CV; `id` ULID
+  PK; `lamaran_id` ULID FK to `hris_lamaran.id` (CASCADE), unique; `hasil` JSON
+  (summary and lists), `sidik` char(64) (hash of the CV text), `model`
+  varchar(60), `versi_prompt` varchar(20), `oleh` varchar(120), `waktu` bigint.
+  Standard CoreRecord columns apply.
+- `hris_lamaran_analisa_cocok` (`2026_12_29_100000`): that CV against one vacancy;
+  `id` ULID PK; `analisa_id` ULID FK to `hris_lamaran_analisa.id` (CASCADE),
+  `lowongan_id` ULID FK to `hris_lowongan.id` (CASCADE), unique together;
+  `kelompok` varchar(16), `skor` tinyint, `kriteria` JSON, `sidik` char(64) (hash
+  of the position and criteria). Index `(lowongan_id, skor)`. Standard CoreRecord
+  columns apply.
 
 `hris_pelamar` and `hris_screening` are unused since Phase 2. They remain in place
 and will be cleaned up later in a separate migration.
@@ -276,6 +289,7 @@ and will be cleaned up later in a separate migration.
   - `hris_lowongan`: `slug` varchar(140) null UNIQUE (stable, set when published), `kode_link` varchar(12) null,
     `tampil` varchar(10) default `WEBSITE` (`WEBSITE|LINK`), `tentang_peran`, `tanggung_jawab`,
     `kualifikasi_publik` text null, `waktu_kerja` JSON null (subset of `PAGI|SORE|MALAM|BERGANTIAN`), `usia_min` tinyint null.
+  - `hris_lowongan.syarat_wajib` text null (`2026_12_29_110000`): must-haves for Analisa CV, HR only.
   - `hris_lamaran`: `asal` varchar(30) null, `undangan_id` ULID null (indexed, no FK), `formulir` JSON null,
     `kunci_kirim` varchar(64) null UNIQUE, `nomor_sama` boolean default false, `nomor_bukti` varchar(12) null UNIQUE.
   - `hris_karir_undangan`: `kandidat_id` FK (CASCADE), `lowongan_id` null, `lamaran_id` FK null (CASCADE),

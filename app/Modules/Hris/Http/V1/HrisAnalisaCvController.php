@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Hris\Http\V1;
+
+use App\Auth\OfficeAccess;
+use App\Modules\Hris\Models\HrisLamaran;
+use App\Modules\Hris\Services\CvBerkas;
+use App\Modules\Hris\Services\HrisCvAnalisa;
+use App\Modules\Hris\Services\HrisCvAnalisaDaftar;
+use App\Modules\Hris\Services\HrisCvArsip;
+use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisLingkup;
+use App\Support\Api\ApiResponse;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/**
+ * /api/v1/hris — the "Analisa CV" page: HR picks CVs and open vacancies, and
+ * the AI compares them on HR's press only. HR or superadmin only.
+ */
+final class HrisAnalisaCvController extends HrisBaseController
+{
+    private const ATURAN = [
+        'lowongan_ids' => ['required', 'array', 'min:1', 'max:'.HrisCvAnalisa::MAKS_LOWONGAN],
+        'lowongan_ids.*' => ['string', 'max:32'],
+        'kandidat_setuju' => ['required', 'accepted'],
+    ];
+
+    private const PESAN = ['kandidat_setuju' => 'Pastikan kandidat setuju CV-nya dibaca AI, lalu centang persetujuannya.',
+        'lowongan_ids' => 'Pilih 1 sampai '.HrisCvAnalisa::MAKS_LOWONGAN.' lowongan untuk dibandingkan.'];
+
+    public function __construct(
+        OfficeAccess $access,
+        private readonly HrisLingkup $lingkup,
+        private readonly HrisCvAnalisa $analisa,
+        private readonly HrisCvAnalisaDaftar $daftar,
+        private readonly HrisCvArsip $arsip,
+    ) {
+        parent::__construct($access);
+    }
+
+    /** Gate first, so crew get 403 rather than a validation error. */
+    private function hr(Request $r): array
+    {
+        $me = $this->me($r);
+        if (! $this->lingkup->isHr($me) && ! $this->access->isSuperadmin(self::s($me['id'] ?? ''))) {
+            throw new HrisError('forbidden', 'Menganalisa CV hanya bisa dilakukan HR atau superadmin.', 403);
+        }
+
+        return $me;
+    }
+
+    public function index(Request $r): JsonResponse
+    {
+        try {
+            $this->hr($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(['sumber' => ['nullable', 'in:'.implode(',', HrisCvAnalisaDaftar::SUMBER)],
+            'lowongan' => ['nullable', 'string', 'max:32'], 'halaman' => ['nullable', 'integer', 'min:1']]);
+        try {
+            [$data, $meta] = $this->daftar->daftar(self::s($d['sumber'] ?? 'BELUM'), self::s($d['lowongan'] ?? ''), (int) ($d['halaman'] ?? 1));
+
+            return ApiResponse::ok($data, $meta);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+    }
+
+    /** A CV that is not saved yet. */
+    public function berkas(Request $r): JsonResponse
+    {
+        try {
+            $me = $this->hr($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(self::ATURAN + [
+            'cv' => ['required', 'string', 'max:14500000'],
+            'cv_nama' => ['required', 'string', 'max:180'],
+            'nama' => ['nullable', 'string', 'max:120'],
+        ], self::PESAN);
+
+        return $this->run(fn () => $this->analisa->berkas($me, $this->analisa->lowongan($d['lowongan_ids']),
+            CvBerkas::isi($d['cv']), $d['cv_nama'], self::s($d['nama'] ?? '')));
+    }
+
+    /** Archives the ticked applicants that fail a must-have requirement. */
+    public function arsip(Request $r): JsonResponse
+    {
+        try {
+            $me = $this->hr($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(['lamaran_ids' => ['required', 'array', 'min:1', 'max:50'], 'lamaran_ids.*' => ['string', 'max:32']],
+            ['lamaran_ids' => 'Pilih 1 sampai 50 pelamar.']);
+
+        return $this->run(fn () => $this->arsip->arsipkan($me, $d['lamaran_ids']));
+    }
+
+    /** The CV of a saved Lamaran. */
+    public function lamaran(Request $r, string $id): JsonResponse
+    {
+        try {
+            $me = $this->hr($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(self::ATURAN, self::PESAN);
+
+        return $this->run(function () use ($me, $id, $d) {
+            $l = HrisLamaran::query()->whereNotNull('cv_path')->find($id);
+            if (! $l) {
+                throw new HrisError('not_found', 'Lamaran dengan CV ini tidak ada.', 404);
+            }
+            $this->analisa->lamaran($me, $l, $this->analisa->lowongan($d['lowongan_ids']));
+
+            return $this->daftar->satu($l);
+        });
+    }
+}

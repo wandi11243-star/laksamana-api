@@ -44,7 +44,7 @@ final class HrisRekrutmenBufferService
             })
             ->whereNotExists(function ($q): void {
                 $q->selectRaw('1')->from('hris_lamaran as y')->whereColumn('y.kandidat_id', 'hris_kandidat.id')
-                    ->whereIn('y.tahap', [...HrisLamaranService::AKTIF, 'DITERIMA']);
+                    ->whereIn('y.tahap', [...HrisLamaranService::BELUM_SELESAI, 'DITERIMA']);
             })
             ->select('hris_kandidat.*', 'l.id as lamaran_id', 'l.tahap as lamaran_tahap', 'l.alasan_tolak as lamaran_alasan', 'w.posisi as low_posisi', 'w.jenis_kerja as low_jenis')
             ->orderByDesc('hris_kandidat.terakhir_aktif_at')

@@ -387,11 +387,11 @@ it('tells HR how many website applications nobody has looked at yet', function (
     expect(test()->getJson('/api/v1/hris/karir/ringkas', $h)->json('data'))->toBe(['lamaran_baru' => 2]);
     $item = collect(app(HrisPerhatianService::class)->untuk(hrisMe('u-dwipa')))->firstWhere('kode', 'lamaran_website_baru');
     expect($item['pesan'])->toBe('2 lamaran baru dari website belum ditinjau.')
-        ->and($item['layar'])->toBe('/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE');
+        ->and($item['layar'])->toBe('/kelola/rekrutmen/arsip');
 
     HrisLamaran::query()->where('sumber', 'WEBSITE')->first()->update(['tahap' => 'DISARING']);
     expect(test()->getJson('/api/v1/hris/karir/ringkas', $h)->json('data'))->toBe(['lamaran_baru' => 1]);
-    HrisLamaran::query()->where('sumber', 'WEBSITE')->where('tahap', 'BARU')->first()->update(['tahap' => 'DITOLAK']);
+    HrisLamaran::query()->where('sumber', 'WEBSITE')->where('tahap', 'PRASELEKSI')->first()->update(['tahap' => 'DITOLAK']);
     expect(test()->getJson('/api/v1/hris/karir/ringkas', $h)->json('data'))->toBe(['lamaran_baru' => 0])
         ->and($kode())->not->toContain('lamaran_website_baru');
 });

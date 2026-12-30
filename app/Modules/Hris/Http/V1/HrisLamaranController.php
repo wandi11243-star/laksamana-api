@@ -99,6 +99,7 @@ final class HrisLamaranController extends HrisBaseController
             'cv_nama' => ['nullable', 'string', 'max:180'],
             'pakai_cv_lama' => ['sometimes', 'boolean'],
             'tetap_baru' => ['sometimes', 'boolean'],
+            'ke_daftar_calon' => ['sometimes', 'boolean'],
         ]);
 
         return $this->run(function () use ($me, $id, $d) {
@@ -173,6 +174,7 @@ final class HrisLamaranController extends HrisBaseController
             'alasan' => ['nullable', 'string', 'max:120'],
             'catatan' => ['nullable', 'string', 'max:500'],
             'lewat_kuota' => ['sometimes', 'boolean'],
+            'lowongan_id' => ['nullable', 'string', 'max:32'],
         ]);
 
         return $this->run(fn () => $this->lamaran->detailLamaran(
@@ -229,6 +231,7 @@ final class HrisLamaranController extends HrisBaseController
             'posisi' => ['nullable', 'string', 'max:120'],
             'jenis_kerja' => ['nullable', 'in:KARYAWAN,PEKERJA_HARIAN'],
             'hasil' => ['nullable', 'string', 'max:16'],
+            'arsip' => ['sometimes', 'boolean'],
             'sumber' => ['nullable', 'string', 'max:16'],
             'tag' => ['nullable', 'string', 'max:64'],
             'dari' => ['nullable', 'date_format:Y-m-d'],
