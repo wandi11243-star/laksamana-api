@@ -1249,3 +1249,29 @@ it('forfeits a DP only by Manajemen, and voids one payment line at a time', func
     expect($s['total']['amount'])->toBe(50000)->and(array_sum(array_column($s['classes'], 'amount')))->toBe(50000)
         ->and($s['unpaid']['count'])->toBe(0);
 });
+
+it('keeps the furniture picked for a table, and clears it only when sent empty', function () {
+    $ev = boxEvent();
+    boxUser('u-furni', 'Event');
+    $token = loginAs(officeUser('u-furni'));
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $url = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $table = ['kind' => 'table', 'shape' => 'rect', 'label' => '31', 'meja' => '', 'area' => '', 'floor' => '1', 'x' => 200, 'y' => 200, 'w' => 92, 'h' => 92];
+    $read = fn () => collect($this->withToken($token)->getJson($url)->json('data.objects'))->firstWhere('kind', 'table');
+    $save = function (array $table) use ($token, $url) {
+        [$v, $objects] = editable($this, $token, basename(dirname($url)));
+        $rows = [...array_filter($objects, fn ($o) => $o['kind'] !== 'table'), $table];
+
+        return $this->withToken($token)->putJson($url, ['version' => $v, 'objects' => array_values($rows)])->assertOk();
+    };
+
+    $this->withToken($token)->putJson($url, ['version' => $version, 'objects' => [...$objects, $table + ['jenis_meja' => 'bm', 'jenis_kursi' => '']]])->assertOk();
+    expect($read())->toMatchArray(['jenis_meja' => 'bm', 'jenis_kursi' => '']);
+
+    $id = $read()['id'];
+    $save(['id' => $id] + $table);
+    expect($read()['jenis_meja'])->toBe('bm');
+
+    $save(['id' => $id, 'jenis_meja' => '', 'jenis_kursi' => 'santai'] + $table);
+    expect($read())->toMatchArray(['jenis_meja' => '', 'jenis_kursi' => 'santai']);
+});
