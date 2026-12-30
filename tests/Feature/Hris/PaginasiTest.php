@@ -2,6 +2,7 @@
 
 use App\Modules\Hris\Services\HrisBalanceService;
 use App\Modules\Hris\Services\HrisGajiTalentaService;
+use App\Modules\Hris\Services\HrisKaryawanService;
 
 require_once __DIR__.'/helpers.php';
 
@@ -110,4 +111,71 @@ it('keeps only people whose PH expires soon when asked', function () {
     expect($r->json('meta.total'))->toBe(1)
         ->and($r->json('data.0.user_id'))->toBe('u-arif')
         ->and($r->json('meta.ringkasan.hangus'))->toBe(1);
+});
+
+it('pages the Karyawan directory and counts follow-ups over every row', function () {
+    $h = paginasiHr();
+    $svc = app(HrisKaryawanService::class);
+    foreach (['Zaki Halaman Satu', 'Zaki Halaman Dua', 'Zaki Halaman Tiga'] as $i => $nama) {
+        $svc->create(['nama' => $nama, 'pin' => '4321', 'tim' => 'Bar', 'no_hp' => '08129999100'.$i], 'test');
+    }
+
+    $satu = test()->getJson('/api/v1/hris/kelola/direktori?q=zaki+halaman&jenis=karyawan&per_page=2', $h)->assertOk();
+    expect($satu->json('data'))->toHaveCount(2)
+        ->and($satu->json('data.0.karyawan.nama'))->toBe('Zaki Halaman Dua')
+        ->and($satu->json('meta.total'))->toBe(3)
+        ->and($satu->json('meta.total_karyawan'))->toBe(3)
+        ->and($satu->json('meta.ringkasan.lengkapi'))->toBe(3)
+        ->and($satu->json('meta.ringkasan.karyawan_aktif'))->toBeGreaterThanOrEqual(3);
+
+    test()->getJson('/api/v1/hris/kelola/direktori?q=zaki+halaman&jenis=karyawan&per_page=2&page=2', $h)
+        ->assertOk()->assertJsonCount(1, 'data');
+    test()->getJson('/api/v1/hris/kelola/direktori?q=zaki+halaman&jenis=karyawan&per_page=2&page=3', $h)
+        ->assertOk()->assertJsonCount(0, 'data');
+    test()->getJson('/api/v1/hris/kelola/direktori?per_page=101', $h)->assertStatus(422);
+    app('auth')->forgetGuards();
+    test()->getJson('/api/v1/hris/kelola/direktori', ['Authorization' => 'Bearer '.hrisToken('u-arif')])->assertForbidden();
+});
+
+it('pages the team-from-position preview and lists safe picks across pages', function () {
+    $h = paginasiHr();
+    $r = test()->getJson('/api/v1/hris/kelola/tim-otomatis?per_page=1', $h)->assertOk();
+    expect(count($r->json('data.baris')))->toBeLessThanOrEqual(1)
+        ->and($r->json('meta'))->toHaveKeys(['total', 'semua', 'berbeda', 'aman']);
+});
+
+it('pages the bulk salary form and counts who has no salary yet', function () {
+    $h = paginasiHr();
+    app(HrisKaryawanService::class)->create(['nama' => 'Zulu Massal', 'pin' => '4321', 'tim' => 'Bar', 'no_hp' => '081299991200'], 'test');
+
+    $r = test()->getJson('/api/v1/hris/payroll/struktur/massal?q=zulu+massal&per_page=1', $h)->assertOk();
+    expect($r->json('data.0.karyawan.nama'))->toBe('Zulu Massal')
+        ->and($r->json('data.0.struktur'))->toBeNull()
+        ->and($r->json('meta.total'))->toBe(1)
+        ->and($r->json('meta.belum'))->toBeGreaterThanOrEqual(1);
+    test()->getJson('/api/v1/hris/payroll/struktur/massal?per_page=101', $h)->assertStatus(422);
+});
+
+it('pages the roster summary and filters one division', function () {
+    $h = paginasiHr();
+    $r = test()->getJson('/api/v1/hris/kelola/roster/ringkasan?bulan=2026-12&per_page=1', $h)->assertOk();
+    expect(count($r->json('data.divisi')))->toBe(1)->and($r->json('meta.total'))->toBeGreaterThan(1)->and($r->json('meta.belum'))->toBeInt();
+    $kode = $r->json('data.divisi.0.kode');
+    $satu = test()->getJson('/api/v1/hris/kelola/roster/ringkasan?bulan=2026-12&per_page=1&divisi='.$kode, $h)->assertOk();
+    expect($satu->json('meta.total'))->toBe(1)->and($satu->json('data.divisi.0.kode'))->toBe($kode);
+});
+
+it('pages the roster grid and keeps coverage over everyone', function () {
+    $h = paginasiHr();
+    $semua = test()->getJson('/api/v1/hris/roster?bulan=2026-12&divisi=bar', $h)->assertOk()->json('data');
+    $r = test()->getJson('/api/v1/hris/roster?bulan=2026-12&divisi=bar&per_page=1', $h)->assertOk();
+    expect(count($r->json('data.kru')))->toBeLessThanOrEqual(1)->and($r->json('meta.total'))->toBe(count($semua['kru']))
+        ->and($r->json('data.urutan'))->toBe(array_column($semua['kru'], 'user_id'));
+});
+
+it('pages the roster recap', function () {
+    $h = paginasiHr();
+    $r = test()->getJson('/api/v1/hris/roster/rekap?bulan=2026-12&divisi=bar&per_page=1', $h)->assertOk();
+    expect(count($r->json('data.kru')))->toBeLessThanOrEqual(1)->and($r->json('meta.per_page'))->toBe(1);
+    test()->getJson('/api/v1/hris/roster/rekap?bulan=2026-12&divisi=bar&per_page=101', $h)->assertStatus(422);
 });

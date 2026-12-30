@@ -9,6 +9,7 @@ use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Services\HrisDwAkunService;
 use App\Modules\Hris\Services\HrisDwKehadiranService;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisIzinAbsen;
 use App\Support\Api\ApiResponse;
 use App\Support\JsonDoc;
@@ -124,10 +125,15 @@ class DwController
             'status' => ['nullable', 'string', 'max:16'],
             'divisi' => ['nullable', 'string', 'max:120'],
             'q' => ['nullable', 'string', 'max:100'],
-        ]);
+        ] + HrisHalaman::ATURAN);
         $me = $this->me($r);
 
         $rows = $this->dw->listWorkers($d, $this->dw->bolehLihat($me));
+        if (HrisHalaman::diminta($d)) {
+            $hal = HrisHalaman::potong($rows, $d);
+
+            return ApiResponse::ok($this->denganAkun($hal['data'], $me), $hal['meta']);
+        }
 
         return ApiResponse::ok($this->denganAkun($rows, $me));
     }
@@ -248,7 +254,7 @@ class DwController
             'status' => ['nullable', 'string', 'max:120'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
-        ]);
+        ] + HrisHalaman::ATURAN);
         $f = [];
         if (! empty($d['divisi'])) {
             $f['divisi'] = $d['divisi'];
@@ -263,7 +269,16 @@ class DwController
             $f['sampai'] = $d['to'];
         }
 
-        return ApiResponse::ok($this->dw->listRequests($f));
+        $rows = $this->dw->listRequests($f);
+        if (! HrisHalaman::diminta($d)) {
+            return ApiResponse::ok($rows);
+        }
+        // A page is for the screen: heads get their own divisions, soonest first.
+        $rows = $this->milikDivisi($rows, $this->me($r));
+        usort($rows, fn ($a, $b) => [$a['tgl'], $a['m']] <=> [$b['tgl'], $b['m']]);
+        $hal = HrisHalaman::potong($rows, $d);
+
+        return ApiResponse::ok($hal['data'], $hal['meta']);
     }
 
     public function request(string $id): JsonResponse
@@ -379,15 +394,32 @@ class DwController
 
     // ------------------------------------------------------------ assignments
 
+    /**
+     * @param  array<int,array<string,mixed>>  $rows
+     * @return array<int,array<string,mixed>>
+     */
+    private function milikDivisi(array $rows, array $me): array
+    {
+        $peran = $this->dw->peran($me);
+        if ($peran['hrd'] === 1 || $peran['admin'] === 1) {
+            return $rows;
+        }
+
+        return array_values(array_filter($rows, fn ($x) => in_array($x['divisi'], $peran['divisi'], true)));
+    }
+
     public function assignments(Request $r): JsonResponse
     {
         $d = $r->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'chip' => ['nullable', 'in:MENUNGGU,DISETUJUI,HADIR,ALFA'],
+            'tgl' => ['nullable', 'date_format:Y-m-d'],
             'dwId' => ['nullable', 'string', 'max:32'],
             'divisi' => ['nullable', 'string', 'max:16'],
             'status' => ['nullable', 'string', 'max:120'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
-        ]);
+        ] + HrisHalaman::ATURAN);
         $f = [];
         foreach (['dwId' => 'dwId', 'divisi' => 'divisi'] as $in => $k) {
             if (! empty($d[$in])) {
@@ -404,7 +436,33 @@ class DwController
             $f['sampai'] = $d['to'];
         }
 
-        return ApiResponse::ok($this->absen->perkaya($this->dw->listAssignments($f)));
+        if (! HrisHalaman::diminta($d)) {
+            return ApiResponse::ok($this->absen->perkaya($this->dw->listAssignments($f)));
+        }
+        $rows = $this->milikDivisi($this->dw->listAssignments($f), $this->me($r));
+        // One day only: the date range above also lets every waiting row through.
+        if (! empty($d['tgl'])) {
+            $rows = array_values(array_filter($rows, fn ($x) => $x['tgl'] === $d['tgl']));
+        }
+        $chip = (string) ($d['chip'] ?? '');
+        if ($chip !== '') {
+            $rows = array_values(array_filter($rows, fn ($x) => match ($chip) {
+                'MENUNGGU', 'DISETUJUI' => $x['status'] === $chip,
+                'HADIR' => $x['status'] === 'DISETUJUI' && in_array($x['hadir'], ['HADIR', 'TELAT'], true),
+                default => $x['status'] === 'DISETUJUI' && $x['hadir'] === 'ALFA',
+            }));
+        }
+        $q = mb_strtolower(trim((string) ($d['q'] ?? '')));
+        if ($q !== '') {
+            $nama = [];
+            foreach ($this->dw->listWorkers([], false) as $p) {
+                $nama[(string) $p['id']] = mb_strtolower((string) $p['nama']);
+            }
+            $rows = array_values(array_filter($rows, fn ($x) => str_contains($nama[(string) $x['dwId']] ?? '', $q)));
+        }
+        $hal = HrisHalaman::potong($rows, $d);
+
+        return ApiResponse::ok($hal['data'], $hal['meta']);
     }
 
     public function assignment(string $id): JsonResponse
