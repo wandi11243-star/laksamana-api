@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Http\V1;
 
 use App\Auth\OfficeAccess;
+use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Http\V1\Concerns\GerbangKelola;
+use App\Modules\Hris\Services\HrisDirektoriService;
 use App\Modules\Hris\Services\HrisDivisiService;
 use App\Modules\Hris\Services\HrisDokumenService;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisJabatanService;
 use App\Modules\Hris\Services\HrisJejakAkses;
 use App\Modules\Hris\Services\HrisKaryawanService;
@@ -78,6 +81,41 @@ final class HrisKelolaController extends HrisBaseController
 
             return array_map(fn (array $row) => $row + ['kontrak_sisa_hari' => $sisa[$row['user_id']] ?? null], $rows);
         });
+    }
+
+    /** The Karyawan screen: employees and daily workers together, one page per request. */
+    public function direktori(Request $r, HrisDirektoriService $direktori, DwService $dw): JsonResponse
+    {
+        $me = $this->me($r);
+        $f = $r->validate(['status' => ['nullable', 'in:aktif,keluar,semua'], 'divisi' => ['nullable', 'string', 'max:26'],
+            'q' => ['nullable', 'string', 'max:120'], 'saring' => ['nullable', 'in:kontrak,dokumen'],
+            'status_kerja' => ['nullable', 'string', 'max:20'], 'jenis' => ['nullable', 'in:semua,karyawan,dw'],
+            'cepat' => ['nullable', 'in:lengkapi,kontrak,percobaan,wajah']] + HrisHalaman::ATURAN);
+
+        try {
+            $scope = $this->scopeBaca($me);
+            $today = HrisKontrakService::hariIni();
+            $saring = self::s($f['saring'] ?? '');
+            if ($saring === 'kontrak') {
+                $f['hanya'] = $this->kontrak->idSaringKontrak($today);
+            } elseif ($saring === 'dokumen') {
+                $this->lingkup->assertHr($me, 'Filter dokumen');
+                $f['hanya'] = $this->dokumen->idSaring($today);
+            }
+            $pii = $this->pengelola($me);
+            $punyaDw = $this->access->hasModule(self::s($me['id'] ?? ''), 'dw');
+            $hasil = $direktori->halaman($scope, $f, [
+                'pii' => $pii, 'wajah' => $this->lingkup->isHr($me), 'dw' => $punyaDw,
+                'dwHp' => $punyaDw && $dw->bolehLihat($me), 'hrdDw' => $punyaDw && $dw->isHrd($me),
+            ]);
+            if ($pii) {
+                $this->jejak->catat($me, 'daftar_karyawan', '', ['jumlah' => count($hasil['data'])]);
+            }
+
+            return ApiResponse::ok($hasil['data'], $hasil['meta']);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
     }
 
     public function show(Request $r, string $userId): JsonResponse
@@ -486,6 +524,8 @@ final class HrisKelolaController extends HrisBaseController
             'blok.*.selesai' => ['required_with:blok', 'string', 'max:5'],
             'divisi' => ['sometimes', 'array'],
             'divisi.*' => ['string', 'max:32'],
+            'toleransi' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:120'],
+            'fleksibel_menit' => ['sometimes', 'nullable', 'integer', 'min:60', 'max:900'],
         ];
     }
 }

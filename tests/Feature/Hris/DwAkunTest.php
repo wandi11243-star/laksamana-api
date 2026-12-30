@@ -327,3 +327,33 @@ it('converts a DW applicant and returns the login once', function () {
         ->assertOk()->json('data');
     expect($b['akun'])->toBeNull();
 });
+
+it('lets a DW pick a username with their first PIN, and keeps phone and name working', function () {
+    $id = dwUji('081200000091', 'Sinta Harian');
+    $a = app(HrisDwAkunService::class)->siapkan($id, 'HR Uji');
+    $token = dwTokenUntuk($a['login'], $a['pin']);
+
+    test()->withToken($token)->putJson('/api/v1/me/pin', ['currentPin' => $a['pin'], 'newPin' => '482913', 'username' => 'Sinta.HW'])
+        ->assertOk();
+
+    expect(HrisDwAkun::query()->where('dw_id', $id)->value('login'))->toBe('sinta.hw');
+    $svc = app(HrisDwAkunService::class);
+    expect($svc->masuk('SINTA.HW', '482913'))->not->toBeNull()
+        ->and($svc->masuk('0812 0000 0091', '482913'))->not->toBeNull()
+        ->and($svc->masuk('sintaharian', '482913'))->not->toBeNull()
+        ->and($svc->masuk('sinta.hw', $a['pin']))->toBeNull();
+});
+
+it('refuses a username that is taken or malformed, and leaves the PIN alone', function () {
+    $lain = dwUji('081200000092', 'Rudi Harian');
+    app(HrisDwAkunService::class)->siapkan($lain, 'HR Uji');
+    $id = dwUji('081200000093', 'Tono Harian');
+    $a = app(HrisDwAkunService::class)->siapkan($id, 'HR Uji');
+    $token = dwTokenUntuk($a['login'], $a['pin']);
+
+    foreach (['rudiharian' => 'username_taken', '0812345' => 'bad_username', 'dw.abc' => 'bad_username', 'a b c' => 'bad_username'] as $u => $kode) {
+        test()->withToken($token)->putJson('/api/v1/me/pin', ['currentPin' => $a['pin'], 'newPin' => '482913', 'username' => (string) $u])
+            ->assertStatus(422)->assertJsonPath('error.code', $kode);
+    }
+    expect(app(HrisDwAkunService::class)->masuk($a['login'], $a['pin']))->not->toBeNull();
+});

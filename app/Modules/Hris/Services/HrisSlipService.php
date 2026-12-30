@@ -72,7 +72,9 @@ final class HrisSlipService
         $total = 0;
         foreach ($this->run->daftarSlipBeku($bulan) as $row) {
             $uid = $row['user_id'];
-            $asal = $peta[$uid] ?? '—';
+            // A Talenta import has no HRIS user behind it, so the row names its own division.
+            $asal = ($row['isi']['sumber'] ?? '') === HrisGajiTalentaService::SUMBER
+                ? (string) ($row['isi']['divisi'] ?? '—') : ($peta[$uid] ?? '—');
             if ($filter !== null && $asal !== $filter) {
                 continue;
             }

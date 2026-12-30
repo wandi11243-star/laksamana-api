@@ -49,7 +49,7 @@ Decisions were settled in a grilling session with the owner on 2026-10-15. Items
 | A18 | Unenrolled | Punch screen locks until Daftar Wajah. Server: never enrolled → always `WAJAH_KOSONG`. Setting `wajahWajib` removed (old PUTs accepted, ignored) |
 | A19 | Pre-send face check | `POST /hris/faces/me/cek {descriptor, model}` → `{terdaftar, cocok}`; no score served; every check audits `wajah_dicek` (W5); shares the 10-per-5-min-per-user limit with `faces/me/tambah`. Mismatch warns (+ refoto); after 2 failures "Ajukan ke atasan" (queued `WAJAH` with note). The server still matches on punch (the app can be bypassed) |
 | A20 | Early clock-in | VALID up to `awalMenit` before shift start (default 180). Earlier → `LUAR_SHIFT` |
-| A21 | Late clock-in | Always VALID inside the shift, stamped `telat_menit` vs `mulai + toleransiTelat`. Only past shift end is `LUAR_SHIFT`. `akhirMenit` no longer gates |
+| A21 | Late clock-in | Always VALID inside the shift, stamped `telat_menit` vs `mulai +` the shift's `toleransi`, else `toleransiTelat` (snapshot in `info.toleransi_menit`). Only past shift end is `LUAR_SHIFT`. `akhirMenit` no longer gates. **Flexible shift** (owner, 2026-12-29): outside the hours is VALID (late needs a note), not late, and the goal is MASUK + `fleksibel_menit`; the lateness returns if those hours are not completed |
 | A22 | Work duration | Clock-in → clock-out (breaks count). Target: Jadwal cell duration (overnight +24 h) → `durasiKerja.orang[userId]` → BAWAAN duration → `durasiKerja.default` (540), from the MASUK snapshot. The target is reported; the clock-out goal is A23 |
 | A23 | Clock-out | **Amended 2026-10-24:** with a schedule (roster cell, or BAWAAN of nonshift staff) the goal is the **scheduled end** — arriving early never moves it. MASUK + target only without a schedule or with a per-person duration over BAWAAN (`me/today` shows "Boleh pulang HH:MM"). Short of target → VALID with `pulang_awal` + `kurang_menit` (warn + confirm before sending). Next PULANG overwrites. `pulang_awal` lowers Ketepatan, never the meal day |
 | A24 | Too-late clock-out | Past target + `pulangLewatMenit` (default 180) → `LUAR_SHIFT`. PULANG ignores the shift window |
@@ -186,7 +186,7 @@ PR order: (1) schema + import, (2) kelola karyawan, (3) master shift + block pun
 |---|---|---|
 | R1 | Manpower request | Kepala Divisi submits: position, headcount, replacement or addition, reason, date needed, qualifications. Approval goes HR → Owner (superadmin). Once approved, it becomes a **vacancy** |
 | R2 | CVs in | Phase 2 replaces B5 Pelamar with Kandidat and Lamaran; HR records applications first. See [ADR-0013 amendment](../adr/0013-hris-rekrutmen-kandidat-lamaran-dan-ai-di-vps.md#amendment-2026-11-09). A public application form comes later |
-| R3 | AI screening | Behind a `CvScreener` interface (provider: Meta Muse Spark; API not yet verified — see research note below). PII is redacted server-side before sending (NIK, phone, email, address, photo). The key lives only in the server `.env`. The score is advice with reasons; HR decides. Every result is stored with its prompt and model version |
+| R3 | AI screening | Behind a `CvScreener` interface (provider: NusaRouter; see "Analisa CV" below). PII is redacted server-side before sending (NIK, phone, email, address, photo). The key lives only in the server `.env`. The score is advice with reasons; HR decides. Every result is stored with its prompt and model version |
 | R4 | Retention | Phase 2 uses one configurable retention setting (12 months by default) from the last activity; see [ADR-0013 amendment](../adr/0013-hris-rekrutmen-kandidat-lamaran-dan-ai-di-vps.md#amendment-2026-11-09). HR can also delete a Kandidat manually |
 | R5 | Hired | A hired applicant becomes a **draft User**, which HR activates. Onboarding then starts |
 
@@ -194,19 +194,51 @@ PR order: (1) schema + import, (2) kelola karyawan, (3) master shift + block pun
 
 **Amended 2026-11-07 by ADR-0013:** R1's fixed HR → Owner approval is replaced by the `rekrutmenPenyetuju` setting and approval now creates a draft vacancy that HR publishes; HR may open a vacancy itself. R2's public form is planned as a separate website. R3's provider and redaction approach are replaced by the two-step read on a VPS worker. R4's fixed 12 months becomes a setting. R5 gains a Pekerja Harian path through DW. The table above records the original decisions until each phase ships.
 
-#### R3 research note (Muse Spark API — UNVERIFIED, do not build on assumptions)
+`php artisan hris:baca-ulang-cv [--jalankan]` reads stored PDF and Word
+CVs again and saves the text found, for applications saved while the readers
+returned nothing for most PDFs (Word, Chrome) or glued the lines of a DOCX. Dry run by default, idempotent,
+keeps the existing text when the new read is empty, prints counts only.
 
-No research access was available when B5 was built, so the integration
-speaks a plain JSON contract and refuses (`503 ai_belum_dikonfigurasi`)
-until `HRIS_AI_URL` + `HRIS_AI_KEY` are set. Before enabling in production,
-verify against the official Meta docs and record here: the HTTPS endpoint
-and auth scheme (assumed: POST + Bearer key), request/response shapes
-(assumed: `{model, input, criteria, format}` → `{skor, alasan,
-ringkasan}`), rate limits and pricing, data-retention/processing terms
-(CVs are UU PDP personal data — confirm zero-retention or sign a DPA),
-and the exact model name (`muse-spark-1` is a placeholder). Prompt
-version `HRIS-CV-1` — bump it with any wording change, since stored
-results cite it.
+#### Analisa CV (AI, Dec 2026)
+
+Its own page: HR ticks CVs (saved, buffer, or a fresh upload) and open
+vacancies, then presses one button; nothing runs on its own. The page sends one
+CV at a time. `HrisCvAnalisa` removes identity from the CV text, sends it with
+up to 8 vacancies and their criteria in one call to the provider behind
+`CvScreener`, and stores the answer in `hris_lamaran_analisa` and
+`hris_lamaran_analisa_cocok`. `HrisCvAnalisaDaftar` reads the page's lists.
+
+- **One CV is one call and counts once**, however many vacancies. The same CV
+  and criteria are not paid for twice; an added vacancy is.
+- **Filing** a person into another vacancy is a normal new Lamaran; the reading
+  goes along. The AI never files or moves anyone.
+- **Must-haves** (`hris_lowongan.syarat_wajib`, one per line, HR only, editable
+  while open) are judged with the other criteria. When the CV clearly
+  contradicts one, the group is `TIDAK_SYARAT`; a CV that does not mention it is
+  never set apart, only kept from Potensial. HR reviews that list and archives
+  it with one press (`HrisCvArsip`: `DITOLAK`, reason `Tidak memenuhi syarat
+  wajib`, with the requirement and the quote; undo with "Batalkan keputusan").
+- The public list of duties (`tanggung_jawab`) goes along as context, so the AI
+  can tell related experience; it is not scored.
+- **Provider:** NusaRouter, `POST https://api.nusarouter.com/v1/messages` with a
+  Bearer key. `.env`: `HRIS_AI_KEY` (empty = off, `503 ai_belum_dikonfigurasi`),
+  `HRIS_AI_MODEL` (default `anthropic/claude-haiku-5-5`),
+  `HRIS_AI_BATAS_BULAN` (default 300 per month).
+- **Where the text goes** (NusaRouter privacy page, version 2026-09-23): a
+  `:netra` model runs in Indonesia, but every request passes their gateway in a
+  region their cloud provider assigns. Other models go to operators abroad.
+  Prompts are not stored, except up to 2,000 characters of a refused request's
+  error text for 14 days; they switch that off for an account on request.
+- **Never a free or `-contributor` model:** the code refuses them.
+- **Consent:** HR confirms per press that the candidate agreed
+  (`kandidat_setuju`), kept in the audit row `cv_dianalisa_ai` with who and when.
+- **Score and group are code, not AI:** met 1, partly 0.5, else 0. Potensial is
+  70 or more with nothing contradicted; Kurang Cocok is under 40 with something
+  contradicted; the rest is Perlu Dicek. A quote that is not in the CV does not
+  count.
+- **Photos and scans** have no text, so they are refused (`cv_tanpa_teks`).
+- Bump `HrisCvAnalisa::VERSI_PROMPT` with any change to the prompt wording.
+
 | R6 | Inter-division requests | HRIS screens for every Divisi, with data stored in **BD Permintaan Koordinasi** (Diminta → Diproses → Review → Selesai) through the BD service. Anyone may create one, and the Kepala Divisi of the target Divisi assigns it. Marketing → Konten design requests are shown read-only |
 | O1 | Onboarding | Akademi program(s) per Divisi (company knowledge + technical skills), auto-assigned, plus an HRIS checklist for non-learning steps (contract, uniform, accounts, buddy, 30/60/90-day review) |
 
@@ -289,6 +321,5 @@ Running in parallel from the start: team KPI (read), onboarding, manpower reques
 
 - Whether the cPanel cron can run `php artisan schedule:run` (`hris:harian`
   reconciliation depends on it; reminders need no cron).
-- Muse Spark API details (endpoint, limits, data handling) before R3 is built.
 - CORS must allow the PWA origins `https://hris.laksamanamuda.id` and
   `http://localhost:5173` (ADR-0005).

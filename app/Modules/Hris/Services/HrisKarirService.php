@@ -355,7 +355,7 @@ final class HrisKarirService
 
     private function bukti(HrisLamaran $l, ?HrisLowongan $low = null): array
     {
-        $low ??= HrisLowongan::query()->find($l->lowongan_id);
+        $low ??= HrisLowongan::query()->find($l->formulir['lowongan_asal_id'] ?? $l->lowongan_id);
 
         return ['nomor_bukti' => (string) $l->nomor_bukti, 'posisi' => (string) ($low->posisi ?? ''),
             'waktu' => $l->created_at->utc()->format('Y-m-d\TH:i:s\Z')];
@@ -539,13 +539,14 @@ final class HrisKarirService
 
     private function buatLamaran(HrisKandidat $k, HrisLowongan $low, array $d, ?array $berkas, ?string $kunci, bool $nomorSama, ?string $undanganId): HrisLamaran
     {
+        $tahap = $undanganId === null ? HrisLamaranService::PRASELEKSI : 'BARU';
         $l = HrisLamaran::query()->create([
-            'kandidat_id' => $k->id, 'lowongan_id' => $low->id, 'tahap' => 'BARU', 'sumber' => 'WEBSITE', 'catatan' => '',
+            'kandidat_id' => $k->id, 'lowongan_id' => $low->id, 'tahap' => $tahap, 'sumber' => 'WEBSITE', 'catatan' => '',
             'cv_path' => $berkas['path'] ?? null, 'cv_nama' => $berkas['nama'] ?? null, 'teks_cv' => $berkas['teks'] ?? null,
             'asal' => $d['dari'], 'undangan_id' => $undanganId, 'formulir' => $this->formulir($d, $undanganId !== null),
             'kunci_kirim' => $kunci, 'nomor_sama' => $nomorSama, 'nomor_bukti' => $this->kodeBuktiBaru(),
         ]);
-        HrisLamaranRiwayat::query()->create(['lamaran_id' => $l->id, 'dari' => '', 'ke' => 'BARU', 'alasan' => '',
+        HrisLamaranRiwayat::query()->create(['lamaran_id' => $l->id, 'dari' => '', 'ke' => $tahap, 'alasan' => '',
             'catatan' => 'Lamaran dari website karir', 'oleh' => self::AKTOR, 'waktu' => PunchRules::ms()]);
 
         return $l;
@@ -595,8 +596,8 @@ final class HrisKarirService
         }
         $low = HrisLowongan::query()->find($l->lowongan_id);
         [$status, $keterangan] = match (true) {
-            $l->tahap === 'BARU' => ['DITERIMA', 'Lamaran sudah diterima HR dan menunggu ditinjau.'],
-            in_array($l->tahap, HrisLamaranService::AKHIR, true) => ['SELESAI', 'Proses seleksi untuk lamaran ini sudah selesai. Terima kasih sudah melamar.'],
+            in_array($l->tahap, ['BARU', HrisLamaranService::PRASELEKSI], true) => ['DITERIMA', 'Lamaran sudah diterima HR dan menunggu ditinjau.'],
+            in_array($l->tahap, [...HrisLamaranService::AKHIR, HrisLamaranService::ARSIP], true) => ['SELESAI', 'Proses seleksi untuk lamaran ini sudah selesai. Terima kasih sudah melamar.'],
             default => ['DIPROSES', 'Lamaranmu sedang diproses. HR akan menghubungi lewat WhatsApp.'],
         };
 

@@ -159,6 +159,8 @@ final class HrisAttendanceService
     /**
      * `blok` lists the blocks of a block shift (J4, ADR-0012) and is [] for
      * a plain shift; a block shift ignores a per-cell time override.
+     * `toleransi` and `fleksibel_menit` are the shift's own punch rules
+     * (PunchRules::aturanShift); a DW assignment has none.
      *
      * A `dw:<id>` principal (Pekerja Harian) has no roster: its shift is its
      * DISETUJUI assignment (sumber DW, see HrisDwKehadiranService::jadwal).
@@ -190,8 +192,8 @@ final class HrisAttendanceService
 
                 return ['kode' => (string) ($r['t'] ?? ''), 'mulai' => $m, 'selesai' => $s,
                     'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
-                    'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
-                    'blok' => $this->blokKode((string) ($r['t'] ?? ''))];
+                    'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0]
+                    + $this->sifatKode((string) ($r['t'] ?? ''));
             }
         }
 
@@ -221,7 +223,7 @@ final class HrisAttendanceService
             }
         }
         $bawaan = $this->defaultShift($userId);
-        $blok = [];
+        $sifat = [];
         $peta = [];
         for ($tgl = $dari; $tgl <= $sampai; $tgl = date('Y-m-d', strtotime($tgl.' +1 day'))) {
             if (! isset($sel[$tgl])) {
@@ -233,11 +235,10 @@ final class HrisAttendanceService
             $kode = (string) ($r['t'] ?? '');
             $m = (string) ($r['m'] ?? '');
             $s = (string) ($r['s'] ?? '');
-            $blok[$kode] ??= $this->blokKode($kode);
+            $sifat[$kode] ??= $this->sifatKode($kode);
             $peta[$tgl] = ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
                 'lintas_hari' => $m !== '' && $s !== '' && $s <= $m,
-                'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0,
-                'blok' => $blok[$kode]];
+                'sumber' => 'JADWAL', 'libur' => ! empty($r['libur']) ? 1 : 0] + $sifat[$kode];
         }
 
         return $peta;
@@ -274,7 +275,7 @@ final class HrisAttendanceService
 
         return ['kode' => $kode, 'mulai' => $m, 'selesai' => $s,
             'lintas_hari' => $s <= $m, 'sumber' => 'BAWAAN',
-            'libur' => ! empty($d['libur']) ? 1 : 0, 'blok' => PunchRules::blokDari($d)];
+            'libur' => ! empty($d['libur']) ? 1 : 0, 'blok' => PunchRules::blokDari($d)] + PunchRules::aturanShift($d);
     }
 
     /**
@@ -440,7 +441,8 @@ final class HrisAttendanceService
                 }
                 $tujuan = PunchRules::tujuanPulang(['waktu' => $waktu, 'tanggal_kerja' => $d,
                     'shift_sumber' => (string) $m->shift_sumber, 'shift_mulai' => (string) $m->shift_mulai,
-                    'shift_selesai' => (string) $m->shift_selesai], $durasiKerja, $uid);
+                    'shift_selesai' => (string) $m->shift_selesai,
+                    'fleksibel_menit' => $info['fleksibel_menit'] ?? null], $durasiKerja, $uid);
                 $perlu = PunchRules::nilaiPulangPada($now, $tujuan['boleh_pulang_ms'],
                     (int) $set['pulangLewatMenit'])['terlambat'];
             }
@@ -462,19 +464,24 @@ final class HrisAttendanceService
             .HrisRequestService::BULAN_ID[(int) gmdate('n', $t) - 1].' '.gmdate('Y', $t);
     }
 
-    /** @return array<int,array{mulai:string,selesai:string}> blocks of one shift code ([] = plain) */
-    private function blokKode(string $kode): array
+    /**
+     * Blocks ([] = plain) and punch rules of one shift code.
+     *
+     * @return array{blok:array<int,array{mulai:string,selesai:string}>,toleransi:?int,fleksibel_menit:?int}
+     */
+    private function sifatKode(string $kode): array
     {
-        if ($kode === '') {
-            return [];
-        }
-        try {
-            $shifts = JsonDoc::toArray($this->jadwal->setting())['shifts'] ?? [];
-        } catch (\Throwable) {
-            return [];
+        $def = null;
+        if ($kode !== '') {
+            try {
+                $shifts = JsonDoc::toArray($this->jadwal->setting())['shifts'] ?? [];
+                $def = is_array($shifts) ? ($shifts[$kode] ?? null) : null;
+            } catch (\Throwable) {
+                $def = null;
+            }
         }
 
-        return PunchRules::blokDari(is_array($shifts) ? ($shifts[$kode] ?? null) : null);
+        return ['blok' => PunchRules::blokDari($def)] + PunchRules::aturanShift($def);
     }
 
     // ---------------------------------------------------------------- locations
@@ -1016,8 +1023,8 @@ final class HrisAttendanceService
             // never a lock, or one forgotten tap would block the next shift.
             $buka = $this->masukTerbuka($uid, $tgl, $now);
             if ($buka !== null) {
-                throw new HrisError('belum_pulang', 'Kamu belum clock out untuk '.self::tglIndo($buka['tanggal_kerja'])
-                    .' (masuk '.$buka['masuk_jam'].'). Clock out dulu sebelum clock in.', 409, $buka);
+                throw new HrisError('belum_pulang', 'Kamu belum absen pulang untuk '.self::tglIndo($buka['tanggal_kerja'])
+                    .' (masuk '.$buka['masuk_jam'].'). Absen pulang dulu sebelum absen masuk.', 409, $buka);
             }
         }
         $durasiKerja = $set['durasiKerja'] ?? ['default' => 540, 'orang' => []];
@@ -1042,6 +1049,10 @@ final class HrisAttendanceService
         $tanpaMasuk = false;
         $masuk = null;
         $masukDitolak = null;
+        $alasanKru = mb_substr(trim(Teks::s($in['alasan'] ?? '')), 0, 255);
+        $toleransi = (int) ($shiftArr['toleransi'] ?? $set['toleransiTelat']);
+        $fleksibel = null;
+        $telatJadwal = null;
         // #427 phase 3: a DW with no assignment punches anyway ("dadakan"); HRD
         // validates it later in its own queue (HrisDwDadakanService).
         $dadakan = $isDw && $shift === null;
@@ -1054,9 +1065,25 @@ final class HrisAttendanceService
                 $dalamShift = PunchRules::masukDalamJendela($menit,
                     $jendela['mulai'], $jendela['selesai'], (int) $set['awalMenit']);
                 $luarWaktu = ! $dalamShift;
-                $telat = PunchRules::telatMenit($menit, $jendela['mulai'], (int) $set['toleransiTelat']);
+                $telat = PunchRules::telatMenit($menit, $jendela['mulai'], $toleransi);
+                // Flexible hours: the work counts from a MASUK outside the hours,
+                // never queued for it. Late or far too early needs a note; a
+                // normal early arrival does not.
+                $fleksMenit = (int) ($shiftArr['fleksibel_menit'] ?? 0);
+                if ($fleksMenit > 0 && PunchRules::diLuarJamMasuk($menit, $jendela['mulai'], $toleransi)) {
+                    if ($alasanKru === '' && ($telat > 0 || $luarWaktu)) {
+                        throw new HrisError('validation_failed',
+                            'Absen di luar jam shift. Tulis catatan dulu, lalu kerja dihitung '
+                            .self::durasiIndo($fleksMenit).' dari absen masuk.', 422);
+                    }
+                    $fleksibel = $fleksMenit;
+                    $telatJadwal = $telat;
+                    $telat = 0;
+                    $luarWaktu = false;
+                    $dalamShift = true;
+                }
             }
-            $target = PunchRules::targetDurasiMenit(
+            $target = $fleksibel ?? PunchRules::targetDurasiMenit(
                 $shiftArr['sumber'] ?? null, $jendela['mulai'] ?? '', $jendela['selesai'] ?? '',
                 $durasiKerja, $uid);
         } else {
@@ -1095,7 +1122,8 @@ final class HrisAttendanceService
                 // a re-read: a roster edited mid-day must not move it.
                 $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $masuk->waktu, 'tanggal_kerja' => $tgl,
                     'shift_sumber' => (string) $masuk->shift_sumber, 'shift_mulai' => (string) $masuk->shift_mulai,
-                    'shift_selesai' => (string) $masuk->shift_selesai], $durasiKerja, $uid);
+                    'shift_selesai' => (string) $masuk->shift_selesai,
+                    'fleksibel_menit' => self::fleksibelDari($masuk)], $durasiKerja, $uid);
                 $target = $tujuan['target_menit'];
                 $durasi = (int) floor(($now - (int) $masuk->waktu) / 60000);
                 $nilai = PunchRules::nilaiPulangPada($now, $tujuan['boleh_pulang_ms'], (int) $set['pulangLewatMenit']);
@@ -1167,7 +1195,6 @@ final class HrisAttendanceService
             $alasan = 'TANPA_SHIFT';
         }
         $status = $alasan === '' ? 'VALID' : 'MENUNGGU';
-        $alasanKru = mb_substr(trim(Teks::s($in['alasan'] ?? '')), 0, 255);
         if ($status === 'MENUNGGU' && $alasanKru === '') {
             throw new HrisError('validation_failed',
                 'Absen ini di luar ketentuan, jadi harus disertai alasan untuk diajukan.', 422);
@@ -1233,6 +1260,15 @@ final class HrisAttendanceService
                 'jumlah_blok' => count($blokList),
                 'curiga' => $curiga,
             ];
+            if ($arah === 'MASUK' && $adaShift) {
+                // Snapshot of the rule used, so a later change of the shift or
+                // the setting never rewrites an old day.
+                $data['info']['toleransi_menit'] = $toleransi;
+                if ($fleksibel !== null) {
+                    $data['info']['fleksibel_menit'] = $fleksibel;
+                    $data['info']['telat_jadwal'] = $telatJadwal;
+                }
+            }
             if ($isDw) {
                 $info = $data['info'];
                 $data['info'] = $info + ($dadakan
@@ -1283,6 +1319,9 @@ final class HrisAttendanceService
             }
         }
 
+        if ($arah === 'PULANG' && $masuk !== null) {
+            self::nilaiMasukFleksibel($masuk, $pulangAwal);
+        }
         if ($arah === 'MASUK' && $blok > 1 && ! $isDw) {
             $this->tandaiPulangTerlewat($uid, $tgl, $blok - 1);
         }
@@ -1717,6 +1756,40 @@ final class HrisAttendanceService
         return $disk->exists($key) ? $disk->path($key) : null;
     }
 
+    /** Work minutes counted from this MASUK (flexible hours), or null. */
+    public static function fleksibelDari(HrisKetukan $masuk): ?int
+    {
+        $menit = is_array($masuk->info) ? (int) ($masuk->info['fleksibel_menit'] ?? 0) : 0;
+
+        return $menit > 0 ? $menit : null;
+    }
+
+    /**
+     * A flexible MASUK counts as on time only while its hours are fulfilled:
+     * leaving early brings back the lateness against the shift start, and a
+     * later PULANG that completes the hours clears it again.
+     */
+    public static function nilaiMasukFleksibel(HrisKetukan $masuk, bool $pulangAwal): void
+    {
+        if (self::fleksibelDari($masuk) === null) {
+            return;
+        }
+        $info = $masuk->info;
+        $telat = $pulangAwal ? (int) ($info['telat_jadwal'] ?? 0) : 0;
+        if ((int) ($info['telat_menit'] ?? 0) !== $telat) {
+            $masuk->info = ['telat_menit' => $telat] + $info;
+            $masuk->save();
+        }
+    }
+
+    /** "9 jam" or "8 jam 30 menit". */
+    private static function durasiIndo(int $menit): string
+    {
+        $sisa = $menit % 60;
+
+        return trim(intdiv($menit, 60).' jam'.($sisa > 0 ? ' '.$sisa.' menit' : ''));
+    }
+
     /** The one-call punch-screen bootstrap: shift, today's punches, locations, server time. */
     public function meToday(array $me): array
     {
@@ -1768,7 +1841,8 @@ final class HrisAttendanceService
                 }
                 $tujuan = PunchRules::tujuanPulang(['waktu' => (int) $p['waktu'], 'tanggal_kerja' => $tgl,
                     'shift_sumber' => (string) $p['shift_sumber'], 'shift_mulai' => (string) $p['shift_mulai'],
-                    'shift_selesai' => (string) $p['shift_selesai']], $durasiKerja, $uid);
+                    'shift_selesai' => (string) $p['shift_selesai'],
+                    'fleksibel_menit' => $p['fleksibel_menit']], $durasiKerja, $uid);
                 $targetMenit = $tujuan['target_menit'];
                 $targetAsal = $tujuan['asal'];
                 $bolehPulang = PunchRules::jamWib($tujuan['boleh_pulang_ms']);
@@ -1807,7 +1881,7 @@ final class HrisAttendanceService
                 'akurasiMaks' => (int) $set['akurasiMaks'],
                 'awalMenit' => (int) $set['awalMenit'],
                 'pulangLewatMenit' => (int) $set['pulangLewatMenit'],
-                'toleransiTelat' => (int) $set['toleransiTelat'],
+                'toleransiTelat' => (int) ((is_array($shift) ? ($shift['toleransi'] ?? null) : null) ?? $set['toleransiTelat']),
                 'koreksiMaksHari' => (int) $set['koreksiMaksHari'],
             ],
             'targetMenit' => $targetMenit,
@@ -1853,6 +1927,7 @@ final class HrisAttendanceService
             'kurang_menit' => (int) ($info['kurang_menit'] ?? 0),
             'target_menit' => $info['target_menit'] ?? null,
             'jumlah_blok' => isset($info['jumlah_blok']) ? (int) $info['jumlah_blok'] : null,
+            'fleksibel_menit' => isset($info['fleksibel_menit']) ? (int) $info['fleksibel_menit'] : null,
             'durasi_menit' => $info['durasi_menit'] ?? null,
             'curiga' => $curiga,
             'skor_wajah' => $r->skor_wajah === null ? null : (float) $r->skor_wajah,

@@ -109,6 +109,40 @@ final class HrisPayrollRunService
             'masukan' => $run ? $this->masukanTampil($run) : ['baris' => [], 'hari_raya' => '']];
     }
 
+    /**
+     * Twelve months of one year for the month picker. HR or Finance. Totals
+     * come from frozen slips only: an open draft is computed when its own
+     * month is opened, so here it carries a status and no figures.
+     */
+    public function tahun(array $me, int $tahun): array
+    {
+        $this->lingkup->assertHrAtauFinance($me, 'Membaca ringkasan payroll');
+        $runs = HrisPayrollRun::query()->where('bulan', 'like', $tahun.'-%')->get()->keyBy('bulan');
+        $slips = HrisPayrollSlip::query()
+            ->whereIn('run_id', $runs->filter(fn (HrisPayrollRun $r) => strtoupper((string) $r->status) === 'TERKUNCI')->pluck('id'))
+            ->get(['run_id', 'isi'])->groupBy('run_id');
+
+        $bulan = [];
+        $total = 0;
+        for ($i = 1; $i <= 12; $i++) {
+            $kunci = sprintf('%04d-%02d', $tahun, $i);
+            $run = $runs->get($kunci);
+            $status = $run ? strtoupper((string) $run->status) : 'BELUM';
+            $baris = ['bulan' => $kunci, 'status' => $status, 'jumlah_orang' => null, 'total_thp' => null,
+                'dari_talenta' => (bool) $run && is_array($run->masukan)
+                    && ($run->masukan['sumber'] ?? '') === HrisGajiTalentaService::SUMBER];
+            if ($status === 'TERKUNCI') {
+                $milik = $slips->get($run->id) ?? collect();
+                $baris['jumlah_orang'] = $milik->count();
+                $baris['total_thp'] = (int) $milik->sum(fn (HrisPayrollSlip $s) => (int) ($s->isi['thp'] ?? 0));
+                $total += $baris['total_thp'];
+            }
+            $bulan[] = $baris;
+        }
+
+        return ['tahun' => $tahun, 'bulan' => $bulan, 'total_thp' => $total];
+    }
+
     /** @return array{baris:array<int,array<string,mixed>>, hari_raya:string} */
     private function masukanTampil(HrisPayrollRun $run): array
     {

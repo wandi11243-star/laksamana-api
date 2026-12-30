@@ -32,13 +32,17 @@ respons mengembalikan `penyetuju_oleh`, `penyetuju_at`, dan `penyetuju_nota`.
 | POST | `/hris/permintaan/{id}/lanjut` | HR atau superadmin melanjutkan; hari tunda ditambahkan ke `jeda_hari`; wajib `berubah`. Tidak sedang ditunda: `409`. Audit `permintaan_dilanjutkan` |
 | GET | `/hris/rekrutmen/dasbor` | HR atau superadmin; angka dasbor rekrutmen tanpa biaya: `kartu` (`orang_dibutuhkan`, `kandidat_proses`, `buffer_siap`, `rata_proses_hr` dalam 6 bulan terakhir tanpa hari tunda, `perlu_ditindak`), `berjalan` (permintaan yang masih dicari, mendesak lebih dulu, dengan jumlah per tahap) dan `perlu_ditindak` (`PERMINTAAN_BARU`, `PROSES_LEWAT_TARGET`, `DRAF_BELUM_TERBIT`, `LAMARAN_LEWAT_BATAS`) |
 | GET | `/hris/rekrutmen/buffer` | HR atau superadmin; kandidat yang layak dipanggil lagi per posisi. Masuk buffer bila tidak punya lamaran berjalan atau diterima, lamaran terakhirnya `DITOLAK` dengan alasan "Kuota sudah penuh" atau `MUNDUR`, dan tidak ada wawancara yang berakhir `TIDAK`. HR juga bisa memasukkan sendiri lewat `POST /hris/lamaran/{id}/tahap` dengan alasan "Disimpan ke buffer" (berlaku apa pun hasil wawancaranya). Tidak ada data baru yang disimpan; daftar dibaca dari riwayat lamaran. Urutan: `LANJUT` dulu, `MUNDUR` terakhir |
-| POST | `/hris/rekrutmen/scan-cv` | HR atau superadmin; membaca satu CV tanpa menyimpannya. Body `cv` (base64), `cv_nama` (PDF, DOCX atau TXT), `lowongan_id` opsional. Hasil: `teks_terbaca` (false untuk foto dan PDF pindaian, dengan `catatan`), `kontak` (nama, hp, email, domisili; tebakan, HR yang memastikan) dan `cocok` (`persen`, `ditemukan`, `belum`; pengecekan kata kunci kriteria lowongan terhadap teks CV, tanpa model AI dan tanpa layanan luar). Daftar lamaran (`GET /hris/lamaran`) memuat `cocok` (persen atau null) per kartu |
+| POST | `/hris/rekrutmen/scan-cv` | HR atau superadmin; membaca satu CV tanpa menyimpannya. Body `cv` (base64), `cv_nama` (PDF, DOCX atau TXT), `lowongan_id` opsional. Hasil: `teks_terbaca` (false untuk foto, PDF pindaian, dan PDF terkunci, dengan `catatan`), `kontak` (nama, hp, email, domisili; tebakan, HR yang memastikan) dan `cocok` (`persen`, `ditemukan`, `belum`; pengecekan kata kunci kriteria lowongan terhadap teks CV, tanpa model AI dan tanpa layanan luar). Daftar lamaran (`GET /hris/lamaran`) memuat `cocok` (persen atau null) per kartu |
+| GET | `/hris/rekrutmen/analisa-cv?sumber=&lowongan=&halaman=` | HR atau superadmin; isi halaman **Analisa CV**. Satu baris per orang, dari lamaran terbarunya yang punya CV. `sumber`: `CALON` (halaman **Daftar Calon Karyawan**: semua lamaran tahap `PRASELEKSI`, dengan atau tanpa CV), `BELUM` (bawaan; tahap Praseleksi, Baru atau Disaring, belum dianalisa), `BUFFER`, `SUDAH` (paling cocok dulu; `lowongan` mengurutkan untuk satu lowongan), atau `GUGUR` (lamaran tahap Baru atau Disaring yang CV-nya jelas gagal di syarat wajib lowongannya). Baris: `lamaran_id`, `kandidat_id`, `nama`, `posisi`, `tahap`, `sumber`, `dibuat`, `cv_terbaca`, `terdaftar[]` (semua lamaran orang itu), `analisa`. `meta`: halaman, `lowongan[]` yang dibuka (`kriteria: 0` tidak bisa dibandingkan), `maks_lowongan`, `gugur` (jumlah `GUGUR`), `ai` (`aktif`, `terpakai`, `batas`) |
+| POST | `/hris/rekrutmen/analisa-cv/arsip` | HR atau superadmin. Body `lamaran_ids[]` (1 sampai 50). Tiap lamaran dicek ulang: masih `GUGUR` dan hasilnya tidak usang. Yang lolos cek menjadi `DITOLAK` dengan alasan `Tidak memenuhi syarat wajib` dan catatan berisi syarat serta kutipan CV; bisa dibatalkan lewat `lamaran/{id}/batalkan`. Hasil: `diarsipkan[]`, `dilewati` |
+| POST | `/hris/rekrutmen/analisa-cv` | HR atau superadmin, hanya saat HR menekan tombol. Untuk CV yang belum disimpan. Body `cv` (base64), `cv_nama`, `nama` (dihapus dari teks), `lowongan_ids[]` (1 sampai 8, status `BUKA`, punya kriteria), `kandidat_setuju: true`. Teks CV tanpa identitas (`RedaksiPii::untukAi`) dan kriteria semua lowongan itu dikirim ke penyedia AI dalam satu panggilan. Hasil: `cocok[]` dari yang paling cocok (`lowongan_id`, `posisi`, `buka`, `kelompok` `POTENSIAL`/`PERLU_DICEK`/`KURANG_COCOK`/`TIDAK_SYARAT`, `skor`, `kriteria[]` berisi `teks`, `status`, `kutipan`, `wajib`; `usang` bila kriterianya berubah), `ringkasan`, `kekuatan[]`, `perlu_digali[]`, `pertanyaan[]`, `model`, `oleh`, `waktu`, `usang` (CV berubah). Berkas tidak disimpan; hasil ditahan 24 jam dan ikut tersimpan bila CV yang sama dicatat sebagai lamaran. Galat: `422 validation_failed`, `422 cv_tanpa_teks`, `422 kriteria_kosong`, `409 lowongan_tutup`, `409 sedang_dianalisa`, `429 ai_batas_bulan`, `503 ai_belum_dikonfigurasi`, `503 ai_gagal` |
+| POST | `/hris/lamaran/{id}/analisa` | Sama, untuk CV yang sudah tersimpan. Body `lowongan_ids[]`, `kandidat_setuju: true`. Mengembalikan baris seperti `GET` di atas. Detail lamaran memuat `analisa` lengkap atau null; daftar lamaran memuat `analisa: {kelompok, skor}` untuk lowongannya sendiri atau null. Tidak pernah memindahkan tahap |
 | DELETE | `/hris/permintaan/{id}` | Pemohon atau HR membatalkan sebelum status final; wajib `berubah` |
 | GET | `/hris/lowongan?tutup=1` | HR membaca semua lowongan termasuk draf dan yang ditutup. Tanpa parameter, hanya `BUKA` |
 | POST | `/hris/lowongan` | HR membuka sendiri melalui Permintaan Tenaga yang sama dan aturan persetujuan yang sama |
 | PATCH | `/hris/lowongan/{id}` | HR mengubah draf; wajib `berubah` |
-| POST | `/hris/lowongan/{id}/duplikat` | Lowongan `DRAF` baru (`201`, bentuk `bentukLowongan`) dari lowongan berstatus apa pun. Menyalin `posisi`, `divisi`, `jenis_kerja`, `jumlah`, `biaya_per_orang`, `deskripsi`, `kriteria`, `tentang_peran`, `tanggung_jawab`, `kualifikasi_publik`, `waktu_kerja`, `usia_min`, `tampil`. **Tidak** menyalin `slug`, `kode_link`, `terbit_at`/`terbit_oleh`, `tutup_tgl`, dan `permintaan_id` (kolom itu unik dan boleh kosong; permintaan tetap milik sumber, jadi salinan `permintaan_id = null`). Audit `lowongan_diduplikat` `{sumber_id}`. Bukan HR: `403`; id tak dikenal: `404` |
-| GET | `/hris/karir/ringkas` | `{lamaran_baru: int}`: lamaran `sumber = WEBSITE` tahap `BARU` (semua status lowongan), untuk lencana angka di menu Rekrutmen |
+| POST | `/hris/lowongan/{id}/duplikat` | Lowongan `DRAF` baru (`201`, bentuk `bentukLowongan`) dari lowongan berstatus apa pun. Menyalin `posisi`, `divisi`, `jenis_kerja`, `jumlah`, `biaya_per_orang`, `deskripsi`, `kriteria`, `syarat_wajib`, `tentang_peran`, `tanggung_jawab`, `kualifikasi_publik`, `waktu_kerja`, `usia_min`, `tampil`. **Tidak** menyalin `slug`, `kode_link`, `terbit_at`/`terbit_oleh`, `tutup_tgl`, dan `permintaan_id` (kolom itu unik dan boleh kosong; permintaan tetap milik sumber, jadi salinan `permintaan_id = null`). Audit `lowongan_diduplikat` `{sumber_id}`. Bukan HR: `403`; id tak dikenal: `404` |
+| GET | `/hris/karir/ringkas` | `{lamaran_baru: int}`: lamaran `sumber = WEBSITE` tahap `PRASELEKSI` (semua status lowongan), untuk lencana angka di menu Rekrutmen |
 | POST | `/hris/lowongan/{id}/terbit` | HR menerbitkan draf; posisi dan jumlah wajib terisi; wajib `berubah` |
 | POST | `/hris/lowongan/{id}/tutup` | HR menutup lowongan; wajib `berubah`; `tolak_sisa: true` menolak semua lamaran aktif dengan alasan Kuota sudah penuh |
 
@@ -62,11 +66,11 @@ Lowongan memuat `hitung` per tahap dan `diterima`.
 | GET | `/hris/lamaran` | Daftar dengan filter `lowongan`, `tahap`, `halaman`; `meta.ringkasan` berisi jumlah tahap dan pemenuhan |
 | GET | `/hris/lamaran/{id}` | Detail lamaran, kandidat, lamaran lain, dan riwayat |
 | PATCH | `/hris/lamaran/{id}` | Ubah `catatan`, ganti CV (`cv`, `cv_nama`) atau hapus dengan `hapus_cv`; wajib `berubah` |
-| POST | `/hris/lamaran/{id}/tahap` | `{tahap, berubah, alasan?, catatan?, lewat_kuota?}` |
+| POST | `/hris/lamaran/{id}/tahap` | `{tahap, berubah, alasan?, catatan?, lewat_kuota?, lowongan_id?}`. Dari `PRASELEKSI` hanya `BARU` (masuk Pipeline; `lowongan_id` boleh memindahkan ke lowongan aktif lain) atau `DITOLAK` (menjadi `ARSIP`) |
 | POST | `/hris/lamaran/{id}/batalkan` | Batalkan keputusan akhir; `{alasan, berubah}` |
 | GET | `/hris/lamaran/{id}/cv` | Unduh CV privat dengan `Cache-Control: no-store` |
 | GET | `/hris/kandidat/cari?q=` | Saran nama (awalan kata) atau nomor persis; maks. 8, HP tersamar |
-| GET | `/hris/kandidat` | Arsip; filter `q`, `posisi`, `jenis_kerja`, `hasil`, `sumber`, `tag`, `dari`, `sampai`, `halaman` |
+| GET | `/hris/kandidat` | Arsip; filter `q`, `posisi`, `jenis_kerja`, `hasil`, `sumber`, `tag`, `dari`, `sampai`, `halaman`; `arsip=1` hanya orang yang semua lamarannya sudah selesai tanpa diterima |
 | GET | `/hris/kandidat/{id}` | Detail kandidat dan semua lamaran |
 | PATCH | `/hris/kandidat/{id}` | Ubah `nama`, `hp`, `email`, `domisili`, `tag`, `catatan`; wajib `berubah` |
 | DELETE | `/hris/kandidat/{id}` | Hapus kandidat, CV, lamaran, dan riwayat; `{alasan, berubah}` wajib |
@@ -84,6 +88,8 @@ kuota_penuh`; `lewat_kuota: true` mengizinkan keputusan setelah peringatan dan
 dicatat di audit. Versi `berubah` yang usang memberi `409 version_conflict`.
 Validasi memberi `422`, akses selain HR/superadmin `403`, dan id tidak ditemukan
 `404`.
+
+`POST /hris/lowongan/{id}/lamaran` menerima `ke_daftar_calon: true`: lamaran disimpan tahap `PRASELEKSI`, tidak muncul di Pipeline sampai HR memasukkannya.
 
 CV lamaran lama disalin otomatis ke lamaran baru kandidat yang sama. Setelan
 `rekrutmenRetensiBulan` bawaan 12 menghitung sejak aktivitas terakhir; kandidat
@@ -305,7 +311,17 @@ Transition rules:
   no `jarak - akurasi` slack. No locations registered = inside (setup).
 - `dalam_shift`: MASUK inside `[mulai - awalMenit, selesai]`; PULANG no later
   than the clock-out goal + `pulangLewatMenit`.
-- `telat_menit` (MASUK): past `mulai + toleransiTelat`, else 0. `durasi_menit`
+- `telat_menit` (MASUK): past `mulai +` the shift's own `toleransi`, or
+  `toleransiTelat` when the shift has none, else 0. The tolerance used is kept in
+  `info.toleransi_menit`, so changing it later never rewrites an old day.
+- **Flexible shift** (`fleksibel_menit`, Office): a MASUK before the start or
+  past the tolerance is VALID without approval for the hours, returns `fleksibel_menit`, and moves the goal to MASUK + that many
+  minutes (`targetAsal: FLEKSIBEL`). A late MASUK, or one outside
+  `[mulai - awalMenit, selesai]`, without `alasan` answers `422`; an early one
+  inside that window needs none. `telat_menit` is
+  0 while the hours are fulfilled; a PULANG before the goal brings the real
+  lateness (`info.telat_jadwal`) back. Area and face rules still queue.
+- `durasi_menit`
   (PULANG): minutes from the actual MASUK. `target_menit`: JADWAL snapshot
   duration, else `durasiKerja.orang[userId]`, else BAWAAN snapshot, else
   `durasiKerja.default`. The clock-out goal (2026-10-24) is the **scheduled
@@ -416,12 +432,19 @@ PWA can show "Lengkapi wajah" below 3.
 `targetMenit` is the clock-out goal in minutes from the latest non-DITOLAK
 MASUK (`null` without one); `targetAsal` identifies whether that goal came
 from the roster snapshot (`ROSTER`), a per-person duration (`PER_ORANG`), the
-default-shift snapshot (`SHIFT_BAWAAN`), or the fallback duration (`CADANGAN`).
+default-shift snapshot (`SHIFT_BAWAAN`), flexible hours (`FLEKSIBEL`), or the
+fallback duration (`CADANGAN`).
 `bolehPulang` is `"HH:MM"` WIB of the clock-out goal: the scheduled end for
 `ROSTER`/`SHIFT_BAWAAN`, MASUK + target otherwise (`null` without a MASUK).
 `tgl` is yesterday while a night shift that started yesterday is still open.
 `aturan.koreksiMaksHari` tells the correction form how far back it may go. `aturan` carries the punch-screen thresholds so the
 PWA can warn before sending (missing fields on an old server = defaults).
+
+The `kemarin_tanpa_absen` item links staff to a MASUK correction when
+yesterday's scheduled shift has ended and there are no punches. It is
+suppressed on days off, approved leave, locked dates, dates outside employment,
+and when a correction is already pending or approved. It does not block
+today's punches.
 
 `perhatian[]` is computed on request (no push, no scheduler). Each item
 carries `{kode, judul, pesan, layar, tingkat: 'info'|'penting'}`:
@@ -763,6 +786,7 @@ Kasbon/bonus: NOT built (tunda) — those paths do not exist and answer
 | GET | `/hris/slip?bulan&user_id?` | scoped | Own frozen payslip, or `data: null` when the month has no locked row for the caller; HR and Finance may ask for another user, everyone else gets `403` |
 | GET | `/hris/slip/pdf?bulan&user_id?` | scoped | Frozen payslip PDF bytes (`slip-gaji-{bulan}.pdf`); renders allowances from `komponen` if present, with separate single line for meal allowance from `uang_makan` and `hari_makan`. Legacy slips without `komponen` render from old columns. Missing slip is `404 not_found` |
 | GET | `/hris/payroll/laporan?bulan&divisi?` | HR, Finance | Month report over the frozen snapshot (`baris[{user_id, nama, divisi, total}]`, `jumlah_orang`, employer-cost `total`); exact division filter, unmapped users under `—` |
+| POST | `/hris/payroll/impor-talenta` | HR | Multipart `berkas` (Talenta "Salary Report" xlsx), `bulan?`, `simpan?`. Without `simpan=1` only a preview (`{bulan, periode_berkas, tersimpan: null\|impor\|sistem, jumlah_orang, total, baris[{user_id, nama, jabatan, divisi, total}]}`). Saving stores a locked run whose rows are `talenta-<Employee ID>`, linked to no user, and replaces an earlier import. Every row and the grand total must add up (422 `berkas_tidak_valid`); a month drafted in HRIS is 409 `run_sudah_ada`; 2027-01 and later is 422 `bulan_tidak_bisa_diimpor` |
 
 Run header (`GET run/{bulan}`, `susun`, `setuju`, `kembalikan`): `bulan`, `status`
 (`BELUM` no run, `DRAF` no approvals, `REVIEW` at least one, `TERKUNCI`),
@@ -1149,8 +1173,8 @@ The shift definitions stay in the Jadwal setting (`shifts`), so the old panels k
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| GET | `/hris/kelola/shift` | — | Any HRIS user. Item: `kode, nama, warna, mulai, selesai, blok[{mulai,selesai}], libur, divisi[], aktif, urutan, terkunci` |
-| POST | `/hris/kelola/shift` | `nama`, `warna` (#RRGGBB), `blok[{mulai,selesai}]` (1–3, in order, only the last may pass midnight), `divisi[]?`, `libur?` | HR. `kode` = the name in upper case without spaces (`Split Malam` → `SPLITMALAM`), suffixed on a clash |
+| GET | `/hris/kelola/shift` | — | Any HRIS user. Item: `kode, nama, warna, mulai, selesai, blok[{mulai,selesai}], libur, divisi[], aktif, urutan, terkunci, toleransi, fleksibel_menit` (the last two may be `null`) |
+| POST | `/hris/kelola/shift` | `nama`, `warna` (#RRGGBB), `blok[{mulai,selesai}]` (1–3, in order, only the last may pass midnight), `divisi[]?`, `libur?`, `toleransi?` (0–120 minutes, `null` = `toleransiTelat`), `fleksibel_menit?` (60–900, `null` = fixed hours, one block only) | HR. `kode` = the name in upper case without spaces (`Split Malam` → `SPLITMALAM`), suffixed on a clash |
 | PATCH | `/hris/kelola/shift/{kode}` | same keys, plus `urutan?` and `aktif?` | HR. OFF/IZIN/CUTI/LAIN: only name, colour and order (`409 shift_terkunci`) |
 | DELETE | `/hris/kelola/shift/{kode}` | — | HR. Refused for locked shifts and for any code a roster cell ever used (`409 shift_dipakai`: deactivate it instead) |
 
@@ -1800,10 +1824,10 @@ kalau tidak semua pelamar berbagi satu batas.
 
 Jalur publik **selalu membuat Kandidat baru** dan tidak pernah mencari atau menyebut Kandidat lama.
 Bila `hp_hash` sudah ada pada Kandidat lain, hanya `hris_lamaran.nomor_sama` yang menjadi `true`
-(terlihat HR). Jalur `hp_sudah_ada` HR tidak dipakai. Lamaran: `sumber = WEBSITE`, tahap `BARU`,
+(terlihat HR). Jalur `hp_sudah_ada` HR tidak dipakai. Lamaran: `sumber = WEBSITE`, tahap `PRASELEKSI` (daftar calon, di luar Pipeline; lewat undangan langsung `BARU`),
 `asal` (dari `dari`), `formulir` (lihat di atas, plus `kontak_baru` / `lengkapi` bila ada), `kunci_kirim`, `nomor_bukti`. CV disimpan privat lewat `CvBerkas`;
-ekstraksi teks yang gagal tidak menggagalkan lamaran (ekstraksi PHP murni tidak bisa dibatasi
-waktunya, yang dibatasi adalah ukuran 5 MB). Dua baris `hris_karir_persetujuan` (`REKRUTMEN` dan
+ekstraksi teks yang gagal tidak menggagalkan lamaran. PDF dibaca paling lama sekitar 8 detik dan paling banyak
+20 halaman (`PembacaPdf`); lewat dari batas waktu atau memori, `teks_cv = null`. Dua baris `hris_karir_persetujuan` (`REKRUTMEN` dan
 `SIMPAN`) menyimpan salinan teks, versi, pilihan, `cv_sha256`, waktu server, dan `ip_hash` (HMAC, bukan
 alamat).
 
@@ -1832,7 +1856,7 @@ Kandidat lamaran itu sama dengan hash `hp` yang dinormalisasi. Jawaban:
 
 | `status` | Tahap | `keterangan` |
 |---|---|---|
-| `DITERIMA` | `BARU` | Lamaran sudah diterima HR dan menunggu ditinjau. |
+| `DITERIMA` | `PRASELEKSI`, `BARU` | Lamaran sudah diterima HR dan menunggu ditinjau. |
 | `DIPROSES` | `DISARING`, `INTERVIEW`, `DITAWARI` | Lamaranmu sedang diproses. HR akan menghubungi lewat WhatsApp. |
 | `SELESAI` | `DITERIMA`, `DITOLAK`, `MUNDUR` | Proses seleksi untuk lamaran ini sudah selesai. Terima kasih sudah melamar. |
 
@@ -1847,7 +1871,7 @@ WhatsApp tidak cocok." Pembatas: `karir-undangan` (30 per menit per pemanggil) d
 
 | Method | Path | Perilaku |
 |---|---|---|
-| PATCH | `/hris/lowongan/{id}` | Draf: semua isian. `BUKA`: hanya `tentang_peran`, `tanggung_jawab`, `kualifikasi_publik`, `waktu_kerja` (subset `PAGI SORE MALAM BERGANTIAN`), `usia_min` (15–70 atau null), `tampil`, `tutup_tgl`, `deskripsi`; nilai berbeda untuk `posisi`/`jumlah`/`biaya_per_orang`/`kriteria` memberi `422`. Audit `lowongan_publik_diubah` memuat daftar kunci yang berubah. `TUTUP`: `422`. Lowongan `BUKA` lama tanpa `slug` mendapat slug dan kode saat disimpan |
+| PATCH | `/hris/lowongan/{id}` | Draf: semua isian. `BUKA`: hanya `tentang_peran`, `tanggung_jawab`, `kualifikasi_publik`, `waktu_kerja` (subset `PAGI SORE MALAM BERGANTIAN`), `usia_min` (15–70 atau null), `tampil`, `tutup_tgl`, `deskripsi`, `syarat_wajib` (satu per baris, hanya HR); nilai berbeda untuk `posisi`/`jumlah`/`biaya_per_orang`/`kriteria` memberi `422`. Audit `lowongan_publik_diubah` memuat daftar kunci yang berubah. `TUTUP`: `422`. Lowongan `BUKA` lama tanpa `slug` mendapat slug dan kode saat disimpan |
 | POST | `/hris/lowongan/{id}/terbit` | Tambah `tampil` (`WEBSITE` bawaan, atau `LINK`). Membuat `slug` (dari posisi; `barista`, `barista-2` bila bentrok; tidak berubah lagi) dan `kode_link` (8 karakter) |
 | PATCH | `/hris/kelola/divisi/{id}` | Tambah `karir_ringkas` (≤200) dan `karir_deskripsi` (≤5000); bentuk divisi memuat keduanya |
 | GET | `/hris/karir/undangan?kandidat_id=&lamaran_id=` | Daftar `{id, tujuan, kandidat_id, lowongan_id, lowongan_posisi, lamaran_id, status, dibuat_oleh, created_at, terpakai_at, dicabut_at}` (waktu dalam ms) |
@@ -1876,8 +1900,8 @@ sebagai id polos).
 ### Pemberitahuan lamaran baru
 
 `perhatian[]` pada `GET /hris/me/today` (HR) menambah item `lamaran_website_baru`, "N lamaran baru dari website belum
-ditinjau", layar `/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE`, bila ada lamaran `WEBSITE` tahap
-`BARU`. Item `lamaran_baru` yang lama (semua sumber, lowongan DRAF/BUKA) tetap. Ringkasan lewat WhatsApp
+ditinjau", layar `/kelola/rekrutmen/arsip`, bila ada lamaran `WEBSITE` tahap
+`PRASELEKSI`. Item `lamaran_baru` yang lama (semua sumber, lowongan DRAF/BUKA) tetap. Ringkasan lewat WhatsApp
 tidak dikerjakan (belum ada pengirim WA).
 
 ## Kelola Akses per halaman

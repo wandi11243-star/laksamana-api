@@ -189,6 +189,14 @@ it('calculates weekly pay with overnight shift, bonus, alfa, unconfirmed, merged
     // Verify zero total destinations appear at the end
     $zeroDest = collect($data['tujuan'])->where('total', 0);
     expect($zeroDest)->toHaveCount(2);
+
+    // One page at a time: the summary still covers the whole week.
+    $hal = $this->withToken($token)->getJson('/api/v1/hris/upah-harian/2026-11-09?per_page=3&page=2')->assertOk()->json();
+    expect($hal['data']['tujuan'])->toHaveCount(count($data['tujuan']) - 3)
+        ->and($hal['data']['ringkasan'])->toBe($ringkasan)
+        ->and($hal['meta']['total'])->toBe(count($data['tujuan']))
+        ->and($hal['meta']['semua'])->toBe(count($data['tujuan']));
+    $this->withToken($token)->getJson('/api/v1/hris/upah-harian/2026-11-09?per_page=101')->assertStatus(422);
 });
 
 it('rejects tick from HR who is not DW-HRD with 403', function () {

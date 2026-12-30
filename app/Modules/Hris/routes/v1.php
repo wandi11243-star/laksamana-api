@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Hris\Http\V1\HrisAksesHalamanController as AH;
+use App\Modules\Hris\Http\V1\HrisAnalisaCvController as AC;
 use App\Modules\Hris\Http\V1\HrisBalanceController as B;
 use App\Modules\Hris\Http\V1\HrisCalendarController as K;
 use App\Modules\Hris\Http\V1\HrisCoordinationController as T;
@@ -209,6 +210,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('payroll/struktur', [PS::class, 'struktur']);
     Route::get('payroll/struktur/semua', [PS::class, 'strukturSemua']);
     Route::post('payroll/struktur/simulasi', [PS::class, 'simulasi']);
+    Route::get('payroll/struktur/massal', [PS::class, 'massal']);
     Route::post('payroll/struktur/massal', [PS::class, 'simpanMassal']);
     Route::put('payroll/struktur/{user_id}', [PS::class, 'simpanStruktur'])->where('user_id', '[A-Za-z0-9._-]+');
     Route::get('payroll/struktur/{user_id}/perubahan', [PS::class, 'daftarPerubahan'])->where('user_id', '[A-Za-z0-9._-]+');
@@ -236,11 +238,14 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('slip/pdf', [SL::class, 'pdf']);
     Route::get('slip', [SL::class, 'slip']);
     Route::get('payroll/laporan', [SL::class, 'laporan']);
+    // Paid months from before HRIS payroll, read from the Talenta salary report.
+    Route::post('payroll/impor-talenta', [SL::class, 'imporTalenta']);
 
     // Payroll runs (Task 5): HR drafts; HR, Finance and the owner each approve
     // bound to sidik_draf (any order), the third approval locks the run with an
     // immutable snapshot; bank + export read the freeze.
     $runBulan = '\\d{4}-(0[1-9]|1[0-2])';
+    Route::get('payroll/tahun/{tahun}', [PR::class, 'tahun'])->where('tahun', '20\\d{2}');
     Route::get('payroll/run/{bulan}', [PR::class, 'baca'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/susun', [PR::class, 'susun'])->where('bulan', $runBulan);
     Route::post('payroll/run/{bulan}/setuju', [PR::class, 'setuju'])->where('bulan', $runBulan);
@@ -277,6 +282,9 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('rekrutmen/dasbor', [N::class, 'dasbor']);
     Route::get('rekrutmen/buffer', [N::class, 'buffer']);
     Route::post('rekrutmen/scan-cv', [LM::class, 'pindai']);
+    Route::get('rekrutmen/analisa-cv', [AC::class, 'index']);
+    Route::post('rekrutmen/analisa-cv', [AC::class, 'berkas']);
+    Route::post('rekrutmen/analisa-cv/arsip', [AC::class, 'arsip']);
     Route::post('lamaran/{id}/wawancara/pratinjau', [WW::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/wawancara', [WW::class, 'store'])->where('id', '[A-Za-z0-9-]+');
     Route::patch('wawancara/{id}', [WW::class, 'update'])->where('id', '[A-Za-z0-9-]+');
@@ -294,6 +302,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::patch('lamaran/{id}', [LM::class, 'update'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/tahap', [LM::class, 'tahap'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/batalkan', [LM::class, 'batalkan'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/analisa', [AC::class, 'lamaran'])->where('id', '[A-Za-z0-9-]+');
     Route::get('lamaran/{id}/cv', [LM::class, 'cv'])->where('id', '[A-Za-z0-9-]+');
     Route::get('kandidat/cari', [LM::class, 'cari']);
     Route::get('kandidat', [LM::class, 'kandidat']);
@@ -328,6 +337,7 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     $uid = '[A-Za-z0-9._-]+';
     $ulid = '[A-Za-z0-9]+';
     Route::get('kelola/karyawan', [W::class, 'index']);
+    Route::get('kelola/direktori', [W::class, 'direktori']);
     Route::get('kelola/jejak-akses', [W::class, 'jejakAkses']);
     Route::get('kelola/dasbor/tim', [DT::class, 'index']);
     Route::get('kelola/rekap', [RA::class, 'index']);

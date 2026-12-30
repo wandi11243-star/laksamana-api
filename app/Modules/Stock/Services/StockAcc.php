@@ -193,7 +193,7 @@ class StockAcc
     /**
      * pur_acc_putus(): approve or reject. Guard on the server: the head of the
      * request's division, or an Ordering admin. `orders` (optional) = the
-     * quantities changed by the head, by row position; 0 drops the row.
+     * quantities and units changed by the head, by row position; 0 drops the row.
      * Errors carry `code`: not_found, forbidden, decided, invalid.
      */
     public function putus(array $u, string $id, object $b): array
@@ -238,12 +238,19 @@ class StockAcc
         $ubah = isset($b->orders) && is_array($b->orders) ? $b->orders : null;
         $kirim = [];
         foreach ($x['orders'] as $i => $o) {
-            if ($ubah !== null && isset($ubah[$i]) && is_object($ubah[$i]) && isset($ubah[$i]->qty)) {
-                $q = max(0, (float) $ubah[$i]->qty);
-                if ((float) $o['qty'] !== $q) {
-                    $o['note'] = trim(((string) $o['note'] === '-' ? '' : (string) $o['note']).' | diubah head '.self::angka($o['qty']).'→'.self::angka($q), ' |');
+            if ($ubah !== null && isset($ubah[$i]) && is_object($ubah[$i])) {
+                $q = isset($ubah[$i]->qty) ? max(0, round((float) $ubah[$i]->qty, 3)) : (float) $o['qty'];
+                // An empty unit is ignored, never stored: the line keeps the one it was requested in.
+                $unit = trim(StockSupport::str($ubah[$i]->unit ?? ''));
+                $unit = $unit === '' ? (string) $o['unit'] : mb_substr($unit, 0, 40);
+                $beda = $unit !== (string) $o['unit'];
+                if ($beda || (float) $o['qty'] !== $q) {
+                    $dari = self::angka($o['qty']).($beda ? rtrim(' '.$o['unit']) : '');
+                    $ke = self::angka($q).($beda ? ' '.$unit : '');
+                    $o['note'] = trim(((string) $o['note'] === '-' ? '' : (string) $o['note'])." | diubah head {$dari}→{$ke}", ' |');
                 }
                 $o['qty'] = $q;
+                $o['unit'] = $unit;
             }
             if ((float) $o['qty'] <= 0) {
                 continue;

@@ -21,6 +21,24 @@ final class HrisTalentaXlsx
 
     public function parse(string $path): array
     {
+        return $this->buka($path, function (ZipArchive $zip): array {
+            $shared = $this->shared($zip);
+            $styles = $this->styles($zip);
+
+            return $this->normalize($this->sheet($zip, 'xl/worksheets/sheet1.xml', $shared, $styles),
+                $this->sheet($zip, 'xl/worksheets/sheet2.xml', $shared, $styles));
+        });
+    }
+
+    /** First worksheet as [row => [column => text]], under the same file limits. */
+    public function lembarPertama(string $path): array
+    {
+        return $this->buka($path, fn (ZipArchive $zip): array => $this->sheet($zip, 'xl/worksheets/sheet1.xml',
+            $this->shared($zip), $this->styles($zip), false));
+    }
+
+    private function buka(string $path, callable $baca): array
+    {
         if (! is_file($path) || filesize($path) > self::MAX_FILE || ! class_exists(ZipArchive::class)) {
             throw new RuntimeException('Berkas XLSX tidak valid atau terlalu besar.');
         }
@@ -44,12 +62,8 @@ final class HrisTalentaXlsx
             if ($expanded > self::MAX_EXPANDED) {
                 throw new RuntimeException('Isi XLSX terlalu besar setelah diekstrak.');
             }
-            $shared = $this->shared($zip);
-            $styles = $this->styles($zip);
-            $schedule = $this->sheet($zip, 'xl/worksheets/sheet1.xml', $shared, $styles);
-            $shifts = $this->sheet($zip, 'xl/worksheets/sheet2.xml', $shared, $styles);
 
-            return $this->normalize($schedule, $shifts);
+            return $baca($zip);
         } finally {
             $zip->close();
         }
@@ -106,7 +120,7 @@ final class HrisTalentaXlsx
         return $masks;
     }
 
-    private function sheet(ZipArchive $zip, string $path, array $shared, array $styles): array
+    private function sheet(ZipArchive $zip, string $path, array $shared, array $styles, bool $idBernol = true): array
     {
         $rows = [];
         foreach ($this->xml($zip, $path)->sheetData->row as $row) {
@@ -137,7 +151,7 @@ final class HrisTalentaXlsx
                 if (isset($cell->f)) {
                     throw new RuntimeException('Rumus XLSX tidak didukung.');
                 }
-                if ($col === 1 && $rowNumber > 3 && $value !== '' && ! in_array((string) $cell['t'], ['s', 'inlineStr', 'str'], true)) {
+                if ($idBernol && $col === 1 && $rowNumber > 3 && $value !== '' && ! in_array((string) $cell['t'], ['s', 'inlineStr', 'str'], true)) {
                     $width = $styles[(int) ($cell['s'] ?? 0)] ?? null;
                     if ($width === null || ! preg_match('/^\d+$/', $value)) {
                         throw new RuntimeException('ID Talenta numerik harus memakai format nol tetap agar nol di depan tetap utuh.');

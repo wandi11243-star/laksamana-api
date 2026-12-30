@@ -29,7 +29,7 @@ class StockAccController
         return ApiResponse::ok($this->acc->daftar($u));
     }
 
-    /** Body {keputusan: setuju|tolak, alasan? (required to reject), orders?: [{qty}] by row position}. */
+    /** Body {keputusan: setuju|tolak, alasan? (required to reject), orders?: [{qty, unit?}] by row position}. */
     public function decide(Request $r, string $id): JsonResponse
     {
         $b = json_decode((string) $r->getContent());

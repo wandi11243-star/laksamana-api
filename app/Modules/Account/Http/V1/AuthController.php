@@ -12,6 +12,7 @@ use App\Modules\Account\Services\KunciPinLemah;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Hris\Models\HrisDwAkun;
 use App\Modules\Hris\Services\HrisDwAkunService;
+use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Support\Api\ApiResponse;
 use App\Support\Tim;
@@ -142,9 +143,11 @@ class AuthController
         $data = $request->validate([
             'currentPin' => ['required', 'string'],
             'newPin' => ['required', 'string', 'regex:/^\d{4,8}$/'],
+            // Pekerja Harian only: staff set theirs on PUT /me/username.
+            'username' => ['nullable', 'string', 'max:40'],
         ]);
         if ($request->user() instanceof HrisDwAkun) {
-            return $this->gantiPinDw($request->user(), $data['currentPin'], $data['newPin']);
+            return $this->gantiPinDw($request->user(), $data['currentPin'], $data['newPin'], (string) ($data['username'] ?? ''));
         }
         $id = (string) $request->user()->getKey();
         $row = $this->access->userById($id);
@@ -171,7 +174,7 @@ class AuthController
     }
 
     /** A DW login stores only a PIN hash (hris_dw_akun), so it is checked and set there. */
-    private function gantiPinDw(HrisDwAkun $dw, string $lama, string $baru): JsonResponse
+    private function gantiPinDw(HrisDwAkun $dw, string $lama, string $baru, string $username): JsonResponse
     {
         $baru = trim($baru);
         if (! Hash::check(trim($lama), (string) $dw->pin_hash)) {
@@ -185,6 +188,13 @@ class AuthController
         }
         if (PinWajibGanti::lemah($baru)) {
             return ApiResponse::error('weak_pin', 'This PIN is too easy to guess (repeated digits or a sequence).', 422);
+        }
+        if (trim($username) !== '') {
+            try {
+                app(HrisDwAkunService::class)->pasangUsername($dw, $username);
+            } catch (HrisError $e) {
+                return ApiResponse::error($e->errorCode, $e->getMessage(), $e->status);
+            }
         }
         $dw->pin_hash = Hash::make($baru);
         $dw->save();

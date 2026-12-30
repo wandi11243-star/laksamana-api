@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 use App\Modules\Hris\Models\HrisDwAkun;
+use App\Modules\Hris\Models\HrisKalender;
 use App\Modules\Hris\Models\HrisKaryawan;
 use App\Modules\Hris\Models\HrisKetukan;
+use App\Modules\Hris\Models\HrisKoreksiAbsen;
 use App\Modules\Hris\Models\HrisLamaran;
 use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Models\HrisPayrollRun;
@@ -48,6 +50,7 @@ final class HrisPerhatianService
         private readonly HrisKaryawanService $karyawan,
         private readonly HrisDelegasiService $delegasi,
         private readonly HrisDwKehadiranService $dwAbsen,
+        private readonly HrisPeriodeKunci $periode,
     ) {}
 
     private static function s(mixed $v): string
@@ -98,7 +101,7 @@ final class HrisPerhatianService
             $website = HrisLamaranService::jumlahWebsiteBaru();
             if ($website > 0) {
                 $out[] = ['kode' => 'lamaran_website_baru', 'judul' => 'Lamaran baru dari website', 'pesan' => "{$website} lamaran baru dari website belum ditinjau.",
-                    'layar' => '/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE', 'tingkat' => 'info'];
+                    'layar' => '/kelola/rekrutmen/arsip', 'tingkat' => 'info'];
             }
         }
         if ($this->lingkup->isPenyetujuRekrutmen($me)) {
@@ -111,6 +114,7 @@ final class HrisPerhatianService
         $tanpaAbsen = HrisDwAkun::dwIdDari($uid) !== null && ! $this->dwAbsen->menyala($now);
         foreach ([$tanpaAbsen ? null : $this->belumMasuk($uid, $tgl, $menit),
             $tanpaAbsen ? null : $this->belumPulang($uid, $tgl, $menit),
+            HrisDwAkun::dwIdDari($uid) === null ? $this->kemarinTanpaAbsen($uid, $tgl, $now) : null,
             $this->phSegeraHangus($uid, $tgl),
             $this->pengajuanMenunggu($me),
             $this->pemeriksaanPayroll($me),
@@ -314,6 +318,47 @@ final class HrisPerhatianService
         return $nama[(int) date('n', $ts)] ?? $bulan;
     }
 
+    /** Suggest a correction after yesterday's scheduled shift has ended. */
+    private function kemarinTanpaAbsen(string $uid, string $tgl, int $now): ?array
+    {
+        if ((int) $this->settings->get('koreksiMaksHari', 7) < 1) {
+            return null;
+        }
+        $kemarin = date('Y-m-d', strtotime($tgl.' -1 day'));
+        $shift = $this->hadir->shiftFor($uid, $kemarin);
+        if (! is_array($shift) || ! empty($shift['libur']) || strtoupper($shift['kode']) === 'OFF') {
+            return null;
+        }
+        $blok = $shift['blok'] ?? [];
+        $akhir = $blok === [] ? $shift : $blok[array_key_last($blok)];
+        $selesai = PunchRules::akhirJadwalMs($kemarin, $akhir['mulai'], $akhir['selesai']);
+        if ($selesai === null || $now <= $selesai) {
+            return null;
+        }
+        if (HrisKetukan::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)->exists()) {
+            return null;
+        }
+        $karyawan = HrisKaryawan::query()->with('divisi')->where('user_id', $uid)->first();
+        $gabung = $karyawan?->tanggal_gabung?->format('Y-m-d');
+        $keluar = $karyawan?->tanggal_keluar?->format('Y-m-d');
+        if (($gabung !== null && $kemarin < $gabung) || ($keluar !== null && $kemarin > $keluar)
+            || (($shift['sumber'] === 'BAWAAN' || $karyawan?->divisi?->jenis === 'kantor')
+                && HrisKalender::query()->where('tanggal', $kemarin)->exists())
+            || $this->periode->terkunci($kemarin)) {
+            return null;
+        }
+        if (HrisPengajuan::query()->where('user_id', $uid)->where('status', 'DISETUJUI')
+            ->where('tgl_mulai', '<=', $kemarin)->where('tgl_selesai', '>=', $kemarin)->exists()
+            || HrisKoreksiAbsen::query()->where('user_id', $uid)->where('tanggal_kerja', $kemarin)
+                ->whereIn('status', [HrisKoreksiAbsen::MENUNGGU, HrisKoreksiAbsen::DISETUJUI])->exists()) {
+            return null;
+        }
+
+        return ['kode' => 'kemarin_tanpa_absen', 'judul' => 'Kemarin tidak ada absen',
+            'pesan' => 'Kalau kamu bekerja kemarin, ajukan koreksi jam masuk.',
+            'layar' => '/pengajuan/koreksi?tanggal='.$kemarin.'&arah=MASUK&blok=1', 'tingkat' => 'info'];
+    }
+
     /** 1. No MASUK X minutes after the shift starts (skips days off). */
     private function belumMasuk(string $uid, string $tgl, int $menit): ?array
     {
@@ -373,10 +418,10 @@ final class HrisPerhatianService
     private function belumPulang(string $uid, string $tgl, int $menit): ?array
     {
         // No MASUK at all means there is nothing to close, plain or block.
-        $adaMasuk = HrisKetukan::query()->where('user_id', $uid)
+        $masuk = HrisKetukan::query()->where('user_id', $uid)
             ->where('tanggal_kerja', $tgl)->where('arah', 'MASUK')
-            ->where('status', '!=', 'DITOLAK')->exists();
-        if (! $adaMasuk) {
+            ->where('status', '!=', 'DITOLAK')->orderByDesc('waktu')->first();
+        if ($masuk === null) {
             return null;
         }
         try {
@@ -429,12 +474,20 @@ final class HrisPerhatianService
         if (! empty($shift['lintas_hari'])) {
             return null;
         }
-        $selesai = PunchRules::jamKeMenit($shift['selesai'] ?? '');
+        // Flexible hours: the day ends when the work counted from the MASUK is done.
+        $fleksibel = HrisAttendanceService::fleksibelDari($masuk);
+        $selesai = $fleksibel === null ? PunchRules::jamKeMenit($shift['selesai'] ?? '')
+            : PunchRules::menitWib((int) $masuk->waktu) + $fleksibel;
         if ($selesai < 0) {
             return null;
         }
         if ($menit < $selesai + $batas) {
             return null;
+        }
+        if ($fleksibel !== null) {
+            return ['kode' => 'belum_pulang', 'judul' => 'Belum absen pulang',
+                'pesan' => 'Jam kerjamu selesai '.PunchRules::jamWib((int) $masuk->waktu + $fleksibel * 60000).'. Absen pulang sekarang.',
+                'layar' => '/absen', 'tingkat' => 'penting'];
         }
 
         return ['kode' => 'belum_pulang', 'judul' => 'Belum absen pulang',

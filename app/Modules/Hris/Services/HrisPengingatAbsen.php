@@ -17,7 +17,8 @@ use Throwable;
  * Clock-in and clock-out reminders on the HRIS app (owner request, Dec 2026),
  * for staff and Pekerja Harian alike:
  *   - masuk: from 15 minutes before the shift starts, while there is no clock-in yet;
- *   - pulang: from the shift end up to 30 minutes after, while clocked in but not out.
+ *   - pulang: from the shift end up to 30 minutes after, while clocked in but not out;
+ *     a flexible MASUK (info.fleksibel_menit) ends when its own work hours are done.
  *
  * Runs every 5 minutes (the production cron). Each reminder goes out once
  * (cache key on person + direction + date + start), so a late or repeated run
@@ -69,18 +70,18 @@ final class HrisPengingatAbsen
                 $jatuh[] = $s + ['arah' => 'PULANG', 'mulaiMs' => $mulai];
             }
         }
+        $terkirim = $this->pulangFleksibel($kini);
         if ($jatuh === []) {
-            return 0;
+            return $terkirim;
         }
 
         $ketukan = [];
         $uids = array_values(array_unique(array_column($jatuh, 'u')));
         foreach (HrisKetukan::query()->whereIn('user_id', $uids)->where('waktu', '>=', $kini - 2 * 86400000)
-            ->where('status', '!=', 'DITOLAK')->get(['user_id', 'arah', 'waktu']) as $k) {
-            $ketukan[(string) $k->user_id][] = [(string) $k->arah, (int) $k->waktu];
+            ->where('status', '!=', 'DITOLAK')->get(['user_id', 'arah', 'waktu', 'info']) as $k) {
+            $ketukan[(string) $k->user_id][] = [(string) $k->arah, (int) $k->waktu, HrisAttendanceService::fleksibelDari($k) !== null];
         }
 
-        $terkirim = 0;
         foreach ($jatuh as $j) {
             // Punches from 3 hours before the shift count: an early clock-in is still this shift's.
             $sejak = $j['mulaiMs'] - 3 * 3600000;
@@ -90,6 +91,10 @@ final class HrisPengingatAbsen
                 continue;
             }
             if ($j['arah'] === 'PULANG' && (! $sudah('MASUK') || $sudah('PULANG'))) {
+                continue;
+            }
+            if ($j['arah'] === 'PULANG' && array_filter($ketukan[$j['u']] ?? [],
+                fn ($k) => $k[0] === 'MASUK' && $k[2] && $k[1] >= $sejak)) {
                 continue;
             }
             if (! Cache::add('hris-ingat:'.$j['arah'].':'.$j['u'].':'.$j['tgl'].':'.$j['m'], 1, now()->addDays(2))) {
@@ -105,6 +110,33 @@ final class HrisPengingatAbsen
                 HrisPush::kirimSekarang([$j['u']], 'Jangan lupa absen pulang',
                     'Shift '.$j['m'].'–'.$j['s'].' sudah selesai. Absen pulang sekarang.', $url, 'hris-ingat-pulang');
             }
+            $terkirim++;
+        }
+
+        return $terkirim;
+    }
+
+    /** Clock-out reminders of flexible MASUK rows, at the end of the hours counted from each. */
+    private function pulangFleksibel(int $kini): int
+    {
+        $terkirim = 0;
+        foreach (HrisKetukan::query()->where('arah', 'MASUK')->where('status', '!=', 'DITOLAK')
+            ->whereBetween('waktu', [$kini - 86400000, $kini])->get()
+            ->filter(fn (HrisKetukan $k) => HrisAttendanceService::fleksibelDari($k) !== null) as $m) {
+            $selesai = (int) $m->waktu + (int) HrisAttendanceService::fleksibelDari($m) * 60000;
+            if ($kini < $selesai || $kini - $selesai > self::MENIT_PULANG * 60000) {
+                continue;
+            }
+            $uid = (string) $m->user_id;
+            if (HrisKetukan::query()->where('user_id', $uid)->where('arah', 'PULANG')
+                ->where('status', '!=', 'DITOLAK')->where('waktu', '>=', (int) $m->waktu)->exists()) {
+                continue;
+            }
+            if (! Cache::add('hris-ingat:PULANG:'.$uid.':'.$m->waktu, 1, now()->addDays(2))) {
+                continue;
+            }
+            HrisPush::kirimSekarang([$uid], 'Jangan lupa absen pulang',
+                'Jam kerjamu selesai '.PunchRules::jamWib($selesai).'. Absen pulang sekarang.', '/', 'hris-ingat-pulang');
             $terkirim++;
         }
 

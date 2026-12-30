@@ -1075,3 +1075,18 @@ it('dua item kompensasi cuti satu orang memotong saldo sekali per item (3 + 3 = 
 
     expect($saldo->saldo($crew, 'CUTI'))->toBe(4);
 });
+
+it('serves the run one page at a time with names and columns for every row', function () {
+    ['crew' => $crew, 'h' => $h] = runSiap();
+    $penuh = test()->getJson('/api/v1/hris/payroll/run/2026-11', $h)->assertOk()->json('data');
+
+    $hal = test()->getJson('/api/v1/hris/payroll/run/2026-11?page=1&per_page=1', $h)->assertOk()->json();
+    expect($hal['data']['baris'])->toHaveCount(1)
+        ->and($hal['data']['total_thp'])->toBe($penuh['total_thp'])
+        ->and($hal['meta']['total'])->toBe(count($penuh['baris']))
+        ->and(array_column($hal['meta']['kru'], 'user_id'))->toContain($crew)
+        ->and($hal['meta']['kolom'])->toHaveKeys(['komponen', 'lembur', 'bpjs', 'tanpa_jadwal']);
+
+    test()->getJson('/api/v1/hris/payroll/run/2026-11?page=2&per_page=100', $h)->assertOk()->assertJsonCount(0, 'data.baris');
+    test()->getJson('/api/v1/hris/payroll/run/2026-11?per_page=101', $h)->assertStatus(422);
+});

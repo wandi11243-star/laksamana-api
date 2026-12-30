@@ -8,7 +8,9 @@ use App\Auth\AccountRepository;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Services\CutiEntitlement;
 use App\Modules\Hris\Services\HrisBalanceService;
+use App\Modules\Hris\Services\HrisHalaman;
 use App\Modules\Hris\Services\HrisLingkup;
+use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -43,16 +45,25 @@ final class HrisBalanceController extends HrisBaseController
      * sees their own). ?semua=1 lets HR fetch every active person (the same
      * set as /hris/pengguna) in one call; ?user= wins over it, and it is
      * ignored for non-HR.
+     *
+     * With page/per_page the answer is one page: q, divisi, hangus, urut and
+     * arah filter and sort on the server, `meta.ringkasan` counts everyone in
+     * scope. Without them q/divisi/hangus/urut still apply (used by export).
      */
     public function index(Request $r): JsonResponse
     {
         $d = $r->validate([
             'user' => ['nullable', 'string', 'max:64'],
             'semua' => ['nullable', 'boolean'],
-        ]);
+            'q' => ['nullable', 'string', 'max:120'],
+            'divisi' => ['nullable', 'string', 'max:64'],
+            'hangus' => ['nullable', 'boolean'],
+            'urut' => ['nullable', 'in:nama,cuti,ph,hangus'],
+            'arah' => ['nullable', 'in:asc,desc'],
+        ] + HrisHalaman::ATURAN);
         $me = $this->me($r);
 
-        return $this->run(function () use ($me, $d, $r) {
+        try {
             $req = self::s($d['user'] ?? '');
             if ($req === '' && $r->boolean('semua') && $this->lingkup->isHr($me)) {
                 $ids = array_map(fn ($p) => (string) $p['id'], $this->lingkup->daftarPengguna($me));
@@ -60,8 +71,99 @@ final class HrisBalanceController extends HrisBaseController
                 $ids = $this->lingkup->scopeUsers($me, $req === '' ? null : $req) ?? [self::s($me['id'])];
             }
 
-            return $this->barisSaldo(array_values(array_unique($ids)));
-        });
+            $semua = $this->barisSaldo(array_values(array_unique($ids)));
+            if (! HrisHalaman::diminta($d) && ! array_intersect_key($d, array_flip(['q', 'divisi', 'hangus', 'urut']))) {
+                return ApiResponse::ok($semua);
+            }
+
+            $divisi = [];
+            // The directory is for HR and division heads; crew read only themselves.
+            $direktori = $this->lingkup->isHr($me) || $this->lingkup->isHead($me) ? $this->lingkup->daftarPengguna($me) : [];
+            foreach ($direktori as $p) {
+                if (self::s($p['divisi'] ?? '') !== '') {
+                    $divisi[(string) $p['id']] = self::s($p['divisi']);
+                }
+            }
+            $semua = array_map(fn (array $b) => $b + ['divisi' => $divisi[$b['user_id']] ?? ''], $semua);
+            $tersaring = $this->saringSaldo($semua, $d, $r->boolean('hangus'));
+            if (! HrisHalaman::diminta($d)) {
+                return ApiResponse::ok($tersaring);
+            }
+
+            $hasil = HrisHalaman::potong($tersaring, $d);
+            $opsi = array_values(array_unique(array_filter(array_column($semua, 'divisi'))));
+            sort($opsi, SORT_NATURAL | SORT_FLAG_CASE);
+
+            return ApiResponse::ok($hasil['data'], $hasil['meta'] + [
+                'ringkasan' => [
+                    'orang' => count($semua),
+                    'cuti' => array_sum(array_map(fn (array $b) => $b['CUTI']['saldo'], $semua)),
+                    'ph' => array_sum(array_map(fn (array $b) => $b['PH']['saldo'], $semua)),
+                    'hangus' => count(array_filter($semua, fn (array $b) => $this->akanHangus($b))),
+                ],
+                'divisi' => $opsi,
+            ]);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+    }
+
+    /**
+     * @param  array<int,array<string,mixed>>  $rows
+     * @param  array<string,mixed>  $d
+     * @return array<int,array<string,mixed>>
+     */
+    private function saringSaldo(array $rows, array $d, bool $hanyaHangus): array
+    {
+        $cari = mb_strtolower(self::s($d['q'] ?? ''));
+        $divisi = self::s($d['divisi'] ?? '');
+        $rows = array_values(array_filter($rows, fn (array $b) => ($cari === ''
+                || str_contains(mb_strtolower($b['nama'].' '.$b['user_id']), $cari))
+            && ($divisi === '' || $b['divisi'] === $divisi)
+            && (! $hanyaHangus || $this->akanHangus($b))));
+
+        $urut = self::s($d['urut'] ?? 'nama');
+        $arah = self::s($d['arah'] ?? 'asc') === 'desc' ? -1 : 1;
+        $nilai = fn (array $b) => match ($urut) {
+            'cuti' => $b['CUTI']['saldo'],
+            'ph' => $b['PH']['saldo'],
+            'hangus' => $this->kedaluwarsaTerdekat($b),
+            default => mb_strtolower($b['nama']),
+        };
+        usort($rows, fn (array $a, array $b) => ($nilai($a) <=> $nilai($b)) * $arah
+            ?: (mb_strtolower($a['nama']) <=> mb_strtolower($b['nama'])) ?: ($a['user_id'] <=> $b['user_id']));
+
+        return $rows;
+    }
+
+    /** Nearest PH expiry; people without one sort last. */
+    private function kedaluwarsaTerdekat(array $baris): string
+    {
+        $tanggal = [];
+        foreach ($baris['PH']['hangus_dekat'] as $h) {
+            $t = self::s($h['kedaluwarsa'] ?? $h['tanggal'] ?? '');
+            if ($t !== '') {
+                $tanggal[] = $t;
+            }
+        }
+
+        return $tanggal === [] ? '9999-12-31' : min($tanggal);
+    }
+
+    /** Same window as the screen: PH expiring within 14 days, today (WIB) included. */
+    private function akanHangus(array $baris): bool
+    {
+        $kini = now('Asia/Jakarta');
+        $hariIni = $kini->toDateString();
+        $batas = $kini->copy()->addDays(14)->toDateString();
+        foreach ($baris['PH']['hangus_dekat'] as $h) {
+            $t = self::s($h['kedaluwarsa'] ?? $h['tanggal'] ?? '');
+            if ($t !== '' && $t >= $hariIni && $t <= $batas) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

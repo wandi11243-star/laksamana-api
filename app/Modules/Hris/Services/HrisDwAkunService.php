@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Auth\AccountRepository;
 use App\Modules\Account\Services\PinWajibGanti;
 use App\Modules\Dw\Services\DwService;
 use App\Modules\Hris\Models\HrisDwAkun;
@@ -19,8 +20,10 @@ use Illuminate\Support\Facades\Hash;
  * module, is never a Karyawan, and signs in on the normal HRIS login with phone
  * + PIN (AuthController falls back here when no staff User matches).
  *
- * Login scheme: the DW's normalised phone (08…, unique per DW because
- * dw_pekerja.no_hp is UNIQUE); `dw.<dwId>` only when the phone is empty. The PIN
+ * Login scheme: a new account starts with the DW's normalised phone (08…, unique
+ * per DW because dw_pekerja.no_hp is UNIQUE), or `dw.<dwId>` when the phone is
+ * empty. At first login the DW picks a username, which replaces `login`; phone
+ * and name keep working. The PIN
  * is random, six digits, stored as a bcrypt hash and returned only by the call
  * that sets it. `aktif` is true exactly while the DW status is AKTIF; it is
  * enforced at login and on every DW request (see AppServiceProvider), so a
@@ -77,7 +80,7 @@ final class HrisDwAkunService
     // ------------------------------------------------------------------ auth
 
     /**
-     * Phone (any usual spelling) or `dw.<id>` + PIN. Null for every failure
+     * Username, phone (any usual spelling), name or `dw.<id>` + PIN. Null for every failure
      * (unknown login, wrong PIN, inactive, DW no longer AKTIF): the caller must
      * answer them all with the same message. A bcrypt check always runs so the
      * timing does not tell a DW phone from an unknown one.
@@ -85,9 +88,11 @@ final class HrisDwAkunService
     public function masuk(string $login, string $pin): ?HrisDwAkun
     {
         $login = mb_strtolower(self::s($login), 'UTF-8');
-        $hp = DwService::hpNormal($login);
-        $kandidat = array_values(array_unique(array_filter([$login, $hp])));
-        $akun = HrisDwAkun::query()->whereIn('login', $kandidat)->first() ?? $this->akunDariNama($login);
+        // Only something that looks like a number is a phone: "rani88" is a username.
+        $hp = preg_match('/^[+\d\s().-]+$/', $login) === 1 ? DwService::hpNormal($login) : '';
+        $akun = HrisDwAkun::query()->whereIn('login', array_values(array_unique(array_filter([$login, $hp]))))->first()
+            ?? $this->akunDariHp($hp)
+            ?? $this->akunDariNama($login);
         $cocok = Hash::check(self::s($pin), $akun?->pin_hash ?? self::hashPalsu());
         if (! $akun || ! $cocok || ! $akun->aktif || ! $this->dwMasihAktif((string) $akun->dw_id)) {
             return null;
@@ -121,6 +126,54 @@ final class HrisDwAkunService
         }
 
         return count($cocok) === 1 ? $cocok[0] : null;
+    }
+
+    /** A DW who picked a username still signs in with their phone number. */
+    private function akunDariHp(string $hp): ?HrisDwAkun
+    {
+        if ($hp === '') {
+            return null;
+        }
+        foreach (HrisDwAkun::query()->where('aktif', true)->get() as $akun) {
+            $p = $this->dw->pekerjaById((string) $akun->dw_id) ?: [];
+            if (DwService::hpNormal($p['no_hp'] ?? '') === $hp) {
+                return $akun;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Put the username a DW picked on their login (the caller saves). It may not
+     * be anyone else's login or name, staff included, because staff are matched
+     * first and a DW name is a way in too.
+     */
+    public function pasangUsername(HrisDwAkun $akun, string $username): void
+    {
+        $u = mb_strtolower(self::s($username), 'UTF-8');
+        if (preg_match('/^(?=.*[a-z])[a-z0-9._-]{3,30}$/', $u) !== 1 || str_starts_with($u, 'dw.')) {
+            throw new HrisError('bad_username', 'Username 3 sampai 30 karakter: huruf, angka, titik, garis, tanpa spasi.', 422);
+        }
+        if ($u === (string) $akun->login) {
+            return;
+        }
+        $dipakai = app(AccountRepository::class)->identityClash($u, '') !== null
+            || HrisDwAkun::query()->where('login', $u)->where('dw_id', '!=', $akun->dw_id)->exists();
+        if (! $dipakai) {
+            foreach (HrisDwAkun::query()->where('dw_id', '!=', $akun->dw_id)->get() as $lain) {
+                $p = $this->dw->pekerjaById((string) $lain->dw_id) ?: [];
+                if (self::namaPengguna(self::s($p['nama'] ?? '')) === self::namaPengguna($u)) {
+                    $dipakai = true;
+                    break;
+                }
+            }
+        }
+        if ($dipakai) {
+            throw new HrisError('username_taken', 'Username itu sudah dipakai. Pilih yang lain.', 422);
+        }
+        $this->audit->record($u, 'dw_akun_username', 'hris_dw_akun', (string) $akun->dw_id, []);
+        $akun->login = $u;
     }
 
     private static function hashPalsu(): string

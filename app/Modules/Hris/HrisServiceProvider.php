@@ -11,7 +11,7 @@ use App\Modules\Hris\Services\DefaultCutiEntitlement;
 use App\Modules\Hris\Services\HrisCalendar;
 use App\Modules\Hris\Services\HrisPush;
 use App\Modules\Hris\Services\KarirKlien;
-use App\Modules\Hris\Services\MetaMuseSparkScreener;
+use App\Modules\Hris\Services\NusaRouterScreener;
 use App\Support\Api\ApiResponse;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -35,8 +35,8 @@ class HrisServiceProvider extends ServiceProvider
         $this->app->scoped(HrisCalendar::class, DbCalendar::class);
         // B2: quota from settings until the contract rules land (TODO mentor).
         $this->app->scoped(CutiEntitlement::class, DefaultCutiEntitlement::class);
-        // B5: AI screening behind an interface (provider: Meta Muse Spark).
-        $this->app->scoped(CvScreener::class, MetaMuseSparkScreener::class);
+        // The AI that reads a CV, behind an interface (provider: NusaRouter).
+        $this->app->scoped(CvScreener::class, NusaRouterScreener::class);
     }
 
     public function boot(): void

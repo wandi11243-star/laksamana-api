@@ -14,20 +14,6 @@ require_once __DIR__.'/helpers.php';
  * One HTTP identity per test.
  */
 
-function hrisPdf(array $texts, bool $flate = false): string
-{
-    $content = "BT /F1 12 Tf 50 750 Td\n";
-    foreach ($texts as $t) {
-        $content .= '('.str_replace(['\\', '(', ')'], ['\\\\', '\\(', '\\)'], $t).") Tj\n";
-    }
-    $content .= 'ET';
-    $stream = $flate ? gzdeflate($content) : $content;
-    $filter = $flate ? "/Filter /FlateDecode\n" : '';
-    $pdf = "%PDF-1.4\n1 0 obj\n<< /Length ".strlen($stream)." {$filter}>>\nstream\n".$stream."endstream\nendobj\ntrailer\n<<>>\n";
-
-    return $pdf;
-}
-
 function hrisDocx(array $texts): string
 {
     $runs = '';
@@ -57,15 +43,9 @@ function hrisSuperadmin(string $uid): void
     app(OfficeAccess::class)->forgetUser($uid);
 }
 
-it('extracts text from PDF, flate PDF and DOCX in pure PHP', function () {
-    $r = EkstraksiCv::dariBerkas('cv.pdf', hrisPdf(['Halo Budi', 'Kasir']));
-    expect($r['teks'])->toContain('Halo Budi')->toContain('Kasir');
-
-    $r = EkstraksiCv::dariBerkas('cv.pdf', hrisPdf(['Teks Flate'], true));
-    expect($r['teks'])->toContain('Teks Flate');
-
+it('extracts text from DOCX and refuses other kinds', function () {
     $r = EkstraksiCv::dariBerkas('cv.docx', hrisDocx(['Baris satu', 'Baris dua']));
-    expect($r['teks'])->toContain('Baris satu')->toContain('Baris dua');
+    expect($r['teks'])->toBe("Baris satu\nBaris dua");
 
     try {
         EkstraksiCv::dariBerkas('cv.png', 'bytes');
@@ -73,8 +53,6 @@ it('extracts text from PDF, flate PDF and DOCX in pure PHP', function () {
     } catch (HrisError $e) {
         expect($e->status)->toBe(422);
     }
-    $scan = EkstraksiCv::dariBerkas('cv.pdf', "%PDF-1.4\n1 0 obj\n<< /Length 5 >>\nstream\nabcde\nendstream\nendobj\ntrailer\n<<>>\n");
-    expect($scan['teks'])->toBe('')->and($scan['catatan'])->toContain('pindaian');
 });
 
 it('redacts NIK, phones, emails and addresses server-side', function () {

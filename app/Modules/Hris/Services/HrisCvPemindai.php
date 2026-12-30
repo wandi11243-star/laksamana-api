@@ -31,15 +31,7 @@ final class HrisCvPemindai
      */
     public static function pindai(string $base64, string $nama, ?string $kriteria, ?string $posisi = null): array
     {
-        $b64 = trim($base64);
-        if (str_starts_with($b64, 'data:')) {
-            $pos = strpos($b64, ',');
-            $b64 = $pos === false ? '' : substr($b64, $pos + 1);
-        }
-        $bytes = base64_decode($b64, true);
-        if ($bytes === false || $bytes === '') {
-            throw new HrisError('validation_failed', 'Berkas CV tidak bisa dibaca. Pilih ulang berkasnya.', 422);
-        }
+        $bytes = CvBerkas::isi($base64);
         $kosong = ['nama' => null, 'hp' => null, 'email' => null, 'domisili' => null];
         if (CvBerkas::jenisDariKepala(substr($bytes, 0, 12)) !== null && ! str_starts_with($bytes, '%PDF')) {
             return ['teks_terbaca' => false, 'kontak' => $kosong, 'cocok' => null,
@@ -243,7 +235,7 @@ final class HrisCvPemindai
 
     private static function hp(string $teks): ?string
     {
-        if (preg_match_all('/(?:\+62|62|0)\s?8[0-9][\d\s.-]{6,13}\d/', $teks, $m) < 1) {
+        if (preg_match_all('/(?:\+62|62|0)\s?8[0-9][\d\h.-]{6,13}\d/', $teks, $m) < 1) {
             return null;
         }
         foreach ($m[0] as $kandidat) {

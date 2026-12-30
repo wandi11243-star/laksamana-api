@@ -1916,6 +1916,73 @@
         },
         "description": "Month report over the frozen snapshot (docs/api/hris.md)."
       },
+      "HrisGajiTalentaImpor": {
+        "type": "object",
+        "required": [
+          "bulan",
+          "periode_berkas",
+          "tersimpan",
+          "jumlah_orang",
+          "total",
+          "baris"
+        ],
+        "properties": {
+          "bulan": {
+            "type": "string"
+          },
+          "periode_berkas": {
+            "type": "string"
+          },
+          "tersimpan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "impor",
+              "sistem",
+              null
+            ],
+            "description": "What the month already holds"
+          },
+          "jumlah_orang": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "baris": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "user_id",
+                "nama",
+                "jabatan",
+                "divisi",
+                "total"
+              ],
+              "properties": {
+                "user_id": {
+                  "type": "string"
+                },
+                "nama": {
+                  "type": "string"
+                },
+                "jabatan": {
+                  "type": "string"
+                },
+                "divisi": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
       "HrisKontrak": {
         "type": "object",
         "required": [
@@ -9377,6 +9444,78 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "divisi",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "hangus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "urut",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nama",
+                "cuti",
+                "ph",
+                "hangus"
+              ]
+            }
+          },
+          {
+            "name": "arah",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Opt-in paging; `meta` then carries total, page and per_page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
           }
         ],
         "security": [
@@ -9711,7 +9850,38 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Name or reason.",
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ]
       },
       "post": {
         "tags": [
@@ -10815,6 +10985,66 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "urut",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nama",
+                "hadir",
+                "telat",
+                "tidak_lengkap",
+                "alfa",
+                "cuti",
+                "ph",
+                "izin",
+                "belum_dijadwalkan"
+              ]
+            }
+          },
+          {
+            "name": "arah",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Opt-in paging; `meta` then carries total, page and per_page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ]
@@ -12473,6 +12703,77 @@
             }
           }
         }
+      },
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Bulk salary form: one page of active employees with their structure",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "belum",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "data: {karyawan, struktur|null}[]; meta: total, page, per_page, semua, belum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "meta": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/hris/payroll/struktur/{user_id}/perubahan": {
@@ -12887,6 +13188,73 @@
         ]
       }
     },
+    "/api/v1/hris/payroll/tahun/{tahun}": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Twelve month statuses and locked totals of one year (HR or Finance)",
+        "operationId": "getApiV1HrisPayrollTahunTahun",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tahun",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^20\\d{2}$"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/hris/payroll/run/{bulan}": {
       "get": {
         "tags": [
@@ -12959,6 +13327,25 @@
             "schema": {
               "type": "string",
               "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ]
@@ -13616,6 +14003,33 @@
               "type": "string",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "jenis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }
@@ -14174,8 +14588,130 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Opt-in paging; `meta` then carries total, page and per_page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
           }
         ]
+      }
+    },
+    "/api/v1/hris/payroll/impor-talenta": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Import a past month from the Talenta salary report (HR; simpan=1 stores, else preview)",
+        "operationId": "postApiV1HrisPayrollImporTalenta",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "berkas"
+                ],
+                "properties": {
+                  "berkas": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "bulan": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}$",
+                    "description": "Month to store under; required with simpan=1, else the month in the file title"
+                  },
+                  "simpan": {
+                    "type": "string",
+                    "enum": [
+                      "0",
+                      "1"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/HrisGajiTalentaImpor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (not HR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "run_sudah_ada: the month was drafted in HRIS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "berkas_tidak_valid (figures do not add up) or bulan_tidak_bisa_diimpor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/hris/pelanggaran": {
@@ -16035,6 +16571,14 @@
                       "null"
                     ]
                   },
+                  "syarat_wajib": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000,
+                    "description": "Must-haves for Analisa CV, one per line; HR only"
+                  },
                   "kualifikasi_publik": {
                     "type": [
                       "string",
@@ -16083,7 +16627,7 @@
             }
           }
         ],
-        "description": "BUKA vacancies accept only tentang_peran, tanggung_jawab, kualifikasi_publik, waktu_kerja, usia_min, tampil, tutup_tgl and deskripsi; a different posisi/jumlah/biaya_per_orang/kriteria is 422. Audit `lowongan_publik_diubah` lists the changed keys. Closed vacancies are 422."
+        "description": "BUKA vacancies accept only tentang_peran, tanggung_jawab, kualifikasi_publik, waktu_kerja, usia_min, tampil, tutup_tgl, deskripsi and syarat_wajib; a different posisi/jumlah/biaya_per_orang/kriteria is 422. Audit `lowongan_publik_diubah` lists the changed keys. Closed vacancies are 422."
       }
     },
     "/api/v1/hris/lowongan/{id}/duplikat": {
@@ -17545,6 +18089,120 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/hris/kelola/direktori": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "summary": "Karyawan screen: employees and daily workers, one page per request",
+        "operationId": "hrisKelolaDirektori",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page. meta: total, page, per_page, total_karyawan, total_dw, ringkasan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "meta": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (missing/invalid Bearer token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (module not granted, outside Lingkup, or feature gated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "status_kerja",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jenis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "semua",
+                "karyawan",
+                "dw"
+              ]
+            }
+          },
+          {
+            "name": "cepat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "lengkapi",
+                "kontrak",
+                "percobaan",
+                "wajah"
+              ]
+            }
+          }
+        ]
       }
     },
     "/api/v1/hris/kelola/karyawan-calon": {
@@ -20257,7 +20915,36 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "beda",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
       }
     },
     "/api/v1/hris/kelola/tim-otomatis/label": {
@@ -20462,7 +21149,7 @@
         "tags": [
           "hris"
         ],
-        "summary": "Create a shift: nama, warna, blok[{mulai,selesai}], divisi[], libur (HR)",
+        "summary": "Create a shift: nama, warna, blok[{mulai,selesai}], divisi[], libur, toleransi, fleksibel_menit (HR)",
         "operationId": "postApiV1HrisKelolaShift",
         "security": [
           {
@@ -20968,7 +21655,28 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
       },
       "put": {
         "tags": [
@@ -21088,7 +21796,28 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ]
       }
     },
     "/api/v1/hris/roster/aturan": {
@@ -24139,6 +24868,34 @@
               "type": "string",
               "pattern": "^\\d{4}-\\d{2}$"
             }
+          },
+          {
+            "name": "divisi",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
           }
         ],
         "responses": {
@@ -26963,6 +27720,10 @@
                   },
                   "tetap_baru": {
                     "type": "boolean"
+                  },
+                  "ke_daftar_calon": {
+                    "type": "boolean",
+                    "description": "Store as PRASELEKSI: on the applicant list, not yet in the pipeline"
                   }
                 },
                 "required": [
@@ -27409,6 +28170,10 @@
                   },
                   "lewat_kuota": {
                     "type": "boolean"
+                  },
+                  "lowongan_id": {
+                    "type": "string",
+                    "description": "Only when a PRASELEKSI applicant enters the pipeline at BARU"
                   }
                 },
                 "required": [
@@ -27536,6 +28301,144 @@
                   "berubah",
                   "alasan"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/analisa": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Compare the CV of a Lamaran with open vacancies using AI",
+        "description": "HR or superadmin only, and only when HR asks. Same rules as `rekrutmen/analisa-cv`; the result is stored with the Lamaran and deleted with it. `data` is one row of `GET rekrutmen/analisa-cv`.",
+        "operationId": "postHrisLamaranAnalisa",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "lowongan_ids",
+                  "kandidat_setuju"
+                ],
+                "properties": {
+                  "lowongan_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "description": "Open vacancies with criteria"
+                  },
+                  "kandidat_setuju": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A vacancy is no longer open (lowongan_tutup), or this CV is being analysed right now (sedang_dianalisa)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed, cv_tanpa_teks or kriteria_kosong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Monthly limit reached (ai_batas_bulan)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ai_belum_dikonfigurasi or ai_gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -27819,6 +28722,14 @@
             "in": "query",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "arsip",
+            "in": "query",
+            "description": "Only people whose applications all ended without being accepted",
+            "schema": {
+              "type": "boolean"
             }
           }
         ]
@@ -28326,6 +29237,314 @@
           },
           "422": {
             "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/analisa-cv": {
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "CVs for the Analisa CV page",
+        "description": "HR or superadmin only. `CALON` lists every PRASELEKSI Lamaran, with or without a CV. Otherwise one row per person, from their newest Lamaran with a CV (`GUGUR`: every Lamaran at BARU or DISARING whose CV fails a must-have of its own vacancy): `lamaran_id`, `kandidat_id`, `nama`, `posisi`, `tahap`, `sumber`, `dibuat`, `cv_terbaca`, `terdaftar[]` (`lowongan_id`, `lamaran_id`, `tahap`) and `analisa` (null or `cocok[]`, best fit first (`lowongan_id`, `posisi`, `buka`, `kelompok` POTENSIAL|PERLU_DICEK|KURANG_COCOK|TIDAK_SYARAT (clearly fails a must-have), `skor` 0-100, `kriteria[]` with `teks`, `status` TERPENUHI|SEBAGIAN|TIDAK_TERLIHAT|BERTENTANGAN `kutipan` from the CV or null and `wajib`, `usang` true when the criteria changed since), `ringkasan`, `kekuatan[]`, `perlu_digali[]`, `pertanyaan[]`, `model`, `oleh`, `waktu`, `usang` (true when the CV changed since)). `meta`: `halaman`, `per_halaman`, `total`, `lowongan[]` (open vacancies: `id`, `posisi`, `divisi`, `kriteria` count, 0 cannot be compared), `maks_lowongan`, `gugur` (applicants under GUGUR), `ai` (`aktif`, `terpakai` this month, `batas`).",
+        "operationId": "getHrisRekrutmenAnalisaCv",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "sumber",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CALON",
+                "BELUM",
+                "BUFFER",
+                "SUDAH",
+                "GUGUR"
+              ],
+              "default": "BELUM"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lowongan",
+            "description": "With SUDAH: order by the fit with this vacancy",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "halaman",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Compare an unsaved CV with open vacancies using AI",
+        "description": "HR or superadmin only, and only when HR asks. One call for all the vacancies given. The CV text goes to the AI provider without name, contact, address, birth data, gender, religion or marital status. The file is not stored; the result is kept for a day so that filing the same CV keeps it. `data`: `cocok[]`, best fit first (`lowongan_id`, `posisi`, `buka`, `kelompok` POTENSIAL|PERLU_DICEK|KURANG_COCOK|TIDAK_SYARAT (clearly fails a must-have), `skor` 0-100, `kriteria[]` with `teks`, `status` TERPENUHI|SEBAGIAN|TIDAK_TERLIHAT|BERTENTANGAN `kutipan` from the CV or null and `wajib`, `usang` true when the criteria changed since), `ringkasan`, `kekuatan[]`, `perlu_digali[]`, `pertanyaan[]`, `model`, `oleh`, `waktu`, `usang` (true when the CV changed since). Advice only: it never files an application or moves a stage.",
+        "operationId": "postHrisRekrutmenAnalisaCv",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cv",
+                  "cv_nama",
+                  "lowongan_ids",
+                  "kandidat_setuju"
+                ],
+                "properties": {
+                  "cv": {
+                    "type": "string"
+                  },
+                  "cv_nama": {
+                    "type": "string"
+                  },
+                  "nama": {
+                    "type": "string",
+                    "description": "Name to remove from the CV text"
+                  },
+                  "lowongan_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "description": "Open vacancies with criteria"
+                  },
+                  "kandidat_setuju": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A vacancy is no longer open (lowongan_tutup), or this CV is being analysed right now (sedang_dianalisa)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed, cv_tanpa_teks or kriteria_kosong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Monthly limit reached (ai_batas_bulan)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ai_belum_dikonfigurasi or ai_gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/analisa-cv/arsip": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Archive applicants whose CV fails a must-have",
+        "description": "HR or superadmin only, on HR's press. Each Lamaran is checked again: at BARU or DISARING, and a current reading that says TIDAK_SYARAT for its own vacancy. It becomes DITOLAK with the reason `Tidak memenuhi syarat wajib` and a note with the requirement and the CV quote; undo with `lamaran/{id}/batalkan`. `data`: `diarsipkan[]` (Lamaran ids), `dilewati` (count left alone).",
+        "operationId": "postHrisRekrutmenAnalisaCvArsip",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "lamaran_ids"
+                ],
+                "properties": {
+                  "lamaran_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed, cv_tanpa_teks or kriteria_kosong",
             "content": {
               "application/json": {
                 "schema": {
@@ -31432,8 +32651,25 @@
           }
         ],
         "parameters": [
-          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
-          {"name": "per_page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -32242,28 +33478,6 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Created (also for a silently dropped bot)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Success"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "$ref": "#/components/schemas/KarirBukti"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
           "200": {
             "description": "Repeated `kunci`: the same receipt",
             "content": {
@@ -32286,6 +33500,38 @@
               }
             }
           },
+          "201": {
+            "description": "Created (also for a silently dropped bot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or unpublished vacancy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`lowongan_tutup`, `persetujuan_berubah`, or `lamaran_sudah_ada`",
             "content": {
@@ -32298,16 +33544,6 @@
           },
           "422": {
             "description": "`validation_failed`; `error.details.fields` maps each field to one Indonesian message",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown or unpublished vacancy",
             "content": {
               "application/json": {
                 "schema": {
@@ -32509,28 +33745,6 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Created (also for a silently dropped bot)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Success"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "$ref": "#/components/schemas/KarirBukti"
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
           "200": {
             "description": "Repeated `kunci`: the same receipt",
             "content": {
@@ -32553,6 +33767,38 @@
               }
             }
           },
+          "201": {
+            "description": "Created (also for a silently dropped bot)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/KarirBukti"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`undangan_tidak_berlaku`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "`lowongan_tutup`, `persetujuan_berubah`, or `lamaran_sudah_ada`",
             "content": {
@@ -32565,16 +33811,6 @@
           },
           "422": {
             "description": "`validation_failed`; `error.details.fields` maps each field to one Indonesian message",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`undangan_tidak_berlaku`",
             "content": {
               "application/json": {
                 "schema": {

@@ -242,6 +242,40 @@ final class PunchRules
         return max(0, $menitDatang - ($m + $toleransiTelat));
     }
 
+    /**
+     * Per-shift punch rules of a definition: `toleransi` (minutes late that
+     * still count as on time; null = the general setting) and
+     * `fleksibel_menit` (work minutes counted from a MASUK outside the shift
+     * hours; null = not flexible).
+     *
+     * @return array{toleransi:?int,fleksibel_menit:?int}
+     */
+    public static function aturanShift(mixed $def): array
+    {
+        $def = is_array($def) ? $def : [];
+        $tol = $def['toleransi'] ?? null;
+        $fleks = $def['fleksibel_menit'] ?? null;
+
+        return [
+            'toleransi' => is_numeric($tol) ? max(0, min(120, (int) $tol)) : null,
+            'fleksibel_menit' => is_numeric($fleks) && (int) $fleks > 0 && self::blokDari($def) === [] ? (int) $fleks : null,
+        ];
+    }
+
+    /** Earlier than the shift start, or later than start + tolerance (overnight-aware). */
+    public static function diLuarJamMasuk(int $menitDatang, mixed $mulai, int $toleransi): bool
+    {
+        $m = self::jamKeMenit($mulai);
+        if ($m < 0) {
+            return false;
+        }
+        if ($menitDatang + 720 < $m) {
+            $menitDatang += 1440;
+        }
+
+        return $menitDatang < $m || $menitDatang > $m + $toleransi;
+    }
+
     /** Shift length in minutes (+1440 past midnight), or -1 when unreadable. */
     public static function durasiShiftMenit(mixed $mulai, mixed $selesai): int
     {
@@ -333,14 +367,19 @@ final class PunchRules
      * end is the goal — arriving early never moves it, and leaving before
      * it is `pulang_awal`. A per-person duration still overrides a BAWAAN
      * schedule (HR's explicit flexible-hours choice, never a roster cell).
-     * Without a schedule the goal stays MASUK + duration.
+     * Without a schedule the goal stays MASUK + duration. A MASUK recorded
+     * with flexible hours (info.fleksibel_menit) always counts from itself.
      *
-     * @param  array{waktu:int,tanggal_kerja:string,shift_sumber:string,shift_mulai:string,shift_selesai:string}  $masuk
+     * @param  array{waktu:int,tanggal_kerja:string,shift_sumber:string,shift_mulai:string,shift_selesai:string,fleksibel_menit?:?int}  $masuk
      * @param  array{default:int,orang:array<string,int>}|mixed  $durasiKerja
      * @return array{target_menit:int,boleh_pulang_ms:int,asal:string}
      */
     public static function tujuanPulang(array $masuk, mixed $durasiKerja, string $userId): array
     {
+        $fleks = (int) ($masuk['fleksibel_menit'] ?? 0);
+        if ($fleks > 0) {
+            return ['target_menit' => $fleks, 'boleh_pulang_ms' => (int) $masuk['waktu'] + $fleks * 60000, 'asal' => 'FLEKSIBEL'];
+        }
         $sumber = $masuk['shift_sumber'] !== '' ? $masuk['shift_sumber'] : null;
         $asal = self::targetDurasiAsal($sumber, $masuk['shift_mulai'], $masuk['shift_selesai'], $durasiKerja, $userId);
         $target = self::targetDurasiMenit($sumber, $masuk['shift_mulai'], $masuk['shift_selesai'], $durasiKerja, $userId);

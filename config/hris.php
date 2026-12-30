@@ -4,17 +4,19 @@ declare(strict_types=1);
 
 /*
 |--------------------------------------------------------------------------
-| HRIS AI screening (B5)
+| HRIS AI reading of a CV ("Analisa CV", Dec 2026)
 |--------------------------------------------------------------------------
-| The Muse Spark key lives ONLY here (server .env, never logged, never
-| served). HRIS_AI_URL points at the screening endpoint once the API
-| research in docs/modules/hris.md lands; until then screening is refused
-| with a clear error instead of guessing a provider contract.
+| The key lives ONLY here (server .env, never logged, never served). Without
+| HRIS_AI_KEY the button answers 503 and everything else keeps working.
+| The default model runs abroad; only a ":netra" model runs in Indonesia. Free
+| and "-contributor" models are refused.
 */
 
 return [
-    'ai_url' => env('HRIS_AI_URL', ''),
+    'ai_url' => env('HRIS_AI_URL', 'https://api.nusarouter.com/v1/messages'),
     'ai_key' => env('HRIS_AI_KEY', ''),
+    'ai_model' => env('HRIS_AI_MODEL', 'anthropic/claude-haiku-5-5'),
+    'ai_batas_bulan' => (int) env('HRIS_AI_BATAS_BULAN', 300),
 
     // HMAC key for the candidate phone index; empty derives one from APP_KEY.
     'hp_kunci' => env('HRIS_HP_KUNCI', ''),

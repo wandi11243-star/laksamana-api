@@ -9,6 +9,8 @@ use App\Modules\Hris\Services\PunchRules;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 
+require_once __DIR__.'/../../Fixtures/hris/cv_pdf.php';
+
 /*
  * Shared fixtures for the career website tests (recruitment phase 4).
  * Not a test file: KarirWebsiteTest and KarirUndanganTest require it.
@@ -35,9 +37,7 @@ function karirLowongan(array $over = []): HrisLowongan
 
 function karirPdf(string $teks = 'Barista berpengalaman'): string
 {
-    $stream = "BT /F1 12 Tf 50 750 Td\n(".$teks.") Tj\nET";
-
-    return "%PDF-1.4\n1 0 obj\n<< /Length ".strlen($stream)." >>\nstream\n".$stream."endstream\nendobj\ntrailer\n<<>>\n";
+    return cvPdf("BT /F1 12 Tf 50 750 Td\n(".$teks.") Tj\nET");
 }
 
 function karirIsian(HrisLowongan $low, array $over = []): array

@@ -57,7 +57,8 @@ final class HrisLowonganController extends HrisBaseController
         $d = $r->validate(['berubah' => ['required', 'integer', 'min:1'], 'posisi' => ['sometimes', 'string', 'max:120'], 'jumlah' => ['sometimes', 'integer', 'min:1', 'max:100'], 'deskripsi' => ['sometimes', 'nullable', 'string', 'max:10000'], 'kriteria' => ['sometimes', 'nullable', 'string', 'max:2000'], 'biaya_per_orang' => ['sometimes', 'nullable', 'integer', 'min:0'], 'tutup_tgl' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'tentang_peran' => ['sometimes', 'nullable', 'string', 'max:5000'], 'tanggung_jawab' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'kualifikasi_publik' => ['sometimes', 'nullable', 'string', 'max:5000'], 'waktu_kerja' => ['sometimes', 'array', 'max:4'], 'waktu_kerja.*' => ['string', 'max:12'],
-            'usia_min' => ['sometimes', 'nullable', 'integer', 'min:15', 'max:70'], 'tampil' => ['sometimes', 'in:WEBSITE,LINK']]);
+            'usia_min' => ['sometimes', 'nullable', 'integer', 'min:15', 'max:70'], 'tampil' => ['sometimes', 'in:WEBSITE,LINK'],
+            'syarat_wajib' => ['sometimes', 'nullable', 'string', 'max:2000']]);
 
         return $this->run(fn () => $this->rekrutmen->bentukLowongan($this->rekrutmen->ubahLowongan($me, $this->findLowongan($id), $d)));
     }
