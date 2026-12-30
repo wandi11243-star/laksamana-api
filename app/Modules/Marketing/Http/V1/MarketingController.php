@@ -319,9 +319,8 @@ class MarketingController
         $d = $r->validate(['refType' => ['required', 'string', 'max:40'], 'refId' => ['required', 'string', 'max:64'],
             'action' => ['required', 'string', 'max:255'], 'detail' => ['nullable', 'string', 'max:2000']]);
         $row = $d + ['id' => 'act_'.strtolower(Str::random(10)), 'by' => $this->actor($r), 'at' => gmdate('Y-m-d\TH:i:s.v\Z')];
-        $this->state->appendActivities(Modules::db('marketing'), [$row]);
 
-        return ApiResponse::created($row);
+        return ApiResponse::created($this->records->logFromClient($row + ['detail' => '']));
     }
 
     // ─────────────────────────── settings documents ──

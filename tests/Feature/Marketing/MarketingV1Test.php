@@ -31,7 +31,7 @@ it('creates a record, stamps a version and logs the activity', function () {
     expect($row->nama)->toBe('Klien API')->and((int) $row->updated_at)->toBe($res->json('meta.version'));
 
     $act = Modules::db('marketing')->selectOne(mktSql('SELECT action, by_user FROM activities WHERE ref_id = ? ORDER BY at_time DESC LIMIT 1'), [$id]);
-    expect($act->action)->toBe('Client ditambah (API)')->and($act->by_user)->toBe(officeUser('u-aurel')['name']);
+    expect($act->action)->toBe('Client ditambah')->and($act->by_user)->toBe(officeUser('u-aurel')['name']);
 });
 
 it('requires a version to update', function () {

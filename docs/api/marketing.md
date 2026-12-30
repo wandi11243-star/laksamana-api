@@ -51,7 +51,7 @@ Resources: `clients`, `events`, `followups`, `approvals`, `users`, `staff`, `tas
 - **Missing version.** A write without a version returns 428 `version_required`.
 - **Stale version.** Returns 409 `version_conflict`, with the current record in `error.details.current`. The exception: if what you sent is **identical in content** to the stored record, the write is a no-op success.
 - **Shared with the old app.** These rules are the same guards the old app's `saveAll` uses (see `App\Support\RowSync`), under the same `mkt_save` lock. A v1 client and an old laksamana-office tab therefore never silently overwrite each other, and a version returned by v1 is a valid `baseUpdatedAt` for the old app.
-- **Audit trail.** Every write appends a timeline entry (`<Label> ditambah/diubah/dihapus (API)`, `by` = the logged-in user).
+- **Audit trail.** Every write appends a timeline entry (`<Label> ditambah/diubah/dihapus`, `by` = the logged-in user). An update's `detail` lists the changed fields (`Nama · Kerja sama: — → Sponsor`); one that changes nothing is not logged. A `POST /activities` for the same record by the same user within 60 s is merged into that entry (the posted `action` and `detail`, plus the changes), so one action is one row. New follow-ups are only logged by the screen.
 
 ## Documents (settings)
 

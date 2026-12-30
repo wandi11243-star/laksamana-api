@@ -20,7 +20,9 @@ use RuntimeException;
  *     version => 409 conflict, UNLESS the content is identical (sidik) => no-op
  *   - a successful write stamps max(now, stored+1) into data.updatedAt,
  *     which is exactly what legacy clients read back as their next baseUpdatedAt
- *   - writes append an entry to `activities` (the module's audit timeline)
+ *   - writes append an entry to `activities` (the module's audit timeline) that
+ *     says what changed; the screen's own entry for the same action is merged
+ *     into it (logFromClient), so one action is one row
  *
  * Collections (API name => app key): see RESOURCES.
  */
@@ -274,7 +276,10 @@ class MarketingRecords
             }
             $next['updatedAt'] = max(self::nowMs(), $stored + 1);
             $this->write($r, $next);
-            $this->log($r, $id, $next, 'diubah', $by);
+            $changes = MarketingJejak::changes($cur, $next, fn (string $u) => (string) ($this->find('users', $u)['name'] ?? $u));
+            if ($changes) {
+                $this->log($r, $id, $next, 'diubah', $by, MarketingJejak::line($changes));
+            }
 
             return ['row' => $this->find($resource, $id)];
         });
@@ -330,18 +335,66 @@ class MarketingRecords
         });
     }
 
-    private function log(array $r, string $id, array $row, string $verb, string $by): void
+    /** `auto` marks an entry the screen's own one may still be merged into. */
+    private function log(array $r, string $id, array $row, string $verb, string $by, string $changes = ''): void
     {
+        // A follow-up is always reported by the screen, on the event or client it is about.
+        if ($r['key'] === 'followups' && $verb === 'ditambah') {
+            return;
+        }
         $name = $row['nama'] ?? $row['name'] ?? $row['judul'] ?? $id;
-        $refType = rtrim($r['key'], 's');
+        $name = is_scalar($name) ? (string) $name : $id;
         app(MarketingState::class)->appendActivities($this->db(), [[
             'id' => 'act_'.strtolower(Str::random(10)),
-            'refType' => $refType, 'refId' => $id,
-            'action' => $r['label'].' '.$verb.' (API)',
-            'detail' => is_scalar($name) ? (string) $name : $id,
+            'refType' => rtrim($r['key'], 's'), 'refId' => $id,
+            'action' => $r['label'].' '.$verb,
+            'detail' => $changes === '' ? $name : "$name · $changes",
+            'changes' => $changes,
+            'auto' => true,
             'by' => $by,
             'at' => gmdate('Y-m-d\TH:i:s.v\Z'),
         ]]);
+    }
+
+    /** How long after a write the screen's entry about it still counts as the same action. */
+    private const MERGE_SECONDS = 60;
+
+    /**
+     * An entry sent by the screen ("Pipeline dipindah"). When the same person just
+     * wrote that record, the automatic entry takes the screen's words and keeps the
+     * list of changes; otherwise the entry is added on its own.
+     */
+    public function logFromClient(array $entry): array
+    {
+        return NamedLock::run('marketing', 'mkt_save', function () use ($entry) {
+            $db = $this->db();
+            $table = MarketingSchema::table('activities');
+            $idCol = MarketingSchema::idCol();
+            $recent = $db->select("SELECT `$idCol` AS id, data FROM `$table` WHERE ref_type = ? AND ref_id = ? AND by_user = ?
+                ORDER BY at_time DESC LIMIT 5", [$entry['refType'], $entry['refId'], $entry['by']]);
+            foreach ($recent as $row) {
+                $auto = json_decode((string) $row->data, true);
+                if (empty($auto['auto']) || time() - strtotime((string) ($auto['at'] ?? '')) > self::MERGE_SECONDS) {
+                    continue;
+                }
+                $detail = (string) ($entry['detail'] ?? '');
+                // Leave out a change the screen's words already spell out.
+                $extra = array_filter(explode(' · ', (string) ($auto['changes'] ?? '')),
+                    fn (string $c) => $c !== '' && ! ($detail !== '' && str_contains($detail, Str::after($c, ': '))));
+                $merged = array_merge($auto, [
+                    'action' => $entry['action'],
+                    'detail' => mb_substr(implode(' · ', array_filter([$detail, ...$extra])), 0, 2000),
+                ]);
+                unset($merged['auto'], $merged['changes']);
+                $db->update("UPDATE `$table` SET action = ?, data = ? WHERE `$idCol` = ?",
+                    [RowSync::fit($db, $table, 'action', $merged['action']), RowSync::enc($merged), $row->id]);
+
+                return $merged;
+            }
+            app(MarketingState::class)->appendActivities($db, [$entry]);
+
+            return $entry;
+        });
     }
 
     // ───────────────────────────── documents (settings k/v) ──
