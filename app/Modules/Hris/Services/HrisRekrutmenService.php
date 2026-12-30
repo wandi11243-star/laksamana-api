@@ -452,6 +452,10 @@ final class HrisRekrutmenService
                 $data[$key] = $teks === '' ? null : mb_substr($teks, 0, 5000);
             }
         }
+        // Not public and not fixed at publishing, so HR can add one to a vacancy already open.
+        if (array_key_exists('syarat_wajib', $in)) {
+            $data['syarat_wajib'] = mb_substr(trim(self::s($in['syarat_wajib'])), 0, 2000) ?: null;
+        }
         if (array_key_exists('waktu_kerja', $in)) {
             $data['waktu_kerja'] = self::waktuKerja($in['waktu_kerja']);
         }
@@ -756,7 +760,7 @@ final class HrisRekrutmenService
             'biaya_per_orang' => $r->biaya_per_orang === null ? null : (int) $r->biaya_per_orang,
             'deskripsi' => $r->deskripsi, 'tutup_tgl' => $r->tutup_tgl?->format('Y-m-d'),
             'terbit_at' => $r->terbit_at?->toISOString(), 'terbit_oleh' => $r->terbit_oleh,
-            'kriteria' => $r->kriteria, 'status' => $r->status, 'berubah' => (int) $r->version,
+            'kriteria' => $r->kriteria, 'syarat_wajib' => $r->syarat_wajib, 'status' => $r->status, 'berubah' => (int) $r->version,
             'hitung' => $hitung, 'diterima' => $hitung['DITERIMA'],
             'slug' => $r->slug, 'kode_link' => $r->kode_link, 'tampil' => $r->tampil ?: 'WEBSITE',
             'tentang_peran' => $r->tentang_peran, 'tanggung_jawab' => $r->tanggung_jawab,
@@ -792,7 +796,7 @@ final class HrisRekrutmenService
             $baru = HrisLowongan::query()->create([
                 'divisi' => $sumber->divisi, 'posisi' => $sumber->posisi, 'jenis_kerja' => $sumber->jenis_kerja,
                 'jumlah' => $sumber->jumlah, 'biaya_per_orang' => $sumber->biaya_per_orang,
-                'deskripsi' => $sumber->deskripsi, 'kriteria' => $sumber->kriteria, 'status' => 'DRAF',
+                'deskripsi' => $sumber->deskripsi, 'kriteria' => $sumber->kriteria, 'syarat_wajib' => $sumber->syarat_wajib, 'status' => 'DRAF',
                 'tentang_peran' => $sumber->tentang_peran, 'tanggung_jawab' => $sumber->tanggung_jawab,
                 'kualifikasi_publik' => $sumber->kualifikasi_publik, 'waktu_kerja' => $sumber->waktu_kerja,
                 'usia_min' => $sumber->usia_min, 'tampil' => $sumber->tampil ?: 'WEBSITE',

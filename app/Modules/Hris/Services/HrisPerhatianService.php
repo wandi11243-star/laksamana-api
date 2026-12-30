@@ -101,7 +101,7 @@ final class HrisPerhatianService
             $website = HrisLamaranService::jumlahWebsiteBaru();
             if ($website > 0) {
                 $out[] = ['kode' => 'lamaran_website_baru', 'judul' => 'Lamaran baru dari website', 'pesan' => "{$website} lamaran baru dari website belum ditinjau.",
-                    'layar' => '/kelola/rekrutmen/lamaran?tahap=BARU&sumber=WEBSITE', 'tingkat' => 'info'];
+                    'layar' => '/kelola/rekrutmen/arsip', 'tingkat' => 'info'];
             }
         }
         if ($this->lingkup->isPenyetujuRekrutmen($me)) {

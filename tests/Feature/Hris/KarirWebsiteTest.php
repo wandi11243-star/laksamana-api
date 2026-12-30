@@ -156,7 +156,7 @@ it('stores a website application with its consent trail and a private CV', funct
         ->and($r->json('data.waktu'))->toMatch('/Z$/');
     $l = HrisLamaran::query()->firstOrFail();
     $k = HrisKandidat::query()->firstOrFail();
-    expect($l->sumber)->toBe('WEBSITE')->and($l->tahap)->toBe('BARU')->and($l->asal)->toBe('wa')->and($l->nomor_sama)->toBeFalse()
+    expect($l->sumber)->toBe('WEBSITE')->and($l->tahap)->toBe('PRASELEKSI')->and($l->asal)->toBe('wa')->and($l->nomor_sama)->toBeFalse()
         ->and($l->nomor_bukti)->toBe($r->json('data.nomor_bukti'))->and($l->kunci_kirim)->toBe($isian['kunci'])
         ->and($l->formulir)->toEqual(['pengalaman_lama' => 'SATU_TIGA', 'pengalaman' => 'Dua tahun jadi barista.', 'domisili' => 'Payung Sekaki',
             'kesiapan' => 'SEMINGGU', 'email' => 'rina@example.com'])

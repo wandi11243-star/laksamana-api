@@ -31,7 +31,7 @@ Facts checked on 2026-11-07, from local restores of backups (DW dump 2026-10-06,
 - Writing to the DW database from `laksamana-api` in production is not yet proven. Check the connection's write rights before the Pekerja Harian hire path is built.
 - A CV uploaded by HR has no consent trail. AI stays disabled on it until HR marks that the person agreed.
 - The legal wording of consent, retention length and cross-border transfer still need review by a lawyer before the public website and AI go live.
-- Meta Muse Spark stays unverified. The provider is chosen in Phase 5 behind the existing `CvScreener` interface, by testing with synthetic CVs.
+- The AI provider is chosen in Phase 5 behind the existing `CvScreener` interface, by testing with synthetic CVs.
 
 ## Alternatives rejected
 
@@ -52,3 +52,12 @@ Facts checked on 2026-11-07, from local restores of backups (DW dump 2026-10-06,
 
 - Karyawan conversion creates the account, Karyawan record and base pay, then starts onboarding as one resumable action.
 - Pekerja Harian conversion calls `savePekerja` without an id; it links an existing DW row only when HR selects the row with the same normalized phone number.
+
+## Amendment 2026-12-29
+
+- The owner chose AI for reading CVs, started only by HR on the **Analisa CV** page, which compares each chosen CV with the open vacancies.
+- The provider is NusaRouter with Claude Haiku 5.5, both chosen by the owner, who already has an account. This model runs abroad, so the cross-border review above applies.
+- It runs in the API request itself, not on a VPS worker (changes decision 8): Konten already calls its provider this way, and one press is one call.
+- Only text without identity is sent, never the original file (narrower than decision 7), in one step instead of two.
+- A vacancy can have must-haves. The AI only sets apart who clearly fails one; HR archives them with a press and can undo it. Archiving on its own was not chosen: the owner wants AI as help, and a good candidate can miss a requirement on paper.
+- HR confirms the candidate's consent on each press. The website consent text does not mention AI yet; a lawyer still has to review the wording and the cross-border transfer.

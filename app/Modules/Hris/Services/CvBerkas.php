@@ -37,8 +37,8 @@ final class CvBerkas
         'webp' => ['ext' => ['webp'], 'mime' => 'image/webp', 'jenis' => 'GAMBAR'],
     ];
 
-    /** @return array{path:string,nama:string,teks:?string} */
-    public function unggah(string $base64, string $nama): array
+    /** The bytes of an uploaded CV, sent as base64 or as a data URL. */
+    public static function isi(string $base64): string
     {
         $b64 = trim($base64);
         if (str_starts_with($b64, 'data:')) {
@@ -49,6 +49,14 @@ final class CvBerkas
         if ($bytes === false || $bytes === '') {
             throw new HrisError('validation_failed', 'Berkas CV tidak bisa dibaca. Pilih ulang berkasnya.', 422);
         }
+
+        return $bytes;
+    }
+
+    /** @return array{path:string,nama:string,teks:?string} */
+    public function unggah(string $base64, string $nama): array
+    {
+        $bytes = self::isi($base64);
         if (strlen($bytes) > EkstraksiCv::MAKS_BAIT) {
             throw new HrisError('validation_failed', 'Berkas CV melebihi 10 MB.', 422);
         }
@@ -155,6 +163,26 @@ final class CvBerkas
         Storage::disk('local')->put($path, $bytes);
 
         return ['path' => $path, 'nama' => $nama, 'teks' => $teks !== '' ? $teks : null, 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /** Text of a stored PDF or DOCX read again; null when the file is missing, is another kind, or has no readable text. */
+    public function bacaUlang(string $path): ?string
+    {
+        if (! $this->milikCv($path) || ! Storage::disk('local')->exists($path)) {
+            return null;
+        }
+        $bytes = (string) Storage::disk('local')->get($path);
+        try {
+            $teks = match (true) {
+                str_starts_with($bytes, '%PDF-') => EkstraksiCv::dariPdf($bytes)['teks'],
+                str_starts_with($bytes, "PK\x03\x04") => EkstraksiCv::dariDocx($bytes)['teks'],
+                default => '',
+            };
+        } catch (HrisError) {
+            $teks = '';
+        }
+
+        return $teks !== '' ? $teks : null;
     }
 
     public function salin(string $path): ?string

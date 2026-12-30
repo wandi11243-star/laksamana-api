@@ -5,21 +5,19 @@ declare(strict_types=1);
 namespace App\Modules\Hris\Services;
 
 /**
- * AI CV screening behind an interface (R3): the score is advice with
- * reasons — HR decides. The provider is Meta Muse Spark, but its HTTP API
- * is NOT yet verified (no research access from here): the implementation
- * reads HRIS_AI_URL/HRIS_AI_KEY and speaks a plain JSON contract, and
- * refuses loudly until both are set. Research notes live in
- * docs/modules/hris.md (R3). The key lives only in the server .env and is
- * never logged; every result is stored with its prompt and model version.
+ * The AI provider that reads a CV (R3), behind an interface so it can be
+ * swapped. It only answers per criterion with a quote from the CV; the score
+ * and the group are computed by HrisCvAnalisa, and HR decides.
  */
 interface CvScreener
 {
-    public function provider(): string;
+    /** Throws HrisError ai_belum_dikonfigurasi unless a key and a usable model are set. */
+    public function pastikanSiap(): void;
 
     /**
-     * @param  array<int,string>  $kriteria
-     * @return array{skor:int,alasan:array,ringkasan:string,model:string}
+     * @param  string  $teks  CV text with identity already removed (RedaksiPii::untukAi)
+     * @param  array<int,array{posisi:string,tugas:string,kriteria:array<int,string>}>  $lowongan  the vacancies to compare with; tugas is its list of duties, may be empty
+     * @return array{jawaban:array<string,mixed>,model:string,token_masuk:int,token_keluar:int} the provider's raw JSON answer, not yet trusted
      */
-    public function screen(string $teksRedaksi, array $kriteria): array;
+    public function nilai(string $teks, array $lowongan): array;
 }
