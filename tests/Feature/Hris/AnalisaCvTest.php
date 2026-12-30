@@ -295,3 +295,48 @@ it('lists a rejected waiting applicant as archived', function () {
     test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'DITOLAK', 'alasan' => 'Disimpan ke buffer', 'berubah' => (int) $l->version], $h)->assertOk();
     expect($l->fresh()->tahap)->toBe('ARSIP')->and($arsip())->toBe([$l->kandidat_id]);
 });
+
+it('keeps a CV without a vacancy, compares it with one opened later, and files it there on HR\'s press', function () {
+    aiMenjawab();
+    $h = hrAnalisa();
+    $isi = ['nama' => 'Siti Aminah', 'hp' => '081311112222', 'sumber' => 'WA', 'cv' => base64_encode(CV_UJI), 'cv_nama' => 'cv.txt'];
+    $id = test()->postJson('/api/v1/hris/rekrutmen/calon', $isi, $h)->assertCreated()
+        ->assertJsonPath('data.tahap', 'PRASELEKSI')->assertJsonPath('data.lowongan_id', null)->assertJsonPath('data.posisi', null)->json('data.id');
+    $l = HrisLamaran::query()->findOrFail($id);
+    test()->postJson('/api/v1/hris/rekrutmen/calon', ['kandidat_id' => $l->kandidat_id, 'sumber' => 'ARSIP'], $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'lamaran_sudah_ada');
+
+    test()->getJson('/api/v1/hris/lamaran', $h)->assertOk()->assertJsonPath('meta.total', 0);
+    test()->getJson("/api/v1/hris/lamaran/{$id}", $h)->assertOk()->assertJsonPath('data.aksi', null);
+    test()->getJson('/api/v1/hris/rekrutmen/dasbor', $h)->assertOk();
+    test()->getJson('/api/v1/hris/rekrutmen/buffer', $h)->assertOk()->assertJsonPath('data.total', 0);
+    test()->getJson("/api/v1/hris/kandidat/{$l->kandidat_id}", $h)->assertOk()->assertJsonPath('data.lamaran.0.posisi', null);
+    daftarAnalisa($h, 'CALON')->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.posisi', null);
+    test()->postJson("/api/v1/hris/lamaran/{$id}/tahap", ['tahap' => 'BARU', 'berubah' => (int) $l->version], $h)
+        ->assertStatus(409)->assertJsonPath('error.code', 'lowongan_tutup');
+
+    $barista = karirLowongan(['kriteria' => 'Latte art']);
+    test()->postJson("/api/v1/hris/lamaran/{$id}/analisa", ['lowongan_ids' => [$barista->id], 'kandidat_setuju' => true], $h)->assertOk()
+        ->assertJsonPath('data.analisa.cocok.0.kelompok', 'POTENSIAL')->assertJsonPath('data.tahap', 'PRASELEKSI');
+    daftarAnalisa($h, 'SUDAH')->assertJsonPath('data.0.lamaran_id', $id);
+
+    test()->postJson("/api/v1/hris/lamaran/{$id}/tahap", ['tahap' => 'BARU', 'lowongan_id' => $barista->id, 'berubah' => (int) $l->fresh()->version], $h)
+        ->assertOk()->assertJsonPath('data.posisi', 'Barista');
+    expect(HrisLamaran::query()->count())->toBe(1);
+    test()->getJson('/api/v1/hris/lamaran?lowongan='.$barista->id, $h)->assertOk()->assertJsonPath('data.0.analisa.kelompok', 'POTENSIAL');
+});
+
+it('archives a CV without a vacancy and brings it back', function () {
+    $h = hrAnalisa();
+    $id = test()->postJson('/api/v1/hris/rekrutmen/calon', ['nama' => 'Budi', 'hp' => '081311113333', 'sumber' => 'WA'], $h)->assertCreated()->json('data.id');
+    $l = HrisLamaran::query()->findOrFail($id);
+    test()->postJson("/api/v1/hris/lamaran/{$id}/tahap", ['tahap' => 'DITOLAK', 'alasan' => 'Disimpan ke buffer', 'berubah' => (int) $l->version], $h)
+        ->assertOk()->assertJsonPath('data.tahap', 'ARSIP');
+    test()->postJson("/api/v1/hris/lamaran/{$id}/batalkan", ['alasan' => 'Salah tekan', 'berubah' => (int) $l->fresh()->version], $h)
+        ->assertOk()->assertJsonPath('data.tahap', 'PRASELEKSI');
+});
+
+it('refuses crew keeping a CV without a vacancy', function () {
+    test()->postJson('/api/v1/hris/rekrutmen/calon', ['nama' => 'X', 'hp' => '081311114444', 'sumber' => 'WA'],
+        ['Authorization' => 'Bearer '.hrisToken('u-arif')])->assertForbidden();
+});

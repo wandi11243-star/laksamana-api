@@ -80,7 +80,13 @@ final class HrisLamaranController extends HrisBaseController
         });
     }
 
-    public function store(Request $r, string $id): JsonResponse
+    /** Keeps a CV on the applicant list without a vacancy. */
+    public function storeCalon(Request $r): JsonResponse
+    {
+        return $this->store($r, null);
+    }
+
+    public function store(Request $r, ?string $id): JsonResponse
     {
         try {
             $me = $this->hr($r, 'Mencatat lamaran');
@@ -103,8 +109,8 @@ final class HrisLamaranController extends HrisBaseController
         ]);
 
         return $this->run(function () use ($me, $id, $d) {
-            $low = HrisLowongan::query()->find($id);
-            if (! $low) {
+            $low = $id === null ? null : HrisLowongan::query()->find($id);
+            if ($id !== null && ! $low) {
                 throw new HrisError('not_found', 'Lowongan tidak ada.', 404);
             }
 

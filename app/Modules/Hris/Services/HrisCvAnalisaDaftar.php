@@ -66,7 +66,7 @@ final class HrisCvAnalisaDaftar
     {
         return HrisLamaran::query()
             ->join('hris_kandidat', 'hris_kandidat.id', '=', 'hris_lamaran.kandidat_id')
-            ->join('hris_lowongan', 'hris_lowongan.id', '=', 'hris_lamaran.lowongan_id')
+            ->leftJoin('hris_lowongan', 'hris_lowongan.id', '=', 'hris_lamaran.lowongan_id')
             ->select('hris_lamaran.*', 'hris_kandidat.nama as kandidat_nama', 'hris_lowongan.posisi as low_posisi');
     }
 

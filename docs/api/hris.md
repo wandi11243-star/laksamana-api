@@ -91,6 +91,11 @@ Validasi memberi `422`, akses selain HR/superadmin `403`, dan id tidak ditemukan
 
 `POST /hris/lowongan/{id}/lamaran` menerima `ke_daftar_calon: true`: lamaran disimpan tahap `PRASELEKSI`, tidak muncul di Pipeline sampai HR memasukkannya.
 
+`POST /hris/rekrutmen/calon` (HR atau superadmin) memakai isian yang sama tanpa lowongan: CV disimpan di daftar calon
+(`PRASELEKSI`, `lowongan_id` dan `posisi` `null`) untuk dibandingkan dengan lowongan yang dibuka kemudian. Satu orang
+hanya punya satu baris menunggu seperti ini (`409 lamaran_sudah_ada`). Ke Pipeline lewat `lamaran/{id}/tahap`
+dengan `tahap: BARU` dan `lowongan_id`, yang mengisi lowongannya.
+
 CV lamaran lama disalin otomatis ke lamaran baru kandidat yang sama. Setelan
 `rekrutmenRetensiBulan` bawaan 12 menghitung sejak aktivitas terakhir; kandidat
 aktif tidak dihapus. `hris:harian` menghapus kandidat kedaluwarsa beserta berkas,

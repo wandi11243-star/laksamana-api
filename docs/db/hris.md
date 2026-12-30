@@ -238,7 +238,8 @@ Recruitment Phase 2 tables (migration `2026_11_09_120000_create_hris_recruitment
   `sumber_awal` varchar(16), `terakhir_aktif_at` bigint indexed,
   nullable `hapus_setelah` date indexed. Standard CoreRecord columns apply.
 - `hris_lamaran`: `id` ULID PK; `kandidat_id` ULID FK to `hris_kandidat.id`
-  (RESTRICT); `lowongan_id` ULID FK to `hris_lowongan.id` (RESTRICT);
+  (RESTRICT); nullable `lowongan_id` ULID FK to `hris_lowongan.id` (RESTRICT;
+  null = CV kept for a later vacancy, only in `PRASELEKSI` or `ARSIP`);
   `tahap` varchar(16), `sumber` varchar(16), `catatan` varchar(1000),
   nullable `alasan_tolak` varchar(120), `alasan_catatan` varchar(500), nullable
   `cv_path`/`cv_nama` varchar(190), nullable `teks_cv` long text,
