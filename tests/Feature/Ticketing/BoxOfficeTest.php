@@ -1307,6 +1307,45 @@ it('keeps Regular tables without seats, and lets go of numbered seats whose tabl
     expect($table->pluck('label')->all())->toBe(['51'])->and($table->first()['nonaktif'])->toBeFalse();
 });
 
+it('takes along the seats the house plan does not know when it moves their table', function () {
+    $ev = boxEvent();
+    foreach ($ev['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-ikut', 'Event');
+    $token = loginAs(officeUser('u-ikut'));
+    $base = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $this->withToken($token)->postJson("$base/template")->assertCreated();
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $of = fn (array $all, string $kind, string $label) => collect($all)->first(fn ($o) => $o['kind'] === $kind && $o['label'] === $label && $o['floor'] === '1');
+    $class = $of($objects, 'seat', '207')['class_id'];
+    // an older plan: KC 1 and table 19 stood 400 to the left, KC 1 with four chairs left behind, table 19 with one the crew added
+    $home = $of($objects, 'table', '19');
+    $objects = array_map(fn ($o) => $o['floor'] === '1' && $o['kind'] === 'table' && in_array($o['label'], ['KC 1', '19'], true) ? ['x' => $o['x'] - 400] + $o : $o, $objects);
+    $seat = fn (string $label, string $meja, float $x, float $y) => ['kind' => 'seat', 'shape' => 'circle', 'label' => $label, 'meja' => $meja, 'area' => '', 'floor' => '1', 'class_id' => $class, 'x' => $x, 'y' => $y, 'w' => 44, 'h' => 44];
+    $added = [$seat('209', 'KC 1', 3400, 1803), $seat('210', 'KC 1', 3460, 1803), $seat('901', '19', $home['x'] - 400 + 206, $home['y'] + 20)];
+    $this->withToken($token)->putJson($base, ['version' => $version, 'objects' => [...$objects, ...$added]])->assertOk();
+    $booked = $of(editable($this, $token, $ev['id'])[1], 'seat', '210')['id'];
+    $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$booked], 'locked' => true, 'reason' => 'Tamu'])->assertOk();
+
+    $look = $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.removed', 1);
+    $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk();
+    $now = editable($this, $token, $ev['id'])[1];
+    $kc = $of($now, 'table', 'KC 1');
+    $kept = $of($now, 'seat', '210');
+    expect($of($now, 'seat', '209'))->toBeNull()
+        ->and($kept['id'])->toBe($booked)
+        ->and(hypot($kept['x'] + 22 - $kc['x'] - 35, $kept['y'] + 22 - $kc['y'] - 35))->toBeLessThan(110.0)
+        ->and($of($now, 'seat', '901')['x'])->toEqual($of($now, 'table', '19')['x'] + 206);
+    foreach (['207', '208'] as $other) {
+        $o = $of($now, 'seat', $other);
+        expect(hypot($o['x'] - $kept['x'], $o['y'] - $kept['y']))->toBeGreaterThan(44.0);
+    }
+
+    // and it stays put
+    $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.moved', 0)->assertJsonPath('data.removed', 0);
+});
+
 it('takes a table out of use: not counted, shown or sold, kept by an older screen, and given back', function () {
     $ev = boxEvent();
     boxUser('u-nonaktif', 'Event');
