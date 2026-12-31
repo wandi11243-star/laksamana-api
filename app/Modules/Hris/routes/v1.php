@@ -304,6 +304,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::post('lamaran/{id}/tahap', [LM::class, 'tahap'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/batalkan', [LM::class, 'batalkan'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/analisa', [AC::class, 'lamaran'])->where('id', '[A-Za-z0-9-]+');
+    Route::get('lamaran/{id}/analisa/bahan', [AC::class, 'bahan'])->where('id', '[A-Za-z0-9-]+');
+    Route::post('lamaran/{id}/analisa/hasil', [AC::class, 'hasil'])->where('id', '[A-Za-z0-9-]+');
     Route::get('lamaran/{id}/cv', [LM::class, 'cv'])->where('id', '[A-Za-z0-9-]+');
     Route::get('kandidat/cari', [LM::class, 'cari']);
     Route::get('kandidat', [LM::class, 'kandidat']);

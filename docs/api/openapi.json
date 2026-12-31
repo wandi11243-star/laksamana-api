@@ -28449,6 +28449,332 @@
         }
       }
     },
+    "/api/v1/hris/lamaran/{id}/analisa/bahan": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What the recruitment agent needs to read a CV with its own AI",
+        "description": "Recruitment agent only. `data`: `lamaran_id`, `sidik`, `teks_cv` without identity, `lowongan[]` (`lowongan_id`, `posisi`, `tugas`, `sidik`, `kriteria[]` with `no`, `teks`, `wajib`). Without `lowongan_ids`: the vacancy applied to first, then other open vacancies with criteria, at most 8.",
+        "operationId": "getHrisLamaranAnalisaBahan",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A vacancy is no longer open (lowongan_tutup), or this CV is being analysed right now (sedang_dianalisa)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed, cv_tanpa_teks or kriteria_kosong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Monthly limit reached (ai_batas_bulan)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ai_belum_dikonfigurasi or ai_gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "lowongan_ids[]",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 8
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/hris/lamaran/{id}/analisa/hasil": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Store the recruitment agent's own reading of a CV",
+        "description": "Recruitment agent only. Every criterion must be answered. A quote that is not in `teks_cv` counts as TIDAK_TERLIHAT; score and group are computed here. 409 `bahan_berubah` when the CV or criteria changed since `analisa/bahan`. `data` is one row of `GET rekrutmen/analisa-cv`.",
+        "operationId": "postHrisLamaranAnalisaHasil",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A vacancy is no longer open (lowongan_tutup), or this CV is being analysed right now (sedang_dianalisa)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed, cv_tanpa_teks or kriteria_kosong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Monthly limit reached (ai_batas_bulan)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ai_belum_dikonfigurasi or ai_gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sidik",
+                  "lowongan"
+                ],
+                "properties": {
+                  "sidik": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "lowongan": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "lowongan_id",
+                        "sidik",
+                        "kriteria"
+                      ],
+                      "properties": {
+                        "lowongan_id": {
+                          "type": "string"
+                        },
+                        "sidik": {
+                          "type": "string"
+                        },
+                        "kriteria": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "no",
+                              "status"
+                            ],
+                            "properties": {
+                              "no": {
+                                "type": "integer"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "TERPENUHI",
+                                  "SEBAGIAN",
+                                  "TIDAK_TERLIHAT",
+                                  "BERTENTANGAN"
+                                ]
+                              },
+                              "kutipan": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Copied exactly from teks_cv"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "ringkasan": {
+                    "type": "string"
+                  },
+                  "kekuatan": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 5
+                  },
+                  "perlu_digali": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 5
+                  },
+                  "pertanyaan": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 5
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hris/lamaran/{id}/cv": {
       "parameters": [
         {

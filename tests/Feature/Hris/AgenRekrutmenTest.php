@@ -67,6 +67,46 @@ it('does not turn an applicant into an employee', function () {
     test()->postJson("/api/v1/hris/lamaran/{$l->id}/konversi", [], $h)->assertForbidden()->assertJsonPath('error.code', 'agen_tidak_berhak');
 });
 
+it('stores the agent\'s own reading, with quotes checked and the score computed here', function () {
+    $low = karirLowongan(['kriteria' => "Latte art\nPernah pegang kas", 'syarat_wajib' => 'Pengalaman barista']);
+    $l = app(HrisLamaranService::class)->buatLamaran(hrisMe('u-dwipa'), $low, ['nama' => 'Siti Aminah', 'hp' => '081311112222', 'sumber' => 'WA',
+        'cv' => base64_encode("Siti Aminah\nHP: 0813-1111-2222\nBarista, Kedai Contoh 2021 - 2024\nMembuat latte art"), 'cv_nama' => 'cv.txt']);
+    $h = masukAgen(buatAgen());
+    $url = "/api/v1/hris/lamaran/{$l->id}/analisa";
+
+    $bahan = test()->getJson("{$url}/bahan", $h)->assertOk()->json('data');
+    expect($bahan['teks_cv'])->toContain('latte art')->not->toContain('Siti')->not->toContain('0813')
+        ->and($bahan['lowongan'][0]['lowongan_id'])->toBe($low->id)
+        ->and($bahan['lowongan'][0]['kriteria'])->toBe([['no' => 1, 'teks' => 'Pengalaman barista', 'wajib' => true],
+            ['no' => 2, 'teks' => 'Latte art', 'wajib' => false], ['no' => 3, 'teks' => 'Pernah pegang kas', 'wajib' => false]]);
+
+    $kirim = ['sidik' => $bahan['sidik'], 'model' => 'bot-uji', 'ringkasan' => 'Tiga tahun sebagai barista.', 'pertanyaan' => ['Jam tersibuk?'],
+        'lowongan' => [['lowongan_id' => $low->id, 'sidik' => $bahan['lowongan'][0]['sidik'], 'kriteria' => [
+            ['no' => 1, 'status' => 'TERPENUHI', 'kutipan' => 'Barista, Kedai Contoh'],
+            ['no' => 2, 'status' => 'TERPENUHI', 'kutipan' => 'latte art'],
+            ['no' => 3, 'status' => 'TERPENUHI', 'kutipan' => 'kasir lima tahun']]]]];
+    $r = test()->postJson("{$url}/hasil", $kirim, $h)->assertOk()->assertJsonPath('data.analisa.oleh', 'Agent Uji')
+        ->assertJsonPath('data.analisa.model', 'bot-uji')->assertJsonPath('data.analisa.usang', false);
+    // The invented quote does not count: 2 of 3.
+    expect($r->json('data.analisa.cocok.0'))->toMatchArray(['skor' => 67, 'kelompok' => 'PERLU_DICEK', 'usang' => false])
+        ->and($r->json('data.analisa.cocok.0.kriteria.2'))->toMatchArray(['status' => 'TIDAK_TERLIHAT', 'kutipan' => null]);
+    test()->getJson("/api/v1/hris/lamaran/{$l->id}", $h)->assertOk()->assertJsonPath('data.analisa.ringkasan', 'Tiga tahun sebagai barista.');
+
+    $kurang = $kirim;
+    array_pop($kurang['lowongan'][0]['kriteria']);
+    test()->postJson("{$url}/hasil", $kurang, $h)->assertStatus(422);
+    $low->update(['kriteria' => 'Latte art']);
+    test()->postJson("{$url}/hasil", $kirim, $h)->assertStatus(409)->assertJsonPath('error.code', 'bahan_berubah');
+    test()->postJson($url, ['lowongan_ids' => [$low->id], 'kandidat_setuju' => true], $h)->assertForbidden()->assertJsonPath('error.code', 'agen_tidak_berhak');
+
+    hrisMakeHr('u-dwipa');
+    // Another login within one test: the guard keeps the first user otherwise.
+    app('auth')->forgetGuards();
+    $hr = ['Authorization' => 'Bearer '.hrisToken('u-dwipa')];
+    test()->getJson("{$url}/bahan", $hr)->assertForbidden();
+    test()->postJson("{$url}/hasil", $kirim, $hr)->assertForbidden();
+});
+
 it('refuses every route outside recruitment', function () {
     $h = masukAgen(buatAgen());
     $boleh = ['GET api/v1/hris/me/today', 'GET api/v1/hris/settings', 'GET api/v1/hris/kelola/struktur'];

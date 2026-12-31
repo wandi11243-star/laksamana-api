@@ -26,7 +26,13 @@ final class BatasiAgenRekrutmen
 
     private const REKRUTMEN = '#^api/v1/hris/(permintaan|lowongan|rekrutmen|lamaran|wawancara|penawaran|kandidat|karir)(/|$)#';
 
-    private const KONVERSI = 'api/v1/hris/lamaran/{id}/konversi';
+    private const TERTUTUP = [
+        'GET api/v1/hris/lamaran/{id}/konversi',
+        'POST api/v1/hris/lamaran/{id}/konversi',
+        // Our paid AI; the agent reads with its own and sends it to analisa/hasil.
+        'POST api/v1/hris/lamaran/{id}/analisa',
+        'POST api/v1/hris/rekrutmen/analisa-cv',
+    ];
 
     /** Read or needed by the recruitment screens themselves. */
     private const PENDUKUNG = [
@@ -52,9 +58,9 @@ final class BatasiAgenRekrutmen
         }
         $uri = (string) $request->route()?->uri();
         $cara = $request->isMethod('HEAD') ? 'GET' : $request->method();
-        $rekrutmen = $uri !== self::KONVERSI && preg_match(self::REKRUTMEN, $uri) === 1;
+        $rekrutmen = ! in_array($cara.' '.$uri, self::TERTUTUP, true) && preg_match(self::REKRUTMEN, $uri) === 1;
         if (! $rekrutmen && ! in_array($cara.' '.$uri, self::PENDUKUNG, true)) {
-            return ApiResponse::error('agen_tidak_berhak', 'Akun ini hanya untuk rekrutmen.', 403);
+            return ApiResponse::error('agen_tidak_berhak', 'Akun agen tidak boleh memakai bagian ini.', 403);
         }
 
         return $next($request);
