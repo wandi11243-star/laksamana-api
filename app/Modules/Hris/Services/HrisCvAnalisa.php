@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\DB;
  * quote; a quote that is not in the CV does not count. The score and the group
  * come from the rules below, so the same answer always gives the same group.
  * It is advice: nothing here files an application or moves a stage.
+ * The recruitment agent may send its own reading instead (bahanAgen, hasilAgen).
  *
  * Inside this class one reading is an array: sidik (of the CV text), versi,
  * hasil (summary and lists), model, oleh, waktu, and cocok, keyed by vacancy id
@@ -33,6 +34,11 @@ final class HrisCvAnalisa
     public const VERSI_PROMPT = 'HRIS-CV-5';
 
     public const AKSI = 'cv_dianalisa_ai';
+
+    /** Apart from AKSI, which counts the paid calls of the month. */
+    public const AKSI_AGEN = 'cv_dianalisa_agen';
+
+    private const VERSI_AGEN = 'AGEN-1';
 
     /** The CV clearly fails a must-have requirement; HR decides whether to archive. */
     public const TIDAK_SYARAT = 'TIDAK_SYARAT';
@@ -48,6 +54,8 @@ final class HrisCvAnalisa
 
     /** About ten full pages; far above any CV worth reading. */
     private const MAKS_HURUF = 30000;
+
+    private const TANPA_TEKS = 'CV ini berupa foto atau hasil pindaian, jadi teksnya belum bisa dibaca AI. Nilai sendiri dari CV-nya.';
 
     public function __construct(
         private readonly CvScreener $ai,
@@ -104,6 +112,87 @@ final class HrisCvAnalisa
     {
         $nama = (string) HrisKandidat::query()->whereKey($l->kandidat_id)->value('nama');
         $this->simpan($l, $this->jalankan($me, $lowongan, (string) $l->teks_cv, $nama, $l));
+    }
+
+    /**
+     * What the recruitment agent needs to read one CV with its own AI: the text
+     * without identity and the criteria. Both `sidik` come back with the answer.
+     *
+     * @param  array<int,string>  $ids  empty: the vacancy applied to, then the other open ones
+     */
+    public function bahanAgen(HrisLamaran $l, array $ids): array
+    {
+        $teks = $this->teksAgen($l);
+        if ($ids === []) {
+            $ids = HrisLowongan::query()->where('status', 'BUKA')->orderBy('id')->get()
+                ->filter(fn (HrisLowongan $low) => self::kriteria($low) !== [])
+                ->sortByDesc(fn (HrisLowongan $low) => $low->id === $l->lowongan_id)->take(self::MAKS_LOWONGAN)->pluck('id')->all();
+        }
+
+        return ['lamaran_id' => $l->id, 'sidik' => self::sidikCv((string) $l->teks_cv), 'teks_cv' => $teks,
+            'lowongan' => array_map(function (HrisLowongan $low): array {
+                $wajib = self::syarat($low);
+
+                return ['lowongan_id' => $low->id, 'posisi' => (string) $low->posisi, 'tugas' => self::tugas($low), 'sidik' => self::sidikLowongan($low),
+                    'kriteria' => array_map(fn (string $k, int $n) => ['no' => $n + 1, 'teks' => $k, 'wajib' => in_array($k, $wajib, true)],
+                        self::kriteria($low), array_keys(self::kriteria($low)))];
+            }, $ids === [] ? [] : $this->lowongan($ids))];
+    }
+
+    /**
+     * Stores the agent's own reading under the same rules as ours: a quote that
+     * is not in the CV does not count, and score and group are computed here.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @param  array<string,mixed>  $d  validated by HrisAnalisaCvController::hasil
+     */
+    public function hasilAgen(array $me, HrisLamaran $l, array $d): void
+    {
+        $teks = $this->teksAgen($l);
+        $sidik = self::sidikCv((string) $l->teks_cv);
+        $kiriman = array_column($d['lowongan'], null, 'lowongan_id');
+        $lowongan = $this->lowongan(array_map('strval', array_keys($kiriman)));
+        $berubah = $d['sidik'] !== $sidik;
+        $soal = $jawab = [];
+        foreach ($lowongan as $i => $low) {
+            $k = $kiriman[$low->id];
+            $berubah = $berubah || $k['sidik'] !== self::sidikLowongan($low);
+            $soal[$i] = self::kriteria($low);
+            $jawab[$i] = ['no' => $i + 1, 'kriteria' => $k['kriteria']];
+        }
+        if ($berubah) {
+            throw new HrisError('bahan_berubah', 'CV atau kriteria lowongan berubah sejak bahan diambil. Ambil bahan lagi lalu analisa ulang.', 409);
+        }
+        foreach ($soal as $i => $kriteria) {
+            $no = array_map('intval', array_column($jawab[$i]['kriteria'], 'no'));
+            sort($no);
+            if ($no !== range(1, count($kriteria))) {
+                throw new HrisError('validation_failed', "Setiap kriteria lowongan {$lowongan[$i]->posisi} harus dijawab tepat satu kali.", 422);
+            }
+        }
+        $cocok = self::cocokkan(self::periksa(['lowongan' => $jawab], $soal, $teks), $lowongan);
+        $oleh = mb_substr(trim((string) ($me['name'] ?? '')), 0, 120);
+        $model = self::kalimat($d['model'] ?? '', 60);
+        $skor = array_map(fn (array $c) => $c['skor'], $cocok);
+        $lama = HrisLamaranAnalisa::query()->with('cocok')->where('lamaran_id', $l->id)->where('sidik', $sidik)->first();
+        $h = ['sidik' => $sidik, 'versi' => self::VERSI_AGEN, 'hasil' => self::uraian($d), 'model' => $model === '' ? 'agen' : $model,
+            'oleh' => $oleh, 'waktu' => PunchRules::ms(), 'cocok' => $cocok + ($lama === null ? [] : self::dariBaris($lama)['cocok'])];
+        DB::connection('core')->transaction(function () use ($l, $h, $oleh, $skor): void {
+            $this->simpan($l, $h);
+            $this->audit->record($oleh, self::AKSI_AGEN, 'hris_lamaran', (string) $l->id, ['skor' => $skor, 'model' => $h['model']]);
+        });
+        // tempel() looks here first, so an older reading must not win.
+        Cache::put(self::kunci($sidik), $h, now()->addDay());
+    }
+
+    private function teksAgen(HrisLamaran $l): string
+    {
+        if (trim((string) $l->teks_cv) === '') {
+            throw new HrisError('cv_tanpa_teks', self::TANPA_TEKS, 422);
+        }
+
+        return RedaksiPii::untukAi(mb_substr((string) $l->teks_cv, 0, self::MAKS_HURUF),
+            (string) HrisKandidat::query()->whereKey($l->kandidat_id)->value('nama'));
     }
 
     /** Keeps the reading already made of this same CV, just now or on an earlier Lamaran of this person. */
@@ -205,7 +294,7 @@ final class HrisCvAnalisa
     private function jalankan(array $me, array $lowongan, string $teks, string $namaKandidat, ?HrisLamaran $l): array
     {
         if (trim($teks) === '') {
-            throw new HrisError('cv_tanpa_teks', 'CV ini berupa foto atau hasil pindaian, jadi teksnya belum bisa dibaca AI. Nilai sendiri dari CV-nya.', 422);
+            throw new HrisError('cv_tanpa_teks', self::TANPA_TEKS, 422);
         }
         $sidik = self::sidikCv($teks);
         $baris = $l === null ? null : HrisLamaranAnalisa::query()->with('cocok')->where('lamaran_id', $l->id)->first();
@@ -228,13 +317,7 @@ final class HrisCvAnalisa
             $aman = RedaksiPii::untukAi(mb_substr($teks, 0, self::MAKS_HURUF), $namaKandidat);
             $soal = array_map(fn (HrisLowongan $low) => ['posisi' => (string) $low->posisi, 'tugas' => self::tugas($low), 'kriteria' => self::kriteria($low)], $lowongan);
             $r = $this->ai->nilai($aman, $soal);
-            $cocok = [];
-            foreach (self::periksa($r['jawaban'], array_column($soal, 'kriteria'), $aman) as $i => $kriteria) {
-                $wajib = self::syarat($lowongan[$i]);
-                $kriteria = array_map(fn (array $k) => $k + ['wajib' => in_array($k['teks'], $wajib, true)], $kriteria);
-                [$kelompok, $skor] = self::nilai($kriteria);
-                $cocok[(string) $lowongan[$i]->id] = ['kelompok' => $kelompok, 'skor' => $skor, 'kriteria' => $kriteria, 'sidik' => self::sidikLowongan($lowongan[$i])];
-            }
+            $cocok = self::cocokkan(self::periksa($r['jawaban'], array_column($soal, 'kriteria'), $aman), $lowongan);
             // The consent HR confirmed, who pressed and what it used; never the CV text.
             $oleh = mb_substr(trim((string) ($me['name'] ?? '')), 0, 120);
             $this->audit->record($oleh, self::AKSI, $l === null ? '' : 'hris_lamaran', $l === null ? '' : (string) $l->id,
@@ -252,6 +335,24 @@ final class HrisCvAnalisa
         } finally {
             $kunci->release();
         }
+    }
+
+    /**
+     * @param  array<int,array<int,array{teks:string,status:string,kutipan:?string}>>  $diperiksa  from periksa()
+     * @param  array<int,HrisLowongan>  $lowongan
+     * @return array<string,array{kelompok:string,skor:int,kriteria:array<int,array<string,mixed>>,sidik:string}> by vacancy id
+     */
+    private static function cocokkan(array $diperiksa, array $lowongan): array
+    {
+        $cocok = [];
+        foreach ($diperiksa as $i => $kriteria) {
+            $wajib = self::syarat($lowongan[$i]);
+            $kriteria = array_map(fn (array $k) => $k + ['wajib' => in_array($k['teks'], $wajib, true)], $kriteria);
+            [$kelompok, $skor] = self::nilai($kriteria);
+            $cocok[(string) $lowongan[$i]->id] = ['kelompok' => $kelompok, 'skor' => $skor, 'kriteria' => $kriteria, 'sidik' => self::sidikLowongan($lowongan[$i])];
+        }
+
+        return $cocok;
     }
 
     private static function terpakai(): int
