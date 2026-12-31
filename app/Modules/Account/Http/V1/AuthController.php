@@ -3,6 +3,7 @@
 namespace App\Modules\Account\Http\V1;
 
 use App\Auth\AccountRepository;
+use App\Auth\Middleware\BatasiAgenRekrutmen;
 use App\Auth\OfficeAccess;
 use App\Auth\UserSessions;
 use App\Modules\Account\Services\AccountService;
@@ -78,7 +79,8 @@ class AuthController
         $berlaku = app(HrisLingkup::class)->pemegangDataPribadi($row)
             ? now()->addHours((int) config('sanctum.token_hours_pengelola', 12))
             : now()->addDays((int) config('sanctum.token_days', 30));
-        $token = $user->createToken($data['device'] ?? 'api', ['*'], $berlaku);
+        $bisa = app(HrisLingkup::class)->isAgenRekrutmen($row) ? [BatasiAgenRekrutmen::ABILITY] : ['*'];
+        $token = $user->createToken($data['device'] ?? 'api', $bisa, $berlaku);
 
         return ApiResponse::ok([
             'token' => $token->plainTextToken,
