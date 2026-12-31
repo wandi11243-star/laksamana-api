@@ -169,6 +169,7 @@ final class HrisAnalisaCvController extends HrisBaseController
             'lowongan.*.kriteria.*.no' => ['required', 'integer', 'min:1'],
             'lowongan.*.kriteria.*.status' => ['required', 'in:TERPENUHI,SEBAGIAN,TIDAK_TERLIHAT,BERTENTANGAN'],
             'lowongan.*.kriteria.*.kutipan' => ['nullable', 'string', 'max:300'],
+            'lowongan.*.kriteria.*.alasan' => ['nullable', 'string', 'max:300'],
             'ringkasan' => ['nullable', 'string', 'max:800'],
             'kekuatan' => $daftar, 'kekuatan.*' => ['string', 'max:300'],
             'perlu_digali' => $daftar, 'perlu_digali.*' => ['string', 'max:300'],

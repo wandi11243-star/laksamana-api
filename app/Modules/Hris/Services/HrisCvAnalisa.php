@@ -170,7 +170,18 @@ final class HrisCvAnalisa
                 throw new HrisError('validation_failed', "Setiap kriteria lowongan {$lowongan[$i]->posisi} harus dijawab tepat satu kali.", 422);
             }
         }
-        $cocok = self::cocokkan(self::periksa(['lowongan' => $jawab], $soal, $teks), $lowongan);
+        $diperiksa = self::periksa(['lowongan' => $jawab], $soal, $teks);
+        foreach ($jawab as $i => $j) {
+            foreach ($j['kriteria'] as $k) {
+                $n = (int) $k['no'] - 1;
+                $alasan = self::kalimat($k['alasan'] ?? '', 300);
+                // A status that fell for lack of a real quote takes its reason with it.
+                if ($alasan !== '' && $diperiksa[$i][$n]['status'] === $k['status']) {
+                    $diperiksa[$i][$n]['alasan'] = $alasan;
+                }
+            }
+        }
+        $cocok = self::cocokkan($diperiksa, $lowongan);
         $oleh = mb_substr(trim((string) ($me['name'] ?? '')), 0, 120);
         $model = self::kalimat($d['model'] ?? '', 60);
         $skor = array_map(fn (array $c) => $c['skor'], $cocok);
@@ -338,7 +349,7 @@ final class HrisCvAnalisa
     }
 
     /**
-     * @param  array<int,array<int,array{teks:string,status:string,kutipan:?string}>>  $diperiksa  from periksa()
+     * @param  array<int,array<int,array{teks:string,status:string,kutipan:?string,alasan?:string}>>  $diperiksa  from periksa()
      * @param  array<int,HrisLowongan>  $lowongan
      * @return array<string,array{kelompok:string,skor:int,kriteria:array<int,array<string,mixed>>,sidik:string}> by vacancy id
      */
