@@ -28737,6 +28737,14 @@
                                   "null"
                                 ],
                                 "description": "Copied exactly from teks_cv"
+                              },
+                              "alasan": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 300,
+                                "description": "One sentence: why this status"
                               }
                             }
                           }

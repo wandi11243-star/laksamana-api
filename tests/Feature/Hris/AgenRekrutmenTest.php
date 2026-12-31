@@ -83,13 +83,14 @@ it('stores the agent\'s own reading, with quotes checked and the score computed 
     $kirim = ['sidik' => $bahan['sidik'], 'model' => 'bot-uji', 'ringkasan' => 'Tiga tahun sebagai barista.', 'pertanyaan' => ['Jam tersibuk?'],
         'lowongan' => [['lowongan_id' => $low->id, 'sidik' => $bahan['lowongan'][0]['sidik'], 'kriteria' => [
             ['no' => 1, 'status' => 'TERPENUHI', 'kutipan' => 'Barista, Kedai Contoh'],
-            ['no' => 2, 'status' => 'TERPENUHI', 'kutipan' => 'latte art'],
-            ['no' => 3, 'status' => 'TERPENUHI', 'kutipan' => 'kasir lima tahun']]]]];
+            ['no' => 2, 'status' => 'TERPENUHI', 'kutipan' => 'latte art', 'alasan' => 'Membuat latte art di Kedai Contoh.'],
+            ['no' => 3, 'status' => 'TERPENUHI', 'kutipan' => 'kasir lima tahun', 'alasan' => 'Lama jadi kasir.']]]]];
     $r = test()->postJson("{$url}/hasil", $kirim, $h)->assertOk()->assertJsonPath('data.analisa.oleh', 'Agent Uji')
         ->assertJsonPath('data.analisa.model', 'bot-uji')->assertJsonPath('data.analisa.usang', false);
     // The invented quote does not count: 2 of 3.
     expect($r->json('data.analisa.cocok.0'))->toMatchArray(['skor' => 67, 'kelompok' => 'PERLU_DICEK', 'usang' => false])
-        ->and($r->json('data.analisa.cocok.0.kriteria.2'))->toMatchArray(['status' => 'TIDAK_TERLIHAT', 'kutipan' => null]);
+        ->and($r->json('data.analisa.cocok.0.kriteria.2'))->toMatchArray(['status' => 'TIDAK_TERLIHAT', 'kutipan' => null])->not->toHaveKey('alasan')
+        ->and($r->json('data.analisa.cocok.0.kriteria.1.alasan'))->toBe('Membuat latte art di Kedai Contoh.');
     test()->getJson("/api/v1/hris/lamaran/{$l->id}", $h)->assertOk()->assertJsonPath('data.analisa.ringkasan', 'Tiga tahun sebagai barista.');
 
     $kurang = $kirim;
