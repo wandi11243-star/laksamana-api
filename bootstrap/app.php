@@ -1,5 +1,6 @@
 <?php
 
+use App\Auth\Middleware\BatasiAgenRekrutmen;
 use App\Auth\Middleware\BatasiAkunDw;
 use App\Auth\Middleware\RequireModule;
 use App\Auth\Middleware\WajibGantiPin;
@@ -44,6 +45,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('api', ConditionalGet::class);
         // Pekerja Harian logins (#427) reach only their own HRIS screens.
         $middleware->appendToGroup('api', BatasiAkunDw::class);
+        // A recruitment agent's token reaches only the screening routes.
+        $middleware->appendToGroup('api', BatasiAgenRekrutmen::class);
         // A login still on a weak or someone else's PIN reaches only /me, PUT /me/pin and logout (LM-SEC-006).
         $middleware->appendToGroup('api', WajibGantiPin::class);
         // Old `<modul>-api-mysql/api.php` URLs: open CORS, no session, no CSRF.

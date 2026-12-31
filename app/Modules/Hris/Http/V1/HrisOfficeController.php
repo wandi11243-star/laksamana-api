@@ -114,10 +114,10 @@ final class HrisOfficeController extends HrisBaseController
         $d = $r->validate(['data' => ['required', 'array']]);
 
         $kunci = array_keys($d['data']);
-        if (in_array('hr', $kunci, true) || in_array('finance', $kunci, true)) {
+        if (array_intersect(['hr', 'finance', 'agenRekrutmen'], $kunci) !== []) {
             $uid = (string) ($me['id'] ?? '');
             if (! $this->access->isModuleAdmin($uid, 'hris')) {
-                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah daftar HR dan Finance.', 403);
+                throw new HrisError('forbidden', 'Hanya Admin Modul HRIS yang boleh mengubah daftar HR, Finance, dan akun agen.', 403);
             }
         }
         if (in_array('cutiPencairanAktif', $kunci, true) || in_array('cutiBatasTerbawa', $kunci, true)) {
