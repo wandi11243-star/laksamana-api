@@ -107,6 +107,27 @@ it('stores the agent\'s own reading, with quotes checked and the score computed 
     test()->postJson("{$url}/hasil", $kirim, $hr)->assertForbidden();
 });
 
+it('reads the vacancy of an approved request before it is published, and files the applicant there', function () {
+    $draf = karirLowongan(['status' => 'DRAF', 'terbit_at' => null, 'kriteria' => 'Latte art']);
+    $salinan = karirLowongan(['posisi' => 'Kasir', 'status' => 'DRAF', 'terbit_at' => null, 'permintaan_id' => null, 'kriteria' => 'Pegang kas']);
+    $tutup = karirLowongan(['posisi' => 'Cook', 'status' => 'TUTUP', 'kriteria' => 'Masak']);
+    $l = calonAgen(null);
+    $h = masukAgen(buatAgen());
+
+    $id = array_column(test()->getJson("/api/v1/hris/lamaran/{$l->id}/analisa/bahan", $h)->assertOk()->json('data.lowongan'), 'lowongan_id');
+    expect($id)->toContain($draf->id)->not->toContain($salinan->id)->not->toContain($tutup->id);
+    $meta = array_column(test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON', $h)->assertOk()->json('meta.lowongan'), 'id');
+    expect($meta)->toContain($draf->id)->not->toContain($salinan->id)->not->toContain($tutup->id);
+
+    foreach ([$salinan, $tutup] as $low) {
+        test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'BARU', 'lowongan_id' => $low->id, 'berubah' => (int) $l->version], $h)->assertStatus(409);
+    }
+    test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'BARU', 'lowongan_id' => $draf->id, 'berubah' => (int) $l->version], $h)
+        ->assertOk()->assertJsonPath('data.tahap', 'BARU')->assertJsonPath('data.lowongan_id', $draf->id);
+    // Still not on the career website.
+    expect($draf->fresh()->status)->toBe('DRAF');
+});
+
 it('refuses every route outside recruitment', function () {
     $h = masukAgen(buatAgen());
     $boleh = ['GET api/v1/hris/me/today', 'GET api/v1/hris/settings', 'GET api/v1/hris/kelola/struktur'];
