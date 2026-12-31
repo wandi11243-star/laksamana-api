@@ -68,7 +68,7 @@ Lowongan memuat `hitung` per tahap dan `diterima`.
 | GET | `/hris/lamaran` | Daftar dengan filter `lowongan`, `tahap`, `halaman`; `meta.ringkasan` berisi jumlah tahap dan pemenuhan |
 | GET | `/hris/lamaran/{id}` | Detail lamaran, kandidat, lamaran lain, dan riwayat |
 | PATCH | `/hris/lamaran/{id}` | Ubah `catatan`, ganti CV (`cv`, `cv_nama`) atau hapus dengan `hapus_cv`; wajib `berubah` |
-| POST | `/hris/lamaran/{id}/tahap` | `{tahap, berubah, alasan?, catatan?, lewat_kuota?, lowongan_id?}`. Dari `PRASELEKSI` hanya `BARU` (masuk Pipeline; `lowongan_id` boleh memindahkan ke lowongan aktif lain) atau `DITOLAK` (menjadi `ARSIP`) |
+| POST | `/hris/lamaran/{id}/tahap` | `{tahap, berubah, alasan?, catatan?, lewat_kuota?, lowongan_id?}`. Dari `PRASELEKSI` hanya `BARU` (masuk Pipeline; `lowongan_id` boleh memindahkan ke lowongan aktif lain) atau `DITOLAK` (menjadi `ARSIP`). Setelah itu tahap hanya bisa maju, kecuali `DISARING` boleh kembali ke `BARU` |
 | POST | `/hris/lamaran/{id}/batalkan` | Batalkan keputusan akhir; `{alasan, berubah}` |
 | GET | `/hris/lamaran/{id}/cv` | Unduh CV privat dengan `Cache-Control: no-store` |
 | GET | `/hris/kandidat/cari?q=` | Saran nama (awalan kata) atau nomor persis; maks. 8, HP tersamar |

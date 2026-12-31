@@ -567,9 +567,9 @@ final class HrisLamaranService
                 }
             } elseif ($tujuan !== '') {
                 throw new HrisError('validation_failed', 'Lowongan hanya dapat dipilih saat calon masuk Pipeline.', 422);
-            } elseif (in_array($ke, self::AKTIF, true)
+            } elseif (in_array($ke, self::AKTIF, true) && ! ($dari === 'DISARING' && $ke === 'BARU')
                 && array_search($ke, self::AKTIF, true) <= array_search($dari, self::AKTIF, true)) {
-                throw new HrisError('validation_failed', 'Tahap lamaran hanya bisa maju.', 422);
+                throw new HrisError('validation_failed', 'Tahap lamaran hanya bisa maju, kecuali dari Disaring kembali ke Baru.', 422);
             }
             $lewatKuota = false;
             if ($ke === 'DITERIMA') {

@@ -13,7 +13,7 @@ require_once __DIR__.'/helpers.php';
 
 /*
  * Recruitment phase 2 (plan 2026-11-09): Kandidat found by name, phone only
- * warns about duplicates, forward-only stages, quota warning, retention.
+ * warns about duplicates, forward-only stages (except screened back to new), quota warning, retention.
  * One HTTP identity per test; other actors go through the service.
  */
 
@@ -248,4 +248,16 @@ it('does not delete converted candidates manually or through retention', functio
     expect($k->fresh()->hapus_setelah)->toBeNull()
         ->and(lamaranSvc()->hapusKedaluwarsa('2026-11-09'))->toBe(0)
         ->and(HrisKandidat::query()->find($k->id))->not->toBeNull();
+});
+
+it('lets a screened candidate go back to new, and nothing further back', function () {
+    $l = pindah(lamarBaru(lowonganUji()), ['tahap' => 'DISARING']);
+    $l = pindah($l, ['tahap' => 'BARU']);
+    expect($l->tahap)->toBe('BARU')->and($l->diputus_at)->toBeNull();
+    expect(lamaranSvc()->detailLamaran($l)['riwayat'][0])->toMatchArray(['dari' => 'DISARING', 'ke' => 'BARU']);
+
+    $l = pindah(pindah($l, ['tahap' => 'DISARING']), ['tahap' => 'INTERVIEW']);
+    foreach (['BARU', 'DISARING'] as $ke) {
+        expect(hrisError(fn () => pindah($l, ['tahap' => $ke]))->status)->toBe(422);
+    }
 });
