@@ -113,11 +113,72 @@ final class HrisAnalisaCvController extends HrisBaseController
         $d = $r->validate(self::ATURAN, self::PESAN);
 
         return $this->run(function () use ($me, $id, $d) {
-            $l = HrisLamaran::query()->whereNotNull('cv_path')->find($id);
-            if (! $l) {
-                throw new HrisError('not_found', 'Lamaran dengan CV ini tidak ada.', 404);
-            }
+            $l = self::berCv($id);
             $this->analisa->lamaran($me, $l, $this->analisa->lowongan($d['lowongan_ids']));
+
+            return $this->daftar->satu($l);
+        });
+    }
+
+    /** Only the bot: a score HR typed in by hand would pass for an AI reading. */
+    private function agen(Request $r): array
+    {
+        $me = $this->me($r);
+        if (! $this->lingkup->isAgenAktif($me)) {
+            throw new HrisError('forbidden', 'Hanya akun agen rekrutmen yang mengirim hasil analisa.', 403);
+        }
+
+        return $me;
+    }
+
+    private static function berCv(string $id): HrisLamaran
+    {
+        return HrisLamaran::query()->whereNotNull('cv_path')->find($id)
+            ?? throw new HrisError('not_found', 'Lamaran dengan CV ini tidak ada.', 404);
+    }
+
+    /** What the agent reads with its own AI. */
+    public function bahan(Request $r, string $id): JsonResponse
+    {
+        try {
+            $this->agen($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(['lowongan_ids' => ['nullable', 'array', 'max:'.HrisCvAnalisa::MAKS_LOWONGAN], 'lowongan_ids.*' => ['string', 'max:32']]);
+
+        return $this->run(fn () => $this->analisa->bahanAgen(self::berCv($id), $d['lowongan_ids'] ?? []));
+    }
+
+    /** The agent's own reading of a saved Lamaran. */
+    public function hasil(Request $r, string $id): JsonResponse
+    {
+        try {
+            $me = $this->agen($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $daftar = ['nullable', 'array', 'max:5'];
+        $d = $r->validate([
+            'sidik' => ['required', 'string', 'size:64'],
+            'model' => ['nullable', 'string', 'max:60'],
+            'lowongan' => ['required', 'array', 'min:1', 'max:'.HrisCvAnalisa::MAKS_LOWONGAN],
+            'lowongan.*.lowongan_id' => ['required', 'string', 'max:32', 'distinct'],
+            'lowongan.*.sidik' => ['required', 'string', 'size:64'],
+            'lowongan.*.kriteria' => ['required', 'array', 'min:1', 'max:20'],
+            'lowongan.*.kriteria.*.no' => ['required', 'integer', 'min:1'],
+            'lowongan.*.kriteria.*.status' => ['required', 'in:TERPENUHI,SEBAGIAN,TIDAK_TERLIHAT,BERTENTANGAN'],
+            'lowongan.*.kriteria.*.kutipan' => ['nullable', 'string', 'max:300'],
+            'lowongan.*.kriteria.*.alasan' => ['nullable', 'string', 'max:300'],
+            'ringkasan' => ['nullable', 'string', 'max:800'],
+            'kekuatan' => $daftar, 'kekuatan.*' => ['string', 'max:300'],
+            'perlu_digali' => $daftar, 'perlu_digali.*' => ['string', 'max:300'],
+            'pertanyaan' => $daftar, 'pertanyaan.*' => ['string', 'max:300'],
+        ]);
+
+        return $this->run(function () use ($me, $id, $d) {
+            $l = self::berCv($id);
+            $this->analisa->hasilAgen($me, $l, $d);
 
             return $this->daftar->satu($l);
         });

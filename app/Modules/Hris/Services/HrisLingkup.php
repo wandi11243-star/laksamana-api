@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Hris\Services;
 
+use App\Auth\Middleware\BatasiAgenRekrutmen;
 use App\Auth\OfficeAccess;
 use App\Modules\Hris\Models\HrisDelegasi;
 use App\Modules\Jadwal\Services\JadwalService;
@@ -45,7 +46,29 @@ final class HrisLingkup
         }
         $hr = $this->settings->get('hr', []);
 
-        return is_array($hr) && in_array($id, $hr, true);
+        return (is_array($hr) && in_array($id, $hr, true)) || $this->isAgenAktif($me);
+    }
+
+    /** Whether the user is a bot account limited to recruitment. */
+    public function isAgenRekrutmen(array $me): bool
+    {
+        $id = self::id($me);
+
+        return $id !== '' && in_array($id, (array) $this->settings->get('agenRekrutmen', []), true);
+    }
+
+    /**
+     * The agent acts as HR only through its limited token, never through any
+     * other login of the same account. Off the list means off at once, even
+     * while the token still lives.
+     */
+    public function isAgenAktif(array $me): bool
+    {
+        $r = request();
+
+        return BatasiAgenRekrutmen::adalahAgen($r)
+            && (string) $r->user('sanctum')?->getKey() === self::id($me)
+            && $this->isAgenRekrutmen($me);
     }
 
     /** Whether the user is named in the recruitment approver setting. */

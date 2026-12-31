@@ -85,7 +85,8 @@ final class HrisCvAnalisaDaftar
         $skor = fn ($w) => $w->from('hris_lamaran_analisa_cocok as c')
             ->join('hris_lamaran_analisa as a', 'a.id', '=', 'c.analisa_id')
             ->join('hris_lowongan as w', 'w.id', '=', 'c.lowongan_id')
-            ->whereColumn('a.lamaran_id', 'hris_lamaran.id')->where('w.status', 'BUKA')
+            ->whereColumn('a.lamaran_id', 'hris_lamaran.id')
+            ->where(fn ($x) => $x->where('w.status', 'BUKA')->orWhere(fn ($d) => $d->where('w.status', 'DRAF')->whereNotNull('w.permintaan_id')))
             ->when($lowonganId !== '', fn ($x) => $x->where('c.lowongan_id', $lowonganId));
         $q->whereNotIn('hris_lamaran.tahap', ['DITERIMA', HrisLamaranService::ARSIP])
             ->where(fn (Builder $x) => $x->whereNull('hris_lamaran.alasan_tolak')->orWhere('hris_lamaran.alasan_tolak', '!=', HrisLamaranService::ALASAN_SYARAT))
@@ -100,10 +101,10 @@ final class HrisCvAnalisaDaftar
         return collect($this->buffer->buffer(0)['kelompok'])->flatMap(fn (array $g) => array_column($g['kandidat'], 'id'))->all();
     }
 
-    /** @return array<int,array{id:string,posisi:string,divisi:?string,kriteria:int}> open vacancies; kriteria 0 cannot be compared */
+    /** @return array<int,array{id:string,posisi:string,divisi:?string,kriteria:int}> vacancies being filled; kriteria 0 cannot be compared */
     private function lowongan(): array
     {
-        return HrisLowongan::query()->where('status', 'BUKA')->orderBy('posisi')->get()
+        return HrisLowongan::query()->dicari()->orderBy('posisi')->get()
             ->map(fn (HrisLowongan $l) => ['id' => $l->id, 'posisi' => $l->posisi, 'divisi' => $l->divisi, 'kriteria' => count(HrisCvAnalisa::kriteria($l))])->all();
     }
 

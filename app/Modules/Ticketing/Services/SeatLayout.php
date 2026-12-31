@@ -126,7 +126,8 @@ class SeatLayout
                 }
             }
             $removed = array_diff_key($old, $kept);
-            $blocked = array_values(array_intersect_key($removed, $taken));
+            // a seat locked only because its table is switched off holds nobody
+            $blocked = array_values(array_filter(array_intersect_key($removed, $taken), fn ($s) => ($s[self::OFF_SEAT] ?? '') !== '1'));
             if ($blocked) {
                 $names = implode(', ', array_map(fn ($s) => (string) ($s['table_no'] ?? $s['seat_no'] ?? ''), array_slice($blocked, 0, 8)));
                 throw new BoxOfficeError("Kursi $names sudah dipesan atau dikunci, tidak bisa dihapus.", 'seat_in_use', 409);
@@ -333,7 +334,8 @@ class SeatLayout
             }
             // a table the house plan no longer draws stays only while a seat still belongs to it
             foreach ($loose as [$id, $kind, $floor, $label]) {
-                if ($kind === 'table' && isset($seated[$floor.'|'.$label])) {
+                // the Regular tables stay without one too: Regular is sold by quota, they only stand there
+                if ($kind === 'table' && (isset($seated[$floor.'|'.$label]) || self::isRegular($floor, $label))) {
                     continue;
                 }
                 $drops[] = $id;

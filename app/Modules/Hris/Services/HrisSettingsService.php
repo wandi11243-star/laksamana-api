@@ -71,6 +71,8 @@ final class HrisSettingsService
         'cutiPencairanAktif' => false,
         'cutiBatasTerbawa' => null,
         'rekrutmenPenyetuju' => [],
+        // Bot accounts by legacy User id: their login reaches recruitment only (BatasiAgenRekrutmen).
+        'agenRekrutmen' => [],
         // Defaults copied from the company's real offering letter (owner, 2026-11-09).
         'rekrutmenSuratPenawaran' => [
             'perusahaan' => 'PT. LAKSAMANA MUDA BERSATU',
@@ -234,7 +236,7 @@ final class HrisSettingsService
             'tanpaShiftBoleh', 'kpiInputAktif', 'cutiBulananAktif', 'cutiPencairanAktif' => $this->cleanBool($v, $k),
             'wajahAmbang' => $this->cleanAmbang($v),
             'hr' => $this->cleanHr($v),
-            'rekrutmenPenyetuju' => $this->cleanIds($v, 'rekrutmenPenyetuju'),
+            'rekrutmenPenyetuju', 'agenRekrutmen' => $this->cleanIds($v, $k),
             'rekrutmenRetensiBulan' => $int($v, 1, 60, $k),
             'rekrutmenTargetHari' => $int($v, 1, 365, $k),
             'rekrutmenBatasHari' => $this->cleanBatasHari($v),

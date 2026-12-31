@@ -1276,6 +1276,37 @@ it('keeps the furniture picked for a table, and clears it only when sent empty',
     expect($read())->toMatchArray(['jenis_meja' => '', 'jenis_kursi' => 'santai']);
 });
 
+it('keeps Regular tables without seats, and lets go of numbered seats whose table is switched off', function () {
+    $ev = boxEvent();
+    foreach ($ev['seats'] as $id) {
+        Modules::db('event')->delete('DELETE FROM seats WHERE id = ?', [$id]);
+    }
+    boxUser('u-kuota', 'Event');
+    $token = loginAs(officeUser('u-kuota'));
+    $base = "/api/v1/event/events/{$ev['id']}/seat-map";
+    $this->withToken($token)->postJson("$base/template")->assertCreated();
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $class = collect($objects)->first(fn ($o) => $o['kind'] === 'seat' && $o['floor'] === '2')['class_id'];
+    $at = ['area' => 'Reguler kiri', 'floor' => '2'];
+    $table = ['kind' => 'table', 'shape' => 'rect', 'label' => '51', 'meja' => '', 'x' => 33, 'y' => 120, 'w' => 110, 'h' => 60, 'nonaktif' => true] + $at;
+    $seat = ['kind' => 'seat', 'shape' => 'circle', 'label' => '84', 'meja' => '51', 'x' => 40, 'y' => 60, 'w' => 44, 'h' => 44, 'class_id' => $class] + $at;
+    $this->withToken($token)->putJson($base, ['version' => $version, 'objects' => [...$objects, $table, $seat]])->assertOk();
+
+    // the numbered seat goes in one save, though its table is still switched off
+    [$version, $objects] = editable($this, $token, $ev['id']);
+    $left = array_map(
+        fn ($o) => $o['kind'] === 'table' && $o['label'] === '51' ? ['nonaktif' => false] + $o : $o,
+        array_values(array_filter($objects, fn ($o) => ! ($o['kind'] === 'seat' && $o['meja'] === '51'))),
+    );
+    $this->withToken($token)->putJson($base, ['version' => $version, 'objects' => $left])->assertOk()->assertJsonPath('data.removed', 1);
+
+    // a refresh leaves the table standing without seats
+    $look = $this->withToken($token)->postJson("$base/refresh")->assertOk();
+    $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk();
+    $table = collect($this->withToken($token)->getJson($base)->json('data.objects'))->where('floor', '2')->where('kind', 'table');
+    expect($table->pluck('label')->all())->toBe(['51'])->and($table->first()['nonaktif'])->toBeFalse();
+});
+
 it('takes a table out of use: not counted, shown or sold, kept by an older screen, and given back', function () {
     $ev = boxEvent();
     boxUser('u-nonaktif', 'Event');
