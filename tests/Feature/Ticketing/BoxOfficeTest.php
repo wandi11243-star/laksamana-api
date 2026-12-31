@@ -708,6 +708,58 @@ it('marks guests of a paid order as arrived, once per person', function () {
     expect($plan['arrived'])->toBe(2)->and($plan['tickets'])->toBe(2);
 });
 
+it('opens the chairs of guests who went home, and takes them back while free', function () {
+    $ev = boxEvent();
+    boxUser('u-bos', 'Manajemen');
+    $token = loginAs(officeUser('u-bos'));
+    $url = "/api/v1/event/events/{$ev['id']}/bookings";
+    $post = fn (string $path, array $body) => $this->withToken($token)->postJson("/api/v1/event/bookings/$path", $body);
+    $plan = fn () => $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->json('data');
+    $free = fn (string $class) => collect($plan()['classes'])->firstWhere('id', $ev[$class])['free'];
+    [$a, $b, $c] = $ev['seats'];
+    $cash = ['payment' => ['method' => 'cash']];
+
+    $id = $this->withToken($token)->postJson($url, booking([$a, $b], $cash + ['general' => [['class_id' => $ev['reg'], 'qty' => 5]],
+        'extra' => [['class_id' => $ev['vip'], 'qty' => 1, 'price' => 0, 'note' => 'Meja 31', 'meja' => '31', 'floor' => '1']]]))->assertCreated()->json('data.id');
+    // nobody has come yet, so nobody can go home
+    $post("$id/departures", ['key' => 'x', 'seat_ids' => [$a]])->assertStatus(409)->assertJsonPath('error.code', 'guests_changed');
+    $post("$id/arrivals", ['arrived' => 8])->assertOk();
+    expect($free('reg'))->toBe(0)->and($free('vip'))->toBe(1);
+    $line = $this->withToken($token)->getJson("/api/v1/event/bookings/$id/departures")->assertOk()
+        ->assertJsonCount(2, 'data.leave.seats')->assertJsonPath('data.leave.standing', 5)->assertJsonPath('data.back.standing', 0)->json('data.leave.extras.0.line');
+
+    $gone = ['key' => 'p1', 'seat_ids' => [$a], 'standing' => 2, 'extras' => [$line]];
+    $post("$id/departures", $gone)->assertOk()->assertJsonPath('data.left', 4)->assertJsonPath('data.tickets', 8);
+    $post("$id/departures", $gone)->assertOk()->assertJsonPath('data.left', 4); // pressed twice
+    expect($free('reg'))->toBe(2)->and($free('vip'))->toBe(2)->and(seatStatus($ev['id'], $a))->toBe('available');
+    $row = collect($plan()['bookings'])->firstWhere('id', $id);
+    expect($row['arrived'])->toBe(8)->and($row['left'])->toBe(4)->and($row['extras'])->toBe([]);
+    $this->withToken($token)->getJson($url)->assertJsonPath('data.0.arrived', 8)->assertJsonPath('data.0.total', 875000);
+    expect(collect($this->withToken($token)->getJson($url)->json('data.0.seats'))->where('left', true)->pluck('label')->all())->toBe(['1']);
+
+    // what they gave up cannot be moved, sold back or refunded behind the next guest
+    $post("$id/move", ['moves' => [['from' => $a, 'to' => $c]]])->assertStatus(409)->assertJsonPath('error.code', 'guests_left');
+    $post("$id/seats/remove", ['key' => 'r', 'reason' => 'x', 'seat_ids' => [$a]])->assertStatus(409)->assertJsonPath('error.code', 'guests_left');
+    $post("$id/void", ['reason' => 'x'])->assertStatus(409)->assertJsonPath('error.code', 'guests_left');
+    $post("$id/arrivals/undo", ['arrived' => 0])->assertOk()->assertJsonPath('data.arrived', 4);
+    $post("$id/arrivals", ['arrived' => 8])->assertOk()->assertJsonPath('data.arrived', 8);
+
+    // the next guests take the chair; the first ones can only come back to what is free
+    $next = $this->withToken($token)->postJson($url, booking([$a], $cash + ['name' => 'Sari', 'general' => [['class_id' => $ev['reg'], 'qty' => 1]]]))->assertCreated()->json('data.id');
+    $post("$id/departures/undo", ['key' => 'b1', 'seat_ids' => [$a]])->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
+    $post("$id/departures/undo", ['key' => 'b2', 'standing' => 2])->assertStatus(409)->assertJsonPath('error.code', 'quota');
+    $post("$id/departures/undo", ['key' => 'b3', 'standing' => 1, 'extras' => [$line]])->assertOk()->assertJsonPath('data.left', 2);
+    expect($free('reg'))->toBe(0)->and(collect($plan()['objects'])->firstWhere('id', $a)['order_id'])->toBe($next);
+
+    // and that guest goes home too: the first ones have their chair back
+    $post("$next/arrivals", ['arrived' => 2])->assertOk();
+    $post("$next/departures", ['key' => 'p2', 'seat_ids' => [$a], 'standing' => 1])->assertOk();
+    $post("$id/departures/undo", ['key' => 'b4', 'seat_ids' => [$a], 'standing' => 1])->assertOk()->assertJsonPath('data.left', 0);
+    $seat = collect($plan()['objects'])->firstWhere('id', $a);
+    expect($seat['status'])->toBe('checked_in')->and($seat['order_id'])->toBe($id)->and($free('reg'))->toBe(0)->and($free('vip'))->toBe(1);
+    $post("$next/departures/undo", ['key' => 'b5', 'seat_ids' => [$a]])->assertStatus(409)->assertJsonPath('error.code', 'seat_taken');
+});
+
 it('lets Manajemen put right a payment, a price, and remove an order', function () {
     $ev = boxEvent();
     boxUser('u-loket', 'Kasir');
@@ -824,7 +876,7 @@ it('refuses every ticket write from a Reservasi role that may only look', functi
         $this->withToken($token)->getJson("/api/v1/event/events/{$ev['id']}/seat-map")->assertOk();
         $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/bookings", booking([$ev['seats'][0]]))->assertStatus(403)->assertJsonPath('error.code', 'role_not_allowed');
         $this->withToken($token)->postJson("/api/v1/event/events/{$ev['id']}/seat-locks", ['seat_ids' => [$ev['seats'][0]], 'locked' => true, 'reason' => 'x'])->assertStatus(403);
-        foreach (['payments', 'cancel', 'move', 'seats', 'exchange', 'contact', 'refunds', 'proofs', 'arrivals', 'arrivals/undo', 'seats/undo', 'restore', 'extras/table', 'seats/remove', 'corrections', 'void'] as $path) {
+        foreach (['payments', 'cancel', 'move', 'seats', 'exchange', 'contact', 'refunds', 'proofs', 'arrivals', 'arrivals/undo', 'departures', 'departures/undo', 'seats/undo', 'restore', 'extras/table', 'seats/remove', 'corrections', 'void'] as $path) {
             $this->withToken($token)->postJson("/api/v1/event/bookings/x/$path")->assertStatus(403);
         }
         $this->withToken($token)->deleteJson('/api/v1/event/bookings/x/proofs/k')->assertStatus(403);

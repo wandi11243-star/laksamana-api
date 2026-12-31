@@ -377,6 +377,33 @@ class BoxOfficeController
         return $this->answer(fn () => $this->box->unarrive($orderId, (int) $in['arrived'], self::by($r)));
     }
 
+    public function departures(string $orderId): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->departures($orderId));
+    }
+
+    public function leave(Request $r, string $orderId): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->leave($orderId, self::guestsIn($r), self::by($r)));
+    }
+
+    public function comeBack(Request $r, string $orderId): JsonResponse
+    {
+        return $this->answer(fn () => $this->box->comeBack($orderId, self::guestsIn($r), self::by($r)));
+    }
+
+    private static function guestsIn(Request $r): array
+    {
+        return $r->validate([
+            'key' => ['required', 'string', 'max:64'],
+            'seat_ids' => ['array', 'max:200'],
+            'seat_ids.*' => ['required', 'string', 'max:64', 'distinct'],
+            'standing' => ['integer', 'min:0', 'max:500'],
+            'extras' => ['array', 'max:20'],
+            'extras.*' => ['required', 'integer', 'min:0', 'max:1000', 'distinct'],
+        ]);
+    }
+
     public function restore(Request $r, string $orderId): JsonResponse
     {
         return $this->answer(fn () => $this->box->restore($orderId, self::by($r)));

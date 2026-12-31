@@ -431,6 +431,10 @@ class EventRecords
                 } elseif ($refTicket !== '' && $tid !== $refTicket) {
                     throw new EventConflict('cancel_invalid', 'ticket_id does not match the cancelled check-in.');
                 }
+                // the chair may have a new guest already
+                if (! empty($this->find('tickets', (string) $data['ticket_id'])['record']['left_at'])) {
+                    throw new EventConflict('cancel_invalid', 'The guest already went home.');
+                }
                 $data['batalDari'] = $cancel;
             }
             $id = trim(RowSync::strRaw($data['id'] ?? '') ?? '');

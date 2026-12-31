@@ -40,6 +40,7 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi'])->prefix('event')->
     Route::get('events/{id}/seat-map', [BO::class, 'plan']);
     Route::get('events/{id}/bookings', [BO::class, 'orders']);
     Route::get('bookings/{orderId}/tickets', [BO::class, 'tickets']);
+    Route::get('bookings/{orderId}/departures', [BO::class, 'departures']);
 });
 Route::middleware(['auth:sanctum', 'module:event|reservasi', RequireTicketSeller::class])->prefix('event')->group(function () {
     Route::post('events/{id}/bookings', [BO::class, 'book']);
@@ -52,6 +53,8 @@ Route::middleware(['auth:sanctum', 'module:event|reservasi', RequireTicketSeller
     Route::post('bookings/{orderId}/contact', [BO::class, 'contact']);
     Route::post('bookings/{orderId}/refunds', [BO::class, 'refund']);
     Route::post('bookings/{orderId}/arrivals', [BO::class, 'arrive']);
+    Route::post('bookings/{orderId}/departures', [BO::class, 'leave']);
+    Route::post('bookings/{orderId}/departures/undo', [BO::class, 'comeBack']);
     Route::post('bookings/{orderId}/extras/table', [BO::class, 'placeExtra']);
     Route::post('bookings/{orderId}/seats/remove', [BO::class, 'removePlaces']);
     // taking an action back

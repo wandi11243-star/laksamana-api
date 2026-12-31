@@ -748,7 +748,7 @@ class SeatLayout
             if (! $found || empty($found['record']['is_seated'])) {
                 continue;
             }
-            $quota = max($count[$cid] ?? 0, (int) ($found['record']['sold'] ?? 0));
+            $quota = max($count[$cid] ?? 0, (int) ($found['record']['sold'] ?? 0) - (int) ($found['record']['left'] ?? 0));
             if ((int) ($found['record']['quota'] ?? 0) !== $quota) {
                 $this->records->updateUnlocked('ticket-classes', (string) $cid, ['quota' => $quota], $found['version'], true);
             }
