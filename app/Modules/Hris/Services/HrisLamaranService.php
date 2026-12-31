@@ -552,7 +552,7 @@ final class HrisLamaranService
                     throw new HrisError('validation_failed', 'Masukkan calon ke Pipeline sebelum melanjutkan proses seleksi.', 422);
                 }
                 if ($ke === 'BARU') {
-                    if (! $low || $low->status !== 'BUKA') {
+                    if (! $low?->sedangDicari()) {
                         throw new HrisError('lowongan_tutup', 'Pilih lowongan aktif untuk memasukkan calon ke Pipeline.', 409);
                     }
                     if ($asalLowongan !== (string) $low->id) {

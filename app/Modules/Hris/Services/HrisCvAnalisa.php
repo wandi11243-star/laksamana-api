@@ -63,7 +63,7 @@ final class HrisCvAnalisa
     ) {}
 
     /**
-     * The open vacancies HR ticked, each with criteria to judge by.
+     * The chosen vacancies that are being filled (HrisLowongan::scopeDicari), each with criteria to judge by.
      *
      * @param  array<int,string>  $ids
      * @return array<int,HrisLowongan>
@@ -74,7 +74,7 @@ final class HrisCvAnalisa
         if ($ids === [] || count($ids) > self::MAKS_LOWONGAN) {
             throw new HrisError('validation_failed', 'Pilih 1 sampai '.self::MAKS_LOWONGAN.' lowongan untuk dibandingkan.', 422);
         }
-        $rows = HrisLowongan::query()->whereIn('id', $ids)->where('status', 'BUKA')->orderBy('id')->get();
+        $rows = HrisLowongan::query()->whereIn('id', $ids)->dicari()->orderBy('id')->get();
         if ($rows->count() !== count($ids)) {
             throw new HrisError('lowongan_tutup', 'Ada lowongan yang sudah tidak dibuka. Muat ulang lalu pilih lagi.', 409);
         }
@@ -124,7 +124,7 @@ final class HrisCvAnalisa
     {
         $teks = $this->teksAgen($l);
         if ($ids === []) {
-            $ids = HrisLowongan::query()->where('status', 'BUKA')->orderBy('id')->get()
+            $ids = HrisLowongan::query()->dicari()->orderBy('id')->get()
                 ->filter(fn (HrisLowongan $low) => self::kriteria($low) !== [])
                 ->sortByDesc(fn (HrisLowongan $low) => $low->id === $l->lowongan_id)->take(self::MAKS_LOWONGAN)->pluck('id')->all();
         }
@@ -523,7 +523,7 @@ final class HrisCvAnalisa
         foreach ($h['cocok'] as $id => $c) {
             $w = $low[$id] ?? null;
             if ($w !== null) {
-                $cocok[] = ['lowongan_id' => (string) $id, 'posisi' => (string) $w->posisi, 'buka' => $w->status === 'BUKA',
+                $cocok[] = ['lowongan_id' => (string) $id, 'posisi' => (string) $w->posisi, 'buka' => $w->sedangDicari(),
                     'kelompok' => $c['kelompok'], 'skor' => $c['skor'], 'kriteria' => $c['kriteria'], 'usang' => $c['sidik'] !== self::sidikLowongan($w)];
             }
         }
