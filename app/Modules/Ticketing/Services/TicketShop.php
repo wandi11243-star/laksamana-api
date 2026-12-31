@@ -325,12 +325,18 @@ class TicketShop
         return $this->ems->emsRows('ticketClasses', ['event_id' => $eid]);
     }
 
+    /** Places of a class nobody has now: a guest who went home (`left`) made theirs free again. */
+    public static function unsold(array $class): int
+    {
+        return (int) $class['quota'] - (int) $class['sold'] + (int) ($class['left'] ?? 0);
+    }
+
     /** Sellable tickets per class: quota - sold, minus live Pending orders (they already hold tickets). */
     private function remaining(string $eid): array
     {
         $out = [];
         foreach ($this->classes($eid) as $c) {
-            $out[$c['id']] = max(0, (int) $c['quota'] - (int) $c['sold']);
+            $out[$c['id']] = max(0, self::unsold($c));
         }
         $now = time();
         foreach ($this->ems->emsRows('orders', ['event_id' => $eid, 'payment_status' => 'Pending']) as $o) {
@@ -835,7 +841,7 @@ class TicketShop
         if (! $tk) {
             throw new Exception('Tiket tidak ditemukan.');
         }
-        if (($tk['status'] ?? '') !== 'Valid') {
+        if (($tk['status'] ?? '') !== 'Valid' || ! empty($tk['left_at'])) {
             throw new Exception('Tiket ini tidak berlaku lagi.');
         }
         $o = $this->ems->emsRow('orders', (string) ($tk['order_item_id'] ?? ''));

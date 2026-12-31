@@ -257,7 +257,7 @@ class BoxOffice
                     }
                 }
             }
-            $extras = in_array($o['payment_status'] ?? '', ['Pending', 'Paid'], true) ? self::extras($o, $rows) : [];
+            $extras = in_array($o['payment_status'] ?? '', ['Pending', 'Paid'], true) ? array_values(array_filter(self::extras($o, $rows), fn ($e) => ! $e['left'])) : [];
             // standing-only bookings have no seat to hang on, but still need paying;
             // extra chairs are shown at their table
             if (isset($taken[$id]) || $extras || ($pending && isset($o['booking_key']))) {
@@ -269,7 +269,7 @@ class BoxOffice
                     'standing' => self::standingCount($o['items'] ?? []),
                     'voucher_makan' => (bool) ($o['voucher_makan'] ?? false),
                     'tickets' => array_sum(array_map(fn ($it) => max(1, (int) ($it['capacity'] ?? 1)), $o['items'] ?? [])),
-                    'arrived' => $inside[$id] ?? 0,
+                    'arrived' => $inside[$id] ?? 0, 'left' => count($o['left'] ?? []),
                 ];
             }
         }
@@ -281,7 +281,7 @@ class BoxOffice
                 'id' => $c['id'], 'name' => (string) $c['name'], 'price' => (int) $c['price'], 'seated' => $seated,
                 'total' => $seated ? ($count[$c['id']]['total'] ?? 0) : (int) $c['quota'],
                 'free' => $seated ? ($count[$c['id']]['free'] ?? 0)
-                    : max(0, (int) $c['quota'] - (int) $c['sold'] - ($pendingStanding[$c['id']] ?? 0)),
+                    : max(0, TicketShop::unsold($c) - ($pendingStanding[$c['id']] ?? 0)),
             ];
         }
 
@@ -504,6 +504,7 @@ class BoxOffice
             if (! $items) {
                 throw new BoxOfficeError('Belum ada kursi atau tiket yang dipilih.');
             }
+            $this->requireNotLeft($order, array_column($items, 'seat_id'));
             $compliment = (bool) array_filter($order['payments'] ?? [], fn ($p) => empty($p['void']) && ($p['method'] ?? '') === 'compliment');
             foreach ($items as &$it) {
                 if ($compliment) {
@@ -870,6 +871,7 @@ class BoxOffice
                 $classes[$c['id']] = $c;
             }
             $new = [...$this->seatItems($eventId, $in['seats'] ?? [], $classes), ...$this->standingItems($eventId, $in['general'] ?? [], $classes)];
+            $this->requireNotLeft($order, array_column($new, 'seat_id'));
             if ($places($new) !== $places($gone)) {
                 throw new BoxOfficeError('Penggantinya harus '.$places($gone).' tiket juga. Untuk menambah orang pakai Tambah meja.', 'count_differs');
             }
@@ -955,6 +957,7 @@ class BoxOffice
     /** Cancel the tickets of places given up in a paid order and put them back on sale. */
     private function releaseTickets(string $orderId, array $gone): void
     {
+        $this->requireNotLeft($this->ems->emsRow('orders', $orderId) ?? [], array_column($gone, 'seat_id'));
         $live = array_values(array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled'));
         $scanned = $this->arrived(array_column($live, 'id'));
         $in = fn (array $t) => ($t['status'] ?? '') === 'Checked-In' || isset($scanned[$t['id']]);
@@ -1072,7 +1075,7 @@ class BoxOffice
      * tables could be chosen counts for the table its note names ("R3", "meja 34").
      *
      * @param  list<array{meja:string,floor:string}>  $seats  the chairs of the plan
-     * @return list<array{line:int,note:string,qty:int,price:int,tier:string,meja:string,floor:string}>
+     * @return list<array{line:int,note:string,qty:int,price:int,tier:string,left:bool,meja:string,floor:string}>
      */
     private static function extras(array $o, array $seats): array
     {
@@ -1096,7 +1099,8 @@ class BoxOffice
                     $at = ['meja' => reset($found), 'floor' => (string) array_key_first($found)];
                 }
             }
-            $out[] = ['line' => $n, 'note' => $note, 'qty' => (int) ($i['capacity'] ?? 1), 'price' => (int) ($i['price'] ?? 0), 'tier' => (string) ($i['tier'] ?? '')] + $at;
+            $out[] = ['line' => $n, 'note' => $note, 'qty' => (int) ($i['capacity'] ?? 1), 'price' => (int) ($i['price'] ?? 0), 'tier' => (string) ($i['tier'] ?? ''),
+                'left' => ! empty($i['left_at'])] + $at;
         }
 
         return $out;
@@ -1460,6 +1464,7 @@ class BoxOffice
     private function takeBack(array &$order, array $by, bool $compliment): void
     {
         $orderId = (string) $order['id'];
+        $this->requireNobodyLeft($order);
         $tickets = $this->ems->emsRows('tickets', ['order_item_id' => $orderId]);
         if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
             throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini. Batalkan masuknya dulu.', 'checked_in', 409);
@@ -1571,6 +1576,7 @@ class BoxOffice
     {
         $orderId = (string) $order['id'];
         $eventId = (string) $order['event_id'];
+        $this->requireNotLeft($order, [$from, $to]);
         $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]),
             fn ($t) => ($t['status'] ?? '') !== 'Cancelled' && ($t['seat_id'] ?? '') === $from);
         $items = array_keys(array_filter($order['items'] ?? [], fn ($i) => ($i['seat_id'] ?? '') === $from));
@@ -1673,6 +1679,7 @@ class BoxOffice
                 throw new BoxOfficeError('Pesanannya sudah dibatalkan.', 'not_found', 409);
             }
             $orderId = (string) $order['id'];
+            $this->requireNobodyLeft($order);
             $tickets = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $orderId]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled');
             if (array_filter($tickets, fn ($t) => ($t['status'] ?? '') === 'Checked-In') || $this->arrived(array_column($tickets, 'id'))) {
                 throw new BoxOfficeError('Sudah ada tamu yang masuk dengan tiket ini. Batalkan masuknya dulu.', 'checked_in', 409);
@@ -1770,6 +1777,9 @@ class BoxOffice
             $rows = $this->presence(array_column($live, 'id'));
             $inside = array_values(array_filter($live, fn ($t) => $t['status'] === 'Checked-In' || ($rows[$t['id']]['in'] ?? false)));
             $total = count($inside);
+            // guests who already went home did come; only those still here can be taken back
+            $home = array_column($order['left'] ?? [], 'ticket_id');
+            $inside = array_values(array_filter($inside, fn ($t) => ! in_array($t['id'], $home, true)));
             usort($inside, fn ($a, $b) => strcmp($rows[$b['id']]['key'] ?? '', $rows[$a['id']]['key'] ?? ''));
             $out = array_slice($inside, 0, max(0, $total - $count));
             foreach ($out as $t) {
@@ -1791,6 +1801,211 @@ class BoxOffice
         });
     }
 
+    /**
+     * Which guests of an order can go home now, and which can come back.
+     *
+     * @return array{leave:array<string,mixed>, back:array<string,mixed>}
+     */
+    public function departures(string $orderId): array
+    {
+        $order = $this->ems->emsRow('orders', $orderId);
+        if (! $order) {
+            throw new BoxOfficeError('Pesanan tidak ditemukan.', 'not_found', 404);
+        }
+        $out = [];
+        foreach (['leave' => false, 'back' => true] as $side => $left) {
+            $guests = $this->guests($order, $left);
+            $seats = [];
+            foreach (array_keys($guests['seats']) as $id) {
+                $s = $this->ems->emsRow('seats', (string) $id);
+                $seats[] = ['id' => (string) $id, 'label' => (string) ($s['table_no'] ?? $s['seat_no'] ?? $guests['seats'][$id]['seat_label'] ?? ''),
+                    'meja' => (string) ($s['meja'] ?? ''), 'floor' => (string) ($s['floor'] ?? '1')];
+            }
+            $lines = array_filter(self::extras($order, $this->ems->emsRows('seats', ['event_id' => $order['event_id']])), fn ($e) => isset($guests['extras'][$e['line']]));
+            $out[$side] = ['seats' => $seats, 'standing' => count($guests['standing']), 'extras' => array_values($lines)];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Guests go home: their chairs (or standing places) are open for the next
+     * guests. Tickets, money and the arrival count stay as they are; the ticket
+     * remembers the chair it had, so the same guests can come back to it.
+     *
+     * @param  array{key:string,seat_ids?:list<string>,standing?:int,extras?:list<int>}  $in
+     * @return array{left:int,tickets:int}
+     */
+    public function leave(string $orderId, array $in, array $by): array
+    {
+        return $this->changeOver($orderId, $in, $by, false);
+    }
+
+    /** The same guests are back: into the same chairs, as long as nobody took them. */
+    public function comeBack(string $orderId, array $in, array $by): array
+    {
+        $this->shop->sweepHolds();
+
+        return $this->changeOver($orderId, $in, $by, true);
+    }
+
+    private function changeOver(string $orderId, array $in, array $by, bool $back): array
+    {
+        return $this->atomic(fn () => $this->records->write(function () use ($orderId, $in, $by, $back) {
+            $order = $this->ems->emsRow('orders', $orderId);
+            if (! $order) {
+                throw new BoxOfficeError('Pesanan tidak ditemukan.', 'not_found', 404);
+            }
+            $total = array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $order['items'] ?? []));
+            if (in_array($in['key'], $order['left_keys'] ?? [], true)) {
+                return ['left' => count($order['left'] ?? []), 'tickets' => $total]; // the same button press arriving twice
+            }
+            if (($order['payment_status'] ?? '') !== 'Paid') {
+                throw new BoxOfficeError('Pesanan belum lunas. Terima bayar dulu.', 'not_paid', 409);
+            }
+            $guests = $this->guests($order, $back);
+            $changed = new BoxOfficeError('Datanya sudah berubah. Muat ulang dulu.', 'guests_changed', 409);
+            $moving = [];
+            $names = [];
+            foreach ($in['seat_ids'] ?? [] as $id) {
+                $t = $guests['seats'][$id] ?? throw $changed;
+                $moving[] = $t;
+                $names[] = (string) ($t['seat_label'] ?? '');
+            }
+            $names = $names ? ['kursi '.implode(', ', $names)] : [];
+            $standing = array_slice($guests['standing'], 0, (int) ($in['standing'] ?? 0));
+            if (count($standing) !== (int) ($in['standing'] ?? 0)) {
+                throw $changed;
+            }
+            if ($standing) {
+                $names[] = count($standing).' tiket tanpa kursi';
+                if ($back) {
+                    $this->requireRoom((string) $order['event_id'], $standing);
+                }
+            }
+            $extras = [];
+            foreach ($in['extras'] ?? [] as $line) {
+                $extras = [...$extras, ...($guests['extras'][$line] ?? throw $changed)];
+                $names[] = count($guests['extras'][$line]).' kursi ekstra '.$order['items'][$line]['label'];
+                if ($back) {
+                    unset($order['items'][$line]['left_at']);
+                } else {
+                    $order['items'][$line]['left_at'] = gmdate('c');
+                }
+            }
+            $moving = [...$moving, ...$standing, ...$extras];
+            if (! $moving) {
+                throw new BoxOfficeError($back ? 'Pilih dulu tamu yang masuk lagi.' : 'Pilih dulu tamu yang pulang.');
+            }
+
+            $byClass = [];
+            foreach ($moving as $t) {
+                $seatId = (string) ($back ? $t['left_seat_id'] ?? '' : $t['seat_id'] ?? '');
+                if ($seatId !== '') {
+                    $seat = $this->seat((string) $order['event_id'], $seatId);
+                    if ($back) {
+                        if (SeatLayout::off($seat)) {
+                            throw new BoxOfficeError('Meja kursi '.($t['seat_label'] ?? '').' sedang nonaktif.', 'table_off', 409);
+                        }
+                        $this->requireFree($seat);
+                    }
+                    $seat['status'] = $back ? 'Sold' : 'Available';
+                    $this->ems->emsSetSeatStatus($seatId, $seat['status'], $seat, $this->ems->nowMs());
+                }
+                $version = $this->records->find('tickets', (string) $t['id'])['version'];
+                $this->records->updateUnlocked('tickets', (string) $t['id'], $back
+                    ? ['seat_id' => $seatId, 'left_seat_id' => '', 'left_at' => '']
+                    : ['seat_id' => '', 'left_seat_id' => $seatId, 'left_at' => gmdate('c')], $version, true);
+                $byClass[$t['ticket_class_id'] ?? ''] = ($byClass[$t['ticket_class_id'] ?? ''] ?? 0) + 1;
+            }
+            foreach ($byClass as $classId => $n) {
+                if ($c = $this->ems->emsRow('ticketClasses', (string) $classId)) {
+                    $c['left'] = max(0, (int) ($c['left'] ?? 0) + ($back ? -$n : $n));
+                    $this->ems->emsSetClassSold((string) $classId, (int) $c['sold'], $c, $this->ems->nowMs());
+                }
+            }
+
+            $ids = array_column($moving, 'id');
+            $order['left'] = $back
+                ? array_values(array_filter($order['left'] ?? [], fn ($l) => ! in_array($l['ticket_id'], $ids, true)))
+                : [...$order['left'] ?? [], ...array_map(fn ($t) => ['ticket_id' => $t['id'], 'seat_id' => (string) ($t['seat_id'] ?? '')], $moving)];
+            $order['left_keys'][] = $in['key'];
+            $order['log'][] = self::entry($by, $back ? 'came_back' : 'left', count($moving).' orang: '.implode(', ', $names));
+            $this->shop->saveOrder($order);
+
+            return ['left' => count($order['left']), 'tickets' => $total];
+        }));
+    }
+
+    /**
+     * Tickets of guests who are inside, or (`$left`) who went home. An extra
+     * chair line goes as a whole.
+     *
+     * @return array{seats:array<string,array>, standing:list<array>, extras:array<int,list<array>>}
+     */
+    private function guests(array $order, bool $left): array
+    {
+        $live = array_filter($this->ems->emsRows('tickets', ['order_item_id' => $order['id']]), fn ($t) => ($t['status'] ?? '') !== 'Cancelled');
+        $scanned = $this->arrived(array_values(array_column($live, 'id')));
+        $home = array_column($order['left'] ?? [], 'ticket_id');
+        $out = ['seats' => [], 'standing' => [], 'extras' => []];
+        $extra = [];
+        foreach ($live as $t) {
+            if (in_array($t['id'], $home, true) !== $left || (! $left && ($t['status'] ?? '') !== 'Checked-In' && ! isset($scanned[$t['id']]))) {
+                continue;
+            }
+            $seatId = (string) ($left ? $t['left_seat_id'] ?? '' : $t['seat_id'] ?? '');
+            if ($seatId !== '') {
+                $out['seats'][$seatId] = $t;
+            } elseif (($t['kind'] ?? '') === 'extra') {
+                $extra[($t['ticket_class_id'] ?? '').'|'.($t['seat_label'] ?? '')][] = $t;
+            } else {
+                $out['standing'][] = $t;
+            }
+        }
+        foreach ($order['items'] ?? [] as $line => $it) {
+            if (($it['kind'] ?? '') === 'extra' && ! empty($it['left_at']) === $left) {
+                $key = $it['class_id'].'|'.$it['label'];
+                $qty = max(1, (int) ($it['capacity'] ?? 1));
+                if (count($extra[$key] ?? []) >= $qty) {
+                    $out['extras'][$line] = array_splice($extra[$key], 0, $qty);
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** Standing guests can only come back while their class has places. */
+    private function requireRoom(string $eventId, array $tickets): void
+    {
+        $classes = array_column($this->ems->emsRows('ticketClasses', ['event_id' => $eventId]), null, 'id');
+        foreach (array_count_values(array_column($tickets, 'ticket_class_id')) as $classId => $qty) {
+            $this->standingItems($eventId, [['class_id' => (string) $classId, 'qty' => $qty]], $classes);
+        }
+    }
+
+    /** @return array<string,true> chairs this order gave up when its guests went home */
+    private static function leftSeats(array $order): array
+    {
+        return array_fill_keys(array_filter(array_column($order['left'] ?? [], 'seat_id')), true);
+    }
+
+    /** @param  list<string>  $seatIds */
+    private function requireNotLeft(array $order, array $seatIds): void
+    {
+        if (array_intersect_key(self::leftSeats($order), array_flip($seatIds))) {
+            throw new BoxOfficeError('Tamu pesanan ini sudah pulang dari kursi itu. Tekan Masuk lagi dulu.', 'guests_left', 409);
+        }
+    }
+
+    private function requireNobodyLeft(array $order): void
+    {
+        if (! empty($order['left'])) {
+            throw new BoxOfficeError('Tamu pesanan ini sudah datang dan pulang. Tekan Masuk lagi, lalu Batalkan masuk dulu.', 'guests_left', 409);
+        }
+    }
+
     public function tickets(string $orderId): array
     {
         if (! $this->ems->emsRow('orders', $orderId)) {
@@ -1801,7 +2016,9 @@ class BoxOffice
             if (($t['status'] ?? '') === 'Cancelled') {
                 continue;
             }
-            $seat = ($t['seat_id'] ?? '') !== '' ? $this->ems->emsRow('seats', (string) $t['seat_id']) : null;
+            // the e-ticket of a guest who went home still names the chair they had
+            $seatId = (string) (($t['seat_id'] ?? '') !== '' ? $t['seat_id'] : ($t['left_seat_id'] ?? ''));
+            $seat = $seatId !== '' ? $this->ems->emsRow('seats', $seatId) : null;
             $class = $this->ems->emsRow('ticketClasses', (string) ($t['ticket_class_id'] ?? ''));
             $out[] = [
                 'id' => $t['id'], 'number' => (string) ($t['ticket_number'] ?? ''), 'qr' => (string) ($t['qr_token'] ?? ''),
@@ -1926,7 +2143,9 @@ class BoxOffice
         foreach ($orders as $o) {
             $ids = array_values(array_unique(array_filter([...array_column($o['items'] ?? [], 'seat_id'), ...($held[$o['id']] ?? [])])));
             $sold = array_column($o['items'] ?? [], null, 'seat_id');
-            $mine = array_values(array_filter(array_map(fn ($id) => $seats[$id] ?? (isset($sold[$id]['label']) ? [
+            // a chair given up by guests who went home is history: no id, so nothing can be done with it
+            $gone = self::leftSeats($o);
+            $mine = array_values(array_filter(array_map(fn ($id) => isset($seats[$id]) ? (isset($gone[$id]) ? ['id' => '', 'left' => true] : []) + $seats[$id] : (isset($sold[$id]['label']) ? [
                 'id' => '', 'label' => (string) $sold[$id]['label'], 'meja' => (string) ($sold[$id]['meja'] ?? ''), 'area' => '', 'floor' => (string) ($sold[$id]['floor'] ?? '1'),
             ] : null), $ids)));
             $status = (string) ($o['payment_status'] ?? '');
@@ -1948,7 +2167,7 @@ class BoxOffice
                 'channel' => (string) ($o['channel'] ?? ''), ...$money, 'extras' => $extras, 'ticket_only' => (bool) ($o['ticket_only'] ?? false), 'open_bill' => (bool) ($o['open_bill'] ?? false),
                 'due_at' => $o['due_at'] ?? null, 'created' => $o['created'] ?? null, 'by' => (string) ($o['recorded_by'] ?? ''),
                 'promo' => (string) ($o['promo']['name'] ?? ''),
-                'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0,
+                'box_office' => isset($o['booking_key']), 'seats' => $mine, 'arrived' => $inOrder[$o['id']] ?? 0, 'left' => count($o['left'] ?? []),
                 'tickets' => array_sum(array_map(fn ($i) => max(1, (int) ($i['capacity'] ?? 1)), $o['items'] ?? [])),
                 'refund' => self::refundView($o, $refunds[$o['id']] ?? null),
                 'standing' => self::standingCount($o['items'] ?? []),
@@ -2255,7 +2474,7 @@ class BoxOffice
             if (! $c || ! empty($c['is_seated'])) {
                 throw new BoxOfficeError('Kelas tiket ini tidak dijual tanpa kursi.', 'unknown_class');
             }
-            $left = (int) $c['quota'] - (int) $c['sold'];
+            $left = TicketShop::unsold($c);
             foreach ($this->ems->emsRows('orders', ['event_id' => $eventId, 'payment_status' => 'Pending']) as $o) {
                 if (! empty($o['expires_at']) && strtotime($o['expires_at']) < time()) {
                     continue;
