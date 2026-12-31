@@ -49,6 +49,12 @@ class SeatLayout
     /** The Lantai 2 tables of the screen's "Pasang meja Reguler", which take the place of the chairs only drawn there. */
     private const REGULAR_TABLE = '/^(5[1-5]|6[1-9]|7[1-5]|8[1-7])$/';
 
+    /** Chairs older house plans had at the two glass tables of Lantai 1, which have two each now: number => table. */
+    private const RETIRED = ['209' => 'KC 1', '210' => 'KC 1', '257' => 'KC 2', '258' => 'KC 2'];
+
+    /** A chair further than this from its table's edge has lost it. */
+    private const NEAR = 60;
+
     /** Is this seat row hidden because its table is switched off? */
     public static function off(array $seat): bool
     {
@@ -292,7 +298,8 @@ class SeatLayout
                 $house[$key((string) $o['floor'], $o['kind'], $o, (string) $o['label'])][] = $o;
             }
 
-            $moves = $drops = $tables = $seated = $loose = $classes = [];
+            $moves = $drops = $tables = $seated = $loose = $classes = $own = [];
+            $taken = $this->taken($eventId, array_column($seats, null, 'id'));
             $numbered = $found = 0;
             foreach ($seats as $s) {
                 $kind = (string) ($s['kind'] ?? 'seat');
@@ -309,6 +316,14 @@ class SeatLayout
                 }
                 if ($kind === 'seat') {
                     $numbered++;
+                    if ($o === null && $floor === '1' && (self::RETIRED[$label] ?? null) === $meja && ! isset($taken[$s['id']])) {
+                        $drops[] = (string) $s['id'];
+
+                        continue;
+                    }
+                    if ($o === null && $meja !== '') {
+                        $own[] = $s;
+                    }
                     $classes[$floor][] = (string) ($s['ticket_class_id'] ?? '');
                     $found += $o === null ? 0 : 1;
                     $meja = $o === null ? $meja : (string) $o['meja'];
@@ -332,6 +347,7 @@ class SeatLayout
             if ($numbered === 0 || $found < $numbered * 0.8) {
                 throw new BoxOfficeError('Denah event ini bukan dari denah bawaan, jadi tidak bisa diperbarui otomatis.', 'not_house', 409);
             }
+            $moves += self::follow($own, $seats, $moves);
             // a table the house plan no longer draws stays only while a seat still belongs to it
             foreach ($loose as [$id, $kind, $floor, $label]) {
                 // the Regular tables stay without one too: Regular is sold by quota, they only stand there
@@ -522,6 +538,59 @@ class SeatLayout
     private static function isRegular(string $floor, string $table): bool
     {
         return $floor === '2' && preg_match(self::REGULAR_TABLE, trim($table)) === 1;
+    }
+
+    /**
+     * Seats the house plan does not know go along with their table; one that
+     * lost its table in an earlier update gets the clearest spot around it.
+     *
+     * @param  list<array<string,mixed>>  $own
+     * @param  list<array<string,mixed>>  $seats
+     * @param  array<string,array<string,mixed>>  $moves
+     * @return array<string,array{x:float,y:float}>
+     */
+    private static function follow(array $own, array $seats, array $moves): array
+    {
+        $box = fn (array $s) => array_map(floatval(...), [$s['x'] ?? 0, $s['y'] ?? 0, $s['w'] ?? 44, $s['h'] ?? 44]);
+        $tables = $others = [];
+        $ids = array_flip(array_column($own, 'id'));
+        foreach ($seats as $s) {
+            $now = ($moves[(string) $s['id']] ?? []) + $s;
+            if (($s['kind'] ?? 'seat') === 'table') {
+                $tables[($s['floor'] ?? '1').'|'.trim((string) ($s['table_no'] ?? ''))] = [$box($s), $box($now)];
+            } elseif (($s['kind'] ?? 'seat') === 'seat' && ! isset($ids[$s['id']])) {
+                $others[$s['floor'] ?? '1'][] = $box($now);
+            }
+        }
+        $out = [];
+        foreach ($own as $s) {
+            $floor = (string) ($s['floor'] ?? '1');
+            [$from, $to] = $tables[$floor.'|'.trim((string) $s['meja'])] ?? [null, null];
+            [$x, $y, $w, $h] = $box($s);
+            if ($to !== null) {
+                $x += $to[0] + $to[2] / 2 - $from[0] - $from[2] / 2;
+                $y += $to[1] + $to[3] / 2 - $from[1] - $from[3] / 2;
+                $gap = hypot(max($to[0] - $x - $w, 0, $x - $to[0] - $to[2]), max($to[1] - $y - $h, 0, $y - $to[1] - $to[3]));
+                if ($gap > self::NEAR) {
+                    [$left, $midX, $right] = [$to[0] - $w - 10, $to[0] + ($to[2] - $w) / 2, $to[0] + $to[2] + 10];
+                    [$top, $midY, $foot] = [$to[1] - $h - 10, $to[1] + ($to[3] - $h) / 2, $to[1] + $to[3] + 10];
+                    $best = -1.0;
+                    foreach ([[$right, $midY], [$left, $midY], [$midX, $top], [$midX, $foot], [$right, $top], [$left, $top], [$right, $foot], [$left, $foot]] as [$a, $b]) {
+                        $clear = min([1e6, ...array_map(fn ($k) => hypot($k[0] - $a, $k[1] - $b), $others[$floor] ?? [])]);
+                        if ($clear > $best) {
+                            [$best, $x, $y] = [$clear, $a, $b];
+                        }
+                    }
+                }
+            }
+            $others[$floor][] = [$x, $y, $w, $h];
+            $next = ['x' => max(0, round($x)), 'y' => max(0, round($y))];
+            if (self::differs($s, $next)) {
+                $out[(string) $s['id']] = $next;
+            }
+        }
+
+        return $out;
     }
 
     /** A chair, or the strip for its tables, that the house plan only draws. */
