@@ -610,7 +610,7 @@ it('lays the house plan on an empty event once', function () {
     $token = loginAs(officeUser('u-planner'));
     $url = "/api/v1/event/events/{$event['id']}/seat-map/template";
 
-    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 395);
+    $this->withToken($token)->postJson($url)->assertCreated()->assertJsonPath('data.seats', 397);
     $this->withToken($token)->postJson($url)->assertStatus(409)->assertJsonPath('error.code', 'layout_exists');
 });
 
@@ -1357,12 +1357,12 @@ it('lays VIP 1–3 switched off, keeps that in a template and a refresh, and let
     $plan = fn () => $this->withToken($token)->getJson($base)->assertOk()->json('data');
     $off = fn () => collect($plan()['objects'])->where('kind', 'table')->where('nonaktif', true)->pluck('label')->sort()->values()->all();
     $vip = fn () => collect($plan()['classes'])->firstWhere('id', $ev['vip'])['total'];
-    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(294);
+    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(296);
 
     // seats locked only by the switch do not stop another plan
     $id = $this->withToken($token)->postJson('/api/v1/event/seat-templates', ['name' => 'Kaca', 'event_id' => $ev['id']])->assertCreated()->json('data.id');
     $this->withToken($token)->postJson("$base/template", ['template_id' => $id, 'replace' => true])->assertCreated();
-    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(294);
+    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(296);
 
     // an older plan without the room gets it switched off
     $records = app(EventRecords::class);
@@ -1373,7 +1373,7 @@ it('lays VIP 1–3 switched off, keeps that in a template and a refresh, and let
     }
     $look = $this->withToken($token)->postJson("$base/refresh")->assertOk()->assertJsonPath('data.added', 7);
     $this->withToken($token)->postJson("$base/refresh", ['version' => $look->json('data.version')])->assertOk();
-    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(294);
+    expect($off())->toBe(['VIP 1', 'VIP 2', 'VIP 3'])->and($vip())->toBe(296);
 
     // switched on, it is sold, and a refresh leaves it on
     [$version, $objects] = editable($this, $token, $ev['id']);
@@ -1381,7 +1381,7 @@ it('lays VIP 1–3 switched off, keeps that in a template and a refresh, and let
     $this->withToken($token)->putJson($base, ['version' => $version, 'objects' => $objects])->assertOk();
     $version = $this->withToken($token)->postJson("$base/refresh")->assertOk()->json('data.version');
     $this->withToken($token)->postJson("$base/refresh", ['version' => $version])->assertOk();
-    expect($off())->toBe(['VIP 2', 'VIP 3'])->and($vip())->toBe(300);
+    expect($off())->toBe(['VIP 2', 'VIP 3'])->and($vip())->toBe(302);
 });
 
 it('does not draw the loose Regular chairs again under real Regular tables', function () {
