@@ -9,6 +9,7 @@ use App\Modules\Hris\Models\HrisLowongan;
 use App\Modules\Hris\Services\HrisError;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Modules\Hris\Services\HrisRekrutmenService;
+use App\Modules\Hris\Services\HrisSaringCepat;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -58,7 +59,12 @@ final class HrisLowonganController extends HrisBaseController
             'tentang_peran' => ['sometimes', 'nullable', 'string', 'max:5000'], 'tanggung_jawab' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'kualifikasi_publik' => ['sometimes', 'nullable', 'string', 'max:5000'], 'waktu_kerja' => ['sometimes', 'array', 'max:4'], 'waktu_kerja.*' => ['string', 'max:12'],
             'usia_min' => ['sometimes', 'nullable', 'integer', 'min:15', 'max:70'], 'tampil' => ['sometimes', 'in:WEBSITE,LINK'],
-            'syarat_wajib' => ['sometimes', 'nullable', 'string', 'max:2000']]);
+            'syarat_wajib' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'saring' => ['sometimes', 'nullable', 'array'],
+            'saring.kata_cocok' => ['nullable', 'array', 'max:30'], 'saring.kata_cocok.*' => ['string', 'max:60'],
+            'saring.kata_berkaitan' => ['nullable', 'array', 'max:30'], 'saring.kata_berkaitan.*' => ['string', 'max:60'],
+            'saring.pendidikan_min' => ['nullable', 'in:'.implode(',', HrisSaringCepat::PENDIDIKAN)],
+            'saring.kota' => ['nullable', 'string', 'max:60'], 'saring.wajib_domisili' => ['nullable', 'boolean']]);
 
         return $this->run(fn () => $this->rekrutmen->bentukLowongan($this->rekrutmen->ubahLowongan($me, $this->findLowongan($id), $d)));
     }

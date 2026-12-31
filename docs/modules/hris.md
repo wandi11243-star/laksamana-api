@@ -218,6 +218,14 @@ up to 8 vacancies and their criteria in one call to the provider behind
   never set apart, only kept from Potensial. HR reviews that list and archives
   it with one press (`HrisCvArsip`: `DITOLAK`, reason `Tidak memenuhi syarat
   wajib`, with the requirement and the quote; undo with "Batalkan keputusan").
+- **Quick screening** (`HrisSaringCepat`, rules only, up to 23 points) scores an
+  applicant from the form, or from the CV text when HR uploaded it, by the
+  keywords of the vacancy (`hris_lowongan.saring`). It is worked out when read and
+  never stored. A missed requirement and the "Perlu dicek" flags
+  (`HrisTandaPelamar`) only label; nobody is moved or rejected by them.
+- **Personal traits** (age, gender, religion, ethnicity, marital status, health,
+  looks) are left out of every score: `HrisKriteriaTerlarang` drops such a
+  criterion and HR sees which ones were dropped.
 - The public list of duties (`tanggung_jawab`) goes along as context, so the AI
   can tell related experience; it is not scored.
 - **Provider:** NusaRouter, `POST https://api.nusarouter.com/v1/messages` with a

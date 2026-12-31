@@ -66,7 +66,7 @@ final class HrisCvPemindai
      */
     public static function cocok(string $teks, ?string $kriteria, ?string $posisi = null): ?array
     {
-        $butir = self::butir((string) $kriteria);
+        $butir = HrisKriteriaTerlarang::buang(self::butir((string) $kriteria));
         if ($butir === []) {
             return null;
         }
@@ -119,7 +119,7 @@ final class HrisCvPemindai
     {
         $pendidikan = null;
         foreach (['S2' => '/\b(S-?2|magister)\b/iu', 'S1' => '/\b(S-?1|D-?(4|IV)|sarjana)\b/iu', 'D3' => '/\b(D-?(3|III)|diploma)\b/iu',
-            'SMA/SMK' => '/\b(SMA|SMK|SMU|MAN|STM|SLTA)\b/iu', 'SMP' => '/\b(SMP|MTs|SLTP)\b/iu'] as $jenjang => $pola) {
+            'SMA/SMK' => '/\b(?i:SMA|SMK|SMU|STM|SLTA|aliyah)\b|\bMAN\b/u', 'SMP' => '/\b(SMP|MTs|SLTP)\b/iu'] as $jenjang => $pola) {
             if (preg_match($pola, $teks) === 1) {
                 $pendidikan = $jenjang;
                 break;
@@ -127,6 +127,27 @@ final class HrisCvPemindai
         }
 
         return ['pendidikan' => $pendidikan, 'pengalaman_tahun' => self::tahunPengalaman($teks)];
+    }
+
+    /** The lines under the work heading, or the whole text of a CV without headings. */
+    public static function bagianKerja(string $teks): string
+    {
+        $kerja = [];
+        $di = $ada = false;
+        foreach (preg_split('/\R/u', $teks) ?: [] as $baris) {
+            if (count(preg_split('/\s+/u', trim($baris)) ?: []) <= 4) {
+                if (preg_match('/pengalaman|riwayat\s+(?:kerja|pekerjaan)|experience|employment/iu', $baris) === 1) {
+                    $di = $ada = true;
+                } elseif (preg_match('/pendidikan|education|keahlian|skill|sertifikat|pelatihan|data\s+(?:diri|pribadi)|hobi|bahasa/iu', $baris) === 1) {
+                    $di = false;
+                }
+            }
+            if ($di) {
+                $kerja[] = $baris;
+            }
+        }
+
+        return $ada && count($kerja) > 1 ? implode("\n", $kerja) : $teks;
     }
 
     /** Years of experience a criterion asks for; ages ("usia 18 tahun") are not experience. */

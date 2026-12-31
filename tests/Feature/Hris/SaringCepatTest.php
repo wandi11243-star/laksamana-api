@@ -1,0 +1,103 @@
+<?php
+
+use App\Modules\Hris\Models\HrisKandidat;
+use App\Modules\Hris\Models\HrisLamaran;
+use App\Modules\Hris\Models\HrisLowongan;
+use App\Modules\Hris\Models\HrisWawancara;
+use App\Modules\Hris\Services\HrisKarirService;
+use App\Modules\Hris\Services\NomorHp;
+use Illuminate\Support\Facades\DB;
+
+require_once __DIR__.'/helpers.php';
+require_once __DIR__.'/karir_helpers.php';
+
+/*
+ * Quick screening on the applicant list: score, order, filter, flags and
+ * filing several at once. Every applicant here is made up.
+ */
+
+function calonPalsu(?HrisLowongan $low, string $nama, string $hp, array $l = [], array $k = []): HrisLamaran
+{
+    $orang = HrisKandidat::query()->create($k + ['nama' => $nama, 'hp' => NomorHp::normal($hp), 'hp_hash' => NomorHp::hash($hp),
+        'domisili' => 'Pekanbaru', 'sumber_awal' => 'WEBSITE', 'terakhir_aktif_at' => 1]);
+
+    return HrisLamaran::query()->create($l + ['kandidat_id' => $orang->id, 'lowongan_id' => $low?->id, 'tahap' => 'PRASELEKSI', 'sumber' => 'WEBSITE',
+        'formulir' => ['pengalaman_lama' => 'SATU_TIGA', 'pengalaman' => 'Barista di kafe', 'domisili' => 'Pekanbaru']]);
+}
+
+beforeEach(function () {
+    hrisMakeHr('u-dwipa');
+    $this->h = ['Authorization' => 'Bearer '.hrisToken('u-dwipa')];
+    $this->barista = karirLowongan();
+    $this->kasir = karirLowongan(['posisi' => 'Kasir']);
+});
+
+it('orders applicants by score and filters by vacancy, keeping those without one', function () {
+    $sopir = calonPalsu($this->barista, 'Sopir Contoh', '081300000001', ['formulir' => ['pengalaman_lama' => 'LEBIH_3', 'pengalaman' => 'Sopir truk', 'domisili' => 'Pekanbaru']]);
+    $bagus = calonPalsu($this->barista, 'Barista Contoh', '081300000002');
+    $kosong = calonPalsu($this->barista, 'Kosong Contoh', '081300000003', ['formulir' => ['pengalaman_lama' => 'LEBIH_3']]);
+    $bebas = calonPalsu(null, 'Bebas Contoh', '081300000004', ['formulir' => null, 'sumber' => 'LAINNYA', 'teks_cv' => "Pengalaman Kerja\nKasir Toko 2020 - 2022"]);
+    $kasir = calonPalsu($this->kasir, 'Kasir Contoh', '081300000005');
+
+    $url = '/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=NILAI';
+    $r = test()->getJson("{$url}&lowongan={$this->barista->id}", $this->h)->assertOk();
+    expect($r->json('data.*.lamaran_id'))->toBe([$bagus->id, $sopir->id, $bebas->id, $kosong->id])
+        ->and($r->json('data.0.saring'))->toMatchArray(['posisi' => 'Barista', 'skor' => 21, 'maks' => 23, 'cukup' => true])
+        ->and($r->json('data.0.saring.rincian.0.alasan'))->toBe('"barista" ada di jawaban formulir.')
+        ->and($r->json('data.3.saring.cukup'))->toBeFalse()->and($r->json('data.0.analisa'))->toBeNull();
+
+    $semua = collect(test()->getJson($url, $this->h)->assertOk()->json('data'))->keyBy('lamaran_id');
+    expect($semua)->toHaveCount(5)->and($semua[$bebas->id]['saring']['posisi'])->toBe('Kasir')->and($semua[$kasir->id]['saring']['posisi'])->toBe('Kasir');
+    test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=SKOR_BOT', $this->h)->assertOk()->assertJsonCount(5, 'data');
+    test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?urut=ACAK', $this->h)->assertStatus(422);
+});
+
+it('keeps HR settings per vacancy, copies them, and never shows them in public', function () {
+    $ubah = fn (array $saring) => test()->patchJson("/api/v1/hris/lowongan/{$this->barista->id}",
+        ['saring' => $saring, 'berubah' => (int) $this->barista->fresh()->version], $this->h);
+    $ubah(['kata_cocok' => ['Peracik kopi'], 'pendidikan_min' => 'SMA/SMK', 'wajib_domisili' => true])->assertOk()
+        ->assertJsonPath('data.saring.kata_cocok', ['Peracik kopi'])->assertJsonPath('data.saring.bawaan', false);
+    $ubah(['kata_cocok' => ['Wanita']])->assertStatus(422);
+    $ubah(['pendidikan_min' => 'TK'])->assertStatus(422);
+    test()->postJson("/api/v1/hris/lowongan/{$this->barista->id}/duplikat", [], $this->h)->assertCreated()->assertJsonPath('data.saring.wajib_domisili', true);
+
+    $l = calonPalsu($this->barista, 'Medan Contoh', '081300000006', ['formulir' => ['pengalaman_lama' => 'BELUM', 'domisili' => 'Medan'], 'teks_cv' => 'Pendidikan SMP Contoh']);
+    $s = test()->getJson("/api/v1/hris/lamaran/{$l->id}", $this->h)->assertOk()->json('data.saring.syarat');
+    expect(array_column($s, 'status'))->toBe(['TIDAK', 'TIDAK'])->and($l->fresh()->tahap)->toBe('PRASELEKSI');
+    expect(json_encode(app(HrisKarirService::class)->bentukLowonganPublik($this->barista->fresh())))->not->toContain('Peracik kopi');
+});
+
+it('flags what HR should look at, each with its reason', function () {
+    $lama = calonPalsu($this->kasir, 'Kembar Satu', '081300000007', ['tahap' => 'DITOLAK']);
+    HrisWawancara::query()->create(['lamaran_id' => $lama->id, 'jenis' => 'WAWANCARA', 'mulai_at' => 1_790_000_000_000, 'lokasi' => 'Kantor', 'status' => 'TIDAK_DATANG']);
+    $l = calonPalsu($this->barista, 'Kembar Dua', '081300000007', ['formulir' => ['pengalaman_lama' => 'BELUM', 'domisili' => 'Jl. Melati']]);
+    DB::connection('core')->table('hris_lamaran')->where('id', $l->id)->update(['created_at' => now()->subDays(200)]);
+    DB::connection('core')->table('user')->where('legacy_id', 'u-arif')->update(['no_hp' => '0813-0000-0007', 'aktif' => 1]);
+    $bersih = calonPalsu($this->barista, 'Bersih Contoh', '081300000008');
+
+    $tanda = collect(test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON', $this->h)->assertOk()->json('data'))->pluck('tanda', 'lamaran_id');
+    expect(array_column($tanda[$l->id], 'kode'))->toBe(['DOMISILI', 'LAMARAN_LAMA', 'TIDAK_HADIR', 'HP_DOBEL', 'KARYAWAN'])
+        ->and($tanda[$l->id][3]['alasan'])->toBe('Nomor HP juga dipakai: Kembar Satu.')
+        ->and($tanda[$bersih->id])->toBe([]);
+});
+
+it('files the ticked applicants together and tells which ones could not go', function () {
+    $a = calonPalsu($this->barista, 'Satu Contoh', '081300000009');
+    $b = calonPalsu(null, 'Dua Contoh', '081300000010');
+    $basi = calonPalsu($this->barista, 'Tiga Contoh', '081300000011');
+    $kirim = fn (array $calon, ?string $low = null) => test()->postJson('/api/v1/hris/rekrutmen/calon/pipeline',
+        ['calon' => array_map(fn ($l) => ['lamaran_id' => $l->id, 'berubah' => (int) $l->version + ($l->id === $basi->id ? 5 : 0)], $calon), 'lowongan_id' => $low], $this->h);
+
+    $kirim([$a, $b, $basi])->assertOk()->assertJsonPath('data.dipindah', [$a->id])->assertJsonCount(2, 'data.gagal')
+        ->assertJsonPath('data.gagal.0.nama', 'Dua Contoh')->assertJsonPath('data.gagal.0.alasan', 'Belum punya lowongan. Pilih lowongan tujuannya.');
+    $kirim([$a, $b], $this->kasir->id)->assertOk()->assertJsonPath('data.dipindah', [$b->id]);
+    expect($a->fresh()->tahap)->toBe('BARU')->and($a->fresh()->lowongan_id)->toBe($this->barista->id)
+        ->and($b->fresh()->lowongan_id)->toBe($this->kasir->id)->and($basi->fresh()->tahap)->toBe('PRASELEKSI');
+    $kirim([])->assertStatus(422);
+});
+
+it('is for HR only', function () {
+    $h = ['Authorization' => 'Bearer '.hrisToken('u-arif')];
+    test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=NILAI', $h)->assertForbidden();
+    test()->postJson('/api/v1/hris/rekrutmen/calon/pipeline', ['calon' => []], $h)->assertForbidden();
+});

@@ -420,13 +420,19 @@ final class HrisCvAnalisa
     {
         $sumber = trim((string) $low->kriteria) !== '' ? (string) $low->kriteria : (string) $low->kualifikasi_publik;
 
-        return array_slice(array_values(array_unique([...self::syarat($low), ...self::butir($sumber)])), 0, self::MAKS_KRITERIA);
+        return array_slice(array_values(array_unique([...self::syarat($low), ...HrisKriteriaTerlarang::buang(self::butir($sumber))])), 0, self::MAKS_KRITERIA);
     }
 
     /** @return array<int,string> the must-haves */
     private static function syarat(HrisLowongan $low): array
     {
-        return self::butir((string) $low->syarat_wajib);
+        return HrisKriteriaTerlarang::buang(self::butir((string) $low->syarat_wajib));
+    }
+
+    /** @return array<int,array{teks:string,jenis:string}> criteria left out because they name a personal trait */
+    public static function dilewati(HrisLowongan $low): array
+    {
+        return HrisKriteriaTerlarang::temuan(array_values(array_unique([...self::butir((string) $low->syarat_wajib), ...self::butir((string) $low->kriteria)])));
     }
 
     /** The public list of duties, so the AI can tell related experience from unrelated. */

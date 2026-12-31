@@ -16615,6 +16615,52 @@
                       "WEBSITE",
                       "LINK"
                     ]
+                  },
+                  "saring": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "Quick screening of this vacancy",
+                    "properties": {
+                      "kata_cocok": {
+                        "type": "array",
+                        "maxItems": 30,
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "kata_berkaitan": {
+                        "type": "array",
+                        "maxItems": 30,
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "pendidikan_min": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "SMP",
+                          "SMA/SMK",
+                          "D3",
+                          "S1",
+                          "S2",
+                          null
+                        ]
+                      },
+                      "kota": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "wajib_domisili": {
+                        "type": "boolean"
+                      }
+                    }
                   }
                 }
               }
@@ -16631,7 +16677,7 @@
             }
           }
         ],
-        "description": "BUKA vacancies accept only tentang_peran, tanggung_jawab, kualifikasi_publik, waktu_kerja, usia_min, tampil, tutup_tgl, deskripsi and syarat_wajib; a different posisi/jumlah/biaya_per_orang/kriteria is 422. Audit `lowongan_publik_diubah` lists the changed keys. Closed vacancies are 422."
+        "description": "BUKA vacancies accept only tentang_peran, tanggung_jawab, kualifikasi_publik, waktu_kerja, usia_min, tampil, tutup_tgl, deskripsi, syarat_wajib and saring; a different posisi/jumlah/biaya_per_orang/kriteria is 422. Audit `lowongan_publik_diubah` lists the changed keys. Closed vacancies are 422."
       }
     },
     "/api/v1/hris/lowongan/{id}/duplikat": {
@@ -29737,7 +29783,7 @@
           }
         ],
         "summary": "CVs for the Analisa CV page",
-        "description": "HR or superadmin only. `CALON` lists every PRASELEKSI Lamaran, with or without a CV. Otherwise one row per person, from their newest Lamaran with a CV (`GUGUR`: every Lamaran at BARU or DISARING whose CV fails a must-have of its own vacancy): `lamaran_id`, `kandidat_id`, `nama`, `posisi`, `tahap`, `sumber`, `dibuat`, `cv_terbaca`, `terdaftar[]` (`lowongan_id`, `lamaran_id`, `tahap`) and `analisa` (null or `cocok[]`, best fit first (`lowongan_id`, `posisi`, `buka`, `kelompok` POTENSIAL|PERLU_DICEK|KURANG_COCOK|TIDAK_SYARAT (clearly fails a must-have), `skor` 0-100, `kriteria[]` with `teks`, `status` TERPENUHI|SEBAGIAN|TIDAK_TERLIHAT|BERTENTANGAN `kutipan` from the CV or null and `wajib`, `usang` true when the criteria changed since), `ringkasan`, `kekuatan[]`, `perlu_digali[]`, `pertanyaan[]`, `model`, `oleh`, `waktu`, `usang` (true when the CV changed since)). `meta`: `halaman`, `per_halaman`, `total`, `lowongan[]` (open vacancies: `id`, `posisi`, `divisi`, `kriteria` count, 0 cannot be compared), `maks_lowongan`, `gugur` (applicants under GUGUR), `ai` (`aktif`, `terpakai` this month, `batas`).",
+        "description": "HR or superadmin only. `CALON` lists every PRASELEKSI Lamaran, with or without a CV. Otherwise one row per person, from their newest Lamaran with a CV (`GUGUR`: every Lamaran at BARU or DISARING whose CV fails a must-have of its own vacancy): `lamaran_id`, `kandidat_id`, `nama`, `posisi`, `tahap`, `sumber`, `dibuat`, `cv_terbaca`, `terdaftar[]` (`lowongan_id`, `lamaran_id`, `tahap`) and `analisa` (null or `cocok[]`, best fit first (`lowongan_id`, `posisi`, `buka`, `kelompok` POTENSIAL|PERLU_DICEK|KURANG_COCOK|TIDAK_SYARAT (clearly fails a must-have), `skor` 0-100, `kriteria[]` with `teks`, `status` TERPENUHI|SEBAGIAN|TIDAK_TERLIHAT|BERTENTANGAN `kutipan` from the CV or null and `wajib`, `usang` true when the criteria changed since), `ringkasan`, `kekuatan[]`, `perlu_digali[]`, `pertanyaan[]`, `model`, `oleh`, `waktu`, `usang` (true when the CV changed since)). `meta`: `halaman`, `per_halaman`, `total`, `lowongan[]` (open vacancies: `id`, `posisi`, `divisi`, `kriteria` count, 0 cannot be compared), `maks_lowongan`, `gugur` (applicants under GUGUR), `ai` (`aktif`, `terpakai` this month, `batas`). Every row also has `saring` (quick screening by rules, no AI: `lowongan_id`, `posisi`, `skor` up to `maks` 23, `cukup` false when nothing tells about past work, `rincian[]` with `bagian`, `nilai`, `maks`, `alasan`, `syarat[]` with `syarat`, `status` TERPENUHI|TIDAK|BELUM_JELAS, `alasan`; null without a vacancy) and `tanda[]` (`kode` DOMISILI|LAMARAN_LAMA|TIDAK_HADIR|PERNAH_DIUNDANG|HP_DOBEL|KARYAWAN, `alasan`).",
         "operationId": "getHrisRekrutmenAnalisaCv",
         "parameters": [
           {
@@ -29758,7 +29804,7 @@
           {
             "in": "query",
             "name": "lowongan",
-            "description": "With SUDAH: order by the fit with this vacancy",
+            "description": "With SUDAH: order by the fit with this vacancy. With CALON: only its applicants and those without a vacancy, scored for it",
             "schema": {
               "type": "string"
             }
@@ -29769,6 +29815,20 @@
             "schema": {
               "type": "integer",
               "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "urut",
+            "description": "NILAI: best quick screening first. SKOR_BOT: best AI reading first",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TERBARU",
+                "NILAI",
+                "SKOR_BOT"
+              ],
+              "default": "TERBARU"
             }
           }
         ],
@@ -30023,6 +30083,104 @@
           },
           "422": {
             "description": "validation_failed, cv_tanpa_teks or kriteria_kosong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/hris/rekrutmen/calon/pipeline": {
+      "post": {
+        "tags": [
+          "hris"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "File waiting applicants into the Pipeline",
+        "description": "HR or superadmin only. Moves each PRASELEKSI Lamaran to BARU, into `lowongan_id` or, without it, the vacancy applied for. One that can not move does not stop the rest. `data`: `dipindah[]` (Lamaran ids), `gagal[]` (`lamaran_id`, `nama`, `alasan`).",
+        "operationId": "postHrisRekrutmenCalonPipeline",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "calon"
+                ],
+                "properties": {
+                  "calon": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "lamaran_id",
+                        "berubah"
+                      ],
+                      "properties": {
+                        "lamaran_id": {
+                          "type": "string"
+                        },
+                        "berubah": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "lowongan_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed",
             "content": {
               "application/json": {
                 "schema": {

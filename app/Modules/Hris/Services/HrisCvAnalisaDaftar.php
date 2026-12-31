@@ -20,6 +20,9 @@ final class HrisCvAnalisaDaftar
      */
     public const SUMBER = ['CALON', 'BELUM', 'BUFFER', 'SUDAH', 'GUGUR'];
 
+    /** NILAI: best quick screening first (HrisSaringCepat). SKOR_BOT: best AI reading first. */
+    public const URUT = ['TERBARU', 'NILAI', 'SKOR_BOT'];
+
     /** Stages where a CV is what HR decides on. */
     public const TAHAP_SARING = [HrisLamaranService::PRASELEKSI, 'BARU', 'DISARING'];
 
@@ -28,14 +31,18 @@ final class HrisCvAnalisaDaftar
     public function __construct(
         private readonly HrisCvAnalisa $analisa,
         private readonly HrisRekrutmenBufferService $buffer,
+        private readonly HrisTandaPelamar $tanda,
     ) {}
 
     /** @return array{0:array<int,array<string,mixed>>,1:array<string,mixed>} rows and meta */
-    public function daftar(string $sumber, string $lowonganId, int $halaman): array
+    public function daftar(string $sumber, string $lowonganId, int $halaman, string $urut = 'TERBARU'): array
     {
+        $now = PunchRules::ms();
         // Failing a requirement is about one Lamaran, so there an older one counts too.
         $q = match ($sumber) {
-            'CALON' => $this->dasar()->where('hris_lamaran.tahap', HrisLamaranService::PRASELEKSI),
+            // A CV without a vacancy may fit any of them, so it stays in the list of each.
+            'CALON' => $this->dasar()->where('hris_lamaran.tahap', HrisLamaranService::PRASELEKSI)
+                ->when($lowonganId !== '', fn (Builder $x) => $x->where(fn (Builder $w) => $w->where('hris_lamaran.lowongan_id', $lowonganId)->orWhereNull('hris_lamaran.lowongan_id'))),
             'GUGUR' => $this->gugur(),
             default => $this->dasar()->whereNotNull('hris_lamaran.cv_path')
                 ->whereNotExists(fn ($w) => $w->selectRaw('1')->from('hris_lamaran as baru')
@@ -51,15 +58,85 @@ final class HrisCvAnalisaDaftar
         };
         $total = (clone $q)->count();
         $halaman = max(1, $halaman);
-        $rows = $q->orderByDesc('hris_lamaran.id')->offset(($halaman - 1) * self::PER_HALAMAN)->limit(self::PER_HALAMAN)->get();
+        $dicari = HrisLowongan::query()->dicari()->orderBy('posisi')->get();
+        $sasaran = $lowonganId === '' ? null : HrisLowongan::query()->find($lowonganId);
+        $mulai = ($halaman - 1) * self::PER_HALAMAN;
+        if ($urut === 'NILAI') {
+            $ids = array_slice($this->urutNilai($q, $dicari->all(), $sasaran, $now), $mulai, self::PER_HALAMAN);
+            $rows = $this->dasar()->whereIn('hris_lamaran.id', $ids)->get()->sortBy(fn (HrisLamaran $r) => array_search((string) $r->id, $ids, true))->values();
+        } else {
+            if ($urut === 'SKOR_BOT' && $sumber !== 'SUDAH') {
+                $q->orderByDesc(fn ($w) => $this->skorBot($w, $lowonganId)->selectRaw('max(case when c.kelompok = ? then 0 else c.skor end)', [HrisCvAnalisa::TIDAK_SYARAT]));
+            }
+            $rows = $q->orderByDesc('hris_lamaran.id')->offset($mulai)->limit(self::PER_HALAMAN)->get();
+        }
 
-        return [$this->bentuk($rows->all()), ['halaman' => $halaman, 'per_halaman' => self::PER_HALAMAN, 'total' => $total, 'gugur' => $this->gugur()->count(),
-            'lowongan' => $this->lowongan(), 'maks_lowongan' => HrisCvAnalisa::MAKS_LOWONGAN, 'ai' => $this->analisa->kuota()]];
+        return [$this->bentuk($rows->all(), $dicari->all(), $sasaran, $now), ['halaman' => $halaman, 'per_halaman' => self::PER_HALAMAN, 'total' => $total, 'gugur' => $this->gugur()->count(),
+            'lowongan' => self::lowongan($dicari->all()), 'maks_lowongan' => HrisCvAnalisa::MAKS_LOWONGAN, 'ai' => $this->analisa->kuota()]];
     }
 
     public function satu(HrisLamaran $l): array
     {
-        return $this->bentuk([$this->dasar()->where('hris_lamaran.id', $l->id)->firstOrFail()])[0];
+        return $this->bentuk([$this->dasar()->where('hris_lamaran.id', $l->id)->firstOrFail()], HrisLowongan::query()->dicari()->get()->all(), null, PunchRules::ms())[0];
+    }
+
+    /**
+     * The quick score for the vacancy given, or the best of several.
+     *
+     * @param  array<int,HrisLowongan>  $lowongan
+     * @return array<string,mixed>|null null without a vacancy to compare with
+     */
+    public static function saringUntuk(HrisLamaran $l, ?string $domisili, array $lowongan, int $now): ?array
+    {
+        $data = HrisSaringCepat::data($l->formulir, $l->teks_cv, $domisili, (string) $l->sumber, $l->created_at?->getTimestampMs());
+        $atas = null;
+        foreach ($lowongan as $low) {
+            $n = HrisSaringCepat::nilai($data, HrisSaringCepat::atur($low), $now);
+            if ($atas === null || $n['skor'] > $atas['skor']) {
+                $atas = ['lowongan_id' => (string) $low->id, 'posisi' => (string) $low->posisi] + $n;
+            }
+        }
+
+        return $atas;
+    }
+
+    /**
+     * The vacancy HR filters by, else the one applied for, else every one being filled.
+     *
+     * @param  array<int,HrisLowongan>  $dicari
+     * @param  array<string,HrisLowongan>  $punya  by id
+     * @return array<int,HrisLowongan>
+     */
+    private static function pembanding(HrisLamaran $l, array $dicari, array $punya, ?HrisLowongan $sasaran): array
+    {
+        return match (true) {
+            $sasaran !== null => [$sasaran],
+            isset($punya[(string) $l->lowongan_id]) => [$punya[(string) $l->lowongan_id]],
+            default => $dicari,
+        };
+    }
+
+    /**
+     * Ids best first; those with nothing to judge come last. The score depends
+     * on today's date, so it can not be a column to sort by.
+     *
+     * @param  array<int,HrisLowongan>  $dicari
+     * @return array<int,string>
+     */
+    private function urutNilai(Builder $q, array $dicari, ?HrisLowongan $sasaran, int $now): array
+    {
+        $punya = $sasaran !== null ? [] : HrisLowongan::query()->whereIn('id', (clone $q)->toBase()->distinct()->pluck('hris_lamaran.lowongan_id')->filter()->all())->get()->keyBy('id')->all();
+        $kunci = [];
+        $baca = (clone $q)->select('hris_lamaran.id', 'hris_lamaran.lowongan_id', 'hris_lamaran.teks_cv', 'hris_lamaran.formulir', 'hris_lamaran.sumber',
+            'hris_lamaran.created_at', 'hris_kandidat.domisili as kandidat_domisili');
+        foreach ($baca->lazyByIdDesc(200, 'hris_lamaran.id', 'id') as $l) {
+            $s = self::saringUntuk($l, $l->kandidat_domisili, self::pembanding($l, $dicari, $punya, $sasaran), $now);
+            $kunci[(string) $l->id] = $s === null ? [0, 0] : [(int) $s['cukup'], $s['skor']];
+        }
+        $ids = array_map('strval', array_keys($kunci));
+        usort($ids, fn (string $a, string $b) => [$kunci[$b], $b] <=> [$kunci[$a], $a]);
+
+        return $ids;
     }
 
     private function dasar(): Builder
@@ -67,7 +144,7 @@ final class HrisCvAnalisaDaftar
         return HrisLamaran::query()
             ->join('hris_kandidat', 'hris_kandidat.id', '=', 'hris_lamaran.kandidat_id')
             ->leftJoin('hris_lowongan', 'hris_lowongan.id', '=', 'hris_lamaran.lowongan_id')
-            ->select('hris_lamaran.*', 'hris_kandidat.nama as kandidat_nama', 'hris_lowongan.posisi as low_posisi');
+            ->select('hris_lamaran.*', 'hris_kandidat.nama as kandidat_nama', 'hris_kandidat.domisili as kandidat_domisili', 'hris_lowongan.posisi as low_posisi');
     }
 
     private function gugur(): Builder
@@ -79,15 +156,21 @@ final class HrisCvAnalisaDaftar
                 ->where('c.kelompok', HrisCvAnalisa::TIDAK_SYARAT));
     }
 
-    /** Best score among open vacancies, or for the one vacancy HR filters by. */
-    private function sudah(Builder $q, string $lowonganId): void
+    /** The readings of one Lamaran for the vacancies being filled, or for the one HR filters by. */
+    private function skorBot(mixed $w, string $lowonganId): mixed
     {
-        $skor = fn ($w) => $w->from('hris_lamaran_analisa_cocok as c')
+        return $w->from('hris_lamaran_analisa_cocok as c')
             ->join('hris_lamaran_analisa as a', 'a.id', '=', 'c.analisa_id')
             ->join('hris_lowongan as w', 'w.id', '=', 'c.lowongan_id')
             ->whereColumn('a.lamaran_id', 'hris_lamaran.id')
             ->where(fn ($x) => $x->where('w.status', 'BUKA')->orWhere(fn ($d) => $d->where('w.status', 'DRAF')->whereNotNull('w.permintaan_id')))
             ->when($lowonganId !== '', fn ($x) => $x->where('c.lowongan_id', $lowonganId));
+    }
+
+    /** Best score among open vacancies, or for the one vacancy HR filters by. */
+    private function sudah(Builder $q, string $lowonganId): void
+    {
+        $skor = fn ($w) => $this->skorBot($w, $lowonganId);
         $q->whereNotIn('hris_lamaran.tahap', ['DITERIMA', HrisLamaranService::ARSIP])
             ->where(fn (Builder $x) => $x->whereNull('hris_lamaran.alasan_tolak')->orWhere('hris_lamaran.alasan_tolak', '!=', HrisLamaranService::ALASAN_SYARAT))
             ->whereExists(fn ($w) => $w->selectRaw('1')->from('hris_lamaran_analisa as a')->whereColumn('a.lamaran_id', 'hris_lamaran.id'))
@@ -101,16 +184,23 @@ final class HrisCvAnalisaDaftar
         return collect($this->buffer->buffer(0)['kelompok'])->flatMap(fn (array $g) => array_column($g['kandidat'], 'id'))->all();
     }
 
-    /** @return array<int,array{id:string,posisi:string,divisi:?string,kriteria:int}> vacancies being filled; kriteria 0 cannot be compared */
-    private function lowongan(): array
+    /**
+     * @param  array<int,HrisLowongan>  $dicari
+     * @return array<int,array{id:string,posisi:string,divisi:?string,kriteria:int}> kriteria 0 cannot be compared
+     */
+    private static function lowongan(array $dicari): array
     {
-        return HrisLowongan::query()->dicari()->orderBy('posisi')->get()
-            ->map(fn (HrisLowongan $l) => ['id' => $l->id, 'posisi' => $l->posisi, 'divisi' => $l->divisi, 'kriteria' => count(HrisCvAnalisa::kriteria($l))])->all();
+        return array_map(fn (HrisLowongan $l) => ['id' => $l->id, 'posisi' => $l->posisi, 'divisi' => $l->divisi, 'kriteria' => count(HrisCvAnalisa::kriteria($l))], $dicari);
     }
 
-    /** @param  array<int,HrisLamaran>  $rows */
-    private function bentuk(array $rows): array
+    /**
+     * @param  array<int,HrisLamaran>  $rows
+     * @param  array<int,HrisLowongan>  $dicari
+     */
+    private function bentuk(array $rows, array $dicari, ?HrisLowongan $sasaran, int $now): array
     {
+        $punya = HrisLowongan::query()->whereIn('id', array_filter(array_map(fn ($r) => $r->lowongan_id, $rows)))->get()->keyBy('id')->all();
+        $tanda = $this->tanda->untuk($rows, $now);
         $terdaftar = [];
         foreach (HrisLamaran::query()->whereIn('kandidat_id', array_map(fn ($r) => $r->kandidat_id, $rows))->get(['id', 'kandidat_id', 'lowongan_id', 'tahap']) as $x) {
             $terdaftar[$x->kandidat_id][] = ['lowongan_id' => $x->lowongan_id, 'lamaran_id' => $x->id, 'tahap' => $x->tahap];
@@ -120,6 +210,8 @@ final class HrisCvAnalisaDaftar
         return array_map(fn (HrisLamaran $r) => ['lamaran_id' => $r->id, 'kandidat_id' => $r->kandidat_id, 'nama' => $r->kandidat_nama,
             'posisi' => $r->low_posisi, 'tahap' => $r->tahap, 'sumber' => $r->sumber, 'dibuat' => $r->created_at?->getTimestampMs(),
             'cv_terbaca' => trim((string) $r->teks_cv) !== '', 'ada_cv' => $r->cv_path !== null, 'berubah' => (int) $r->version,
-            'terdaftar' => $terdaftar[$r->kandidat_id] ?? [], 'analisa' => $analisa[$r->id] ?? null], $rows);
+            'terdaftar' => $terdaftar[$r->kandidat_id] ?? [], 'analisa' => $analisa[$r->id] ?? null,
+            'saring' => self::saringUntuk($r, $r->kandidat_domisili, self::pembanding($r, $dicari, $punya, $sasaran), $now),
+            'tanda' => $tanda[$r->id] ?? []], $rows);
     }
 }

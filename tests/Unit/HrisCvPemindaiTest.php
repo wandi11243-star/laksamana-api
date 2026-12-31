@@ -66,11 +66,11 @@ it('splits the match into position, skills and experience', function () {
 
     expect($c['rincian'])->toBe([
         ['bagian' => 'POSISI', 'persen' => 100],
-        ['bagian' => 'KEAHLIAN', 'persen' => 33],
+        ['bagian' => 'KEAHLIAN', 'persen' => 50],
         ['bagian' => 'PENGALAMAN', 'persen' => 75],
     ])
-        ->and($c['persen'])->toBe(69)
-        ->and($c['belum'])->toBe(['sim c', 'pengalaman minimal 4 tahun', 'usia maksimal 30 tahun']);
+        ->and($c['persen'])->toBe(75)
+        ->and($c['belum'])->toBe(['sim c', 'pengalaman minimal 4 tahun']); // age is never counted
 });
 
 it('reads education and years of work without counting school years or age', function () {
