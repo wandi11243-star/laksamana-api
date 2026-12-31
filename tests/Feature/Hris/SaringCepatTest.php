@@ -96,8 +96,38 @@ it('files the ticked applicants together and tells which ones could not go', fun
     $kirim([])->assertStatus(422);
 });
 
+it('sorts applicants into tabs, counts them, and archives on request only', function () {
+    $cocok = calonPalsu($this->barista, 'Cocok Contoh', '081300000021');
+    $belum = calonPalsu($this->barista, 'Sopir Contoh', '081300000022', ['formulir' => ['pengalaman_lama' => 'BELUM', 'pengalaman' => 'Sopir truk', 'domisili' => 'Pekanbaru']]);
+    $bebas = calonPalsu(null, 'Koki Contoh', '081300000023', ['formulir' => ['pengalaman_lama' => 'SATU_TIGA', 'pengalaman' => 'Koki di hotel', 'domisili' => 'Pekanbaru']]);
+    $kosong = calonPalsu($this->barista, 'Kosong Contoh', '081300000024', ['formulir' => ['pengalaman_lama' => 'LEBIH_3']]);
+    $ambil = fn (string $q = '') => test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON'.$q, $this->h)->assertOk();
+
+    $r = $ambil('&urut=NILAI');
+    expect($r->json('meta.kelompok'))->toBe(['COCOK' => 1, 'POTENSIAL' => 1, 'BELUM_PASTI' => 1, 'BELUM_COCOK' => 1])->and($r->json('meta.total'))->toBe(4);
+    foreach (['COCOK' => $cocok, 'POTENSIAL' => $bebas, 'BELUM_PASTI' => $kosong, 'BELUM_COCOK' => $belum] as $k => $l) {
+        foreach (['NILAI', 'TERBARU', 'SKOR_BOT'] as $urut) {
+            $r = $ambil("&urut={$urut}&kelompok={$k}");
+            expect($r->json('data.*.lamaran_id'))->toBe([$l->id])->and($r->json('data.0.kelompok'))->toBe($k)
+                ->and($r->json('data.0.alasan_kelompok'))->not->toBe('')->and($r->json('meta.total'))->toBe(1)
+                ->and(array_sum($r->json('meta.kelompok')))->toBe(4);
+        }
+    }
+    test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&kelompok=ACAK', $this->h)->assertStatus(422);
+    // Reading the list moves nobody.
+    expect($belum->fresh()->tahap)->toBe('PRASELEKSI');
+
+    test()->postJson('/api/v1/hris/rekrutmen/calon/arsip', ['calon' => [['lamaran_id' => $belum->id, 'berubah' => (int) $belum->version],
+        ['lamaran_id' => $kosong->id, 'berubah' => 99]]], $this->h)->assertOk()->assertJsonPath('data.dipindah', [$belum->id])->assertJsonPath('data.gagal.0.nama', 'Kosong Contoh');
+    expect($belum->fresh()->only(['tahap', 'alasan_tolak']))->toBe(['tahap' => 'ARSIP', 'alasan_tolak' => 'Belum cocok'])
+        ->and($ambil()->json('meta.kelompok.BELUM_COCOK'))->toBe(0);
+    test()->postJson("/api/v1/hris/lamaran/{$belum->id}/batalkan", ['alasan' => 'Salah pilih', 'berubah' => (int) $belum->fresh()->version], $this->h)->assertOk();
+    expect($belum->fresh()->tahap)->toBe('PRASELEKSI');
+});
+
 it('is for HR only', function () {
     $h = ['Authorization' => 'Bearer '.hrisToken('u-arif')];
     test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=NILAI', $h)->assertForbidden();
     test()->postJson('/api/v1/hris/rekrutmen/calon/pipeline', ['calon' => []], $h)->assertForbidden();
+    test()->postJson('/api/v1/hris/rekrutmen/calon/arsip', ['calon' => []], $h)->assertForbidden();
 });

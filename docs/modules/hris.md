@@ -223,6 +223,10 @@ up to 8 vacancies and their criteria in one call to the provider behind
   keywords of the vacancy (`hris_lowongan.saring`). It is worked out when read and
   never stored. A missed requirement and the "Perlu dicek" flags
   (`HrisTandaPelamar`) only label; nobody is moved or rejected by them.
+- **Groups of waiting applicants** (`HrisKelompokCalon`: `COCOK`, `POTENSIAL`,
+  `BELUM_PASTI`, `BELUM_COCOK`) are a label worked out when read, never stored. The
+  reading of the bot wins over the quick score. Nobody is moved by the label: HR
+  archives with `POST rekrutmen/calon/arsip`.
 - **Personal traits** (age, gender, religion, ethnicity, marital status, health,
   looks) are left out of every score: `HrisKriteriaTerlarang` drops such a
   criterion and HR sees which ones were dropped.

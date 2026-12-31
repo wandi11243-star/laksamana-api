@@ -110,7 +110,7 @@ final class HrisSaringCepat
     /**
      * @param  array<string,mixed>  $d  from data()
      * @param  array<string,mixed>  $a  from atur()
-     * @return array{skor:int,maks:int,cukup:bool,rincian:array<int,array{bagian:string,nilai:int,maks:int,alasan:string}>,syarat:array<int,array{syarat:string,status:string,alasan:string}>,domisili:string}
+     * @return array{skor:int,maks:int,cukup:bool,relevan:bool,rincian:array<int,array{bagian:string,nilai:int,maks:int,alasan:string}>,syarat:array<int,array{syarat:string,status:string,alasan:string}>,domisili:string}
      */
     public static function nilai(array $d, array $a, int $nowMs): array
     {
@@ -136,7 +136,7 @@ final class HrisSaringCepat
             $rincian[] = self::butir('Tidak ada pengalaman relevan', -3, 0, 'Tidak ada kata kunci posisi maupun kafe, resto, atau hotel.');
         }
 
-        return ['skor' => array_sum(array_column($rincian, 'nilai')), 'maks' => self::MAKS, 'cukup' => $d['cukup'],
+        return ['skor' => array_sum(array_column($rincian, 'nilai')), 'maks' => self::MAKS, 'cukup' => $d['cukup'], 'relevan' => $posisi > 0 || $tempat !== null,
             'rincian' => $rincian, 'syarat' => self::syarat($d, $a, $wilayah), 'domisili' => $wilayah];
     }
 
