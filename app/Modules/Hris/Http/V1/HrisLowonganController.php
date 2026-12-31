@@ -38,13 +38,7 @@ final class HrisLowonganController extends HrisBaseController
         $this->hrAtauSuperadmin($me, 'Melihat lowongan');
         $d = $r->validate(['tutup' => ['nullable', 'boolean']]);
 
-        return $this->run(function () use ($me, $d) {
-            $rows = $this->rekrutmen->daftarLowongan(! empty($d['tutup']));
-
-            // An agent never sees the salary budget.
-            return $this->lingkup->isAgenAktif($me)
-                ? array_map(fn (array $l) => ['biaya_per_orang' => null] + $l, $rows) : $rows;
-        });
+        return $this->run(fn () => $this->rekrutmen->daftarLowongan(! empty($d['tutup'])));
     }
 
     public function buatLowongan(Request $r): JsonResponse

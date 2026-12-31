@@ -93,10 +93,10 @@ Validasi memberi `422`, akses selain HR/superadmin `403`, dan id tidak ditemukan
 
 **Akun agen rekrutmen (bot).** `php artisan hris:akun-agen "Nama" --username=…` membuat akun baru dan mencatatnya di setelan
 `agenRekrutmen` (hanya Admin Modul HRIS yang boleh mengubahnya). Login akun itu lewat `POST /auth/login` memberi token terbatas
-`hris:agen-rekrutmen` yang hanya menjangkau: `GET /me`, `POST /auth/logout`, `GET /hris/me/today`, `GET /hris/settings`,
-`GET /hris/lowongan` (`biaya_per_orang` selalu `null`), `GET /hris/rekrutmen/analisa-cv`, `GET /hris/lamaran`,
-`GET /hris/lamaran/{id}` (`penawaran` selalu kosong), `GET /hris/lamaran/{id}/cv`, `POST /hris/lamaran/{id}/analisa`, dan
-`POST /hris/lamaran/{id}/tahap` dengan `tahap: BARU`. Rute dan tahap lain memberi `403 agen_tidak_berhak`. Dikeluarkan dari
+`hris:agen-rekrutmen` yang menjangkau semua rute rekrutmen di dokumen ini (`permintaan`, `lowongan`, `rekrutmen`, `lamaran`,
+`wawancara`, `penawaran`, `kandidat`, `hris/karir`) dengan hak HR, ditambah `GET /me`, `POST /auth/logout`, `GET /hris/me/today`,
+`GET /hris/settings`, dan `GET /hris/kelola/struktur`. `lamaran/{id}/konversi` tetap tertutup karena membuat akun karyawan dan
+struktur gaji. Rute lain memberi `403 agen_tidak_berhak`. Dikeluarkan dari
 setelan, akun itu langsung kehilangan haknya.
 
 `POST /hris/rekrutmen/calon` (HR atau superadmin) memakai isian yang sama tanpa lowongan: CV disimpan di daftar calon

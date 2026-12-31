@@ -71,7 +71,7 @@ final class HrisSettingsService
         'cutiPencairanAktif' => false,
         'cutiBatasTerbawa' => null,
         'rekrutmenPenyetuju' => [],
-        // Bot accounts by legacy User id: their login may only screen applicants (BatasiAgenRekrutmen).
+        // Bot accounts by legacy User id: their login reaches recruitment only (BatasiAgenRekrutmen).
         'agenRekrutmen' => [],
         // Defaults copied from the company's real offering letter (owner, 2026-11-09).
         'rekrutmenSuratPenawaran' => [
