@@ -49,7 +49,7 @@ final class HrisLingkup
         return (is_array($hr) && in_array($id, $hr, true)) || $this->isAgenAktif($me);
     }
 
-    /** Whether the user is a bot account that may only screen applicants. */
+    /** Whether the user is a bot account limited to recruitment. */
     public function isAgenRekrutmen(array $me): bool
     {
         $id = self::id($me);

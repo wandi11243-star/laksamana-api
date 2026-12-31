@@ -1,7 +1,6 @@
 <?php
 
 use App\Modules\Hris\Models\HrisLamaran;
-use App\Modules\Hris\Models\HrisPenawaran;
 use App\Modules\Hris\Services\HrisLamaranService;
 use App\Modules\Hris\Services\HrisSettingsService;
 use Illuminate\Support\Facades\Artisan;
@@ -12,8 +11,8 @@ require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/karir_helpers.php';
 
 /*
- * The recruitment agent: a bot account that screens applicants and puts them
- * into the Pipeline, and reaches nothing else.
+ * The recruitment agent: a bot account that does everything in recruitment
+ * and reaches nothing else.
  */
 
 beforeEach(function () {
@@ -42,56 +41,54 @@ function calonAgen($low): HrisLamaran
         'sumber' => 'WA', 'ke_daftar_calon' => true, 'cv' => base64_encode("Siti Aminah\nBarista"), 'cv_nama' => 'cv.txt']);
 }
 
-it('screens an applicant and moves them into the Pipeline, but decides no later stage', function () {
+it('does recruitment end to end, from applicant to decision', function () {
     $low = karirLowongan();
     $l = calonAgen($low);
     $h = masukAgen(buatAgen());
 
     test()->getJson('/api/v1/hris/me/today', $h)->assertOk()->assertJsonPath('data.lingkup', 'semua')->assertJsonPath('data.bolehKelola', false);
+    foreach (['permintaan', 'lowongan', 'rekrutmen/dasbor', 'rekrutmen/buffer', 'rekrutmen/jadwal?rentang=hari_ini', 'lamaran', 'kandidat', 'karir/ringkas', 'kelola/struktur'] as $jalur) {
+        test()->getJson("/api/v1/hris/{$jalur}", $h)->assertOk();
+    }
     test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON', $h)->assertOk()->assertJsonPath('data.0.lamaran_id', $l->id);
     test()->getJson("/api/v1/hris/lamaran/{$l->id}/cv", $h)->assertOk();
-    // Reaches the analysis itself: consent is still asked for.
-    test()->postJson("/api/v1/hris/lamaran/{$l->id}/analisa", ['lowongan_ids' => [$low->id]], $h)->assertStatus(422);
+    test()->patchJson("/api/v1/hris/lowongan/{$low->id}", ['deskripsi' => 'Diubah agen', 'berubah' => (int) $low->fresh()->version], $h)->assertOk();
 
-    test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'DITOLAK', 'alasan' => 'Lainnya', 'catatan' => 'x', 'berubah' => $l->version], $h)
-        ->assertForbidden()->assertJsonPath('error.code', 'agen_tidak_berhak');
-    $r = test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'BARU', 'berubah' => $l->version], $h)
-        ->assertOk()->assertJsonPath('data.tahap', 'BARU')->assertJsonPath('data.riwayat.0.oleh', 'Agent Uji');
-    test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'DISARING', 'berubah' => $r->json('data.berubah')], $h)->assertForbidden();
+    $r = test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'BARU', 'berubah' => (int) $l->version], $h)
+        ->assertOk()->assertJsonPath('data.riwayat.0.oleh', 'Agent Uji');
+    test()->postJson("/api/v1/hris/lamaran/{$l->id}/tahap", ['tahap' => 'DITOLAK', 'alasan' => 'Tidak sesuai kebutuhan', 'berubah' => $r->json('data.berubah')], $h)
+        ->assertOk()->assertJsonPath('data.tahap', 'DITOLAK');
 });
 
-it('never receives salary figures', function () {
-    $low = karirLowongan(['biaya_per_orang' => 3500000]);
-    $l = calonAgen($low);
-    HrisPenawaran::query()->create(['lamaran_id' => $l->id, 'versi' => 1, 'posisi' => 'Barista', 'nominal' => 7654321, 'satuan' => 'BULAN',
-        'rincian' => [], 'tanggal_mulai' => '2027-01-04', 'catatan' => '', 'jawaban' => 'MENUNGGU', 'jawaban_catatan' => '']);
+it('does not turn an applicant into an employee', function () {
+    $l = calonAgen(karirLowongan());
     $h = masukAgen(buatAgen());
-
-    test()->getJson('/api/v1/hris/lowongan', $h)->assertOk()->assertJsonPath('data.0.biaya_per_orang', null);
-    test()->getJson("/api/v1/hris/lamaran/{$l->id}", $h)->assertOk()->assertJsonPath('data.penawaran', []);
+    test()->getJson("/api/v1/hris/lamaran/{$l->id}/konversi", $h)->assertForbidden()->assertJsonPath('error.code', 'agen_tidak_berhak');
+    test()->postJson("/api/v1/hris/lamaran/{$l->id}/konversi", [], $h)->assertForbidden()->assertJsonPath('error.code', 'agen_tidak_berhak');
 });
 
-it('refuses every other route', function () {
+it('refuses every route outside recruitment', function () {
     $h = masukAgen(buatAgen());
-    $boleh = ['GET api/v1/me', 'POST api/v1/auth/logout', 'GET api/v1/hris/me/today', 'GET api/v1/hris/settings', 'GET api/v1/hris/lowongan',
-        'GET api/v1/hris/rekrutmen/analisa-cv', 'GET api/v1/hris/lamaran', 'GET api/v1/hris/lamaran/{id}', 'GET api/v1/hris/lamaran/{id}/cv',
-        'POST api/v1/hris/lamaran/{id}/analisa', 'POST api/v1/hris/lamaran/{id}/tahap'];
+    $boleh = ['GET api/v1/hris/me/today', 'GET api/v1/hris/settings', 'GET api/v1/hris/kelola/struktur'];
     $diuji = 0;
     foreach (Route::getRoutes() as $rute) {
         $cara = $rute->methods()[0];
-        if (! str_starts_with($rute->uri(), 'api/v1/hris/') || in_array($cara.' '.$rute->uri(), $boleh, true)) {
+        $uri = $rute->uri();
+        if (! str_starts_with($uri, 'api/v1/hris/') || in_array("{$cara} {$uri}", $boleh, true)
+            || preg_match('#^api/v1/hris/(permintaan|lowongan|rekrutmen|lamaran|wawancara|penawaran|kandidat|karir)(/|$)#', $uri)) {
             continue;
         }
-        $url = '/'.preg_replace('/\{[^}]+\}/', '1', $rute->uri());
+        $url = '/'.preg_replace('/\{[^}]+\}/', '1', $uri);
         $status = test()->json($cara, $url, [], $h)->status();
         // 404/405: the placeholder does not fit the route's own pattern.
         expect($status)->toBeIn([403, 404, 405], "{$cara} {$url}");
         $diuji += $status === 403 ? 1 : 0;
     }
-    expect($diuji)->toBeGreaterThan(150);
-    foreach (['/api/v1/account/roster', '/api/v1/hris/payroll/struktur', '/api/v1/hris/kelola/karyawan', '/api/v1/hris/kandidat'] as $url) {
+    expect($diuji)->toBeGreaterThan(120);
+    foreach (['/api/v1/account/roster', '/api/v1/hris/payroll/struktur', '/api/v1/hris/kelola/karyawan', '/api/v1/hris/punches'] as $url) {
         test()->getJson($url, $h)->assertForbidden()->assertJsonPath('error.code', 'agen_tidak_berhak');
     }
+    test()->putJson('/api/v1/hris/settings', ['data' => ['hr' => []]], $h)->assertForbidden();
 });
 
 it('loses its rights as soon as it leaves the list', function () {

@@ -13,29 +13,29 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Global `api` middleware. The login of a recruitment agent (a bot account
  * listed in the HRIS setting `agenRekrutmen`) gets a token with only the
- * ability below. That token screens applicants and puts them into the
- * Pipeline; every other /api/v1 route answers 403 `agen_tidak_berhak`, so no
- * salary, attendance or employee data is ever within its reach.
+ * ability below. That token does everything in recruitment (owner, 31 Des
+ * 2026); every other /api/v1 route answers 403 `agen_tidak_berhak`.
  *
  * HrisLingkup treats this token as HR, which is safe only because of this
- * list: a route added here is open to the agent with HR's rights.
+ * list: a route opened here is open to the agent with HR's rights. Konversi
+ * stays closed: it creates an employee account and a salary structure.
  */
 final class BatasiAgenRekrutmen
 {
     public const ABILITY = 'hris:agen-rekrutmen';
 
-    private const BOLEH = [
+    private const REKRUTMEN = '#^api/v1/hris/(permintaan|lowongan|rekrutmen|lamaran|wawancara|penawaran|kandidat|karir)(/|$)#';
+
+    private const KONVERSI = 'api/v1/hris/lamaran/{id}/konversi';
+
+    /** Read or needed by the recruitment screens themselves. */
+    private const PENDUKUNG = [
         'GET api/v1/me',
         'POST api/v1/auth/logout',
         'GET api/v1/hris/me/today',
         'GET api/v1/hris/settings',
-        'GET api/v1/hris/lowongan',
-        'GET api/v1/hris/rekrutmen/analisa-cv',
-        'GET api/v1/hris/lamaran',
-        'GET api/v1/hris/lamaran/{id}',
-        'GET api/v1/hris/lamaran/{id}/cv',
-        'POST api/v1/hris/lamaran/{id}/analisa',
-        'POST api/v1/hris/lamaran/{id}/tahap',
+        // Names and positions only, for "Posisi di struktur organisasi".
+        'GET api/v1/hris/kelola/struktur',
     ];
 
     public static function adalahAgen(Request $request): bool
@@ -50,9 +50,11 @@ final class BatasiAgenRekrutmen
         if ($request->bearerToken() === null || ! self::adalahAgen($request)) {
             return $next($request);
         }
+        $uri = (string) $request->route()?->uri();
         $cara = $request->isMethod('HEAD') ? 'GET' : $request->method();
-        if (! in_array($cara.' '.$request->route()?->uri(), self::BOLEH, true)) {
-            return ApiResponse::error('agen_tidak_berhak', 'Akun agen hanya bisa menyaring calon dan memasukkannya ke Pipeline.', 403);
+        $rekrutmen = $uri !== self::KONVERSI && preg_match(self::REKRUTMEN, $uri) === 1;
+        if (! $rekrutmen && ! in_array($cara.' '.$uri, self::PENDUKUNG, true)) {
+            return ApiResponse::error('agen_tidak_berhak', 'Akun ini hanya untuk rekrutmen.', 403);
         }
 
         return $next($request);

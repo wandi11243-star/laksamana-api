@@ -74,9 +74,9 @@ final class HrisLamaranController extends HrisBaseController
     public function show(Request $r, string $id): JsonResponse
     {
         return $this->run(function () use ($r, $id) {
-            $me = $this->hr($r, 'Melihat lamaran');
+            $this->hr($r, 'Melihat lamaran');
 
-            return $this->detail($me, $this->findLamaran($id));
+            return $this->lamaran->detailLamaran($this->findLamaran($id));
         });
     }
 
@@ -183,13 +183,8 @@ final class HrisLamaranController extends HrisBaseController
             'lowongan_id' => ['nullable', 'string', 'max:32'],
         ]);
 
-        return $this->run(function () use ($me, $id, $d) {
-            if ($this->lingkup->isAgenAktif($me) && strtoupper(trim($d['tahap'])) !== 'BARU') {
-                throw new HrisError('agen_tidak_berhak', 'Akun agen hanya bisa memasukkan calon ke Pipeline; tahap berikutnya diputuskan HR.', 403);
-            }
-
-            return $this->detail($me, $this->lamaran->pindahTahap($me, $this->findLamaran($id), $d));
-        });
+        return $this->run(fn () => $this->lamaran->detailLamaran(
+            $this->lamaran->pindahTahap($me, $this->findLamaran($id), $d)));
     }
 
     public function batalkan(Request $r, string $id): JsonResponse
@@ -298,14 +293,6 @@ final class HrisLamaranController extends HrisBaseController
 
             return ['hapus' => 1];
         });
-    }
-
-    /** An agent never receives the offers, which carry salary figures. */
-    private function detail(array $me, HrisLamaran $l): array
-    {
-        $out = $this->lamaran->detailLamaran($l);
-
-        return $this->lingkup->isAgenAktif($me) ? ['penawaran' => []] + $out : $out;
     }
 
     private function findLamaran(string $id): HrisLamaran

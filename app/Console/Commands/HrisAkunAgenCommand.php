@@ -23,7 +23,7 @@ final class HrisAkunAgenCommand extends Command
         {nama : Account name, e.g. "Agent Curator"}
         {--username= : Login name}';
 
-    protected $description = 'Create a bot account that may only screen applicants and move them into the Pipeline';
+    protected $description = 'Create a bot account that reaches recruitment only';
 
     public function handle(AccountService $akun, HrisSettingsService $settings, OfficeAccess $access): int
     {
