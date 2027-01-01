@@ -39,11 +39,17 @@ final class HrisCvAnalisaDaftar
     public function daftar(string $sumber, string $lowonganId, int $halaman, string $urut = 'TERBARU', string $kelompok = ''): array
     {
         $now = PunchRules::ms();
+        $dicari = HrisLowongan::query()->dicari()->orderBy('posisi')->get();
+        $sasaran = $lowonganId === '' ? null : HrisLowongan::query()->find($lowonganId);
+        $isiKumpulan = $sasaran?->kumpulan() === true;
+        // A CV folder only narrows the list: its people are judged for the real vacancies.
+        $sasaran = $isiKumpulan ? null : $sasaran;
+        $lowonganNilai = $isiKumpulan ? '' : $lowonganId;
         // Failing a requirement is about one Lamaran, so there an older one counts too.
         $q = match ($sumber) {
             // A CV without a vacancy may fit any of them, so it stays in the list of each.
             'CALON' => $this->dasar()->where('hris_lamaran.tahap', HrisLamaranService::PRASELEKSI)
-                ->when($lowonganId !== '', fn (Builder $x) => $x->where(fn (Builder $w) => $w->where('hris_lamaran.lowongan_id', $lowonganId)->orWhereNull('hris_lamaran.lowongan_id'))),
+                ->when($lowonganId !== '', fn (Builder $x) => $x->where(fn (Builder $w) => $w->where('hris_lamaran.lowongan_id', $lowonganId)->when(! $isiKumpulan, fn (Builder $y) => $y->orWhereNull('hris_lamaran.lowongan_id')->orWhereIn('hris_lamaran.lowongan_id', self::idKumpulan())))),
             'GUGUR' => $this->gugur(),
             default => $this->dasar()->whereNotNull('hris_lamaran.cv_path')
                 ->whereNotExists(fn ($w) => $w->selectRaw('1')->from('hris_lamaran as baru')
@@ -52,14 +58,12 @@ final class HrisCvAnalisaDaftar
         };
         match ($sumber) {
             'BUFFER' => $q->whereIn('hris_lamaran.kandidat_id', $this->idBuffer()),
-            'SUDAH' => $this->sudah($q, $lowonganId),
+            'SUDAH' => $this->sudah($q, $lowonganNilai),
             'CALON', 'GUGUR' => null,
             default => $q->whereIn('hris_lamaran.tahap', self::TAHAP_SARING)->whereNotExists(fn ($w) => $w->selectRaw('1')
                 ->from('hris_lamaran_analisa as a')->whereColumn('a.lamaran_id', 'hris_lamaran.id')),
         };
         $halaman = max(1, $halaman);
-        $dicari = HrisLowongan::query()->dicari()->orderBy('posisi')->get();
-        $sasaran = $lowonganId === '' ? null : HrisLowongan::query()->find($lowonganId);
         $mulai = ($halaman - 1) * self::PER_HALAMAN;
         // Neither the score nor the tab is a column: both depend on today's date, so all waiting applicants are read.
         $jumlah = null;
@@ -79,7 +83,7 @@ final class HrisCvAnalisaDaftar
             $rows = $this->dasar()->whereIn('hris_lamaran.id', $ids)->get()->sortBy(fn (HrisLamaran $r) => array_search((string) $r->id, $ids, true))->values();
         } else {
             if ($urut === 'SKOR_BOT' && $sumber !== 'SUDAH') {
-                $q->orderByDesc(fn ($w) => $this->skorBot($w, $lowonganId)->selectRaw('max(case when c.kelompok = ? then 0 else c.skor end)', [HrisCvAnalisa::TIDAK_SYARAT]));
+                $q->orderByDesc(fn ($w) => $this->skorBot($w, $lowonganNilai)->selectRaw('max(case when c.kelompok = ? then 0 else c.skor end)', [HrisCvAnalisa::TIDAK_SYARAT]));
             }
             $rows = $q->orderByDesc('hris_lamaran.id')->offset($mulai)->limit(self::PER_HALAMAN)->get();
         }
@@ -103,14 +107,38 @@ final class HrisCvAnalisaDaftar
     {
         $data = HrisSaringCepat::data($l->formulir, $l->teks_cv, $domisili, (string) $l->sumber, $l->created_at?->getTimestampMs());
         $atas = null;
+        $terbaik = [];
         foreach ($lowongan as $low) {
             $n = HrisSaringCepat::nilai($data, HrisSaringCepat::atur($low), $now);
-            if ($atas === null || $n['skor'] > $atas['skor']) {
+            // A vacancy whose requirement they fail comes after one where they fail none.
+            $urut = [! in_array('TIDAK', array_column($n['syarat'], 'status'), true), $n['skor']];
+            if ($atas === null || $urut > $terbaik) {
+                $terbaik = $urut;
                 $atas = ['lowongan_id' => (string) $low->id, 'posisi' => (string) $low->posisi] + $n;
             }
         }
 
         return $atas;
+    }
+
+    /**
+     * What to compare with once the vacancy applied for is known: that one, or
+     * every one being filled when there is none or it is only a CV folder.
+     *
+     * @param  array<int,HrisLowongan>|null  $dicari  read here when left out
+     * @return array<int,HrisLowongan>
+     */
+    public static function banding(?HrisLowongan $punya, ?array $dicari = null): array
+    {
+        return $punya !== null && ! $punya->kumpulan() ? [$punya]
+            : array_values(array_filter($dicari ?? HrisLowongan::query()->dicari()->orderBy('posisi')->get()->all(), fn (HrisLowongan $w) => ! $w->kumpulan()));
+    }
+
+    /** @return array<int,string> ids of the CV folders, open or not */
+    private static function idKumpulan(): array
+    {
+        return HrisLowongan::query()->where('posisi', 'like', '%cv%')->get(['id', 'posisi'])
+            ->filter(fn (HrisLowongan $w) => $w->kumpulan())->pluck('id')->all();
     }
 
     /**
@@ -122,11 +150,7 @@ final class HrisCvAnalisaDaftar
      */
     private static function pembanding(HrisLamaran $l, array $dicari, array $punya, ?HrisLowongan $sasaran): array
     {
-        return match (true) {
-            $sasaran !== null => [$sasaran],
-            isset($punya[(string) $l->lowongan_id]) => [$punya[(string) $l->lowongan_id]],
-            default => $dicari,
-        };
+        return $sasaran !== null ? [$sasaran] : self::banding($punya[(string) $l->lowongan_id] ?? null, $dicari);
     }
 
     /**
@@ -193,7 +217,12 @@ final class HrisCvAnalisaDaftar
      */
     private static function kelompok(HrisLamaran $l, ?array $saring, array $bot, array $dicari, int $now): array
     {
-        $punya = $l->lowongan_id !== null && array_filter($dicari, fn (HrisLowongan $w) => (string) $w->id === (string) $l->lowongan_id) !== [];
+        $terbuka = array_column(array_filter($dicari, fn (HrisLowongan $w) => ! $w->kumpulan()), 'id');
+        $punya = $l->lowongan_id !== null && in_array((string) $l->lowongan_id, $terbuka, true);
+        // Nobody can fit a vacancy that has closed since.
+        if ($saring !== null && ! in_array($saring['lowongan_id'], $terbuka, true)) {
+            unset($saring['posisi']);
+        }
         // Nothing is being filled, but past work in a cafe still counts.
         $saring ??= HrisSaringCepat::nilai(HrisSaringCepat::data($l->formulir, $l->teks_cv, $l->kandidat_domisili, (string) $l->sumber, null), HrisSaringCepat::atur(new HrisLowongan), $now);
 
@@ -247,11 +276,11 @@ final class HrisCvAnalisaDaftar
 
     /**
      * @param  array<int,HrisLowongan>  $dicari
-     * @return array<int,array{id:string,posisi:string,divisi:?string,kriteria:int}> kriteria 0 cannot be compared
+     * @return array<int,array{id:string,posisi:string,divisi:?string,kriteria:int,kumpulan:bool}> kriteria 0 cannot be compared; kumpulan is a CV folder
      */
     private static function lowongan(array $dicari): array
     {
-        return array_map(fn (HrisLowongan $l) => ['id' => $l->id, 'posisi' => $l->posisi, 'divisi' => $l->divisi, 'kriteria' => count(HrisCvAnalisa::kriteria($l))], $dicari);
+        return array_map(fn (HrisLowongan $l) => ['id' => $l->id, 'posisi' => $l->posisi, 'divisi' => $l->divisi, 'kriteria' => count(HrisCvAnalisa::kriteria($l)), 'kumpulan' => $l->kumpulan()], $dicari);
     }
 
     /**
@@ -274,7 +303,7 @@ final class HrisCvAnalisaDaftar
             [$kelompok, $alasan] = self::kelompok($r, $saring, $bot[(string) $r->id] ?? [], $dicari, $now);
 
             return ['lamaran_id' => $r->id, 'kandidat_id' => $r->kandidat_id, 'nama' => $r->kandidat_nama,
-                'posisi' => $r->low_posisi, 'tahap' => $r->tahap, 'sumber' => $r->sumber, 'dibuat' => $r->created_at?->getTimestampMs(),
+                'posisi' => $r->low_posisi, 'kumpulan' => ($punya[(string) $r->lowongan_id] ?? null)?->kumpulan() ?? false, 'tahap' => $r->tahap, 'sumber' => $r->sumber, 'dibuat' => $r->created_at?->getTimestampMs(),
                 'cv_terbaca' => trim((string) $r->teks_cv) !== '', 'ada_cv' => $r->cv_path !== null, 'berubah' => (int) $r->version,
                 'terdaftar' => $terdaftar[$r->kandidat_id] ?? [], 'analisa' => $analisa[$r->id] ?? null,
                 'saring' => $saring, 'kelompok' => $kelompok, 'alasan_kelompok' => $alasan, 'tanda' => $tanda[$r->id] ?? []];
