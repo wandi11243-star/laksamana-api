@@ -286,6 +286,8 @@ Route::middleware(['auth:sanctum', 'module:hris'])->prefix('hris')->group(functi
     Route::get('rekrutmen/analisa-cv', [AC::class, 'index']);
     Route::post('rekrutmen/analisa-cv', [AC::class, 'berkas']);
     Route::post('rekrutmen/analisa-cv/arsip', [AC::class, 'arsip']);
+    Route::post('rekrutmen/calon/pipeline', [AC::class, 'pipeline']);
+    Route::post('rekrutmen/calon/arsip', [AC::class, 'arsipCalon']);
     Route::post('lamaran/{id}/wawancara/pratinjau', [WW::class, 'pratinjau'])->where('id', '[A-Za-z0-9-]+');
     Route::post('lamaran/{id}/wawancara', [WW::class, 'store'])->where('id', '[A-Za-z0-9-]+');
     Route::patch('wawancara/{id}', [WW::class, 'update'])->where('id', '[A-Za-z0-9-]+');

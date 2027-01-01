@@ -11,6 +11,8 @@ use App\Modules\Hris\Services\HrisCvAnalisa;
 use App\Modules\Hris\Services\HrisCvAnalisaDaftar;
 use App\Modules\Hris\Services\HrisCvArsip;
 use App\Modules\Hris\Services\HrisError;
+use App\Modules\Hris\Services\HrisKelompokCalon;
+use App\Modules\Hris\Services\HrisLamaranService;
 use App\Modules\Hris\Services\HrisLingkup;
 use App\Support\Api\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -37,6 +39,7 @@ final class HrisAnalisaCvController extends HrisBaseController
         private readonly HrisCvAnalisa $analisa,
         private readonly HrisCvAnalisaDaftar $daftar,
         private readonly HrisCvArsip $arsip,
+        private readonly HrisLamaranService $calon,
     ) {
         parent::__construct($access);
     }
@@ -60,9 +63,11 @@ final class HrisAnalisaCvController extends HrisBaseController
             return $this->failure($e);
         }
         $d = $r->validate(['sumber' => ['nullable', 'in:'.implode(',', HrisCvAnalisaDaftar::SUMBER)],
-            'lowongan' => ['nullable', 'string', 'max:32'], 'halaman' => ['nullable', 'integer', 'min:1']]);
+            'lowongan' => ['nullable', 'string', 'max:32'], 'halaman' => ['nullable', 'integer', 'min:1'],
+            'urut' => ['nullable', 'in:'.implode(',', HrisCvAnalisaDaftar::URUT)],
+            'kelompok' => ['nullable', 'in:'.implode(',', HrisKelompokCalon::SEMUA)]]);
         try {
-            [$data, $meta] = $this->daftar->daftar(self::s($d['sumber'] ?? 'BELUM'), self::s($d['lowongan'] ?? ''), (int) ($d['halaman'] ?? 1));
+            [$data, $meta] = $this->daftar->daftar(self::s($d['sumber'] ?? 'BELUM'), self::s($d['lowongan'] ?? ''), (int) ($d['halaman'] ?? 1), self::s($d['urut'] ?? 'TERBARU'), self::s($d['kelompok'] ?? ''));
 
             return ApiResponse::ok($data, $meta);
         } catch (\Throwable $e) {
@@ -100,6 +105,35 @@ final class HrisAnalisaCvController extends HrisBaseController
             ['lamaran_ids' => 'Pilih 1 sampai 50 pelamar.']);
 
         return $this->run(fn () => $this->arsip->arsipkan($me, $d['lamaran_ids']));
+    }
+
+    private const CALON = ['calon' => ['required', 'array', 'min:1', 'max:50'], 'calon.*.lamaran_id' => ['required', 'string', 'max:32', 'distinct'],
+        'calon.*.berubah' => ['required', 'integer', 'min:1']];
+
+    /** Files the ticked applicants into the Pipeline. */
+    public function pipeline(Request $r): JsonResponse
+    {
+        try {
+            $me = $this->hr($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(self::CALON + ['lowongan_id' => ['nullable', 'string', 'max:32']], ['calon' => 'Pilih 1 sampai 50 calon.']);
+
+        return $this->run(fn () => $this->calon->keDaftarPipeline($me, $d['calon'], self::s($d['lowongan_id'] ?? '')));
+    }
+
+    /** Archives the ticked applicants from Daftar Calon. */
+    public function arsipCalon(Request $r): JsonResponse
+    {
+        try {
+            $me = $this->hr($r);
+        } catch (\Throwable $e) {
+            return $this->failure($e);
+        }
+        $d = $r->validate(self::CALON, ['calon' => 'Pilih 1 sampai 50 calon.']);
+
+        return $this->run(fn () => $this->calon->keArsip($me, $d['calon']));
     }
 
     /** The CV of a saved Lamaran. */

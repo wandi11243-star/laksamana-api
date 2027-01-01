@@ -291,6 +291,7 @@ and will be cleaned up later in a separate migration.
     `tampil` varchar(10) default `WEBSITE` (`WEBSITE|LINK`), `tentang_peran`, `tanggung_jawab`,
     `kualifikasi_publik` text null, `waktu_kerja` JSON null (subset of `PAGI|SORE|MALAM|BERGANTIAN`), `usia_min` tinyint null.
   - `hris_lowongan.syarat_wajib` text null (`2026_12_29_110000`): must-haves for Analisa CV, HR only.
+  - `hris_lowongan.saring` JSON null (`2026_12_31_100000`): quick screening keywords, lowest education, city, HR only.
   - `hris_lamaran`: `asal` varchar(30) null, `undangan_id` ULID null (indexed, no FK), `formulir` JSON null,
     `kunci_kirim` varchar(64) null UNIQUE, `nomor_sama` boolean default false, `nomor_bukti` varchar(12) null UNIQUE.
   - `hris_karir_undangan`: `kandidat_id` FK (CASCADE), `lowongan_id` null, `lamaran_id` FK null (CASCADE),

@@ -49,6 +49,9 @@ final class HrisLamaranService
     /** The CV fails a must-have requirement; set by HrisCvArsip on HR's press. */
     public const ALASAN_SYARAT = 'Tidak memenuhi syarat wajib';
 
+    /** HR archived a waiting applicant from Daftar Calon. */
+    public const ALASAN_BELUM_COCOK = 'Belum cocok';
+
     public const ALASAN_LAINNYA = 'Lainnya';
 
     private const PER_HALAMAN = 30;
@@ -58,6 +61,7 @@ final class HrisLamaranService
         private readonly HrisSettingsService $settings,
         private readonly CvBerkas $cv,
         private readonly HrisCvAnalisa $analisa,
+        private readonly HrisTandaPelamar $tanda,
     ) {}
 
     private static function s(mixed $v): string
@@ -408,6 +412,8 @@ final class HrisLamaranService
                 'profil_cv' => trim($teks) === '' ? null : HrisCvPemindai::profil($teks),
                 'cv_terbaca' => trim($teks) !== '',
                 'analisa' => $this->analisa->untuk([$l])[$l->id] ?? null,
+                'saring' => HrisCvAnalisaDaftar::saringUntuk($l, $k->domisili, $low === null ? HrisLowongan::query()->dicari()->get()->all() : [$low], $now),
+                'tanda' => $this->tanda->untuk([$l], $now)[$l->id] ?? [],
                 'permintaan_id' => $low?->permintaan_id]
             + self::sla((string) $l->tahap, $masuk[$l->id] ?? $now, $now, HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari')))
             + [
@@ -529,7 +535,7 @@ final class HrisLamaranService
         $catatan = mb_substr(self::s($in['catatan'] ?? ''), 0, 500);
         if ($ke === 'DITOLAK') {
             $daftar = (array) $this->settings->get('rekrutmenAlasanTolak', []);
-            if (! in_array($alasan, [self::ALASAN_BUFFER, self::ALASAN_SYARAT], true) && ($alasan === '' || ! in_array($alasan, $daftar, true))) {
+            if (! in_array($alasan, [self::ALASAN_BUFFER, self::ALASAN_SYARAT, self::ALASAN_BELUM_COCOK], true) && ($alasan === '' || ! in_array($alasan, $daftar, true))) {
                 throw new HrisError('validation_failed', 'Pilih alasan penolakan.', 422);
             }
             if ($alasan === self::ALASAN_LAINNYA && $catatan === '') {
@@ -600,6 +606,67 @@ final class HrisLamaranService
 
             return $l->fresh();
         }, 3);
+    }
+
+    /**
+     * Files several waiting applicants in one press. Each is moved on its own,
+     * so one that can not move does not hold back the rest.
+     *
+     * @param  array{id:string,name:string}  $me
+     * @param  array<int,array{lamaran_id:string,berubah:int}>  $calon
+     * @param  string  $lowonganId  empty: each to the vacancy applied for
+     * @return array{dipindah:array<int,string>,gagal:array<int,array{lamaran_id:string,nama:string,alasan:string}>}
+     */
+    public function keDaftarPipeline(array $me, array $calon, string $lowonganId): array
+    {
+        return $this->pindahkanCalon($calon, function (HrisLamaran $l, int $berubah) use ($me, $lowonganId): void {
+            if ($lowonganId === '' && $l->lowongan_id === null) {
+                throw new HrisError('validation_failed', 'Belum punya lowongan. Pilih lowongan tujuannya.', 422);
+            }
+            $this->pindahTahap($me, $l, ['tahap' => 'BARU', 'berubah' => $berubah] + ($lowonganId === '' ? [] : ['lowongan_id' => $lowonganId]));
+        });
+    }
+
+    /**
+     * Archives several waiting applicants in one press. Each can be undone with batalkan().
+     *
+     * @param  array{id:string,name:string}  $me
+     * @param  array<int,array{lamaran_id:string,berubah:int}>  $calon
+     * @return array{dipindah:array<int,string>,gagal:array<int,array{lamaran_id:string,nama:string,alasan:string}>}
+     */
+    public function keArsip(array $me, array $calon): array
+    {
+        return $this->pindahkanCalon($calon, function (HrisLamaran $l, int $berubah) use ($me): void {
+            $this->pindahTahap($me, $l, ['tahap' => 'DITOLAK', 'alasan' => self::ALASAN_BELUM_COCOK, 'berubah' => $berubah]);
+        });
+    }
+
+    /**
+     * @param  array<int,array{lamaran_id:string,berubah:int}>  $calon
+     * @param  callable(HrisLamaran,int):void  $pindah
+     * @return array{dipindah:array<int,string>,gagal:array<int,array{lamaran_id:string,nama:string,alasan:string}>}
+     */
+    private function pindahkanCalon(array $calon, callable $pindah): array
+    {
+        $rows = HrisLamaran::query()->with('kandidat:id,nama')->whereIn('id', array_column($calon, 'lamaran_id'))->get()->keyBy('id');
+        $dipindah = $gagal = [];
+        foreach ($calon as $c) {
+            $l = $rows->get($c['lamaran_id']);
+            try {
+                if ($l === null) {
+                    throw new HrisError('not_found', 'Lamaran ini sudah tidak ada.', 404);
+                }
+                if ($l->tahap !== self::PRASELEKSI) {
+                    throw new HrisError('validation_failed', 'Sudah tidak ada di Daftar Calon.', 422);
+                }
+                $pindah($l, (int) $c['berubah']);
+                $dipindah[] = (string) $l->id;
+            } catch (HrisError $e) {
+                $gagal[] = ['lamaran_id' => (string) $c['lamaran_id'], 'nama' => (string) $l?->kandidat?->nama, 'alasan' => $e->getMessage()];
+            }
+        }
+
+        return ['dipindah' => $dipindah, 'gagal' => $gagal];
     }
 
     /** Undo a final decision: back to the stage it came from, with a reason. */
@@ -977,6 +1044,12 @@ final class HrisLamaranService
         }
 
         return $out;
+    }
+
+    /** Applicants of a Lowongan still on Daftar Calon, not in the Pipeline yet. */
+    public function hitungMenunggu(string $lowonganId): int
+    {
+        return HrisLamaran::query()->where('lowongan_id', $lowonganId)->where('tahap', self::PRASELEKSI)->count();
     }
 
     /**
