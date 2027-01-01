@@ -1902,7 +1902,7 @@ WhatsApp tidak cocok." Pembatas: `karir-undangan` (30 per menit per pemanggil) d
 `bentukLowongan` (HR) bertambah: `slug`, `kode_link`, `tampil`, `tentang_peran`, `tanggung_jawab`,
 `kualifikasi_publik`, `waktu_kerja`, `usia_min`, `url_publik` (`{KARIR_URL}/lowongan/{slug}`, atau
 `…/{slug}-{kode_link}` bila `LINK`; `null` sebelum terbit). `KARIR_URL` (`laksamana.karir.url`) bawaan
-`https://career.laksamanamuda.id`. `bentukLowongan` juga memuat `asal_hitung`: objek `{"<asal>": jumlah}` dari
+`https://career.laksamanamuda.id`. `bentukLowongan` juga memuat `menunggu` (calon yang masih di Daftar Calon) dan `asal_hitung`: objek `{"<asal>": jumlah}` dari
 lamaran `sumber = WEBSITE` lowongan itu (`asal` kosong dihitung sebagai `"langsung"`; tanpa pelamar
 website jadi `{}`), satu query terkelompok untuk seluruh daftar. Lamaran (daftar: `asal`, `nomor_sama`; detail dan ringkasan
 kandidat: `asal`, `undangan_id`, `formulir`, `nomor_sama`, `nomor_bukti`, `cv_jenis`; detail juga

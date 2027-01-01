@@ -1046,6 +1046,12 @@ final class HrisLamaranService
         return $out;
     }
 
+    /** Applicants of a Lowongan still on Daftar Calon, not in the Pipeline yet. */
+    public function hitungMenunggu(string $lowonganId): int
+    {
+        return HrisLamaran::query()->where('lowongan_id', $lowonganId)->where('tahap', self::PRASELEKSI)->count();
+    }
+
     /**
      * When the request's last needed candidate accepted, and when the last
      * person started. Feeds the "lama proses" split of the request.

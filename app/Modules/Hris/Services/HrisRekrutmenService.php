@@ -765,7 +765,7 @@ final class HrisRekrutmenService
             'terbit_at' => $r->terbit_at?->toISOString(), 'terbit_oleh' => $r->terbit_oleh,
             'kriteria' => $r->kriteria, 'syarat_wajib' => $r->syarat_wajib, 'saring' => HrisSaringCepat::atur($r),
             'kriteria_dilewati' => HrisCvAnalisa::dilewati($r), 'status' => $r->status, 'berubah' => (int) $r->version,
-            'hitung' => $hitung, 'diterima' => $hitung['DITERIMA'],
+            'hitung' => $hitung, 'diterima' => $hitung['DITERIMA'], 'menunggu' => $this->lamaran->hitungMenunggu($r->id),
             'slug' => $r->slug, 'kode_link' => $r->kode_link, 'tampil' => $r->tampil ?: 'WEBSITE',
             'tentang_peran' => $r->tentang_peran, 'tanggung_jawab' => $r->tanggung_jawab,
             'kualifikasi_publik' => $r->kualifikasi_publik, 'waktu_kerja' => array_values((array) ($r->waktu_kerja ?? [])),

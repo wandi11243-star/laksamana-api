@@ -125,6 +125,16 @@ it('sorts applicants into tabs, counts them, and archives on request only', func
     expect($belum->fresh()->tahap)->toBe('PRASELEKSI');
 });
 
+it('counts per vacancy who still waits on the applicant list', function () {
+    $a = calonPalsu($this->barista, 'Satu Contoh', '081300000031');
+    calonPalsu($this->barista, 'Dua Contoh', '081300000032');
+    calonPalsu(null, 'Bebas Contoh', '081300000033');
+    $baca = fn () => collect(test()->getJson('/api/v1/hris/lowongan', $this->h)->assertOk()->json('data'))->keyBy('id');
+    expect($baca()[$this->barista->id]['menunggu'])->toBe(2)->and($baca()[$this->kasir->id]['menunggu'])->toBe(0);
+    $a->update(['tahap' => 'BARU']);
+    expect($baca()[$this->barista->id])->toMatchArray(['menunggu' => 1])->and($baca()[$this->barista->id]['hitung']['BARU'])->toBe(1);
+});
+
 it('is for HR only', function () {
     $h = ['Authorization' => 'Bearer '.hrisToken('u-arif')];
     test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=NILAI', $h)->assertForbidden();

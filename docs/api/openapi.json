@@ -2470,6 +2470,10 @@
             ],
             "description": "Share address on the career site; `/lowongan/{slug}-{kode_link}` when tampil is LINK. Null until published."
           },
+          "menunggu": {
+            "type": "integer",
+            "description": "Applicants still on Daftar Calon, not in the Pipeline yet."
+          },
           "asal_hitung": {
             "type": "object",
             "additionalProperties": {
