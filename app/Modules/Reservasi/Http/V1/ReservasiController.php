@@ -198,6 +198,10 @@ class ReservasiController
         }
         $row['id'] = isset($row['id']) && is_string($row['id']) && $row['id'] !== '' ? substr($row['id'], 0, 64) : 'r'.base_convert((string) (int) (microtime(true) * 1000), 10, 36).bin2hex(random_bytes(3));
 
+        if (! empty($row['vip']) && ! $this->maySetVip($r, $row)) {
+            return self::vipForbidden();
+        }
+
         return $this->write(fn () => $this->records->put($row, null, false, $this->reservationAudit($r, $row['id']), $this->pengatur($r)), 201);
     }
 
@@ -235,6 +239,13 @@ class ReservasiController
                 403, ['fields' => $bad]);
         }
         $row = ['id' => $id] + ($merge ? array_replace($cur['row'], $body) : $body);
+
+        if (! array_key_exists('vip', $row) && isset($cur['row']['vip'])) {
+            $row['vip'] = $cur['row']['vip'];
+        }
+        if (empty($row['vip']) !== empty($cur['row']['vip']) && ! $this->maySetVip($r, $row)) {
+            return self::vipForbidden();
+        }
 
         return $this->write(fn () => $this->records->put($row, (int) $v, true, $this->reservationAudit($r, $id), $this->pengatur($r)));
     }
@@ -745,7 +756,33 @@ class ReservasiController
         return $this->mayEdit($r, ReservasiAturan::PERM_ROW) ? $this->actor($r) : null;
     }
 
+    private static function vipForbidden(): JsonResponse
+    {
+        return ApiResponse::error('forbidden', 'Hanya Admin dan Manager Reservasi yang boleh mengubah status VIP.', 403);
+    }
+
+    private function maySetVip(Request $r, array $row): bool
+    {
+        if (in_array($this->reservationRole($r), ['admin', 'manager'], true)) {
+            return true;
+        }
+        // Keep Marketing's existing table lock for a real VIP booking.
+        $id = $row['id'];
+        if (empty($row['vip']) || ! str_starts_with($id, 'vip-')
+            || ! $this->access->hasModule((string) $r->user()->getKey(), 'marketing')) {
+            return false;
+        }
+        $vip = app(\App\Modules\Marketing\Services\MarketingState::class)->vipById(substr($id, 4));
+
+        return $vip !== null && ($vip['tanggal'] ?? null) === ($row['date'] ?? '');
+    }
+
     private function mayEdit(Request $r, string $row): bool
+    {
+        return HapusReservasiGate::allowed($this->reservationRole($r), ($this->state->readMaster() ?? [])['perms'] ?? null, $row);
+    }
+
+    private function reservationRole(Request $r): string
     {
         $user = $r->user();
         $id = (string) $user->getKey();
@@ -758,7 +795,7 @@ class ReservasiController
             }
         }
 
-        return HapusReservasiGate::allowed($role, ($this->state->readMaster() ?? [])['perms'] ?? null, $row);
+        return $role;
     }
 
     private function danaMasukOnly(Request $r): bool

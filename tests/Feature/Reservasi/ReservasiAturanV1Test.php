@@ -71,3 +71,39 @@ it('keeps the rules out of the crew\'s hands, whole-master writes included', fun
     $rec->putMaster(array_diff_key($m['value'], ['aturanReservasi' => 1]), $m['version']);
     expect($rec->section('aturanReservasi'))->toBe(raAturan());
 });
+
+it('allows admin VIP bookings and rechecks Saturday when VIP is removed', function () {
+    $api = $this->withToken(loginAs(officeUser('u-wandi')));
+    $api->putJson('/api/v1/reservasi/master/aturanReservasi', ['value' => raAturan()], raKunci())->assertOk();
+    $url = '/api/v1/reservasi/reservations';
+    foreach (['21:59' => 'wajib DP', '22:00' => 'sebelum 22.00'] as $time => $message) {
+        $res = $api->postJson($url, raTamu(['vip' => true, 'time' => $time]))->assertCreated()->assertJsonPath('data.vip', true);
+        $patch = $api->patchJson($url.'/'.$res->json('data.id'), ['vip' => false], ['If-Match' => $res->json('meta.version')]);
+        expect($patch->assertStatus(422)->json('error.message'))->toContain($message);
+    }
+});
+
+it('prevents hosts from marking a new or existing reservation VIP', function () {
+    $user = officeUser('u-wandi');
+    raJadiKru('u-wandi');
+    $rec = app(ReservasiRecords::class);
+    $rec->putSection('users', [['id' => 'u-wandi', 'name' => $user['name'], 'role' => 'host']], ReservasiRecords::version($rec->section('users')));
+    $api = $this->withToken(loginAs($user));
+    $url = '/api/v1/reservasi/reservations';
+    $api->postJson($url, raTamu(['vip' => true]))->assertForbidden();
+    $res = $api->postJson($url, raTamu(['date' => '2031-07-14']))->assertCreated();
+    $api->patchJson($url.'/'.$res->json('data.id'), ['vip' => true], ['If-Match' => $res->json('meta.version')])->assertForbidden();
+});
+
+it('lets a reservation manager mark an existing booking VIP', function () {
+    $user = officeUser('u-wandi');
+    raJadiKru('u-wandi');
+    $rec = app(ReservasiRecords::class);
+    $rec->putSection('users', [['id' => 'u-wandi', 'name' => $user['name'], 'role' => 'manager']], ReservasiRecords::version($rec->section('users')));
+    $rec->putSection('aturanReservasi', raAturan(), raKunci()['If-Match']);
+    $api = $this->withToken(loginAs($user));
+    $url = '/api/v1/reservasi/reservations';
+    $res = $api->postJson($url, raTamu(['date' => '2031-07-14']))->assertCreated();
+    $api->patchJson($url.'/'.$res->json('data.id'), ['vip' => true, 'date' => '2031-07-12', 'time' => '22:00'], ['If-Match' => $res->json('meta.version')])
+        ->assertOk()->assertJsonPath('data.vip', true);
+});

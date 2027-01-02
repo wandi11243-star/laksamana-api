@@ -61,3 +61,12 @@ it('leaves rows that stay put, VIP, seated walk-ins and payment-link bookings al
     expect($periksa($chat))->not->toThrow(RuntimeException::class)
         ->and($periksa(['time' => '22:00'] + $chat))->toThrow(RuntimeException::class, 'sebelum 22.00');
 });
+
+it('rechecks the same slot after VIP is removed', function () use ($aturan) {
+    foreach (['21:59' => 'wajib DP', '22:00' => 'sebelum 22.00'] as $time => $message) {
+        $row = ['date' => '2026-12-26', 'time' => $time];
+        $vip = ['vip' => true] + $row;
+        expect(fn () => A::periksa($vip, [], $aturan, false))->not->toThrow(RuntimeException::class);
+        expect(fn () => A::periksa($row, $vip, $aturan, false))->toThrow(RuntimeException::class, $message);
+    }
+});

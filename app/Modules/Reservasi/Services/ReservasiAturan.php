@@ -103,7 +103,7 @@ final class ReservasiAturan
         if (! $malam) {
             return;
         }
-        $malamLama = self::malam((string) ($lama['date'] ?? ''), (string) ($lama['time'] ?? ''));
+        $malamLama = ! empty($lama['vip']) ? null : self::malam((string) ($lama['date'] ?? ''), (string) ($lama['time'] ?? ''));
         $hari = self::HARI[Carbon::parse($malam[0])->dayOfWeek];
 
         if ($malam !== $malamLama && ($batas = self::lewatBatas($date, $time, $aturan))) {
