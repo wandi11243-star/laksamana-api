@@ -394,7 +394,7 @@ it('lets HR edit only the public fields of an open vacancy, and audits them', fu
     $audit = HrisAudit::query()->where('aksi', 'lowongan_publik_diubah')->where('ref_id', $l->id)->firstOrFail();
     expect($audit->data['kunci'])->toEqualCanonicalizing(['tentang_peran', 'waktu_kerja', 'usia_min', 'tampil', 'tutup_tgl', 'deskripsi']);
 
-    foreach ([['posisi' => 'Barista Senior'], ['jumlah' => 5], ['biaya_per_orang' => 1], ['kriteria' => 'lain']] as $dilarang) {
+    foreach ([['posisi' => 'Barista Senior'], ['jumlah' => 5], ['biaya_per_orang' => 1]] as $dilarang) {
         $e = hrisError(fn () => karirRekrutmen()->ubahLowongan($hr, $l->fresh(), $dilarang));
         expect($e->status)->toBe(422);
     }

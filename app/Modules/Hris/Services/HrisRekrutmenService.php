@@ -413,7 +413,7 @@ final class HrisRekrutmenService
     }
 
     /** Fixed once published; BUKA refuses a different value for these. */
-    private const KOLOM_DRAF = ['posisi', 'jumlah', 'biaya_per_orang', 'kriteria'];
+    private const KOLOM_DRAF = ['posisi', 'jumlah', 'biaya_per_orang'];
 
     public function ubahLowongan(array $me, HrisLowongan $row, array $in): HrisLowongan
     {
@@ -426,14 +426,14 @@ final class HrisRekrutmenService
         if ($buka) {
             foreach (self::KOLOM_DRAF as $kunci) {
                 if (array_key_exists($kunci, $in) && ! $this->samaDenganRow($row, $kunci, $in[$kunci])) {
-                    throw new HrisError('validation_failed', 'Posisi, jumlah, biaya, dan kriteria hanya bisa diubah selagi lowongan masih draf.', 422);
+                    throw new HrisError('validation_failed', 'Posisi, jumlah, dan biaya hanya bisa diubah selagi lowongan masih draf.', 422);
                 }
             }
         }
         $biayaLama = $row->biaya_per_orang;
         $data = [];
         foreach (['posisi' => 120, 'deskripsi' => 10000, 'kriteria' => 2000] as $key => $max) {
-            if (array_key_exists($key, $in) && ! ($buka && $key !== 'deskripsi')) {
+            if (array_key_exists($key, $in) && ! ($buka && $key === 'posisi')) {
                 $data[$key] = mb_substr(self::s($in[$key]), 0, $max);
             }
         }
@@ -489,7 +489,7 @@ final class HrisRekrutmenService
 
     private function samaDenganRow(HrisLowongan $row, string $kunci, mixed $nilai): bool
     {
-        if ($kunci === 'posisi' || $kunci === 'kriteria') {
+        if ($kunci === 'posisi') {
             return trim(self::s($nilai)) === trim((string) $row->{$kunci});
         }
 
@@ -757,7 +757,7 @@ final class HrisRekrutmenService
 
         $hitung = $this->lamaran->hitungPerTahap($r->id);
 
-        return ['id' => $r->id, 'permintaan_id' => $r->permintaan_id, 'posisi' => $r->posisi,
+        return ['id' => $r->id, 'permintaan_id' => $r->permintaan_id, 'posisi' => $r->posisi, 'kumpulan' => $r->kumpulan(),
             'divisi' => $r->divisi, 'divisi_nama' => $divisiNama,
             'jenis_kerja' => $r->jenis_kerja, 'jumlah' => (int) $r->jumlah,
             'biaya_per_orang' => $r->biaya_per_orang === null ? null : (int) $r->biaya_per_orang,

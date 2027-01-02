@@ -227,6 +227,9 @@ up to 8 vacancies and their criteria in one call to the provider behind
   `BELUM_PASTI`, `BELUM_COCOK`) are a label worked out when read, never stored. The
   reading of the bot wins over the quick score. Nobody is moved by the label: HR
   archives with `POST rekrutmen/calon/arsip`.
+- **CV folders** (`HrisLowongan::kumpulan()`, a vacancy titled "... Kumpulan CV")
+  are not a position. Their people are compared with every vacancy being filled,
+  show under each of them, and need a destination to enter the Pipeline.
 - **Personal traits** (age, gender, religion, ethnicity, marital status, health,
   looks) are left out of every score: `HrisKriteriaTerlarang` drops such a
   criterion and HR sees which ones were dropped.

@@ -32,6 +32,16 @@ final class HrisLowongan extends CoreRecord
         return $this->status === 'BUKA' || ($this->status === 'DRAF' && $this->permintaan_id !== null);
     }
 
+    /**
+     * A folder for CVs that came in without a position ("El Oasis - Kumpulan CV"),
+     * kept as a vacancy. Nobody is hired into it: its people are compared with
+     * the real vacancies, as if they had applied for none.
+     */
+    public function kumpulan(): bool
+    {
+        return preg_match('/\b(kumpulan|bank)\s+cv\b/i', (string) $this->posisi) === 1;
+    }
+
     protected function casts(): array
     {
         return parent::casts() + ['tutup_tgl' => 'immutable_date', 'terbit_at' => 'immutable_datetime',

@@ -36,5 +36,11 @@ it('keeps someone with relevant experience as potential while there is no vacanc
     'relevant, any score' => [nilaiSaring(8), [], 'POTENSIAL'],
     'not relevant' => [nilaiSaring(8, ['relevan' => false]), [], 'BELUM_COCOK'],
     'unread CV' => [nilaiSaring(0, ['cukup' => false, 'relevan' => false]), [], 'BELUM_PASTI'],
-    'bot sees a fit' => [nilaiSaring(0, ['relevan' => false]), [bacaBot('POTENSIAL', 90)], 'POTENSIAL'],
+    'bot sees a fit' => [nilaiSaring(0, ['relevan' => false]), [bacaBot('POTENSIAL', 90)], 'COCOK'],
+    'did the work of a vacancy being filled' => [nilaiSaring(17, ['kena_posisi' => true, 'posisi' => 'Waiters']), [], 'COCOK'],
+    'did the work, score in the middle' => [nilaiSaring(15, ['kena_posisi' => true, 'posisi' => 'Waiters']), [], 'POTENSIAL'],
+    'did the work, fails a requirement' => [nilaiSaring(20, ['kena_posisi' => true, 'posisi' => 'Waiters', 'syarat' => [['syarat' => 'Pendidikan minimal D3', 'status' => 'TIDAK']]]), [], 'POTENSIAL'],
+    'high score without the work itself' => [nilaiSaring(20, ['kena_posisi' => false, 'posisi' => 'Waiters']), [], 'POTENSIAL'],
+    'did the work of a closed vacancy' => [nilaiSaring(20, ['kena_posisi' => true]), [], 'POTENSIAL'],
+    'bot found no fit' => [nilaiSaring(20, ['kena_posisi' => true, 'posisi' => 'Waiters']), [bacaBot('KURANG_COCOK', 20)], 'POTENSIAL'],
 ]);

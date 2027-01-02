@@ -38,6 +38,17 @@ final class HrisSaringCepat
     /** Kinds of workplace, not positions: those come from the vacancy. */
     private const TEMPAT = ['cafe', 'kafe', 'coffee shop', 'coffeeshop', 'coffee', 'kedai', 'resto', 'restoran', 'restaurant', 'rumah makan', 'hotel', 'bistro', 'f&b', 'food and beverage'];
 
+    /** Other names for the same work, used only while HR has not set keywords. */
+    private const SINONIM = [
+        ['waiter', 'waitress', 'pramusaji', 'pelayan'],
+        ['cook', 'koki', 'juru masak', 'chef', 'kitchen'],
+        ['steward', 'dishwasher', 'cuci piring'],
+        ['receptionist', 'resepsionis', 'front office', 'front desk', 'penerima tamu'],
+        ['barista', 'peracik kopi'],
+        ['kasir', 'cashier'],
+        ['cleaning service', 'cleaning staff', 'petugas kebersihan'],
+    ];
+
     /**
      * What a vacancy looks for. Until HR sets keywords, the position title is used.
      *
@@ -110,7 +121,7 @@ final class HrisSaringCepat
     /**
      * @param  array<string,mixed>  $d  from data()
      * @param  array<string,mixed>  $a  from atur()
-     * @return array{skor:int,maks:int,cukup:bool,relevan:bool,rincian:array<int,array{bagian:string,nilai:int,maks:int,alasan:string}>,syarat:array<int,array{syarat:string,status:string,alasan:string}>,domisili:string}
+     * @return array{skor:int,maks:int,cukup:bool,relevan:bool,kena_posisi:bool,rincian:array<int,array{bagian:string,nilai:int,maks:int,alasan:string}>,syarat:array<int,array{syarat:string,status:string,alasan:string}>,domisili:string}
      */
     public static function nilai(array $d, array $a, int $nowMs): array
     {
@@ -136,7 +147,7 @@ final class HrisSaringCepat
             $rincian[] = self::butir('Tidak ada pengalaman relevan', -3, 0, 'Tidak ada kata kunci posisi maupun kafe, resto, atau hotel.');
         }
 
-        return ['skor' => array_sum(array_column($rincian, 'nilai')), 'maks' => self::MAKS, 'cukup' => $d['cukup'], 'relevan' => $posisi > 0 || $tempat !== null,
+        return ['skor' => array_sum(array_column($rincian, 'nilai')), 'maks' => self::MAKS, 'cukup' => $d['cukup'], 'relevan' => $posisi > 0 || $tempat !== null, 'kena_posisi' => $posisi > 0,
             'rincian' => $rincian, 'syarat' => self::syarat($d, $a, $wilayah), 'domisili' => $wilayah];
     }
 
@@ -238,11 +249,18 @@ final class HrisSaringCepat
         return implode("\n", array_filter($kalimat, fn (string $k) => preg_match('/\b(belum|tidak|tak|bukan|tanpa|ingin|mau|berminat|tertarik|melamar)\b/iu', $k) !== 1));
     }
 
-    /** @return array<int,string> "Kitchen Crew (Cook, Steward)" gives kitchen crew, cook and steward */
+    /** @return array<int,string> "Kitchen Crew (Cook, Steward)" gives kitchen crew, cook and steward, and their other names */
     private static function kataPosisi(string $posisi): array
     {
-        return array_values(array_unique(array_filter(array_map(fn (string $k) => trim(mb_strtolower($k)),
-            preg_split('/[(),\/&+]|\s+(?:dan|atau|and|or)\s+/iu', $posisi) ?: []), fn (string $k) => mb_strlen($k) >= 3)));
+        $kata = array_filter(array_map(fn (string $k) => trim(mb_strtolower($k)),
+            preg_split('/[(),\/&+]|\s+(?:dan|atau|and|or)\s+/iu', $posisi) ?: []), fn (string $k) => mb_strlen($k) >= 3);
+        foreach (self::SINONIM as $sama) {
+            if (self::cari(['form' => self::polos($posisi), 'cv' => ''], $sama)[0] !== null) {
+                array_push($kata, ...$sama);
+            }
+        }
+
+        return array_values(array_unique($kata));
     }
 
     /** @return array{bagian:string,nilai:int,maks:int,alasan:string} */

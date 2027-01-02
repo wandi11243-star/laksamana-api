@@ -9,8 +9,8 @@ namespace App\Modules\Hris\Services;
  * out when the list is read: nobody is moved or archived by it, HR does that.
  *
  * The recruitment agent's reading of the CV wins over the quick score. Someone
- * without a vacancy who has relevant experience is worth keeping, whatever the
- * score says: no vacancy they were compared with is the one they applied for.
+ * who applied for no vacancy fits when one being filled asks for what they have
+ * done. Otherwise relevant experience alone is worth keeping, whatever the score.
  */
 final class HrisKelompokCalon
 {
@@ -31,7 +31,7 @@ final class HrisKelompokCalon
 
     /**
      * @param  bool  $punyaLowongan  applied for a vacancy that is still being filled
-     * @param  ?array<string,mixed>  $s  from HrisSaringCepat::nilai()
+     * @param  ?array<string,mixed>  $s  from HrisSaringCepat::nilai(), with `posisi` when that vacancy is being filled
      * @param  array<int,array{posisi:string,kelompok:string,skor:int}>  $bot  readings for the vacancies compared with
      * @return array{0:string,1:string} the group and why
      */
@@ -41,9 +41,7 @@ final class HrisKelompokCalon
         $kelompokBot = array_column($bot, 'kelompok');
         $i = array_search('POTENSIAL', $kelompokBot, true);
         if ($i !== false) {
-            return $punyaLowongan
-                ? [self::COCOK, "Bot menilai cocok untuk {$bot[$i]['posisi']} (skor {$bot[$i]['skor']})."]
-                : [self::POTENSIAL, "Bot menilai cocok untuk {$bot[$i]['posisi']} (skor {$bot[$i]['skor']}), tapi belum punya lowongan."];
+            return [self::COCOK, "Bot menilai cocok untuk {$bot[$i]['posisi']} (skor {$bot[$i]['skor']})."];
         }
 
         return $punyaLowongan ? self::berlowongan($s, $bot, $kelompokBot) : self::tanpaLowongan($s, $bot);
@@ -65,7 +63,7 @@ final class HrisKelompokCalon
                 return [self::BELUM_COCOK, "Syarat belum terpenuhi: {$x['syarat']}."];
             }
         }
-        $persen = max(0, (int) round($s['skor'] / $s['maks'] * 100));
+        $persen = self::persen($s);
 
         return match (true) {
             $persen >= self::TINGGI => [self::COCOK, "Nilai saring cepat {$persen}%."],
@@ -77,10 +75,23 @@ final class HrisKelompokCalon
     /** @return array{0:string,1:string} */
     private static function tanpaLowongan(?array $s, array $bot): array
     {
+        $posisi = ($s['kena_posisi'] ?? false) ? ($s['posisi'] ?? null) : null;
+        $gagal = array_values(array_filter($s['syarat'] ?? [], fn (array $x) => $x['status'] === 'TIDAK'));
+
         return match (true) {
             $s === null || (! $s['cukup'] && $bot === []) => [self::BELUM_PASTI, 'Belum ada cerita pengalaman atau CV yang terbaca.'],
-            $s['relevan'] => [self::POTENSIAL, 'Punya pengalaman yang relevan, tapi belum punya lowongan.'],
-            default => [self::BELUM_COCOK, 'Belum punya lowongan dan pengalaman relevan tidak ditemukan.'],
+            // The agent looked at the vacancies being filled and found none.
+            $posisi !== null && $bot === [] && $gagal === [] && self::persen($s) >= self::TINGGI => [self::COCOK, 'Cocok untuk '.$posisi.', nilai saring cepat '.self::persen($s).'%.'],
+            $posisi !== null && $gagal !== [] => [self::POTENSIAL, "Pernah bekerja seperti {$posisi}, tapi syaratnya belum terpenuhi: {$gagal[0]['syarat']}."],
+            $posisi !== null => [self::POTENSIAL, "Pernah bekerja seperti {$posisi}, nilainya ".self::persen($s).'%.'],
+            $s['relevan'] => [self::POTENSIAL, 'Pengalamannya relevan, tapi belum pernah di posisi yang dicari.'],
+            default => [self::BELUM_COCOK, 'Pengalaman yang relevan tidak ditemukan.'],
         };
+    }
+
+    /** @param array<string,mixed> $s */
+    private static function persen(array $s): int
+    {
+        return max(0, (int) round($s['skor'] / $s['maks'] * 100));
     }
 }

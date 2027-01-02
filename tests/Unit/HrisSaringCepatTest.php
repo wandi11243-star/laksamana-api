@@ -119,7 +119,10 @@ it('refuses such a keyword and leaves such a criterion out of the AI reading', f
 
 it('starts from the position title until HR sets keywords', function () {
     expect(S::atur(new HrisLowongan(['posisi' => 'Kitchen Crew (Cook, Cook Helper & Steward)'])))
-        ->toMatchArray(['kata_cocok' => ['kitchen crew', 'cook', 'cook helper', 'steward'], 'bawaan' => true, 'kota' => 'Pekanbaru']);
+        ->toMatchArray(['kata_cocok' => ['kitchen crew', 'cook', 'cook helper', 'steward', 'koki', 'juru masak', 'chef', 'kitchen', 'dishwasher', 'cuci piring'], 'bawaan' => true, 'kota' => 'Pekanbaru'])
+        ->and(S::atur(new HrisLowongan(['posisi' => 'Waiters']))['kata_cocok'])->toContain('pramusaji')
+        ->and(S::atur(new HrisLowongan(['posisi' => 'Host']))['kata_cocok'])->toBe(['host'])
+        ->and(S::atur(new HrisLowongan(['posisi' => 'Waiters', 'saring' => ['kata_cocok' => ['runner']]]))['kata_cocok'])->toBe(['runner']);
 });
 
 it('does not read the English word man as a school', function () {

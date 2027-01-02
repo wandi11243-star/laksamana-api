@@ -135,6 +135,40 @@ it('counts per vacancy who still waits on the applicant list', function () {
     expect($baca()[$this->barista->id])->toMatchArray(['menunggu' => 1])->and($baca()[$this->barista->id]['hitung']['BARU'])->toBe(1);
 });
 
+it('judges the people in a CV folder for the real vacancies', function () {
+    $wadah = karirLowongan(['posisi' => 'El Oasis - Kumpulan CV', 'kriteria' => '', 'kualifikasi_publik' => null]);
+    $waiters = karirLowongan(['posisi' => 'Waiters']);
+    $cv = fn (string $teks) => ['formulir' => null, 'sumber' => 'LAINNYA', 'teks_cv' => "Pengalaman Kerja\n{$teks}"];
+    $pramusaji = calonPalsu($wadah, 'Pramusaji Contoh', '081300000041', $cv('Pramusaji Restoran Contoh 2020 - 2024'));
+    $hotel = calonPalsu($wadah, 'Hotel Contoh', '081300000042', $cv('Bellboy Hotel Contoh 2020 - 2024'));
+    $ambil = fn (string $q = '') => test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=NILAI'.$q, $this->h)->assertOk();
+
+    $r = $ambil();
+    $baris = collect($r->json('data'))->keyBy('lamaran_id');
+    expect($baris[$pramusaji->id])->toMatchArray(['kelompok' => 'COCOK', 'kumpulan' => true])
+        ->and($baris[$pramusaji->id]['saring'])->toMatchArray(['posisi' => 'Waiters', 'kena_posisi' => true])
+        ->and($baris[$hotel->id]['kelompok'])->toBe('POTENSIAL')->and($baris[$hotel->id]['saring']['kena_posisi'])->toBeFalse()
+        ->and(collect($r->json('meta.lowongan'))->pluck('kumpulan', 'id')->all())->toBe(collect($r->json('meta.lowongan'))->mapWithKeys(fn ($l) => [$l['id'] => $l['id'] === $wadah->id])->all());
+    // Under a real vacancy they are judged for it; the folder itself only shows its own people.
+    expect($ambil("&lowongan={$waiters->id}")->json('data.*.lamaran_id'))->toBe([$pramusaji->id, $hotel->id])
+        ->and($ambil("&lowongan={$this->kasir->id}&kelompok=COCOK")->json('data'))->toBe([]);
+    calonPalsu($this->barista, 'Barista Contoh', '081300000043');
+    expect($ambil("&lowongan={$wadah->id}")->json('data.*.lamaran_id'))->toBe([$pramusaji->id, $hotel->id])
+        ->and($ambil("&lowongan={$wadah->id}")->json('data.0.saring.posisi'))->toBe('Waiters');
+    test()->getJson("/api/v1/hris/lamaran/{$pramusaji->id}", $this->h)->assertOk()->assertJsonPath('data.saring.posisi', 'Waiters')->assertJsonPath('data.kumpulan', true);
+
+    $kirim = fn (?string $low) => test()->postJson('/api/v1/hris/rekrutmen/calon/pipeline',
+        ['calon' => [['lamaran_id' => $pramusaji->id, 'berubah' => (int) $pramusaji->version]], 'lowongan_id' => $low], $this->h)->assertOk();
+    $kirim(null)->assertJsonPath('data.gagal.0.alasan', 'Masih di Kumpulan CV. Pilih lowongan tujuannya.');
+    $kirim($waiters->id)->assertJsonPath('data.dipindah', [$pramusaji->id]);
+});
+
+it('lets HR fill the criteria of a vacancy already open', function () {
+    $ubah = fn (array $isi) => test()->patchJson("/api/v1/hris/lowongan/{$this->barista->id}", $isi + ['berubah' => (int) $this->barista->fresh()->version], $this->h);
+    $ubah(['kriteria' => 'Latte art'])->assertOk()->assertJsonPath('data.kriteria', 'Latte art')->assertJsonPath('data.kumpulan', false);
+    $ubah(['jumlah' => 9])->assertStatus(422);
+});
+
 it('is for HR only', function () {
     $h = ['Authorization' => 'Bearer '.hrisToken('u-arif')];
     test()->getJson('/api/v1/hris/rekrutmen/analisa-cv?sumber=CALON&urut=NILAI', $h)->assertForbidden();

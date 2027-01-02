@@ -412,7 +412,7 @@ final class HrisLamaranService
                 'profil_cv' => trim($teks) === '' ? null : HrisCvPemindai::profil($teks),
                 'cv_terbaca' => trim($teks) !== '',
                 'analisa' => $this->analisa->untuk([$l])[$l->id] ?? null,
-                'saring' => HrisCvAnalisaDaftar::saringUntuk($l, $k->domisili, $low === null ? HrisLowongan::query()->dicari()->get()->all() : [$low], $now),
+                'saring' => HrisCvAnalisaDaftar::saringUntuk($l, $k->domisili, HrisCvAnalisaDaftar::banding($low), $now),
                 'tanda' => $this->tanda->untuk([$l], $now)[$l->id] ?? [],
                 'permintaan_id' => $low?->permintaan_id]
             + self::sla((string) $l->tahap, $masuk[$l->id] ?? $now, $now, HrisRekrutmenWaktu::batasHari($this->settings->get('rekrutmenBatasHari')))
@@ -490,7 +490,7 @@ final class HrisLamaranService
     {
         return ['id' => $l->id, 'kandidat_id' => $l->kandidat_id, 'lowongan_id' => $l->lowongan_id,
             'posisi' => $low?->posisi, 'divisi' => $low?->divisi, 'jenis_kerja' => $low?->jenis_kerja,
-            'lowongan_status' => $low?->status,
+            'lowongan_status' => $low?->status, 'kumpulan' => $low?->kumpulan() ?? false,
             'tahap' => $l->tahap, 'sumber' => $l->sumber, 'catatan' => $l->catatan,
             'alasan_tolak' => $l->alasan_tolak, 'alasan_catatan' => $l->alasan_catatan,
             'ada_cv' => $l->cv_path !== null, 'cv_nama' => $l->cv_nama, 'cv_jenis' => $this->cv->jenisBerkas($l->cv_path),
@@ -622,6 +622,9 @@ final class HrisLamaranService
         return $this->pindahkanCalon($calon, function (HrisLamaran $l, int $berubah) use ($me, $lowonganId): void {
             if ($lowonganId === '' && $l->lowongan_id === null) {
                 throw new HrisError('validation_failed', 'Belum punya lowongan. Pilih lowongan tujuannya.', 422);
+            }
+            if ($lowonganId === '' && HrisLowongan::query()->find($l->lowongan_id)?->kumpulan() === true) {
+                throw new HrisError('validation_failed', 'Masih di Kumpulan CV. Pilih lowongan tujuannya.', 422);
             }
             $this->pindahTahap($me, $l, ['tahap' => 'BARU', 'berubah' => $berubah] + ($lowonganId === '' ? [] : ['lowongan_id' => $lowonganId]));
         });
